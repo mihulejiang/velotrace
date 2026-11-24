@@ -1,0 +1,23 @@
+{
+  "title": "Registrera dig",
+  "subtitle": "Skapa ditt konto nedan",
+  "name": "Namn",
+  "username": "Användarnamn",
+  "email": "E-post",
+  "password": "Lösenord",
+  "confirmPassword": "Bekräfta lösenord",
+  "passwordByEmailHint": "Vi skickar ett e-postmeddelande med en bekräftelselänk. Där väljer du ditt lösenord.",
+  "requiredField": "Obligatoriskt fält",
+  "signUpButton": "Registrera dig",
+  "signingUp": "Skapar konto",
+  "alreadyHaveAccount": "Har du redan ett konto? Logga in",
+  "emailInvalid": "Ange en giltig e-postadress",
+  "success": "Konto skapat.",
+  "errorUserExists": "Det användarnamnet eller den e-postadressen är redan taget",
+  "errorSignupDisabled": "Registrering är inte aktiverat på den här servern",
+  "errorValidation": "Kontrollera formuläret och försök igen",
+  "errorTooManyAttempts": "För många försök. Vänta lite innan du försöker igen.",
+  "errorGeneral": "Registrering misslyckades. Försök igen.",
+  "signupDisabled": "Registrering är inte aktiverat på den här servern",
+  "imageAlt": "Endurain registreringsillustration"
+}

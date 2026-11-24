@@ -1,0 +1,22 @@
+{
+  "home": "Domov",
+  "search": "Hľadať",
+  "activities": "Aktivity",
+  "activitiesList": "Zoznam",
+  "summary": "Súhrn",
+  "gear": "Vybavenie",
+  "health": "Zdravie",
+  "alerts": "Upozornenia",
+  "settings": "Nastavenia",
+  "profile": "Profil",
+  "logout": "Odhlásenie",
+  "logoutFailed": "Odhlásenie zlyhalo. Skontrolujte pripojenie a skúste to znova.",
+  "userMenu": "Používateľské menu",
+  "menu": "Ponuka",
+  "primary": "Hlavná navigácia",
+  "account": "Účet",
+  "preferences": "Predvoľby",
+  "updateAvailable": "Dostupná aktualizácia",
+  "updateAvailableTitle": "Verzia {version} je dostupná",
+  "updateViewRelease": "Zobraziť poznámky k vydaniu"
+}

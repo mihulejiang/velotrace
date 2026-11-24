@@ -1,0 +1,82 @@
+{
+  "addActivity": "Tilføj aktivitet",
+  "upload": {
+    "uploading": "Uploader…",
+    "success": "Aktivitet uploadet",
+    "error": "Kunne ikke uploade aktivitetsfilen",
+    "tooLarge": "Filen er for stor",
+    "tooManyInProgress": "Du har allerede uploads i gang. Vent, til en er færdig, og prøv igen.",
+    "timeout": "Din fil importeres stadig. Den vises, når den er færdig.",
+    "failed": {
+      "unsupported_format": "Denne filtype understøttes ikke",
+      "invalid_file": "Filen kunne ikke læses",
+      "no_activities_found": "Der blev ikke fundet nogen aktivitet i filen",
+      "processing_failed": "Aktivitetsfilen kunne ikke importeres"
+    }
+  },
+  "refresh": {
+    "label": "Opdatér",
+    "refreshing": "Opdaterer…",
+    "success": "Opdatering startet",
+    "error": "Kunne ikke opdatere aktiviteter"
+  },
+  "feed": {
+    "scopeLabel": "Feed-omfang",
+    "myActivities": "Mine aktiviteter",
+    "following": "Følger",
+    "loadMore": "Indlæs mere",
+    "loading": "Indlæser…",
+    "error": {
+      "title": "Kunne ikke indlæse aktiviteter",
+      "description": "Noget gik galt under indlæsningen af feedet.",
+      "retry": "Prøv igen"
+    },
+    "empty": {
+      "mine": {
+        "title": "Ingen aktiviteter endnu",
+        "description": "Tilføj en aktivitet eller forbind en integration for at komme i gang."
+      },
+      "following": {
+        "title": "Intet her endnu",
+        "description": "Aktiviteter fra folk, du følger, vises her."
+      }
+    }
+  },
+  "stats": {
+    "title": "Statistik",
+    "metricLabel": "Statistikmål",
+    "thisWeek": "Denne uge",
+    "thisMonth": "Denne måned",
+    "empty": "Ingen aktivitet i denne periode",
+    "metric": {
+      "distance": "Distance",
+      "time": "Tid",
+      "calories": "Kalorier"
+    }
+  },
+  "sports": {
+    "run": "Løb",
+    "bike": "Cykling",
+    "swim": "Svømning",
+    "walk": "Gåtur",
+    "hike": "Vandring",
+    "rowing": "Roning",
+    "snow_ski": "Skiløb",
+    "snowboard": "Snowboarding",
+    "windsurf": "Windsurfing",
+    "stand_up_paddling": "Paddleboarding",
+    "surf": "Surfing",
+    "kayaking": "Kajakroning",
+    "sailing": "Sejlads",
+    "snow_shoeing": "Snesko-vandring",
+    "inline_skating": "Rulleskøjteløb",
+    "other": "Andre"
+  },
+  "goals": {
+    "title": "Mål",
+    "empty": {
+      "title": "Ingen mål sat",
+      "description": "Sæt mål i indstillingerne for at følge dine fremskridt her."
+    }
+  }
+}

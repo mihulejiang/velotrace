@@ -1,0 +1,73 @@
+{
+  "logoAlt": "Logo Endurain",
+  "notFound": {
+    "title": "Page introuvable",
+    "message": "La page que vous recherchez n'existe pas ou a été déplacée",
+    "action": "Retour à l'accueil"
+  },
+  "error": {
+    "title": "Une erreur s'est produite",
+    "message": "Cette section n'a pas pu se charger. Vous pouvez réessayer.",
+    "retry": "Réessayer",
+    "toast": "Une erreur s'est produite. Veuillez réessayer."
+  },
+  "configError": {
+    "title": "Erreur de configuration",
+    "message": "L'application n'a pas pu joindre le backend Endurain. Cela est généralement dû à une variable d'environnement ENDURAIN_HOST manquante ou mal configurée, ou au fait que le backend n'est pas en cours d'exécution.",
+    "notSet": "(non défini)",
+    "help": "Vérifiez que ENDURAIN_HOST pointe vers l'URL où votre instance Endurain est accessible (par exemple https://endurain.example.com) et que le backend est en cours d'exécution, puis rechargez la page.",
+    "reload": "Recharger"
+  },
+  "staleError": "Ceci a été modifié ailleurs pendant que vous le consultiez, donc rien n'a été enregistré. La version actuelle a été chargée. Vérifiez-la et réessayez.",
+  "sessionRestoreError": "Impossible de vérifier si vous êtes connecté. Le serveur ou votre connexion est peut-être indisponible.",
+  "fieldError": {
+    "required": "Ce champ est obligatoire",
+    "tooShort": "Cette valeur est trop courte",
+    "tooLong": "Cette valeur est trop longue",
+    "tooLarge": "Cette valeur est trop grande",
+    "tooSmall": "Cette valeur est trop petite",
+    "invalidFormat": "Cette valeur a un format invalide",
+    "invalid": "Cette valeur est invalide"
+  },
+  "dismiss": "Fermer",
+  "language": "Langue",
+  "theme": {
+    "toLight": "Mode clair",
+    "toDark": "Mode sombre"
+  },
+  "pagination": {
+    "label": "Pagination",
+    "previous": "Page précédente",
+    "next": "Page suivante",
+    "goToPage": "Aller à la page {page}"
+  },
+  "markdownEditor": {
+    "preview": "Aperçu",
+    "edit": "Modifier",
+    "supported": "Markdown pris en charge",
+    "empty": "Rien à afficher"
+  },
+  "password": {
+    "hintLength": "Au moins {min} caractères.",
+    "invalid": "Le mot de passe ne répond pas aux exigences",
+    "mismatch": "Les mots de passe ne correspondent pas",
+    "tooShort": "Ce mot de passe est trop court. Utilisez au moins {min} caractères.",
+    "tooCommon": "Ce mot de passe est trop courant. Choisissez-en un plus difficile à deviner.",
+    "breached": "Ce mot de passe est apparu dans une fuite de données connue. Choisissez-en un autre.",
+    "matchesAccount": "N'utilisez pas votre nom d'utilisateur ou votre adresse e-mail comme mot de passe.",
+    "blank": "Un mot de passe ne peut pas être composé uniquement d'espaces.",
+    "unchanged": "Choisissez un mot de passe différent de votre mot de passe actuel.",
+    "strength": {
+      "label": "Robustesse du mot de passe : {level}",
+      "tooWeak": "Trop faible",
+      "weak": "Faible",
+      "fair": "Moyen",
+      "good": "Bon",
+      "strong": "Fort"
+    }
+  },
+  "retryAfter": {
+    "tooManyAttempts": "Trop de tentatives. Réessayez dans {seconds} secondes.",
+    "unavailable": "L'authentification est temporairement indisponible. Réessayez dans {seconds} secondes."
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "title": "Regisztráció",
+  "subtitle": "Hozd létre a fiókodat alább",
+  "name": "Név",
+  "username": "Felhasználónév",
+  "email": "E-mail",
+  "password": "Jelszó",
+  "confirmPassword": "Jelszó megerősítése",
+  "passwordByEmailHint": "E-mailben küldünk egy megerősítő hivatkozást. A jelszavadat ott választhatod meg.",
+  "requiredField": "Kötelező mező",
+  "signUpButton": "Regisztráció",
+  "signingUp": "Fiók létrehozása",
+  "alreadyHaveAccount": "Már van fiókod? Jelentkezz be",
+  "emailInvalid": "Adj meg egy érvényes e-mail-címet",
+  "success": "A fiók sikeresen létrejött.",
+  "errorUserExists": "Ez a felhasználónév vagy e-mail-cím már foglalt",
+  "errorSignupDisabled": "A regisztráció nincs engedélyezve ezen a kiszolgálón",
+  "errorValidation": "Ellenőrizd az űrlapot, és próbáld újra",
+  "errorTooManyAttempts": "Túl sok próbálkozás. Kérjük, várj, mielőtt újra próbálkozol.",
+  "errorGeneral": "A regisztráció sikertelen. Kérjük, próbáld újra.",
+  "signupDisabled": "A regisztráció nincs engedélyezve ezen a kiszolgálón",
+  "imageAlt": "Endurain regisztrációs illusztráció"
+}

@@ -1,0 +1,82 @@
+{
+  "addActivity": "Lisää aktiviteetti",
+  "upload": {
+    "uploading": "Ladataan…",
+    "success": "Aktiviteetti ladattiin onnistuneesti",
+    "error": "Aktiviteettitiedostoa ei voitu ladata",
+    "tooLarge": "Tiedosto on liian suuri",
+    "tooManyInProgress": "Sinulla on jo lähetyksiä käynnissä. Odota, että yksi valmistuu, ja yritä uudelleen.",
+    "timeout": "Tiedostoasi tuodaan vielä. Se näkyy, kun tuonti on valmis.",
+    "failed": {
+      "unsupported_format": "Tätä tiedostotyyppiä ei tueta",
+      "invalid_file": "Tiedostoa ei voitu lukea",
+      "no_activities_found": "Tiedostosta ei löytynyt yhtään aktiviteettia",
+      "processing_failed": "Aktiviteettitiedostoa ei voitu tuoda"
+    }
+  },
+  "refresh": {
+    "label": "Päivitä",
+    "refreshing": "Päivitetään…",
+    "success": "Päivitys aloitettu",
+    "error": "Aktiviteetteja ei voitu päivittää"
+  },
+  "feed": {
+    "scopeLabel": "Syötteen laajuus",
+    "myActivities": "Omat aktiviteetit",
+    "following": "Seuratut",
+    "loadMore": "Lataa lisää",
+    "loading": "Ladataan…",
+    "error": {
+      "title": "Aktiviteetteja ei voitu ladata",
+      "description": "Syötteen lataamisessa tapahtui virhe.",
+      "retry": "Yritä uudelleen"
+    },
+    "empty": {
+      "mine": {
+        "title": "Ei vielä aktiviteetteja",
+        "description": "Lisää aktiviteetti tai yhdistä integraatio päästäksesi alkuun."
+      },
+      "following": {
+        "title": "Täällä ei ole vielä mitään",
+        "description": "Seuraamiesi henkilöiden aktiviteetit näkyvät täällä."
+      }
+    }
+  },
+  "stats": {
+    "title": "Tilastot",
+    "metricLabel": "Tilastomittari",
+    "thisWeek": "Tällä viikolla",
+    "thisMonth": "Tässä kuussa",
+    "empty": "Ei aktiviteetteja tällä jaksolla",
+    "metric": {
+      "distance": "Matka",
+      "time": "Aika",
+      "calories": "Kalorit"
+    }
+  },
+  "sports": {
+    "run": "Juoksu",
+    "bike": "Pyöräily",
+    "swim": "Uinti",
+    "walk": "Kävely",
+    "hike": "Vaellus",
+    "rowing": "Soutu",
+    "snow_ski": "Hiihto",
+    "snowboard": "Lumilautailu",
+    "windsurf": "Purjelautailu",
+    "stand_up_paddling": "SUP-lautailu",
+    "surf": "Surffaus",
+    "kayaking": "Melonta",
+    "sailing": "Purjehdus",
+    "snow_shoeing": "Lumikenkäily",
+    "inline_skating": "Rullaluistelu",
+    "other": "Muut"
+  },
+  "goals": {
+    "title": "Tavoitteet",
+    "empty": {
+      "title": "Ei asetettuja tavoitteita",
+      "description": "Aseta tavoitteet asetuksista seurataksesi edistymistäsi täällä."
+    }
+  }
+}

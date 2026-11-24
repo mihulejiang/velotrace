@@ -1,0 +1,22 @@
+{
+  "home": "Strona główna",
+  "search": "Szukaj",
+  "activities": "Aktywności",
+  "activitiesList": "Lista",
+  "summary": "Podsumowanie",
+  "gear": "Sprzęt",
+  "health": "Zdrowie",
+  "alerts": "Powiadomienia",
+  "settings": "Ustawienia",
+  "profile": "Profil",
+  "logout": "Wyloguj się",
+  "logoutFailed": "Nie udało się wylogować. Sprawdź połączenie i spróbuj ponownie.",
+  "userMenu": "Menu użytkownika",
+  "menu": "Menu",
+  "primary": "Nawigacja główna",
+  "account": "Konto",
+  "preferences": "Preferencje",
+  "updateAvailable": "Dostępna aktualizacja",
+  "updateAvailableTitle": "Dostępna jest wersja {version}",
+  "updateViewRelease": "Zobacz informacje o wydaniu"
+}

@@ -1,0 +1,82 @@
+{
+  "addActivity": "Lisa tegevus",
+  "upload": {
+    "uploading": "Üleslaadimine…",
+    "success": "Tegevus laaditi edukalt üles",
+    "error": "Tegevuse faili ei õnnestunud üles laadida",
+    "tooLarge": "Fail on liiga suur",
+    "tooManyInProgress": "Sul on juba üleslaadimisi pooleli. Oota, kuni üks lõpeb, ja proovi uuesti.",
+    "timeout": "Sinu faili imporditakse veel. See ilmub, kui import on lõppenud.",
+    "failed": {
+      "unsupported_format": "Seda failitüüpi ei toetata",
+      "invalid_file": "Seda faili ei õnnestunud lugeda",
+      "no_activities_found": "Selles failis ei leitud ühtegi tegevust",
+      "processing_failed": "Tegevusfaili importimine ebaõnnestus"
+    }
+  },
+  "refresh": {
+    "label": "Värskenda",
+    "refreshing": "Värskendamine…",
+    "success": "Värskendamine alustatud",
+    "error": "Tegevusi ei õnnestunud värskendada"
+  },
+  "feed": {
+    "scopeLabel": "Voo ulatus",
+    "myActivities": "Minu tegevused",
+    "following": "Jälgitavad",
+    "loadMore": "Laadi veel",
+    "loading": "Laadimine…",
+    "error": {
+      "title": "Tegevusi ei õnnestunud laadida",
+      "description": "Voo laadimisel läks midagi valesti.",
+      "retry": "Proovi uuesti"
+    },
+    "empty": {
+      "mine": {
+        "title": "Veel pole ühtegi tegevust",
+        "description": "Alustamiseks lisa tegevus või ühenda mõni integratsioon."
+      },
+      "following": {
+        "title": "Siin pole veel midagi",
+        "description": "Sinu jälgitavate inimeste tegevused ilmuvad siia."
+      }
+    }
+  },
+  "stats": {
+    "title": "Statistika",
+    "metricLabel": "Statistika näitaja",
+    "thisWeek": "See nädal",
+    "thisMonth": "See kuu",
+    "empty": "Sel perioodil pole tegevust",
+    "metric": {
+      "distance": "Vahemaa",
+      "time": "Aeg",
+      "calories": "Kalorid"
+    }
+  },
+  "sports": {
+    "run": "Jooksmine",
+    "bike": "Rattasõit",
+    "swim": "Ujumine",
+    "walk": "Kõndimine",
+    "hike": "Matkamine",
+    "rowing": "Sõudmine",
+    "snow_ski": "Suusatamine",
+    "snowboard": "Lumelauasõit",
+    "windsurf": "Purjelauasõit",
+    "stand_up_paddling": "SUP-lauasõit",
+    "surf": "Surfamine",
+    "kayaking": "Süstasõit",
+    "sailing": "Purjetamine",
+    "snow_shoeing": "Lumeräätsadega kõndimine",
+    "inline_skating": "Rulluisutamine",
+    "other": "Muu"
+  },
+  "goals": {
+    "title": "Eesmärgid",
+    "empty": {
+      "title": "Eesmärke pole seatud",
+      "description": "Sea seadetes eesmärgid, et oma edenemist siin jälgida."
+    }
+  }
+}

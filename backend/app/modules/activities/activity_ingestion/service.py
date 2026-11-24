@@ -1,0 +1,1123 @@
+"""Accepting and running activity ingestion jobs.
+
+Activities enter on a user's request three ways — an uploaded file, a provider
+refresh and a bulk import (:mod:`bulk_import_service`) — and all work the same
+way: the route accepts, returns a handle, and the work runs on a background
+worker. ``accept_*`` runs in the request; ``run_*_job`` is the job body,
+deliberately identical whichever executor calls it (the durable worker when
+``JOBS_ENABLED``, the in-process pool otherwise), so the client contract does not
+change with the deployment.
+
+This service owns the transaction for every job row: the entry points hand it
+the storage provider and it stages, publishes and commits.
+
+Nothing here is transport-aware: it takes a user id and a session, returns the
+job handles it queued, and raises :mod:`core.exceptions` so the same call works
+from a future CLI or scheduled trigger without constructing an HTTP response.
+"""
+
+import uuid
+from collections.abc import Callable, Collection, Iterator
+from datetime import UTC, datetime, timedelta
+from itertools import batched
+
+import jasil.providers as platform_providers
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
+
+import core.blob_sweep as core_blob_sweep
+import core.config as core_config
+import core.database as core_database
+import core.exceptions as core_exceptions
+import core.job_status as core_job_status
+import core.local_pool as core_local_pool
+import core.logger as core_logger
+import modules.activities.activity.integration_service as activity_integration
+import modules.activities.activity_ingestion.constants as activity_ingestion_constants
+import modules.activities.activity_ingestion.crud as activity_ingestion_crud
+import modules.activities.activity_ingestion.dispatch_service as activity_ingestion_dispatch_service
+import modules.activities.activity_ingestion.event_publishers as activity_ingestion_event_publishers
+import modules.activities.activity_ingestion.provider_registry as activity_ingestion_provider_registry
+import modules.activities.activity_ingestion.refresh_entry_service as activity_ingestion_refresh_entry_service
+import modules.activities.activity_ingestion.schema as activity_ingestion_schema
+import modules.activities.activity_ingestion.upload_entry_service as activity_ingestion_upload_entry_service
+import modules.websocket.integration_service as websocket_integration
+
+logger = core_logger.get_logger(__name__)
+
+# Failure classes the owner can act on, mapped to a stable code. Anything not
+# listed collapses to PROCESSING_FAILED: the exception text can carry filesystem
+# paths and parser internals, so only this closed set ever reaches a client.
+_ERROR_CODES: dict[type[Exception], activity_ingestion_constants.IngestionJobErrorCode] = {
+    core_exceptions.UnsupportedFormatError: activity_ingestion_constants.IngestionJobErrorCode.UNSUPPORTED_FORMAT,
+    core_exceptions.InvalidInputError: activity_ingestion_constants.IngestionJobErrorCode.INVALID_FILE,
+}
+
+
+def error_code_for(error: Exception) -> activity_ingestion_constants.IngestionJobErrorCode:
+    """Map an exception to the sanitized code shown to the uploader.
+
+    Args:
+        error: The failure raised by the import.
+
+    Returns:
+        The matching error code, or ``PROCESSING_FAILED``.
+    """
+    for error_type, code in _ERROR_CODES.items():
+        if isinstance(error, error_type):
+            return code
+    return activity_ingestion_constants.IngestionJobErrorCode.PROCESSING_FAILED
+
+
+def _created_activities_are_gone(job: activity_ingestion_schema.ActivityIngestionJobRead, db: Session) -> bool:
+    """Whether a finished import's result no longer exists.
+
+    A key stands for "this upload was done". Once every activity the import
+    created has been deleted, that is no longer true, and replaying the job would
+    report a success that left nothing behind.
+
+    Args:
+        job: The job the key was accepted with.
+        db: Database session.
+
+    Returns:
+        True when the job completed having created activities and none remain.
+    """
+    if job.status != core_job_status.JobState.SUCCEEDED or not job.activity_ids:
+        return False
+    return not activity_integration.filter_existing_activity_ids(job.activity_ids, db)
+
+
+def require_same_request(stored_fingerprint: str | None, fingerprint: str | None) -> None:
+    """Refuse an ``Idempotency-Key`` that comes back with different content.
+
+    Answering with the first job would tell the client the second request was accepted when it never will be.
+
+    Args:
+        stored_fingerprint: The fingerprint the key was first used with.
+        fingerprint: The fingerprint of the request being checked.
+
+    Raises:
+        ConflictError: When the two differ.
+    """
+    if stored_fingerprint != fingerprint:
+        raise core_exceptions.ConflictError("This Idempotency-Key was already used for a different request")
+
+
+def accept_upload(
+    token_user_id: uuid.UUID,
+    filename: str | None,
+    save_upload: activity_ingestion_upload_entry_service.UploadSaver,
+    storage: platform_providers.StorageProvider,
+    db: Session,
+    *,
+    idempotency_key: str | None = None,
+) -> activity_ingestion_schema.ActivityIngestionJobRead:
+    """Stage an uploaded file and queue it for background import.
+
+    The staging write happens before the row is created so a rejected file never
+    leaves a job behind. The row and the event are then committed together, so a
+    crash between them cannot produce a job nobody will ever run.
+
+    When the caller supplies an ``Idempotency-Key``, a replay returns the
+    original job instead of importing the file twice. The activity-level
+    content dedup would already stop a duplicate *activity*, but only after the
+    file has been stored and parsed — the key short-circuits before either, so a
+    client retrying on a flaky connection does not pay for a second 200 MiB
+    storage write and a second parse.
+
+    A key is released only when its job completed, recorded the activities it
+    created and every one of them has been deleted, so the same file can be
+    uploaded again under it instead of replaying a success that left nothing
+    behind. A job that failed, is still running or recorded no activities keeps
+    its key.
+
+    Reusing a key for *different* content is rejected, before any release, rather
+    than answered with the first job: silently returning it would tell the client the second file
+    imported when it never will.
+
+    Args:
+        token_user_id: Authenticated user ID.
+        filename: The client-supplied filename.
+        save_upload: Validates the request's upload and streams it to disk.
+        storage: The blob-storage provider the upload is staged in.
+        db: Database session.
+        idempotency_key: Client-supplied key identifying this request.
+
+    Returns:
+        The accepted upload job, in the pending state — or the job the same key
+        was accepted with previously.
+
+    Raises:
+        InvalidInputError: When the filename is missing.
+        UnsupportedFormatError: When the extension is not a supported format.
+        ConflictError: When the key was already used for different content, or the user already has
+            the maximum number of uploads open.
+        DomainError: When the shared upload validators reject the payload.
+        PoolFullError: On the local profile, when the in-process pool is full.
+    """
+    activity_ingestion_dispatch_service.require_capacity()
+    if not idempotency_key:
+        # Before the body is read: a refused upload costs the server nothing. A keyed request may be a
+        # replay, which the cap must not refuse, so it checks once the key is looked up.
+        _ensure_upload_room(token_user_id, db)
+    received = activity_ingestion_upload_entry_service.receive_upload(
+        filename, save_upload, fingerprint=idempotency_key is not None
+    )
+
+    release_staged = False
+    if idempotency_key:
+        try:
+            prior = activity_ingestion_crud.get_job_for_idempotency(
+                idempotency_key, token_user_id, activity_ingestion_constants.IngestionJobKind.UPLOAD, db
+            )
+            if prior is not None:
+                require_same_request(prior[1], received.fingerprint)
+                if _created_activities_are_gone(prior[0], db):
+                    # Staged here and committed with the new job below, so the key
+                    # is never left free without a job holding it.
+                    activity_ingestion_crud.release_idempotency_key(prior[0].id, db)
+                    release_staged = True
+                    logger.info(
+                        "Released the idempotency key of an upload whose activities were deleted",
+                        extra=core_logger.context(user_id=token_user_id, job_id=prior[0].id),
+                    )
+                    prior = None
+            if prior is None:
+                _ensure_upload_room(token_user_id, db)
+        except Exception:
+            # The upload is on local disk and nothing else will remove it.
+            activity_ingestion_upload_entry_service.discard_received_upload(received)
+            raise
+        if prior is not None:
+            replayed = prior[0]
+            activity_ingestion_upload_entry_service.discard_received_upload(received)
+            logger.info(
+                "Replayed activity upload returned the original job",
+                extra=core_logger.context(user_id=token_user_id, job_id=replayed.id),
+            )
+            return replayed
+
+    if not release_staged:
+        # The cap and lookup reads hold a pooled connection until the transaction ends, and the staged
+        # upload can be 200 MiB. A staged key release stays pending: it commits with the new job.
+        db.rollback()
+    staged_key = activity_ingestion_upload_entry_service.store_received_upload(received, storage)
+    job_id = uuid.uuid4()
+
+    try:
+        # The count above was a cheap early refusal; this one decides. The lock is held until the commit
+        # below, so concurrent uploads of one user count and insert one at a time.
+        activity_ingestion_crud.lock_user_uploads(token_user_id, db)
+        _ensure_upload_room(token_user_id, db)
+        activity_ingestion_crud.create_ingestion_job(
+            job_id,
+            token_user_id,
+            activity_ingestion_constants.IngestionJobKind.UPLOAD,
+            db,
+            # ``filename`` is non-None here: ``receive_upload`` rejects a missing one.
+            filename=str(filename),
+            staged_key=staged_key,
+            idempotency_key=idempotency_key,
+            request_fingerprint=received.fingerprint,
+        )
+        # Durable profile: staged in the transactional outbox on this session
+        # and committed with the job row, then relayed into a retryable
+        # processing_jobs row. A staging failure propagates, so the caller gets
+        # a 500 rather than a 202 for an upload that was never queued.
+        activity_ingestion_dispatch_service.commit_or_publish(
+            db,
+            publish=lambda commit: activity_ingestion_event_publishers.publish_file_uploaded(
+                job_id, token_user_id, db, commit=commit
+            ),
+        )
+    except IntegrityError:
+        # Two requests carrying the same key raced past the check above. The
+        # constraint is what actually decides; the loser reports the winner's job.
+        activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)
+        db.rollback()
+        prior = (
+            activity_ingestion_crud.get_job_for_idempotency(
+                idempotency_key, token_user_id, activity_ingestion_constants.IngestionJobKind.UPLOAD, db
+            )
+            if idempotency_key
+            else None
+        )
+        if prior is None:
+            raise
+        replayed, fingerprint = prior
+        require_same_request(fingerprint, received.fingerprint)
+        return replayed
+    except Exception:
+        # The row is gone (or never committed), so nothing will consume the
+        # staged bytes.
+        activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)
+        raise
+
+    # No durable worker drains the queue on the local profile, so the parse runs
+    # on the background pool and leaves the request threadpool alone. In-flight
+    # work is lost on restart, which is the reliability gap durable jobs close.
+    run_in_background_or_fail(run_upload_job, job_id, storage)
+
+    logger.info(
+        "Activity upload accepted for background import",
+        extra=core_logger.context(user_id=token_user_id, job_id=job_id),
+    )
+    return activity_ingestion_crud.get_ingestion_job(job_id, token_user_id, db) or _pending_view(
+        job_id, activity_ingestion_constants.IngestionJobKind.UPLOAD, str(filename)
+    )
+
+
+def _ensure_upload_room(user_id: uuid.UUID, db: Session) -> None:
+    """Refuse an upload while the user has the maximum number of uploads open.
+
+    Args:
+        user_id: The uploading user.
+        db: Database session.
+
+    Raises:
+        ConflictError: When the user's pending, processing and deferred uploads are at the cap.
+    """
+    limit = activity_ingestion_constants.MAX_OPEN_UPLOADS_PER_USER
+    if activity_ingestion_crud.count_open_uploads(user_id, db) >= limit:
+        raise core_exceptions.ConflictError(
+            f"You already have {limit} uploads in progress. Wait for one to finish, then upload again"
+        )
+
+
+def _pending_view(
+    job_id: uuid.UUID,
+    kind: activity_ingestion_constants.IngestionJobKind,
+    filename: str | None = None,
+) -> activity_ingestion_schema.ActivityIngestionJobRead:
+    """Build the pending response when the row cannot be re-read.
+
+    Only reachable if the job completed and was pruned between the commit and
+    the read-back; returning the handle the caller needs is better than a 500.
+
+    Args:
+        job_id: The accepted job identifier.
+        kind: Whether this job imports an upload or syncs from providers.
+        filename: Original client filename, for an upload.
+
+    Returns:
+        A pending view of the job.
+    """
+    now = datetime.now(UTC)
+    return activity_ingestion_schema.ActivityIngestionJobRead(
+        id=job_id,
+        kind=kind.job_kind,
+        filename=filename,
+        status=core_job_status.JobState.QUEUED,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def list_jobs(
+    user_id: uuid.UUID,
+    db: Session,
+    *,
+    kinds: Collection[str],
+    status: core_job_status.JobState | None,
+    before: tuple[datetime, uuid.UUID] | None,
+    limit: int,
+) -> list[activity_ingestion_schema.ActivityIngestionJobRead]:
+    """List a user's ingestion jobs, newest first.
+
+    Args:
+        user_id: The job owner.
+        db: Database session.
+        kinds: The job kinds to list, as clients name them (``activity_upload``).
+        status: Only jobs in this state, or ``None`` for any.
+        before: Only jobs strictly older than this ``(created_at, id)`` position, or ``None`` from the newest.
+        limit: The most jobs to return.
+
+    Returns:
+        The jobs, at most ``limit``.
+    """
+    return activity_ingestion_crud.list_ingestion_jobs(
+        user_id,
+        [activity_ingestion_constants.IngestionJobKind.from_job_kind(kind) for kind in kinds],
+        activity_ingestion_constants.statuses_for_state(status) if status is not None else None,
+        before,
+        limit,
+        db,
+    )
+
+
+def accept_refresh(
+    token_user_id: uuid.UUID,
+    storage: platform_providers.StorageProvider,
+    db: Session,
+    *,
+    provider: str | None = None,
+    window_start: datetime | None = None,
+    window_end: datetime | None = None,
+) -> activity_ingestion_schema.ActivityIngestionJobRead:
+    """Queue a provider refresh for background execution.
+
+    The provider fetch runs in the job, never on the request path.
+
+    Args:
+        token_user_id: Authenticated user ID.
+        storage: The blob-storage provider handed to the in-process fallback.
+        db: Database session.
+        provider: Sync only this provider; ``None`` syncs every linked one.
+        window_start: Start of the window to fetch; ``None`` means the last day.
+        window_end: End of the window to fetch; ``None`` means now.
+
+    Returns:
+        The accepted refresh job, in the pending state.
+
+    Raises:
+        PoolFullError: On the local profile, when the in-process pool is full.
+    """
+    activity_ingestion_dispatch_service.require_capacity()
+    job_id = uuid.uuid4()
+
+    activity_ingestion_crud.create_ingestion_job(
+        job_id,
+        token_user_id,
+        activity_ingestion_constants.IngestionJobKind.REFRESH,
+        db,
+        provider=provider,
+        window_start=window_start,
+        window_end=window_end,
+    )
+    activity_ingestion_dispatch_service.commit_or_publish(
+        db,
+        publish=lambda commit: activity_ingestion_event_publishers.publish_refresh_requested(
+            job_id, token_user_id, db, commit=commit
+        ),
+    )
+    run_in_background_or_fail(run_refresh_job, job_id, storage)
+
+    logger.info(
+        "Provider refresh accepted for background sync",
+        extra=core_logger.context(user_id=token_user_id, job_id=job_id, provider=provider),
+    )
+    return activity_ingestion_crud.get_ingestion_job(job_id, token_user_id, db) or _pending_view(
+        job_id, activity_ingestion_constants.IngestionJobKind.REFRESH
+    )
+
+
+def run_refresh_job(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -> None:
+    """Pull the job's window from the linked providers, recording the outcome.
+
+    The job body for both executors. It is synchronous and runs on a worker
+    thread; the providers open their own short sessions, so none is held here
+    while a provider is being called. The row is read, marked processing and
+    committed in one short session, and the outcome is recorded in another.
+
+    Args:
+        job_id: The ``activity_ingestion_jobs`` row to process.
+        storage: The blob-storage provider, for discarding a staged upload.
+
+    A provider that is rate limited defers the job instead: its row records when the limit
+    clears and this returns, so a retry never runs into the limit.
+
+    Raises:
+        Exception: Whatever the provider sync raised, so the caller can retry.
+    """
+    with core_database.SessionLocal() as db:
+        scope = activity_ingestion_crud.get_refresh_scope(job_id, db)
+        if scope is None:
+            logger.debug("Skipping an unknown refresh job", extra=core_logger.context(job_id=job_id))
+            return
+        if not activity_ingestion_crud.mark_processing(
+            job_id, db, lease=activity_ingestion_dispatch_service.claim_lease()
+        ):
+            logger.debug(
+                "Skipping a refresh job that already finished or is claimed elsewhere",
+                extra=core_logger.context(job_id=job_id),
+            )
+            return
+        db.commit()
+    owner, provider, window_start, window_end = scope
+
+    try:
+        activities = activity_ingestion_refresh_entry_service.sync_linked_providers(
+            owner, window_start, window_end, provider=provider
+        )
+    except activity_ingestion_refresh_entry_service.RefreshDeferredError as deferral:
+        # Not a failure and not a retry: the durable job ends here without using an attempt, and
+        # redispatch_deferred_refreshes queues the refresh again once the limit has cleared.
+        defer_ingestion_job(job_id, deferral.retry_at)
+        return
+    except Exception:
+        if not activity_ingestion_dispatch_service.worker_retries():
+            # Nothing will retry, so leave the caller a terminal state
+            # instead of a job stuck at "processing".
+            fail_ingestion_job(job_id, activity_ingestion_constants.IngestionJobErrorCode.PROVIDER_UNAVAILABLE, storage)
+        else:
+            release_ingestion_job(job_id)
+        raise
+
+    activity_ids = [activity.id for activity in activities if activity.id is not None]
+    with core_database.SessionLocal() as db:
+        activity_ingestion_crud.mark_completed(job_id, activity_ids, db)
+        db.commit()
+    announce_job(owner, job_id, activity_ingestion_constants.IngestionJobKind.REFRESH)
+    logger.info(
+        "Refresh job synced provider activities",
+        extra=core_logger.context(user_id=owner, job_id=job_id, activity_count=len(activity_ids)),
+    )
+
+
+# One scheduler replica enqueues the periodic refreshes; the jobs themselves are
+# claimed by any worker.
+_REFRESH_FANOUT_BATCH_SIZE = 200
+
+
+def enqueue_scheduled_refreshes(
+    storage: platform_providers.StorageProvider,
+) -> int:
+    """Queue one refresh job per user who has linked a provider.
+
+    Each user is an independent job, so it is retried, rate-limited and spread across workers on
+    its own, and one slow or failing account cannot hold up the rest. Users are
+    read a page at a time from each provider's own notion of "linked", and a user
+    linked to several providers gets one job, which syncs all of them.
+
+    A user whose previous refresh has not finished is skipped rather than queued
+    behind it, so a backed-up queue does not grow by a job per user per run. The
+    default window overlaps the next run, so a skipped user loses nothing.
+
+    Args:
+        storage: The blob-storage provider handed to the in-process fallback.
+
+    Returns:
+        The number of refresh jobs queued.
+    """
+    queued = 0
+    seen: set[uuid.UUID] = set()
+    for provider in activity_ingestion_provider_registry.registered():
+        after_id: uuid.UUID | None = None
+        while True:
+            user_ids = provider.linked_user_ids(after_id, _REFRESH_FANOUT_BATCH_SIZE)
+            if not user_ids:
+                break
+            after_id = user_ids[-1]
+            fresh = [user_id for user_id in user_ids if user_id not in seen]
+            seen.update(fresh)
+            if fresh:
+                queued += _queue_refresh_batch(fresh, storage)
+
+    if queued:
+        logger.info("Scheduled refresh queued provider syncs", extra=core_logger.context(queued=queued))
+    else:
+        logger.debug("Scheduled refresh: nothing to queue")
+    return queued
+
+
+def _queue_refresh_batch(user_ids: list[uuid.UUID], storage: platform_providers.StorageProvider) -> int:
+    """Create and dispatch refresh jobs for a batch of users in one transaction.
+
+    Args:
+        user_ids: Users to refresh.
+        storage: The blob-storage provider handed to the in-process fallback.
+
+    Returns:
+        The number of jobs queued (users with a refresh already in flight are
+        skipped).
+    """
+    with core_database.SessionLocal() as db:
+        busy = activity_ingestion_crud.get_user_ids_with_active_refresh(user_ids, db)
+        jobs = [(uuid.uuid4(), user_id) for user_id in user_ids if user_id not in busy]
+        if not jobs:
+            return 0
+        for job_id, user_id in jobs:
+            activity_ingestion_crud.create_ingestion_job(
+                job_id, user_id, activity_ingestion_constants.IngestionJobKind.REFRESH, db
+            )
+        _dispatch_refresh_jobs(jobs, db)
+    # Outside the session: the pool may make this wait minutes for a slot.
+    _start_refresh_jobs(jobs, storage)
+    logger.debug("Queued a batch of provider refresh jobs", extra=core_logger.context(count=len(jobs)))
+    return len(jobs)
+
+
+def _dispatch_refresh_jobs(jobs: list[tuple[uuid.UUID, uuid.UUID]], db: Session) -> None:
+    """Make staged refresh jobs durable: committed, with a worker event on the durable profile.
+
+    Args:
+        jobs: ``(job id, user id)`` of each staged job.
+        db: The session holding the staged rows; committed here.
+    """
+    activity_ingestion_dispatch_service.commit_or_publish(
+        db,
+        publish=lambda commit: activity_ingestion_event_publishers.publish_refresh_requests(jobs, db, commit=commit),
+    )
+    logger.debug("Committed provider refresh jobs", extra=core_logger.context(count=len(jobs)))
+
+
+def _start_refresh_jobs(jobs: list[tuple[uuid.UUID, uuid.UUID]], storage: platform_providers.StorageProvider) -> None:
+    """Start committed refresh jobs on the in-process pool, waiting for slots; a worker runs them when durable.
+
+    The pool holds fewer jobs than a large install has linked users, so each job waits for a slot rather
+    than failing, and the same users do not lose every run. Once a wait times out the pool is not
+    draining, so the rest of the batch is failed without waiting again.
+
+    Args:
+        jobs: ``(job id, user id)`` of each committed job.
+        storage: The blob-storage provider handed to the in-process fallback.
+    """
+    wait_seconds = activity_ingestion_constants.SCHEDULED_SLOT_WAIT_SECONDS
+    for job_id, _user_id in jobs:
+        try:
+            run_in_background_or_fail(run_refresh_job, job_id, storage, wait_seconds=wait_seconds)
+        except core_local_pool.PoolFullError:
+            wait_seconds = 0
+            logger.warning(
+                "A provider refresh was dropped: the in-process pool is full",
+                extra=core_logger.context(job_id=job_id),
+            )
+
+
+# One scheduler replica releases deferred refreshes; the jobs themselves are claimed by any worker.
+_DEFERRED_REDISPATCH_BATCH_SIZE = 200
+
+
+def redispatch_deferred_refreshes(
+    storage: platform_providers.StorageProvider,
+) -> int:
+    """Queue again the refreshes whose provider rate limit has cleared.
+
+    A refresh that hit a rate limit ended as ``deferred`` with the time the limit clears. This
+    returns each one whose time has passed to ``pending`` and hands it to a worker, or to the
+    in-process pool without durable jobs, so a rate-limited sync resumes by itself on either profile.
+    A job released here but lost before it ran (the pool dropped it, or the process stopped) is
+    failed by the stale-job sweep, and the scheduled refresh covers the window again.
+
+    Args:
+        storage: The blob-storage provider handed to the in-process fallback.
+
+    Returns:
+        The number of refresh jobs queued again.
+    """
+    released = 0
+    while True:
+        with core_database.SessionLocal() as db:
+            jobs = activity_ingestion_crud.release_due_deferred_jobs(_DEFERRED_REDISPATCH_BATCH_SIZE, db)
+            if not jobs:
+                break
+            _dispatch_refresh_jobs(jobs, db)
+        _start_refresh_jobs(jobs, storage)
+        released += len(jobs)
+        if len(jobs) < _DEFERRED_REDISPATCH_BATCH_SIZE:
+            break
+    if released:
+        logger.info("Deferred provider refreshes queued again", extra=core_logger.context(count=released))
+    return released
+
+
+def run_upload_job(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -> None:
+    """Import a staged upload, recording the outcome on the job row.
+
+    The job body for both executors. Opens its own session because neither the
+    durable worker nor the background pool has a request-scoped one.
+
+    Failure handling splits on whether another attempt could plausibly succeed.
+    A rejected file (bad format, unreadable payload) fails identically every
+    time, so it is recorded as terminal immediately rather than burning five
+    attempts before telling the user. A server-side fault is left to propagate
+    so the durable runner retries it with backoff, and the staged blob is kept
+    so that retry has something to read \u2014 unless nothing will retry, which is
+    the case when durable jobs are off and the fallback pool runs each job once.
+
+    Args:
+        job_id: The ``activity_upload_jobs`` row to process.
+        storage: The blob-storage provider the upload was staged in.
+
+    Raises:
+        Exception: Whatever the import raised, so the caller can retry.
+    """
+    with core_database.SessionLocal() as db:
+        work_item = activity_ingestion_crud.get_job_work_item(job_id, db)
+        if work_item is None:
+            # Already consumed — a retry after the import succeeded, or a job
+            # whose row was pruned. Nothing to do, and re-running would be wrong.
+            logger.debug(
+                "Skipping an upload job with no staged upload",
+                extra=core_logger.context(job_id=job_id),
+            )
+            return
+        user_id, staged_key = work_item
+        if not activity_ingestion_crud.mark_processing(
+            job_id, db, lease=activity_ingestion_dispatch_service.claim_lease()
+        ):
+            logger.debug(
+                "Skipping an upload job that already finished or is claimed elsewhere",
+                extra=core_logger.context(job_id=job_id),
+            )
+            return
+        db.commit()
+
+    with core_database.SessionLocal() as db:
+        try:
+            created = activity_ingestion_upload_entry_service.process_staged_upload(user_id, staged_key, storage, db)
+        except (
+            core_exceptions.UnsupportedFormatError,
+            core_exceptions.InvalidInputError,
+            core_exceptions.PayloadTooLargeError,
+        ) as err:
+            # The file itself is the problem, so every retry reaches the same
+            # verdict: record it now and drop the blob nothing will read again.
+            # Returning rather than raising keeps the runner from spending an
+            # attempt (and a backoff) re-running a job that is already terminal;
+            # the outcome the owner reads is on the job row.
+            fail_ingestion_job(job_id, error_code_for(err), storage, staged_key)
+            logger.warning(
+                "Upload job rejected its file",
+                extra=core_logger.context(user_id=user_id, job_id=job_id, error_code=error_code_for(err).value),
+            )
+            return
+        except Exception:
+            # Server-side, possibly transient. Keep the blob for the retry, and
+            # only give up here when there is no retry to wait for.
+            if not activity_ingestion_dispatch_service.worker_retries():
+                fail_ingestion_job(
+                    job_id,
+                    activity_ingestion_constants.IngestionJobErrorCode.PROCESSING_FAILED,
+                    storage,
+                    staged_key,
+                )
+            else:
+                release_ingestion_job(job_id)
+            raise
+
+        # ``Activity.id`` is typed optional on the read model even though a
+        # persisted activity always has one, so filter rather than assert: an
+        # id-less entry would only mean the client cannot refresh that one row.
+        activity_ids = [activity.id for activity in created or [] if activity.id is not None]
+        if not activity_ids:
+            activity_ingestion_crud.mark_failed(
+                job_id,
+                activity_ingestion_constants.IngestionJobErrorCode.NO_ACTIVITIES_FOUND,
+                db,
+            )
+            db.commit()
+            announce_job(user_id, job_id, activity_ingestion_constants.IngestionJobKind.UPLOAD)
+            # After the outcome is committed: a crash before this line retries
+            # against the blob rather than finding it gone.
+            activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)
+            logger.info(
+                "Upload job produced no activities",
+                extra=core_logger.context(user_id=user_id, job_id=job_id),
+            )
+            return
+        activity_ingestion_crud.mark_completed(job_id, activity_ids, db)
+        db.commit()
+        announce_job(user_id, job_id, activity_ingestion_constants.IngestionJobKind.UPLOAD)
+        activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)
+        logger.info(
+            "Upload job imported activities",
+            extra=core_logger.context(user_id=user_id, job_id=job_id, activity_count=len(activity_ids)),
+        )
+
+
+def release_ingestion_job(job_id: uuid.UUID) -> None:
+    """Return a failed attempt's job to ``pending`` so the runner's retry can claim it.
+
+    Separate session because the caller's may be in a failed transaction. A
+    failure here is logged, not raised: the retry then waits out the lease.
+
+    Args:
+        job_id: The job identifier.
+    """
+    try:
+        with core_database.SessionLocal() as db:
+            activity_ingestion_crud.release_job(job_id, db)
+            db.commit()
+    except SQLAlchemyError as err:
+        logger.error(
+            "Could not release an ingestion job for retry",
+            exc_info=err,
+            extra=core_logger.context(job_id=job_id),
+        )
+
+
+def defer_ingestion_job(job_id: uuid.UUID, retry_at: datetime) -> None:
+    """Record that a claimed refresh waits for a provider's rate limit to clear.
+
+    Args:
+        job_id: The job identifier.
+        retry_at: When the refresh may run again.
+    """
+    with core_database.SessionLocal() as db:
+        activity_ingestion_crud.mark_deferred(job_id, retry_at, db)
+        db.commit()
+    logger.warning(
+        "Provider refresh deferred until the rate limit clears",
+        extra=core_logger.context(job_id=job_id, retry_at=retry_at),
+    )
+
+
+def run_in_background_or_fail(
+    run: Callable[[uuid.UUID, platform_providers.StorageProvider], object],
+    job_id: uuid.UUID,
+    storage: platform_providers.StorageProvider,
+    wait_seconds: float = 0,
+) -> None:
+    """Run a committed job on the in-process pool, closing it when the pool turns it away.
+
+    Args:
+        run: The job body.
+        job_id: The committed job.
+        storage: The blob-storage provider handed to the job.
+        wait_seconds: How long to wait for a pool slot; ``0`` refuses at once. Waiting is for scheduled work,
+            which holds no database session and no request.
+
+    Raises:
+        PoolFullError: When the pool filled after the request was admitted, or stayed full for the whole
+            wait. The job is failed first, so it does not sit pending and block the user's next one.
+    """
+    try:
+        if wait_seconds:
+            activity_ingestion_dispatch_service.run_in_background_waiting(wait_seconds, run, job_id, storage)
+        else:
+            activity_ingestion_dispatch_service.run_in_background(run, job_id, storage)
+    except core_local_pool.PoolFullError:
+        fail_ingestion_job(job_id, activity_ingestion_constants.IngestionJobErrorCode.PROCESSING_FAILED, storage)
+        raise
+
+
+def announce_job(user_id: uuid.UUID, job_id: uuid.UUID, kind: activity_ingestion_constants.IngestionJobKind) -> None:
+    """Tell the job's owner it reached a terminal state, so their client stops waiting for its poll.
+
+    Call it after the state is committed.
+
+    Args:
+        user_id: The job's owner.
+        job_id: The job identifier.
+        kind: What the job ingests.
+    """
+    websocket_integration.push_job_changed(user_id, job_id, kind.job_kind)
+
+
+def fail_ingestion_job(
+    job_id: uuid.UUID,
+    error_code: activity_ingestion_constants.IngestionJobErrorCode,
+    storage: platform_providers.StorageProvider,
+    staged_key: str | None = None,
+) -> None:
+    """Record a terminal failure on a job and drop its staged upload.
+
+    Separate session because the caller's may be in a failed transaction. A
+    database failure is logged, not raised, so it never masks the failure being
+    recorded; the staged upload is then kept, because its row still names it.
+
+    Args:
+        job_id: The job identifier.
+        error_code: Sanitized failure reason.
+        storage: The blob-storage provider the staged upload lives in.
+        staged_key: Storage key to discard, when the caller already knows it.
+            Omitted by the dead-letter path, which reads it from the row.
+    """
+    try:
+        with core_database.SessionLocal() as db:
+            if staged_key is None:
+                work_item = activity_ingestion_crud.get_job_work_item(job_id, db)
+                staged_key = work_item[1] if work_item else None
+            failed = activity_ingestion_crud.mark_failed(job_id, error_code, db)
+            db.commit()
+    except SQLAlchemyError as err:
+        # Never mask the original failure with a bookkeeping one.
+        logger.error(
+            "Could not mark an upload job failed",
+            exc_info=err,
+            extra=core_logger.context(job_id=job_id),
+        )
+        return
+
+    if failed is not None:
+        announce_job(failed[0], job_id, failed[1])
+    # After the row is terminal, so a crash in between leaves a readable blob
+    # rather than a job pointing at bytes that are gone.
+    if staged_key is not None:
+        activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)
+
+
+# Single-runner lock name: the deletes are idempotent, but the lock keeps the
+# work from being duplicated across replicas.
+
+
+def prune_expired_ingestion_jobs(
+    clock: platform_providers.ClockProvider,
+) -> None:
+    """Prune finished upload jobs older than the durable-job retention window.
+
+    Mirrors :func:`jasil.retention.prune_expired_records`: same schedule, same
+    ``JOBS_RETENTION_DAYS`` window, same platform lock so only one replica does
+    the work. It cannot live in that module because ``activity_upload_jobs`` is
+    a domain table and the substrate must not import a domain module.
+
+    The window is shared rather than given its own setting because these rows
+    are job history with the same lifecycle as ``processing_jobs``: an operator
+    asking to keep job history for N days means all of it.
+
+    Only terminal rows are removed. Pending and processing jobs are in-flight
+    work whose owner is still polling, and deleting one would strand both the
+    poller and the staged blob.
+
+    Args:
+        clock: The platform clock provider.
+    """
+    retention_days = core_config.settings.JOBS_RETENTION_DAYS
+    if retention_days <= 0:
+        return
+
+    cutoff = clock.now() - timedelta(days=retention_days)
+    with core_database.SessionLocal() as db:
+        deleted = activity_ingestion_crud.delete_jobs_before(cutoff, db)
+        db.commit()
+
+    if deleted:
+        logger.info(
+            "Ingestion job prune: deleted finished upload job rows",
+            extra=core_logger.context(deleted=deleted, retention_days=retention_days),
+        )
+    else:
+        logger.debug("Ingestion job prune: nothing to delete")
+
+
+def sweep_stale_bulk_import_errors(storage: platform_providers.StorageProvider) -> int:
+    """Delete failed bulk-import files kept past the job retention window.
+
+    The files are kept for the user to inspect, so they follow ``JOBS_RETENTION_DAYS``
+    like the job history they belong to. A non-positive setting keeps them.
+
+    Args:
+        storage: The platform storage provider.
+
+    Returns:
+        How many files were removed.
+    """
+    retention_days = core_config.settings.JOBS_RETENTION_DAYS
+    if retention_days <= 0:
+        return 0
+
+    removed = core_blob_sweep.sweep_aged_blobs(
+        storage, activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA, retention_days * 86400
+    )
+    if removed:
+        logger.info(
+            "Removed stale failed bulk-import files",
+            extra=core_logger.context(removed=removed, retention_days=retention_days),
+        )
+    else:
+        logger.debug("Failed bulk-import file sweep: nothing to delete")
+    return removed
+
+
+# A pending or processing job that has not changed state for this long is no
+# longer being worked on: the local pool lost it in a restart, or its loop died.
+# Generous on purpose: a large local bulk import leaves later files ``pending``
+# for hours, and a durable job can sit out its retries and backoff. A job that
+# was in fact still queued and runs later overwrites this outcome with its own.
+_STALE_JOB_AGE = timedelta(hours=24)
+
+# A folder import is packed on one node's in-process pool, which a restart discards, and holds the
+# user's one import slot until it is closed. The packing node touches the job while it works, so a job
+# quiet for this long was lost and does not need to wait out ``_STALE_JOB_AGE``.
+_STALE_UNSTAGED_BULK_AGE = timedelta(minutes=15)
+
+#: Stale jobs failed per transaction, so one pass over a long backlog never holds them all at once.
+_STALE_JOB_BATCH_SIZE = 200
+
+#: Job ids named in the pass's log line; the count says how many there were.
+_STALE_JOB_LOGGED_IDS = 50
+
+
+def fail_stale_ingestion_jobs(
+    clock: platform_providers.ClockProvider,
+    storage: platform_providers.StorageProvider,
+) -> None:
+    """Fail ingestion jobs that stopped progressing, and drop their staged uploads.
+
+    Nothing else ever closes a job whose work was lost: the prune removes only
+    terminal rows, so the owner would poll ``pending`` forever and the staged
+    upload would stay in storage.
+
+    Args:
+        clock: The platform clock provider.
+        storage: The blob-storage provider the uploads were staged in.
+    """
+    failed_count = 0
+    failed_ids: list[uuid.UUID] = []
+    now = clock.now()
+    cutoff = now - _STALE_JOB_AGE
+    unstaged_bulk_cutoff = now - _STALE_UNSTAGED_BULK_AGE
+    while True:
+        with core_database.SessionLocal() as db:
+            failed = activity_ingestion_crud.fail_jobs_idle_since(
+                cutoff,
+                activity_ingestion_constants.IngestionJobErrorCode.PROCESSING_FAILED,
+                _STALE_JOB_BATCH_SIZE,
+                db,
+                unstaged_bulk_cutoff=unstaged_bulk_cutoff,
+            )
+            db.commit()
+
+        # After the rows are terminal, matching ``fail_ingestion_job``.
+        for job_id, staged_key in failed:
+            if staged_key is not None:
+                activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)
+            if len(failed_ids) < _STALE_JOB_LOGGED_IDS:
+                failed_ids.append(job_id)
+        failed_count += len(failed)
+        if len(failed) < _STALE_JOB_BATCH_SIZE:
+            break
+
+    if failed_count:
+        logger.warning(
+            "Failed ingestion jobs that stopped progressing",
+            extra=core_logger.context(
+                failed=failed_count,
+                job_ids=[str(failed_id) for failed_id in failed_ids],
+                idle_hours=_STALE_JOB_AGE.total_seconds() / 3600,
+            ),
+        )
+    else:
+        logger.debug("Stale ingestion jobs: none found")
+
+
+def fail_orphaned_local_refreshes() -> int:
+    """Fail the refreshes a restart cost the in-process pool, so the next run queues them again.
+
+    Without durable jobs a pending or processing refresh lives only in the pool, which a restart
+    discards. Its row would otherwise make the fan-out skip the user until the stale-job reaper
+    fails it a day later. Does nothing when a durable worker or a sibling web worker may still own
+    the row.
+
+    Returns:
+        The number of refreshes failed.
+    """
+    if not activity_ingestion_dispatch_service.pool_owns_jobs():
+        logger.debug("Orphaned refresh cleanup: the in-process pool does not own the jobs")
+        return 0
+    with core_database.SessionLocal() as db:
+        failed = activity_ingestion_crud.fail_open_refresh_jobs(
+            activity_ingestion_constants.IngestionJobErrorCode.PROCESSING_FAILED, db
+        )
+        db.commit()
+    if failed:
+        logger.warning(
+            "Failed provider refreshes lost with the in-process pool", extra=core_logger.context(failed=failed)
+        )
+    return failed
+
+
+def resume_orphaned_local_jobs(
+    storage: platform_providers.StorageProvider,
+    run_bulk_import: Callable[[uuid.UUID, platform_providers.StorageProvider], object],
+) -> int:
+    """Run again the uploads and bulk imports a restart cost the in-process pool.
+
+    Without durable jobs an open upload or bulk import lives only in the pool, which a restart discards.
+    Their staged blobs and rows survive, and a re-run is safe: an upload is deduplicated by content, a
+    bulk import continues after its cursor, and no job row is created, so the one-active-import index is
+    untouched. A job with no staged blob has nothing to run (a folder import that was still being packed
+    when the process stopped; its files were not consumed), so it is failed. A job the full pool turns
+    away is failed by :func:`run_in_background_or_fail`. Does nothing when a durable worker or a sibling
+    web worker may still own the rows.
+
+    Args:
+        storage: The blob-storage provider the uploads were staged in.
+        run_bulk_import: The bulk-import job body, passed in because its module imports this one.
+
+    Returns:
+        The number of jobs submitted to the pool.
+    """
+    if not activity_ingestion_dispatch_service.pool_owns_jobs():
+        logger.debug("Orphaned job resume: the in-process pool does not own the jobs")
+        return 0
+    with core_database.SessionLocal() as db:
+        open_jobs = activity_ingestion_crud.release_open_upload_and_bulk_jobs(db)
+        db.commit()
+
+    submitted = 0
+    unresumable = 0
+    turned_away = 0
+    for job_id, kind, staged_key in open_jobs:
+        if staged_key is None:
+            fail_ingestion_job(job_id, activity_ingestion_constants.IngestionJobErrorCode.PROCESSING_FAILED, storage)
+            unresumable += 1
+            continue
+        run = run_upload_job if kind is activity_ingestion_constants.IngestionJobKind.UPLOAD else run_bulk_import
+        try:
+            run_in_background_or_fail(run, job_id, storage)
+        except core_local_pool.PoolFullError:
+            turned_away += 1
+            continue
+        submitted += 1
+    if open_jobs:
+        logger.warning(
+            "Resumed uploads and bulk imports lost with the in-process pool",
+            extra=core_logger.context(
+                resumed=submitted, failed_without_archive=unresumable, failed_pool_full=turned_away
+            ),
+        )
+    return submitted
+
+
+# Staged blobs are normally removed with their job. This sweeps what a crash, a
+# lost event or a failed delete left behind. The age sits well past the longest
+# time a live job can still need its blob: the stale-job reaper fails a job after
+# a day.
+_STAGED_UPLOAD_MIN_AGE = timedelta(days=2)
+_STAGED_BLOB_BATCH_SIZE = 500
+
+
+def _aged_keys(storage: platform_providers.StorageProvider, area: str, prefix: str, older_than: float) -> Iterator[str]:
+    """Yield the keys under a prefix last modified before a cutoff.
+
+    Args:
+        storage: The blob-storage provider.
+        area: The storage area to scan.
+        prefix: Key root to scan.
+        older_than: Epoch seconds; newer blobs are skipped.
+    """
+    for key, modified in storage.iter_objects(area, prefix):
+        if modified < older_than:
+            yield key
+
+
+def sweep_stale_staged_blobs(
+    clock: platform_providers.ClockProvider,
+    storage: platform_providers.StorageProvider,
+) -> int:
+    """Delete staged upload and archive blobs that no job names and nothing will read.
+
+    A staged blob is removed with its job, but a crash between committing the
+    outcome and deleting it, or a failed delete, leaves one that no row names.
+    Each batch is looked up in a short session of its own that closes before the
+    listing goes on or a blob is deleted, so no connection waits on object storage.
+
+    Args:
+        clock: The platform clock provider.
+        storage: The blob-storage provider.
+
+    Returns:
+        The number of blobs deleted.
+    """
+    removed = 0
+    prefix = activity_ingestion_upload_entry_service.UPLOAD_STAGING_KEY_PREFIX
+    area = activity_ingestion_upload_entry_service.UPLOAD_STAGING_STORAGE_AREA
+    upload_keys = _aged_keys(storage, area, prefix, (clock.now() - _STAGED_UPLOAD_MIN_AGE).timestamp())
+    for batch in batched(upload_keys, _STAGED_BLOB_BATCH_SIZE, strict=False):
+        with core_database.SessionLocal() as db:
+            referenced = activity_ingestion_crud.get_referenced_staged_keys(
+                [key.removeprefix(prefix) for key in batch], db
+            )
+        for key in batch:
+            if key.removeprefix(prefix) not in referenced:
+                storage.delete(area, key)
+                removed += 1
+
+    if removed:
+        logger.info("Removed stale staged ingestion blobs", extra=core_logger.context(removed=removed))
+    else:
+        logger.debug("Staged blob sweep: nothing stale")
+    return removed

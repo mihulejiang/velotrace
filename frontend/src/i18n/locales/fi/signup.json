@@ -1,0 +1,23 @@
+{
+  "title": "Rekisteröidy",
+  "subtitle": "Luo tilisi alta",
+  "name": "Nimi",
+  "username": "Käyttäjänimi",
+  "email": "Sähköposti",
+  "password": "Salasana",
+  "confirmPassword": "Vahvista salasana",
+  "passwordByEmailHint": "Lähetämme sinulle vahvistuslinkin sähköpostitse. Valitset salasanasi siellä.",
+  "requiredField": "Pakollinen kenttä",
+  "signUpButton": "Rekisteröidy",
+  "signingUp": "Luodaan tiliä",
+  "alreadyHaveAccount": "Onko sinulla jo tili? Kirjaudu sisään",
+  "emailInvalid": "Anna kelvollinen sähköpostiosoite",
+  "success": "Tili luotiin onnistuneesti.",
+  "errorUserExists": "Tämä käyttäjänimi tai sähköposti on jo käytössä",
+  "errorSignupDisabled": "Rekisteröityminen ei ole käytössä tällä palvelimella",
+  "errorValidation": "Tarkista lomake ja yritä uudelleen",
+  "errorTooManyAttempts": "Liian monta yritystä. Odota ennen kuin yrität uudelleen.",
+  "errorGeneral": "Rekisteröityminen epäonnistui. Yritä uudelleen.",
+  "signupDisabled": "Rekisteröityminen ei ole käytössä tällä palvelimella",
+  "imageAlt": "Endurainin rekisteröitymiskuvitus"
+}

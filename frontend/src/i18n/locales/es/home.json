@@ -1,0 +1,82 @@
+{
+  "addActivity": "Añadir actividad",
+  "upload": {
+    "uploading": "Subiendo…",
+    "success": "Actividad subida correctamente",
+    "error": "No se pudo subir el archivo de actividad",
+    "tooLarge": "El archivo es demasiado grande",
+    "tooManyInProgress": "Ya tienes subidas en curso. Espera a que termine una y vuelve a intentarlo.",
+    "timeout": "Tu archivo aún se está importando. Aparecerá cuando termine.",
+    "failed": {
+      "unsupported_format": "Este tipo de archivo no es compatible",
+      "invalid_file": "No se pudo leer este archivo",
+      "no_activities_found": "No se encontró ninguna actividad en este archivo",
+      "processing_failed": "No se pudo importar el archivo de actividad"
+    }
+  },
+  "refresh": {
+    "label": "Actualizar",
+    "refreshing": "Actualizando…",
+    "success": "Actualización iniciada",
+    "error": "No se pudieron actualizar las actividades"
+  },
+  "feed": {
+    "scopeLabel": "Ámbito del feed",
+    "myActivities": "Mis actividades",
+    "following": "Siguiendo",
+    "loadMore": "Cargar más",
+    "loading": "Cargando…",
+    "error": {
+      "title": "No se pudieron cargar las actividades",
+      "description": "Algo salió mal al cargar el feed.",
+      "retry": "Intentar de nuevo"
+    },
+    "empty": {
+      "mine": {
+        "title": "Todavía no hay actividades",
+        "description": "Añade una actividad o conecta una integración para empezar."
+      },
+      "following": {
+        "title": "Todavía no hay nada aquí",
+        "description": "Las actividades de las personas que sigues aparecerán aquí."
+      }
+    }
+  },
+  "stats": {
+    "title": "Estadísticas",
+    "metricLabel": "Métrica de estadística",
+    "thisWeek": "Esta semana",
+    "thisMonth": "Este mes",
+    "empty": "Sin actividad en este período",
+    "metric": {
+      "distance": "Distancia",
+      "time": "Tiempo",
+      "calories": "Calorías"
+    }
+  },
+  "sports": {
+    "run": "Carrera",
+    "bike": "Ciclismo",
+    "swim": "Natación",
+    "walk": "Caminata",
+    "hike": "Senderismo",
+    "rowing": "Remo",
+    "snow_ski": "Esquí",
+    "snowboard": "Snowboard",
+    "windsurf": "Windsurf",
+    "stand_up_paddling": "Paddle surf",
+    "surf": "Surf",
+    "kayaking": "Kayak",
+    "sailing": "Vela",
+    "snow_shoeing": "Raquetas de nieve",
+    "inline_skating": "Patinaje en línea",
+    "other": "Otros"
+  },
+  "goals": {
+    "title": "Objetivos",
+    "empty": {
+      "title": "Sin objetivos establecidos",
+      "description": "Establece objetivos en los ajustes para hacer seguimiento de tu progreso aquí."
+    }
+  }
+}

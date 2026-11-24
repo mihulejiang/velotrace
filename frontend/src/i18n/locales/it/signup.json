@@ -1,0 +1,23 @@
+{
+  "title": "Registrati",
+  "subtitle": "Crea il tuo account qui sotto",
+  "name": "Nome",
+  "username": "Nome utente",
+  "email": "Email",
+  "password": "Password",
+  "confirmPassword": "Conferma password",
+  "passwordByEmailHint": "Ti invieremo un'e-mail con un link di conferma. Lì sceglierai la tua password.",
+  "requiredField": "Campo obbligatorio",
+  "signUpButton": "Registrati",
+  "signingUp": "Creazione account in corso",
+  "alreadyHaveAccount": "Hai già un account? Accedi",
+  "emailInvalid": "Inserisci un indirizzo email valido",
+  "success": "Account creato con successo.",
+  "errorUserExists": "Nome utente o email già in uso",
+  "errorSignupDisabled": "La registrazione non è abilitata su questo server",
+  "errorValidation": "Controlla il modulo e riprova",
+  "errorTooManyAttempts": "Troppi tentativi. Attendi prima di riprovare.",
+  "errorGeneral": "Registrazione non riuscita. Riprova.",
+  "signupDisabled": "La registrazione non è abilitata su questo server",
+  "imageAlt": "Illustrazione di registrazione a Endurain"
+}

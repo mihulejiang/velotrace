@@ -1,0 +1,82 @@
+{
+  "addActivity": "Tevékenység hozzáadása",
+  "upload": {
+    "uploading": "Feltöltés…",
+    "success": "A tevékenység sikeresen feltöltve",
+    "error": "Nem sikerült feltölteni a tevékenységfájlt",
+    "tooLarge": "A fájl túl nagy",
+    "tooManyInProgress": "Már vannak folyamatban lévő feltöltései. Várja meg, amíg az egyik befejeződik, majd próbálja újra.",
+    "timeout": "A fájlod importálása még folyamatban van. Megjelenik, amint elkészül.",
+    "failed": {
+      "unsupported_format": "Ez a fájltípus nem támogatott",
+      "invalid_file": "Ez a fájl nem olvasható",
+      "no_activities_found": "Ebben a fájlban nem található tevékenység",
+      "processing_failed": "A tevékenységfájlt nem sikerült importálni"
+    }
+  },
+  "refresh": {
+    "label": "Frissítés",
+    "refreshing": "Frissítés…",
+    "success": "A frissítés elindult",
+    "error": "Nem sikerült frissíteni a tevékenységeket"
+  },
+  "feed": {
+    "scopeLabel": "Hírfolyam köre",
+    "myActivities": "Saját tevékenységeim",
+    "following": "Követett",
+    "loadMore": "Több betöltése",
+    "loading": "Betöltés…",
+    "error": {
+      "title": "Nem sikerült betölteni a tevékenységeket",
+      "description": "Valami hiba történt a hírfolyam betöltése közben.",
+      "retry": "Próbáld újra"
+    },
+    "empty": {
+      "mine": {
+        "title": "Még nincs tevékenység",
+        "description": "Adj hozzá egy tevékenységet, vagy csatlakoztass egy integrációt a kezdéshez."
+      },
+      "following": {
+        "title": "Itt még nincs semmi",
+        "description": "Az általad követett emberek tevékenységei itt jelennek meg."
+      }
+    }
+  },
+  "stats": {
+    "title": "Statisztikák",
+    "metricLabel": "Statisztikai mutató",
+    "thisWeek": "Ezen a héten",
+    "thisMonth": "Ebben a hónapban",
+    "empty": "Nincs tevékenység ebben az időszakban",
+    "metric": {
+      "distance": "Táv",
+      "time": "Idő",
+      "calories": "Kalória"
+    }
+  },
+  "sports": {
+    "run": "Futás",
+    "bike": "Kerékpározás",
+    "swim": "Úszás",
+    "walk": "Gyaloglás",
+    "hike": "Túrázás",
+    "rowing": "Evezés",
+    "snow_ski": "Síelés",
+    "snowboard": "Snowboardozás",
+    "windsurf": "Szörfözés",
+    "stand_up_paddling": "SUP-ozás",
+    "surf": "Hullámlovaglás",
+    "kayaking": "Kajakozás",
+    "sailing": "Vitorlázás",
+    "snow_shoeing": "Hótalpazás",
+    "inline_skating": "Görkorcsolyázás",
+    "other": "Egyéb"
+  },
+  "goals": {
+    "title": "Célok",
+    "empty": {
+      "title": "Nincs beállított cél",
+      "description": "Állíts be célokat a beállításokban, hogy itt nyomon követhesd az előrehaladásod."
+    }
+  }
+}

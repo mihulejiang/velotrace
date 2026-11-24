@@ -1,0 +1,23 @@
+{
+  "title": "Zarejestruj się",
+  "subtitle": "Utwórz swoje konto poniżej",
+  "name": "Imię",
+  "username": "Nazwa użytkownika",
+  "email": "E-mail",
+  "password": "Hasło",
+  "confirmPassword": "Potwierdź hasło",
+  "passwordByEmailHint": "Wyślemy Ci e-mail z linkiem potwierdzającym. Hasło wybierzesz tam.",
+  "requiredField": "Pole wymagane",
+  "signUpButton": "Zarejestruj się",
+  "signingUp": "Tworzenie konta",
+  "alreadyHaveAccount": "Masz już konto? Zaloguj się",
+  "emailInvalid": "Wprowadź prawidłowy adres e-mail",
+  "success": "Konto zostało pomyślnie utworzone.",
+  "errorUserExists": "Ta nazwa użytkownika lub e-mail są już zajęte",
+  "errorSignupDisabled": "Rejestracja nie jest włączona na tym serwerze",
+  "errorValidation": "Sprawdź formularz i spróbuj ponownie",
+  "errorTooManyAttempts": "Zbyt wiele prób. Odczekaj chwilę przed ponowną próbą.",
+  "errorGeneral": "Rejestracja nie powiodła się. Spróbuj ponownie.",
+  "signupDisabled": "Rejestracja nie jest włączona na tym serwerze",
+  "imageAlt": "Ilustracja rejestracji Endurain"
+}

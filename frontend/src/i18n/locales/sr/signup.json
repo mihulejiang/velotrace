@@ -1,0 +1,23 @@
+{
+  "title": "Registracija",
+  "subtitle": "Napravite svoj nalog ispod",
+  "name": "Ime",
+  "username": "Korisničko ime",
+  "email": "Email",
+  "password": "Lozinka",
+  "confirmPassword": "Potvrdi lozinku",
+  "passwordByEmailHint": "Poslaćemo vam e-poruku sa vezom za potvrdu. Lozinku ćete izabrati tamo.",
+  "requiredField": "Obavezno polje",
+  "signUpButton": "Registruj se",
+  "signingUp": "Kreiranje naloga",
+  "alreadyHaveAccount": "Već imate nalog? Prijavite se",
+  "emailInvalid": "Unesite ispravnu email adresu",
+  "success": "Nalog je uspešno kreiran.",
+  "errorUserExists": "To korisničko ime ili email su već zauzeti",
+  "errorSignupDisabled": "Registracija nije omogućena na ovom serveru",
+  "errorValidation": "Proverite formular i pokušajte ponovo",
+  "errorTooManyAttempts": "Previše pokušaja. Sačekajte pre ponovnog pokušaja.",
+  "errorGeneral": "Registracija nije uspela. Pokušajte ponovo.",
+  "signupDisabled": "Registracija nije omogućena na ovom serveru",
+  "imageAlt": "Endurain ilustracija za registraciju"
+}

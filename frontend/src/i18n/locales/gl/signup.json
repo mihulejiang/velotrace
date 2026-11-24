@@ -1,0 +1,23 @@
+{
+  "title": "Rexistrarse",
+  "subtitle": "Crea a túa conta abaixo",
+  "name": "Nome",
+  "username": "Nome de usuario",
+  "email": "Correo electrónico",
+  "password": "Contrasinal",
+  "confirmPassword": "Confirmar contrasinal",
+  "passwordByEmailHint": "Enviaremosche un correo cunha ligazón de confirmación. Alí escollerás o teu contrasinal.",
+  "requiredField": "Campo obrigatorio",
+  "signUpButton": "Rexistrarse",
+  "signingUp": "Creando conta",
+  "alreadyHaveAccount": "Xa tes unha conta? Inicia sesión",
+  "emailInvalid": "Introduce un enderezo de correo electrónico válido",
+  "success": "Conta creada correctamente.",
+  "errorUserExists": "Ese nome de usuario ou correo electrónico xa está en uso",
+  "errorSignupDisabled": "O rexistro non está activado neste servidor",
+  "errorValidation": "Por favor, comproba o formulario e téntao de novo",
+  "errorTooManyAttempts": "Demasiados intentos. Por favor, agarda antes de tentar de novo.",
+  "errorGeneral": "O rexistro fallou. Por favor, téntao de novo.",
+  "signupDisabled": "O rexistro non está activado neste servidor",
+  "imageAlt": "Ilustración de rexistro de Endurain"
+}

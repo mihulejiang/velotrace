@@ -1,0 +1,23 @@
+{
+  "title": "Registrácia",
+  "subtitle": "Vytvorte si účet nižšie",
+  "name": "Meno",
+  "username": "Používateľské meno",
+  "email": "E-mail",
+  "password": "Heslo",
+  "confirmPassword": "Potvrďte heslo",
+  "passwordByEmailHint": "Pošleme vám e-mail s potvrdzovacím odkazom. Heslo si zvolíte tam.",
+  "requiredField": "Povinné pole",
+  "signUpButton": "Registrovať sa",
+  "signingUp": "Vytváranie účtu",
+  "alreadyHaveAccount": "Už máte účet? Prihláste sa",
+  "emailInvalid": "Zadajte platnú e-mailovú adresu",
+  "success": "Účet bol úspešne vytvorený.",
+  "errorUserExists": "Toto používateľské meno alebo e-mail je už obsadené",
+  "errorSignupDisabled": "Registrácia nie je na tomto serveri povolená",
+  "errorValidation": "Skontrolujte formulár a skúste to znova",
+  "errorTooManyAttempts": "Príliš veľa pokusov. Pred ďalším pokusom počkajte.",
+  "errorGeneral": "Registrácia zlyhala. Skúste to znova.",
+  "signupDisabled": "Registrácia nie je na tomto serveri povolená",
+  "imageAlt": "Ilustrácia registrácie Endurain"
+}

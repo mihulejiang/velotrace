@@ -1,0 +1,23 @@
+{
+  "title": "注册",
+  "subtitle": "请在下方创建您的账户",
+  "name": "姓名",
+  "username": "用户名",
+  "email": "电子邮件",
+  "password": "密码",
+  "confirmPassword": "确认密码",
+  "passwordByEmailHint": "我们会向你发送一封包含确认链接的电子邮件，你将在那里选择密码。",
+  "requiredField": "必填项",
+  "signUpButton": "注册",
+  "signingUp": "正在创建账户",
+  "alreadyHaveAccount": "已有账户？登录",
+  "emailInvalid": "请输入有效的电子邮件地址",
+  "success": "Account created successfully.",
+  "errorUserExists": "That username or email is already taken",
+  "errorSignupDisabled": "此服务器未启用注册",
+  "errorValidation": "请检查表单后重试",
+  "errorTooManyAttempts": "尝试次数过多，请稍后再试。",
+  "errorGeneral": "注册失败，请重试。",
+  "signupDisabled": "此服务器未启用注册",
+  "imageAlt": "Endurain 注册插图"
+}

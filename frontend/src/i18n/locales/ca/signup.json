@@ -1,0 +1,23 @@
+{
+  "title": "Registra't",
+  "subtitle": "Crea el teu compte a continuació",
+  "name": "Nom",
+  "username": "Nom d'usuari",
+  "email": "Correu",
+  "password": "Contrasenya",
+  "confirmPassword": "Confirma la contrasenya",
+  "passwordByEmailHint": "T'enviarem un correu amb un enllaç de confirmació. Triaràs la contrasenya allà.",
+  "requiredField": "Camp obligatori",
+  "signUpButton": "Registra't",
+  "signingUp": "Creant el compte",
+  "alreadyHaveAccount": "Ja tens un compte? Inicia sessió",
+  "emailInvalid": "Introdueix una adreça de correu vàlida",
+  "success": "Compte creat correctament.",
+  "errorUserExists": "Aquest nom d'usuari o correu ja està en ús",
+  "errorSignupDisabled": "El registre no està activat en aquest servidor",
+  "errorValidation": "Comprova el formulari i torna-ho a intentar",
+  "errorTooManyAttempts": "Massa intents. Espera una estona abans de tornar-ho a intentar.",
+  "errorGeneral": "El registre ha fallat. Torna-ho a intentar.",
+  "signupDisabled": "El registre no està activat en aquest servidor",
+  "imageAlt": "Il·lustració de registre d'Endurain"
+}

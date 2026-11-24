@@ -1,0 +1,23 @@
+{
+  "title": "Inscription",
+  "subtitle": "Créez votre compte ci-dessous",
+  "name": "Nom",
+  "username": "Nom d'utilisateur",
+  "email": "E-mail",
+  "password": "Mot de passe",
+  "confirmPassword": "Confirmer le mot de passe",
+  "passwordByEmailHint": "Nous vous enverrons un e-mail avec un lien de confirmation. Vous y choisirez votre mot de passe.",
+  "requiredField": "Champ obligatoire",
+  "signUpButton": "S'inscrire",
+  "signingUp": "Création du compte",
+  "alreadyHaveAccount": "Vous avez déjà un compte ? Se connecter",
+  "emailInvalid": "Entrez une adresse e-mail valide",
+  "success": "Compte créé avec succès.",
+  "errorUserExists": "Ce nom d'utilisateur ou cet e-mail est déjà utilisé",
+  "errorSignupDisabled": "L'inscription n'est pas activée sur ce serveur",
+  "errorValidation": "Veuillez vérifier le formulaire et réessayer",
+  "errorTooManyAttempts": "Trop de tentatives. Veuillez attendre avant de réessayer.",
+  "errorGeneral": "L'inscription a échoué. Veuillez réessayer.",
+  "signupDisabled": "L'inscription n'est pas activée sur ce serveur",
+  "imageAlt": "Illustration d'inscription Endurain"
+}

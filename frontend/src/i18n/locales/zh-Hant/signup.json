@@ -1,0 +1,23 @@
+{
+  "title": "註冊",
+  "subtitle": "在下方建立您的帳號",
+  "name": "姓名",
+  "username": "使用者名稱",
+  "email": "電子郵件",
+  "password": "密碼",
+  "confirmPassword": "確認密碼",
+  "passwordByEmailHint": "我們會寄送一封包含確認連結的電子郵件，你將在那裡選擇密碼。",
+  "requiredField": "必填欄位",
+  "signUpButton": "註冊",
+  "signingUp": "建立帳號中",
+  "alreadyHaveAccount": "已有帳號？立即登入",
+  "emailInvalid": "請輸入有效的電子郵件地址",
+  "success": "帳號建立成功。",
+  "errorUserExists": "該使用者名稱或電子郵件已被使用",
+  "errorSignupDisabled": "此伺服器未開放註冊",
+  "errorValidation": "請檢查表單後再試一次",
+  "errorTooManyAttempts": "嘗試次數過多，請稍後再試。",
+  "errorGeneral": "註冊失敗，請再試一次。",
+  "signupDisabled": "此伺服器未開放註冊",
+  "imageAlt": "Endurain 註冊插圖"
+}

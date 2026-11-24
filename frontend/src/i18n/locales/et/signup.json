@@ -1,0 +1,23 @@
+{
+  "title": "Registreeru",
+  "subtitle": "Loo allpool oma konto",
+  "name": "Nimi",
+  "username": "Kasutajanimi",
+  "email": "E-post",
+  "password": "Parool",
+  "confirmPassword": "Kinnita parool",
+  "passwordByEmailHint": "Saadame sulle e-kirja kinnituslingiga. Parooli valid seal.",
+  "requiredField": "Kohustuslik väli",
+  "signUpButton": "Registreeru",
+  "signingUp": "Konto loomine",
+  "alreadyHaveAccount": "Kas sul on juba konto? Logi sisse",
+  "emailInvalid": "Sisesta kehtiv e-posti aadress",
+  "success": "Konto edukalt loodud.",
+  "errorUserExists": "See kasutajanimi või e-post on juba kasutusel",
+  "errorSignupDisabled": "Registreerumine pole selles serveris lubatud",
+  "errorValidation": "Palun kontrolli vormi ja proovi uuesti",
+  "errorTooManyAttempts": "Liiga palju katseid. Palun oota enne uuesti proovimist.",
+  "errorGeneral": "Registreerumine ebaõnnestus. Palun proovi uuesti.",
+  "signupDisabled": "Registreerumine pole selles serveris lubatud",
+  "imageAlt": "Enduraini registreerumise illustratsioon"
+}

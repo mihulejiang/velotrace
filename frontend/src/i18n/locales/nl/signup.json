@@ -1,0 +1,23 @@
+{
+  "title": "Registreren",
+  "subtitle": "Maak hieronder je account aan",
+  "name": "Naam",
+  "username": "Gebruikersnaam",
+  "email": "E-mail",
+  "password": "Wachtwoord",
+  "confirmPassword": "Wachtwoord bevestigen",
+  "passwordByEmailHint": "We sturen je een e-mail met een bevestigingslink. Daar kies je je wachtwoord.",
+  "requiredField": "Verplicht veld",
+  "signUpButton": "Registreren",
+  "signingUp": "Account aanmaken",
+  "alreadyHaveAccount": "Heb je al een account? Inloggen",
+  "emailInvalid": "Voer een geldig e-mailadres in",
+  "success": "Account succesvol aangemaakt.",
+  "errorUserExists": "Die gebruikersnaam of dat e-mailadres is al in gebruik",
+  "errorSignupDisabled": "Registratie is niet ingeschakeld op deze server",
+  "errorValidation": "Controleer het formulier en probeer het opnieuw",
+  "errorTooManyAttempts": "Te veel pogingen. Wacht even voor je het opnieuw probeert.",
+  "errorGeneral": "Registratie mislukt. Probeer het opnieuw.",
+  "signupDisabled": "Registratie is niet ingeschakeld op deze server",
+  "imageAlt": "Endurain registratie-illustratie"
+}

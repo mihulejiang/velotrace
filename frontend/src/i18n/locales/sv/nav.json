@@ -1,0 +1,22 @@
+{
+  "home": "Hem",
+  "search": "Sök",
+  "activities": "Aktiviteter",
+  "activitiesList": "Lista",
+  "summary": "Sammanfattning",
+  "gear": "Utrustning",
+  "health": "Hälsa",
+  "alerts": "Aviseringar",
+  "settings": "Inställningar",
+  "profile": "Profil",
+  "logout": "Logga ut",
+  "logoutFailed": "Det gick inte att logga ut dig. Kontrollera anslutningen och försök igen.",
+  "userMenu": "Användarmeny",
+  "menu": "Meny",
+  "primary": "Primär navigering",
+  "account": "Konto",
+  "preferences": "Inställningar",
+  "updateAvailable": "Uppdatering tillgänglig",
+  "updateAvailableTitle": "Version {version} är tillgänglig",
+  "updateViewRelease": "Visa versionsanteckningar"
+}

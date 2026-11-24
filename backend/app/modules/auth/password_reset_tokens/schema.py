@@ -1,0 +1,108 @@
+"""Pydantic schemas for password reset token operations."""
+
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictBool, StrictStr
+
+import modules.auth.credentials.contracts as credentials_contracts
+
+
+class PasswordResetToken(BaseModel):
+    """Schema representing a password reset token record.
+
+    Attributes:
+        id: Unique identifier for the token.
+        user_id: ID of the user who requested the reset.
+        token_hash: Hashed token value.
+        created_at: Timestamp when the token was created.
+        expires_at: Timestamp when the token expires.
+        used: Whether the token has already been used.
+    """
+
+    id: uuid.UUID = Field(
+        ...,
+        description="Unique identifier for the token",
+    )
+    user_id: uuid.UUID = Field(
+        ...,
+        description="ID of the user who requested the reset",
+    )
+    token_hash: StrictStr = Field(
+        ...,
+        description="Hashed token value",
+        max_length=128,
+    )
+    created_at: datetime = Field(
+        ...,
+        description="Timestamp when the token was created",
+    )
+    expires_at: datetime = Field(
+        ...,
+        description="Timestamp when the token expires",
+    )
+    used: StrictBool = Field(
+        ...,
+        description="Whether the token has already been used",
+    )
+
+    model_config = ConfigDict(
+        from_attributes=True,
+        extra="forbid",
+        validate_assignment=True,
+    )
+
+
+class PasswordResetRequest(BaseModel):
+    """Request schema for initiating a password reset.
+
+    Attributes:
+        email: Email address for the reset.
+    """
+
+    email: EmailStr = Field(
+        ...,
+        description="Email address for the reset",
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class PasswordResetValidate(BaseModel):
+    """Request schema for checking that a reset token is still usable.
+
+    Attributes:
+        token: The reset token received by the user.
+    """
+
+    token: StrictStr = Field(
+        ...,
+        description="The reset token received by the user",
+        min_length=1,
+        max_length=256,
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class PasswordResetConfirm(BaseModel):
+    """Request schema for confirming a password reset.
+
+    Attributes:
+        token: The reset token received by the user.
+        password: The new password to set.
+    """
+
+    token: StrictStr = Field(
+        ...,
+        description="The reset token received by the user",
+        min_length=1,
+        max_length=256,
+    )
+    password: StrictStr = Field(
+        ...,
+        description="The new password to set",
+        max_length=credentials_contracts.PASSWORD_MAX_LENGTH,
+    )
+
+    model_config = ConfigDict(extra="forbid")

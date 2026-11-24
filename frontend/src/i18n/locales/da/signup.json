@@ -1,0 +1,23 @@
+{
+  "title": "Tilmeld dig",
+  "subtitle": "Opret din konto nedenfor",
+  "name": "Navn",
+  "username": "Brugernavn",
+  "email": "E-mail",
+  "password": "Adgangskode",
+  "confirmPassword": "Bekræft adgangskode",
+  "passwordByEmailHint": "Vi sender dig en e-mail med et bekræftelseslink. Du vælger din adgangskode der.",
+  "requiredField": "Påkrævet felt",
+  "signUpButton": "Tilmeld dig",
+  "signingUp": "Opretter konto",
+  "alreadyHaveAccount": "Har du allerede en konto? Log ind",
+  "emailInvalid": "Indtast en gyldig e-mailadresse",
+  "success": "Kontoen blev oprettet.",
+  "errorUserExists": "Det brugernavn eller den e-mail er allerede taget",
+  "errorSignupDisabled": "Tilmelding er ikke aktiveret på denne server",
+  "errorValidation": "Tjek venligst formularen, og prøv igen",
+  "errorTooManyAttempts": "For mange forsøg. Vent venligst, før du prøver igen.",
+  "errorGeneral": "Tilmelding mislykkedes. Prøv venligst igen.",
+  "signupDisabled": "Tilmelding er ikke aktiveret på denne server",
+  "imageAlt": "Endurain tilmeldingsillustration"
+}

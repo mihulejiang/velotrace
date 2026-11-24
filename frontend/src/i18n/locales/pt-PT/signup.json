@@ -1,0 +1,23 @@
+{
+  "title": "Regista-te",
+  "subtitle": "Cria a tua conta abaixo",
+  "name": "Nome",
+  "username": "Nome de utilizador",
+  "email": "Email",
+  "password": "Palavra-passe",
+  "confirmPassword": "Confirmar palavra-passe",
+  "passwordByEmailHint": "Vamos enviar-lhe um e-mail com uma ligação de confirmação. Aí escolherá a sua palavra-passe.",
+  "requiredField": "Campo obrigatório",
+  "signUpButton": "Registar",
+  "signingUp": "A criar conta",
+  "alreadyHaveAccount": "Já tens uma conta? Inicia sessão",
+  "emailInvalid": "Introduz um email válido",
+  "success": "Conta criada com sucesso.",
+  "errorUserExists": "Esse nome de utilizador ou email já está em uso",
+  "errorSignupDisabled": "O registo não está ativado neste servidor",
+  "errorValidation": "Verifica o formulário e tenta novamente",
+  "errorTooManyAttempts": "Demasiadas tentativas. Aguarda antes de tentar novamente.",
+  "errorGeneral": "O registo falhou. Tenta novamente.",
+  "signupDisabled": "O registo não está ativado neste servidor",
+  "imageAlt": "Ilustração de registo do Endurain"
+}

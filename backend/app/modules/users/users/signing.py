@@ -1,0 +1,74 @@
+"""Address user profile photos: signed, ``<img>``-compatible URLs and their tokens.
+
+The third and last blob kind to move off a public path, after activity
+thumbnails and activity media. Profile photos were the worst of the three: the
+stored filename is ``{user_id}.{ext}``, so a public path would serve the entire
+user base with no authentication at all. A photo is served only through a signed
+URL.
+
+The access model is deliberately looser than activity media, and matches how
+avatars are actually used. A photo is not owner-only — it appears in a follower
+list, an activity feed, and on a publicly shared activity — so the token is
+minted whenever a user record is serialized, and anyone who legitimately receives
+that record can render the image. What the token removes is *enumeration*: you
+can no longer walk user ids, only fetch a photo you were handed a URL for.
+
+The token is bounded by :data:`core.signing.DEFAULT_TOKEN_MAX_AGE_SECONDS` rather
+than living forever: a photo removed or replaced stops being reachable under a
+stale token within that window rather than for as long as ``SECRET_KEY`` is
+unchanged.
+"""
+
+import uuid
+
+import core.signing as core_signing
+import modules.users.users.constants as users_constants
+
+# Namespaces this signer from the activity-thumbnail and activity-media signers,
+# all of which bind the id as a string.
+_SIGNER = core_signing.CapabilitySigner(salt="user-image")
+
+
+def sign_user_image_token(user_id: uuid.UUID) -> str:
+    """Return a signed token binding a photo URL to ``user_id``.
+
+    Args:
+        user_id: The user whose photo the URL serves.
+
+    Returns:
+        An unforgeable, URL-safe token.
+    """
+    return _SIGNER.sign(str(user_id))
+
+
+def verify_user_image_token(user_id: uuid.UUID, token: str) -> bool:
+    """Return whether ``token`` is a valid, unexpired signature for ``user_id``.
+
+    Args:
+        user_id: The user id the token must be bound to.
+        token: The signed token from the request.
+
+    Returns:
+        True if the token is authentic, bound to ``user_id``, and unexpired.
+    """
+    return _SIGNER.verify(str(user_id), token)
+
+
+def user_image_url(key: str | None, user_id: uuid.UUID | None) -> str | None:
+    """Resolve a stored photo key to a signed, ``<img>``-compatible URL.
+
+    Args:
+        key: The stored storage key (``{user_id}.{ext}``), or ``None``.
+        user_id: The owning user's id, bound into the signed token.
+
+    Returns:
+        A servable URL, or ``None`` when the user has no photo.
+    """
+    if not key or user_id is None:
+        return None
+    return core_signing.blob_url(
+        users_constants.USER_IMAGE_STORAGE_AREA,
+        key,
+        local_path=f"/users/{user_id}/photo",
+        token=sign_user_image_token(user_id),
+    )

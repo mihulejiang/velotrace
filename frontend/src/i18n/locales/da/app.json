@@ -1,0 +1,73 @@
+{
+  "logoAlt": "Endurain-logo",
+  "notFound": {
+    "title": "Siden blev ikke fundet",
+    "message": "Den side, du leder efter, findes ikke eller er blevet flyttet",
+    "action": "Gå til forsiden"
+  },
+  "error": {
+    "title": "Noget gik galt",
+    "message": "Denne sektion kunne ikke indlæses. Du kan prøve igen.",
+    "retry": "Prøv igen",
+    "toast": "Noget gik galt. Prøv venligst igen."
+  },
+  "configError": {
+    "title": "Konfigurationsfejl",
+    "message": "Appen kunne ikke nå Endurain-backenden. Dette skyldes ofte en manglende eller forkert konfigureret ENDURAIN_HOST-miljøvariabel, eller at backenden ikke kører.",
+    "notSet": "(ikke angivet)",
+    "help": "Kontrollér, at ENDURAIN_HOST peger på den URL, hvor din Endurain-instans kan nås (for eksempel https://endurain.example.com), og at backenden kører, og genindlæs derefter siden.",
+    "reload": "Genindlæs"
+  },
+  "staleError": "Dette blev ændret et andet sted, mens du kiggede på det, så intet blev gemt. Den aktuelle version er indlæst. Gennemgå den, og prøv igen.",
+  "sessionRestoreError": "Vi kunne ikke kontrollere, om du er logget ind. Serveren eller din forbindelse er muligvis utilgængelig.",
+  "fieldError": {
+    "required": "Dette felt er påkrævet",
+    "tooShort": "Denne værdi er for kort",
+    "tooLong": "Denne værdi er for lang",
+    "tooLarge": "Denne værdi er for stor",
+    "tooSmall": "Denne værdi er for lille",
+    "invalidFormat": "Denne værdi har et ugyldigt format",
+    "invalid": "Denne værdi er ugyldig"
+  },
+  "dismiss": "Afvis",
+  "language": "Sprog",
+  "theme": {
+    "toLight": "Lyst tema",
+    "toDark": "Mørkt tema"
+  },
+  "pagination": {
+    "label": "Sideinddeling",
+    "previous": "Forrige side",
+    "next": "Næste side",
+    "goToPage": "Gå til side {page}"
+  },
+  "markdownEditor": {
+    "preview": "Forhåndsvisning",
+    "edit": "Redigér",
+    "supported": "Markdown understøttes",
+    "empty": "Intet at forhåndsvise"
+  },
+  "password": {
+    "hintLength": "Mindst {min} tegn.",
+    "invalid": "Adgangskoden opfylder ikke kravene",
+    "mismatch": "Adgangskoderne stemmer ikke overens",
+    "tooShort": "Denne adgangskode er for kort. Brug mindst {min} tegn.",
+    "tooCommon": "Denne adgangskode er for almindelig. Vælg en, der er sværere at gætte.",
+    "breached": "Denne adgangskode har optrådt i et kendt datalæk. Vælg en anden.",
+    "matchesAccount": "Brug ikke dit brugernavn eller din e-mailadresse som adgangskode.",
+    "blank": "En adgangskode kan ikke kun bestå af mellemrum.",
+    "unchanged": "Vælg en anden adgangskode end din nuværende.",
+    "strength": {
+      "label": "Adgangskodens styrke: {level}",
+      "tooWeak": "For svag",
+      "weak": "Svag",
+      "fair": "Nogenlunde",
+      "good": "God",
+      "strong": "Stærk"
+    }
+  },
+  "retryAfter": {
+    "tooManyAttempts": "For mange forsøg. Prøv igen om {seconds} sekunder.",
+    "unavailable": "Godkendelse er midlertidigt utilgængelig. Prøv igen om {seconds} sekunder."
+  }
+}

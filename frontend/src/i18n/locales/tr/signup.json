@@ -1,0 +1,23 @@
+{
+  "title": "Kaydol",
+  "subtitle": "Hesabınızı aşağıdan oluşturun",
+  "name": "Ad",
+  "username": "Kullanıcı adı",
+  "email": "E-posta",
+  "password": "Parola",
+  "confirmPassword": "Parolayı onayla",
+  "passwordByEmailHint": "Size bir onay bağlantısı içeren bir e-posta göndereceğiz. Parolanızı orada seçeceksiniz.",
+  "requiredField": "Zorunlu alan",
+  "signUpButton": "Kaydol",
+  "signingUp": "Hesap oluşturuluyor",
+  "alreadyHaveAccount": "Zaten bir hesabınız var mı? Giriş yapın",
+  "emailInvalid": "Geçerli bir e-posta adresi girin",
+  "success": "Hesap başarıyla oluşturuldu.",
+  "errorUserExists": "Bu kullanıcı adı veya e-posta zaten kullanılıyor",
+  "errorSignupDisabled": "Bu sunucuda kayıt etkin değil",
+  "errorValidation": "Lütfen formu kontrol edip tekrar deneyin",
+  "errorTooManyAttempts": "Çok fazla deneme yapıldı. Lütfen tekrar denemeden önce bekleyin.",
+  "errorGeneral": "Kayıt başarısız oldu. Lütfen tekrar deneyin.",
+  "signupDisabled": "Bu sunucuda kayıt etkin değil",
+  "imageAlt": "Endurain kayıt görseli"
+}

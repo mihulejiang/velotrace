@@ -1,0 +1,23 @@
+{
+  "title": "Reģistrēties",
+  "subtitle": "Izveidojiet savu kontu zemāk",
+  "name": "Vārds",
+  "username": "Lietotājvārds",
+  "email": "E-pasts",
+  "password": "Parole",
+  "confirmPassword": "Apstiprināt paroli",
+  "passwordByEmailHint": "Mēs nosūtīsim jums e-pastu ar apstiprinājuma saiti. Paroli izvēlēsieties tur.",
+  "requiredField": "Obligāts lauks",
+  "signUpButton": "Reģistrēties",
+  "signingUp": "Notiek konta izveide",
+  "alreadyHaveAccount": "Jau ir konts? Pieteikties",
+  "emailInvalid": "Ievadiet derīgu e-pasta adresi",
+  "success": "Konts veiksmīgi izveidots.",
+  "errorUserExists": "Šis lietotājvārds vai e-pasts jau ir aizņemts",
+  "errorSignupDisabled": "Reģistrācija šajā serverī nav iespējota",
+  "errorValidation": "Lūdzu, pārbaudiet veidlapu un mēģiniet vēlreiz",
+  "errorTooManyAttempts": "Pārāk daudz mēģinājumu. Lūdzu, uzgaidiet pirms mēģināt vēlreiz.",
+  "errorGeneral": "Reģistrācija neizdevās. Lūdzu, mēģiniet vēlreiz.",
+  "signupDisabled": "Reģistrācija šajā serverī nav iespējota",
+  "imageAlt": "Endurain reģistrācijas ilustrācija"
+}

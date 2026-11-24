@@ -1,0 +1,22 @@
+{
+  "home": "Home",
+  "search": "Search",
+  "activities": "Activities",
+  "activitiesList": "List",
+  "summary": "Summary",
+  "gear": "Gear",
+  "health": "Health",
+  "alerts": "Alerts",
+  "settings": "Settings",
+  "profile": "Profile",
+  "logout": "Logout",
+  "logoutFailed": "Couldn't sign you out. Check your connection and try again.",
+  "userMenu": "User menu",
+  "menu": "Menu",
+  "primary": "Primary navigation",
+  "account": "Account",
+  "preferences": "Preferences",
+  "updateAvailable": "Update available",
+  "updateAvailableTitle": "Version {version} is available",
+  "updateViewRelease": "View release notes"
+}

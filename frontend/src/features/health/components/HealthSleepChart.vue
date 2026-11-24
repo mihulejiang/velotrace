@@ -1,0 +1,70 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import type { ChartRenderOptions } from '@/composables/useChartProvider'
+import type { HealthChartSeries } from '@/features/health/types'
+
+import { themeColor } from '@/lib/themeColor'
+import HealthChartCard from '@/features/health/components/HealthChartCard.vue'
+import { useHealthMetricChart } from '@/features/health/composables/useHealthMetricChart'
+import { useUnitFormat } from '@/composables/useUnitFormat'
+import { formatHealthChartLabel, formatHoursMinutes } from '@/features/health/utils/healthFormat'
+
+const props = defineProps<{
+  /** The metric aggregated over the selected interval, oldest bucket first. */
+  series: HealthChartSeries
+  /** The user's sleep target in seconds, drawn as a flat reference line. */
+  targetSeconds: number | null
+}>()
+
+const { t, locale } = useI18n()
+const { duration } = useUnitFormat()
+
+const SLEEP_COLOR = themeColor('--color-brand-mid')
+const TARGET_COLOR = themeColor('--color-goal')
+
+/** Rounds seconds to one-decimal hours for a readable y-axis. */
+function toHours(seconds: number): number {
+  return Math.round((seconds / 3600) * 10) / 10
+}
+
+/** Render options for the chart provider: a sleep line plus an optional target line. */
+const chartRender = computed<ChartRenderOptions>(() => {
+  const labels = props.series.points.map((point) =>
+    formatHealthChartLabel(point.date, props.series.bucket, locale.value),
+  )
+  const data = props.series.points.map((point) => toHours(point.value))
+  const series: ChartRenderOptions['series'] = [
+    { label: t('health.sleep.chartSleepSeries'), data, color: SLEEP_COLOR },
+  ]
+  if (props.targetSeconds !== null && props.targetSeconds > 0 && labels.length > 0) {
+    const target = toHours(props.targetSeconds)
+    series.push({
+      label: t('health.sleep.chartTargetSeries'),
+      data: labels.map(() => target),
+      color: TARGET_COLOR,
+      dashed: true,
+    })
+  }
+  return {
+    kind: 'bar',
+    series,
+    labels,
+    valueFormat: (value) => formatHoursMinutes(value * 3600, duration),
+  }
+})
+
+useHealthMetricChart(chartRender)
+</script>
+
+<template>
+  <HealthChartCard
+    :title="t('health.sleep.chartTitle')"
+    :accent-color="SLEEP_COLOR"
+    :bucket="series.bucket"
+  >
+    <!-- min-w-0 lets the canvas shrink inside the grid on mobile. -->
+    <div ref="chartContainer" class="relative h-56 w-full min-w-0" />
+  </HealthChartCard>
+</template>

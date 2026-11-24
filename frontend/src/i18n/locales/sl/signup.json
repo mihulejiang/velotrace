@@ -1,0 +1,23 @@
+{
+  "title": "Registracija",
+  "subtitle": "Ustvari račun spodaj",
+  "name": "Ime",
+  "username": "Uporabniško ime",
+  "email": "E-pošta",
+  "password": "Geslo",
+  "confirmPassword": "Potrdi geslo",
+  "passwordByEmailHint": "Poslali vam bomo e-pošto s potrditveno povezavo. Geslo boste izbrali tam.",
+  "requiredField": "Obvezno polje",
+  "signUpButton": "Registracija",
+  "signingUp": "Ustvarjanje računa",
+  "alreadyHaveAccount": "Že imaš račun? Prijavi se",
+  "emailInvalid": "Vnesi veljavni e-poštni naslov",
+  "success": "Račun je bil uspešno ustvarjen.",
+  "errorUserExists": "To uporabniško ime ali e-pošta je že zasedena",
+  "errorSignupDisabled": "Registracija ni omogočena na tem strežniku",
+  "errorValidation": "Prosim, preveri obrazec in poskusi znova",
+  "errorTooManyAttempts": "Preveč poskusov. Prosim, počakaj, preden poskusiš znova.",
+  "errorGeneral": "Registracija ni uspela. Prosim, poskusi znova.",
+  "signupDisabled": "Registracija ni omogočena na tem strežniku",
+  "imageAlt": "Endurain ilustracija registracije"
+}

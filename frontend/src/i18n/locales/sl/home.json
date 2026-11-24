@@ -1,0 +1,82 @@
+{
+  "addActivity": "Dodaj aktivnost",
+  "upload": {
+    "uploading": "Nalaganje…",
+    "success": "Aktivnost je bila uspešno naložena",
+    "error": "Datoteke aktivnosti ni bilo mogoče naložiti",
+    "tooLarge": "Datoteka je prevelika",
+    "tooManyInProgress": "Že imate prenose v teku. Počakajte, da se eden konča, nato poskusite znova.",
+    "timeout": "Tvoja datoteka se še uvaža. Prikazala se bo, ko bo končano.",
+    "failed": {
+      "unsupported_format": "Ta vrsta datoteke ni podprta",
+      "invalid_file": "Te datoteke ni bilo mogoče prebrati",
+      "no_activities_found": "V tej datoteki ni bilo najdene nobene aktivnosti",
+      "processing_failed": "Datoteke z aktivnostjo ni bilo mogoče uvoziti"
+    }
+  },
+  "refresh": {
+    "label": "Osveži",
+    "refreshing": "Osveževanje…",
+    "success": "Osveževanje je bilo začeto",
+    "error": "Aktivnosti ni bilo mogoče osvežiti"
+  },
+  "feed": {
+    "scopeLabel": "Obseg vira",
+    "myActivities": "Moje aktivnosti",
+    "following": "Sledim",
+    "loadMore": "Naloži več",
+    "loading": "Nalaganje…",
+    "error": {
+      "title": "Aktivnosti ni bilo mogoče naložiti",
+      "description": "Med nalaganjem vira je prišlo do napake.",
+      "retry": "Poskusi znova"
+    },
+    "empty": {
+      "mine": {
+        "title": "Še ni aktivnosti",
+        "description": "Dodaj aktivnost ali poveži integracijo, da začneš."
+      },
+      "following": {
+        "title": "Tukaj ni ničesar",
+        "description": "Tukaj se bodo prikazale aktivnosti ljudi, ki jim slediš."
+      }
+    }
+  },
+  "stats": {
+    "title": "Statistike",
+    "metricLabel": "Merilo statistike",
+    "thisWeek": "Ta teden",
+    "thisMonth": "Ta mesec",
+    "empty": "Ni aktivnosti v tem obdobju",
+    "metric": {
+      "distance": "Razdalja",
+      "time": "Čas",
+      "calories": "Kalorije"
+    }
+  },
+  "sports": {
+    "run": "Tek",
+    "bike": "Kolesarjenje",
+    "swim": "Plavanje",
+    "walk": "Hoja",
+    "hike": "Pohod",
+    "rowing": "Veslanje",
+    "snow_ski": "Smučanje",
+    "snowboard": "Deskanje na snegu",
+    "windsurf": "Jadranje na deski",
+    "stand_up_paddling": "Veslanje stoje",
+    "surf": "Surfanje",
+    "kayaking": "Kajakaštvo",
+    "sailing": "Jadranje",
+    "snow_shoeing": "Pohod s krpljami",
+    "inline_skating": "Rolkanje",
+    "other": "Drugo"
+  },
+  "goals": {
+    "title": "Cilji",
+    "empty": {
+      "title": "Ni postavljenih ciljev",
+      "description": "V nastavitvah nastavi cilje, da tukaj slediš napredku."
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "title": "Înscriere",
+  "subtitle": "Creează-ți contul mai jos",
+  "name": "Nume",
+  "username": "Nume de utilizator",
+  "email": "E-mail",
+  "password": "Parolă",
+  "confirmPassword": "Confirmă parola",
+  "passwordByEmailHint": "Vă vom trimite un e-mail cu un link de confirmare. Acolo vă veți alege parola.",
+  "requiredField": "Câmp obligatoriu",
+  "signUpButton": "Înscrie-te",
+  "signingUp": "Se creează contul",
+  "alreadyHaveAccount": "Ai deja un cont? Autentifică-te",
+  "emailInvalid": "Introdu o adresă de e-mail validă",
+  "success": "Contul a fost creat cu succes.",
+  "errorUserExists": "Acel nume de utilizator sau e-mail este deja folosit",
+  "errorSignupDisabled": "Înscrierea nu este activată pe acest server",
+  "errorValidation": "Te rugăm să verifici formularul și să încerci din nou",
+  "errorTooManyAttempts": "Prea multe încercări. Te rugăm să aștepți înainte de a încerca din nou.",
+  "errorGeneral": "Înscrierea a eșuat. Te rugăm să încerci din nou.",
+  "signupDisabled": "Înscrierea nu este activată pe acest server",
+  "imageAlt": "Ilustrație de înscriere Endurain"
+}

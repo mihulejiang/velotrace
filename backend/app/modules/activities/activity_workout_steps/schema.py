@@ -1,0 +1,77 @@
+"""Activity workout steps schemas."""
+
+import uuid
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+)
+
+import core.pagination as core_pagination
+
+
+class ActivityWorkoutStepsBase(BaseModel):
+    """Fields that describe one workout step.
+
+    Attributes:
+        message_index: Workout step message index.
+        duration_type: Workout step duration type.
+        duration_value: Workout step duration value.
+        target_type: Workout step target type.
+        target_value: Workout step target value.
+        intensity: Workout step intensity type.
+        notes: Workout step notes.
+        exercise_category: Workout step exercise
+            category.
+        exercise_name: Exercise name ID.
+        exercise_weight: Workout step exercise weight.
+        weight_display_unit: Workout step weight
+            display unit.
+        secondary_target_value: Workout step secondary
+            target value.
+    """
+
+    message_index: StrictInt
+    duration_type: StrictStr
+    duration_value: StrictFloat | None = Field(
+        default=None,
+        description="Duration of the step, in the unit its duration_type names (seconds, meters and so on)",
+    )
+    target_type: StrictStr | None = None
+    target_value: StrictInt | None = Field(
+        default=None,
+        description="Target of the step, in the unit its target_type names (beats per minute, watts and so on)",
+    )
+    intensity: StrictStr | None = None
+    notes: StrictStr | None = None
+    exercise_category: StrictInt | None = None
+    exercise_name: StrictInt | None = None
+    exercise_weight: StrictFloat | None = Field(default=None, description="Weight of the exercise in kilograms")
+    weight_display_unit: StrictStr | None = None
+    secondary_target_value: StrictStr | None = None
+
+    model_config = ConfigDict(
+        from_attributes=True,
+        extra="forbid",
+    )
+
+
+class ActivityWorkoutStepsRead(ActivityWorkoutStepsBase):
+    """A stored workout step, as the API returns it.
+
+    Attributes:
+        id: Primary key.
+        activity_id: FK to activities table.
+    """
+
+    id: uuid.UUID
+    activity_id: uuid.UUID
+
+
+#: One page of an activity's planned workout steps. A structured workout's step
+#: count has no domain ceiling, so the read is paginated.
+ActivityWorkoutStepsPage = core_pagination.Page[ActivityWorkoutStepsRead]

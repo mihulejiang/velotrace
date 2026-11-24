@@ -1,0 +1,23 @@
+{
+  "title": "Registrer deg",
+  "subtitle": "Opprett kontoen din nedenfor",
+  "name": "Navn",
+  "username": "Brukernavn",
+  "email": "E-post",
+  "password": "Passord",
+  "confirmPassword": "Bekreft passord",
+  "passwordByEmailHint": "Vi sender deg en e-post med en bekreftelseslenke. Der velger du passordet ditt.",
+  "requiredField": "Obligatorisk felt",
+  "signUpButton": "Registrer deg",
+  "signingUp": "Oppretter konto",
+  "alreadyHaveAccount": "Har du allerede en konto? Logg inn",
+  "emailInvalid": "Skriv inn en gyldig e-postadresse",
+  "success": "Kontoen ble opprettet.",
+  "errorUserExists": "Det brukernavnet eller den e-posten er allerede i bruk",
+  "errorSignupDisabled": "Registrering er ikke aktivert på denne serveren",
+  "errorValidation": "Vennligst kontroller skjemaet og prøv igjen",
+  "errorTooManyAttempts": "For mange forsøk. Vennligst vent før du prøver igjen.",
+  "errorGeneral": "Registrering mislyktes. Vennligst prøv igjen.",
+  "signupDisabled": "Registrering er ikke aktivert på denne serveren",
+  "imageAlt": "Endurain registreringsillustrasjon"
+}
