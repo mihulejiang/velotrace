@@ -151,14 +151,16 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 connect_src = f"{connect_src} {' '.join(extra_connect_src)}"
 
             # No inline script or style is allowed; the SPA writes styles through the CSSOM, which style-src does not
-            # block.
+            # block. MapLibre GL fetches raster/DEM tiles over XHR/fetch and runs tile decoding in blob workers.
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; "
-                f"img-src 'self' data: {tile_domains_str}{blob_src} "
+                f"img-src 'self' data: blob: {tile_domains_str}{blob_src} "
                 "https://fastapi.tiangolo.com; "
                 "style-src 'self'; "
                 "script-src 'self'; "
-                f"connect-src {connect_src}; "
+                "worker-src 'self' blob:; "
+                "child-src 'self' blob:; "
+                f"connect-src {connect_src} {tile_domains_str}; "
                 f"media-src 'self' data:{blob_src}; "
                 "base-uri 'self'; "
                 "object-src 'none'; "

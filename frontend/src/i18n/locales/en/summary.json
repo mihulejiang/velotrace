@@ -44,5 +44,11 @@
     "title": "Couldn’t load summary",
     "description": "Something went wrong loading your stats. Check your connection and try again.",
     "retry": "Try again"
+  },
+  "charts": {
+    "trendTitle": "Period trend",
+    "toggleKind": "Switch bar or line chart",
+    "byTypeTitle": "Comparison by sport",
+    "performanceTitle": "Ride performance progression"
   }
 }

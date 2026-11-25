@@ -275,5 +275,86 @@
     "inlineSkating": "轮滑",
     "hiit": "HIIT",
     "jumpRope": "跳绳"
+  },
+  "map3d": {
+    "mode3d": "3D 地形",
+    "mode2d": "2D 平面",
+    "exaggeration": "地形起伏倍率",
+    "play": "播放动态路线",
+    "pause": "暂停播放",
+    "reset": "重置回放",
+    "progress": "路线回放进度",
+    "speed": "播放倍速",
+    "camera": "镜头模式",
+    "basemap": {
+      "cyclosm": "骑行图",
+      "osm": "标准",
+      "dark": "暗黑",
+      "satellite": "卫星"
+    },
+    "color": {
+      "solid": "纯色",
+      "elevation": "海拔",
+      "grade": "坡度",
+      "speed": "速度",
+      "hr": "心率",
+      "power": "功率"
+    },
+    "cameraMode": {
+      "fly": "3D 飞越",
+      "follow": "跟随",
+      "free": "自由"
+    }
+  },
+  "multiChart": {
+    "title": "多维度遥测联动分析",
+    "subtitle": "悬停或点击图表可在上方 3D 地图同步定位，支持滚轮缩放。",
+    "resetZoom": "重置缩放"
+  },
+  "gradeAnalysis": {
+    "title": "坡度与爬坡分布",
+    "maxClimb": "最大爬坡",
+    "avgClimb": "平均上坡",
+    "maxDescent": "最陡下坡",
+    "climb": "爬坡",
+    "flat": "平路",
+    "descent": "下坡"
+  },
+  "powerZones": {
+    "title": "功率区间分布",
+    "referenceFtp": "参考阈值 {watts} W",
+    "z1": "积极恢复",
+    "z2": "有氧耐力",
+    "z3": "节奏区",
+    "z4": "乳酸阈值",
+    "z5": "最大摄氧",
+    "z6": "无氧耐力",
+    "z7": "神经冲刺"
+  },
+  "heatmap": {
+    "title": "骑行轨迹热力图",
+    "subtitle": "在 2D / 3D 地形上聚合呈现你的全部骑行与运动轨迹。",
+    "statsRoutes": "轨迹数",
+    "sportAll": "全部运动",
+    "sportBike": "仅看骑行",
+    "sportRun": "跑步",
+    "sportHike": "徒步",
+    "rangeAll": "全部时间",
+    "rangeYear": "今年",
+    "range90d": "近 90 天",
+    "range30d": "近 30 天",
+    "rangeCustom": "自定义",
+    "modeBoth": "热力 + 轨迹",
+    "modeHeat": "纯热力图",
+    "modeLines": "发光轨迹",
+    "errorTitle": "无法加载热力图",
+    "errorDescription": "获取 GPS 轨迹数据时出错，请重试。",
+    "emptyTitle": "暂无 GPS 轨迹",
+    "emptyDescription": "前往「设置 → 集成」同步 Strava 数据，或手动上传 GPX/FIT/TCX 文件即可点亮地图。",
+    "intensity": "热力强度",
+    "radius": "半径",
+    "openActivity": "查看 3D 回放与多维图表",
+    "recentTracks": "当前筛选轨迹",
+    "pointsCount": "共 {count} 个轨迹点"
   }
 }

@@ -6,6 +6,7 @@ import core.config as core_config
 import core.router as core_router
 
 # Alphabetized router imports
+import modules.activities.activity.heatmap_router as activity_heatmap_router
 import modules.activities.activity.public_router as activity_public_router
 import modules.activities.activity.router as activity_router
 import modules.activities.activity.summary_router as activity_summary_router
@@ -95,6 +96,7 @@ OPENAPI_TAGS = [
     {"name": "activities", "description": "Activities: list, read, edit, delete, import and upload."},
     {"name": "activity_detail", "description": "An activity with the first page of its laps, sets and steps."},
     {"name": "activity_exercise_titles", "description": "Exercise titles of strength activities."},
+    {"name": "activity_heatmap", "description": "Aggregated GPS tracks for heatmap visualization."},
     {"name": "activity_laps", "description": "Laps of an activity."},
     {"name": "activity_media", "description": "Photos and other media attached to an activity."},
     {"name": "activity_sets", "description": "Performed workout sets of an activity."},
@@ -184,6 +186,12 @@ router.include_router(
     activity_summary_router.router,
     prefix=core_config.ROOT_PATH + "/activities/summaries",
     tags=["activity_summaries"],
+    dependencies=[Depends(auth_dependencies.authenticate)],
+)
+router.include_router(
+    activity_heatmap_router.router,
+    prefix=core_config.ROOT_PATH + "/activities/heatmap",
+    tags=["activity_heatmap"],
     dependencies=[Depends(auth_dependencies.authenticate)],
 )
 router.include_router(

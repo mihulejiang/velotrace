@@ -275,5 +275,86 @@
     "inlineSkating": "Inline skating",
     "hiit": "HIIT",
     "jumpRope": "Jump rope"
+  },
+  "map3d": {
+    "mode3d": "3D Terrain",
+    "mode2d": "2D Map",
+    "exaggeration": "Terrain exaggeration",
+    "play": "Play route animation",
+    "pause": "Pause route animation",
+    "reset": "Reset playback",
+    "progress": "Route playback progress",
+    "speed": "Playback speed",
+    "camera": "Camera mode",
+    "basemap": {
+      "cyclosm": "Cycling",
+      "osm": "Standard",
+      "dark": "Dark",
+      "satellite": "Satellite"
+    },
+    "color": {
+      "solid": "Solid",
+      "elevation": "Elevation",
+      "grade": "Grade",
+      "speed": "Speed",
+      "hr": "Heart rate",
+      "power": "Power"
+    },
+    "cameraMode": {
+      "fly": "3D Fly",
+      "follow": "Follow",
+      "free": "Free"
+    }
+  },
+  "multiChart": {
+    "title": "Multi-metric telemetry",
+    "subtitle": "Hover or click to locate on the 3D map. Scroll to zoom.",
+    "resetZoom": "Reset zoom"
+  },
+  "gradeAnalysis": {
+    "title": "Grade & climb breakdown",
+    "maxClimb": "Max climb",
+    "avgClimb": "Avg climb",
+    "maxDescent": "Steepest descent",
+    "climb": "Climb",
+    "flat": "Flat",
+    "descent": "Descent"
+  },
+  "powerZones": {
+    "title": "Power zones",
+    "referenceFtp": "Ref threshold {watts} W",
+    "z1": "Recovery",
+    "z2": "Endurance",
+    "z3": "Tempo",
+    "z4": "Threshold",
+    "z5": "VO2 Max",
+    "z6": "Anaerobic",
+    "z7": "Neuromuscular"
+  },
+  "heatmap": {
+    "title": "Route heatmap",
+    "subtitle": "Explore all your synced GPS routes in 2D or 3D terrain.",
+    "statsRoutes": "GPS routes",
+    "sportAll": "All sports",
+    "sportBike": "Cycling",
+    "sportRun": "Running",
+    "sportHike": "Hiking",
+    "rangeAll": "All time",
+    "rangeYear": "This year",
+    "range90d": "90 days",
+    "range30d": "30 days",
+    "rangeCustom": "Custom",
+    "modeBoth": "Heat + Tracks",
+    "modeHeat": "Heatmap",
+    "modeLines": "Tracks",
+    "errorTitle": "Couldn't load heatmap",
+    "errorDescription": "Something went wrong while loading your GPS tracks.",
+    "emptyTitle": "No GPS routes yet",
+    "emptyDescription": "Sync your Strava account or upload a GPX/FIT/TCX ride to light up the map.",
+    "intensity": "Intensity",
+    "radius": "Radius",
+    "openActivity": "Open 3D replay & charts",
+    "recentTracks": "Matching routes",
+    "pointsCount": "{count} GPS points"
   }
 }

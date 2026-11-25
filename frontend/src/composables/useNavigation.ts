@@ -1,6 +1,6 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Activity, Bike, Calendar, Heart, List, Search, type LucideIcon } from '@lucide/vue'
+import { Activity, Bike, Calendar, Flame, Heart, List, Search, type LucideIcon } from '@lucide/vue'
 
 import { useAuthStore } from '@/features/auth/stores/auth'
 
@@ -40,6 +40,7 @@ export function useNavigation() {
             icon: Activity,
             children: [
               { name: 'activities', label: t('nav.activitiesList'), icon: List },
+              { name: 'heatmap', label: t('nav.heatmap'), icon: Flame },
               { name: 'summary', label: t('nav.summary'), icon: Calendar },
             ],
           },

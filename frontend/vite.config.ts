@@ -24,6 +24,8 @@ const CONTENT_SECURITY_POLICY = [
   "base-uri 'self'",
   "object-src 'none'",
   "script-src 'self'",
+  "worker-src 'self' blob:",
+  "child-src 'self' blob:",
   // Vue `:style` bindings and Reka UI positioning write through the CSSOM,
   // which style-src does not block, so no inline style is allowed.
   "style-src 'self'",
@@ -36,11 +38,12 @@ const CONTENT_SECURITY_POLICY = [
   "manifest-src 'self'",
   // Same-origin API + realtime sockets are covered by 'self'. api.github.com is the
   // release-update check (features/core/services/updateCheck.ts), a direct browser
-  // fetch. Split-origin deployments additionally get their exact backend origin
+  // fetch. MapLibre GL fetches basemap and 3D DEM tiles directly from the allowed tile hosts.
+  // Split-origin deployments additionally get their exact backend origin
   // pinned here at container start by docker/start.sh (from ENDURAIN_HOST), which
   // rewrites this directive by matching to the end of the meta `content` attribute
   // — so connect-src MUST stay the LAST directive in this list.
-  "connect-src 'self' https://api.github.com",
+  "connect-src 'self' https://api.github.com https://*.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://s3.amazonaws.com https://*.stadiamaps.com",
 ].join('; ')
 
 /**

@@ -17,9 +17,12 @@ import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import ActivityDetailHeader from '@/features/activities/components/ActivityDetailHeader.vue'
 import ActivityGallery from '@/features/activities/components/ActivityGallery.vue'
 import ActivityGearCard from '@/features/activities/components/ActivityGearCard.vue'
+import ActivityGradeCard from '@/features/activities/components/ActivityGradeCard.vue'
 import ActivityHrZones from '@/features/activities/components/ActivityHrZones.vue'
 import ActivityLapsTable from '@/features/activities/components/ActivityLapsTable.vue'
 import ActivityMetricsGrid from '@/features/activities/components/ActivityMetricsGrid.vue'
+import ActivityMultiMetricChart from '@/features/activities/components/ActivityMultiMetricChart.vue'
+import ActivityPowerZones from '@/features/activities/components/ActivityPowerZones.vue'
 import ActivityPrivacyAlerts from '@/features/activities/components/ActivityPrivacyAlerts.vue'
 import ActivityStreamChart from '@/features/activities/components/ActivityStreamChart.vue'
 import ActivityWorkoutSets from '@/features/activities/components/ActivityWorkoutSets.vue'
@@ -41,6 +44,11 @@ import {
 } from '@/features/activities/utils/privacy'
 import { extractHrZones } from '@/features/activities/utils/hrZones'
 import { buildStreamCharts, extractTrackPoints } from '@/features/activities/utils/streams'
+import {
+  buildAlignedTrack,
+  computeGradeSummary,
+  computePowerZones,
+} from '@/features/activities/utils/trackTelemetry'
 import { isUuid } from '@/utils/validation'
 
 const route = useRoute()
@@ -92,12 +100,26 @@ const metricVisibility = computed(() =>
 )
 
 const trackPoints = computed(() => extractTrackPoints(streams.value ?? []))
+const alignedTrack = computed(() => buildAlignedTrack(streams.value ?? [], activity.value))
+const activeTrackIndex = ref<number | null>(null)
 const showMap = computed(
   () =>
     !!activity.value &&
     canViewField(activity.value, 'hideMap', currentUserId.value) &&
     trackPoints.value.length > 0,
 )
+const gradeSummary = computed(() => {
+  if (!activity.value || !canViewField(activity.value, 'hideElevation', currentUserId.value)) {
+    return null
+  }
+  return computeGradeSummary(alignedTrack.value)
+})
+const powerZoneData = computed(() => {
+  if (!activity.value || !canViewField(activity.value, 'hidePower', currentUserId.value)) {
+    return null
+  }
+  return computePowerZones(streams.value ?? [], activity.value)
+})
 
 const streamCharts = computed(() => {
   if (!activity.value) {
@@ -295,12 +317,32 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
       <ActivityPrivacyAlerts :activity="activity" :current-user-id="currentUserId" />
 
       <ActivityGallery
+        v-model:active-index="activeTrackIndex"
         :points="showMap ? trackPoints : []"
+        :telemetry="showMap ? alignedTrack : []"
+        :units="units"
         :activity-id="activity.id"
         :is-owner="isOwner"
       />
 
+      <ActivityMultiMetricChart
+        v-if="showMap && alignedTrack.length > 1"
+        :telemetry="alignedTrack"
+        :active-index="activeTrackIndex"
+        :units="units"
+        @hover-index="activeTrackIndex = $event"
+      />
+
       <ActivityGearCard v-if="isOwner" :activity="activity" />
+
+      <div v-if="gradeSummary || powerZoneData" class="grid gap-3 lg:grid-cols-2">
+        <ActivityGradeCard v-if="gradeSummary" :summary="gradeSummary" :units="units" />
+        <ActivityPowerZones
+          v-if="powerZoneData"
+          :reference-ftp="powerZoneData.referenceFtp"
+          :zones="powerZoneData.zones"
+        />
+      </div>
 
       <div v-if="chartPanels.length > 0" class="grid gap-3 lg:grid-cols-2">
         <template v-for="panel in chartPanels" :key="panel.key">

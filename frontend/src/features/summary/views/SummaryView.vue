@@ -28,6 +28,7 @@ import {
   ACTIVITY_METRIC_COLUMNS,
   sortByToExtraColumn,
 } from '@/features/activities/utils/activityListColumns'
+import SummaryAnalyticsCharts from '@/features/summary/components/SummaryAnalyticsCharts.vue'
 import SummaryBreakdownTable from '@/features/summary/components/SummaryBreakdownTable.vue'
 import SummaryTotals from '@/features/summary/components/SummaryTotals.vue'
 import SummaryTypeBreakdownTable from '@/features/summary/components/SummaryTypeBreakdownTable.vue'
@@ -477,6 +478,13 @@ function refetchList(): void {
 
     <template v-else-if="summary">
       <SummaryTotals :totals="summary.totals" :units="units" />
+      <SummaryAnalyticsCharts
+        :view-type="viewType"
+        :rows="summary.breakdown"
+        :type-rows="showTypeBreakdown ? summary.typeBreakdown : []"
+        :activities="activities"
+        :units="units"
+      />
       <SummaryBreakdownTable :view-type="viewType" :rows="summary.breakdown" :units="units" />
       <SummaryTypeBreakdownTable
         v-if="showTypeBreakdown"

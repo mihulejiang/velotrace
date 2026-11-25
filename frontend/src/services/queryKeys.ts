@@ -215,6 +215,11 @@ export const queryKeys = {
      */
     summary: (params: Record<string, unknown> = {}) => ['activities', 'summary', params] as const,
     /**
+     * Aggregated GPS tracks for the `/heatmap` view. Under the `activities`
+     * prefix so an `all()` invalidation after an upload/delete refetches it.
+     */
+    heatmap: (filters: Record<string, unknown> = {}) => ['activities', 'heatmap', filters] as const,
+    /**
      * The home dashboard's infinite feed of a user's own activities. Under the
      * `list` prefix so an `all()` invalidation (e.g. after upload/delete)
      * refetches it.

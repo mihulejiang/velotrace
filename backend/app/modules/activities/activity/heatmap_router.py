@@ -1,0 +1,50 @@
+"""FastAPI routes for aggregated activity GPS heatmaps (authenticated)."""
+
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Query, Request, Security
+
+import core.date_range as core_date_range
+import core.dependencies as core_dependencies
+import core.rate_limit as core_rate_limit
+import modules.activities.activity.dependencies as activity_dependencies
+import modules.activities.activity.heatmap_schema as activity_heatmap_schema
+import modules.activities.activity.heatmap_service as activity_heatmap_service
+import modules.auth.dependencies as auth_dependencies
+
+router = APIRouter()
+
+SportGroupFilter = Literal["bike", "run", "walk", "hike", "swim"]
+
+
+@router.get(
+    "",
+    response_model=activity_heatmap_schema.HeatmapResponse,
+    dependencies=[Security(auth_dependencies.check_scopes, scopes=["activities:read"])],
+)
+@core_rate_limit.limiter.limit(core_rate_limit.EXPENSIVE_READ)
+def read_activity_heatmap(
+    request: Request,
+    token_user_id: auth_dependencies.CurrentUserId,
+    db: core_dependencies.DbSession,
+    date_range: core_date_range.DateRangeQuery,
+    activity_type: activity_dependencies.ActivityTypeFilter = None,
+    sport: Annotated[
+        SportGroupFilter | None,
+        Query(description="Optional sport family filter (e.g. `bike`, `run`) when no single type is chosen."),
+    ] = None,
+    max_points_per_track: Annotated[
+        int,
+        Query(ge=20, le=600, description="Maximum simplified coordinate points returned per track."),
+    ] = activity_heatmap_service.DEFAULT_MAX_POINTS_PER_TRACK,
+) -> activity_heatmap_schema.HeatmapResponse:
+    """Return the authenticated user's simplified GPS tracks for heatmap visualization."""
+    return activity_heatmap_service.build_heatmap(
+        token_user_id,
+        db,
+        start_date=date_range.start_date,
+        end_date=date_range.end_date,
+        activity_type=activity_type,
+        sport=sport,
+        max_points_per_track=max_points_per_track,
+    )

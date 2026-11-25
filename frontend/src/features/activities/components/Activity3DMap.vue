@@ -1,0 +1,847 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { Compass, Layers, LocateFixed, Mountain, Pause, Play, RotateCcw, Video } from '@lucide/vue'
+import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
+
+import type { GeoPoint } from '@/composables/useMapProvider'
+import type { Units } from '@/features/activities/utils/format'
+import type { AlignedTrackPoint, TrackColorMode } from '@/features/activities/utils/trackTelemetry'
+
+import { useAppConfig } from '@/features/config/composables/useAppConfig'
+import { themeColor } from '@/lib/themeColor'
+import {
+  BASEMAP_PRESETS,
+  buildMapLibreStyle,
+  loadMapLibre,
+  type BasemapId,
+} from '@/features/activities/utils/map3d'
+import {
+  availableColorModes,
+  buildColoredTrackGeoJson,
+} from '@/features/activities/utils/trackTelemetry'
+
+type CameraMode = 'free' | 'follow' | 'fly'
+
+const props = withDefaults(
+  defineProps<{
+    /** Fallback GPS points when aligned telemetry is not supplied. */
+    points: GeoPoint[]
+    /** Aligned multi-metric telemetry points along the track. */
+    telemetry?: AlignedTrackPoint[]
+    /** Active cursor index synced with charts or animation playback. */
+    activeIndex?: number | null
+    /** Display unit system (`metric` or `imperial`). */
+    units?: Units
+    /** Interactive pan/zoom/animation controls. */
+    interactive?: boolean
+  }>(),
+  {
+    telemetry: () => [],
+    activeIndex: null,
+    units: 'metric',
+    interactive: true,
+  },
+)
+
+const emit = defineEmits<{
+  'update:activeIndex': [index: number | null]
+}>()
+
+const { t } = useI18n()
+const { config } = useAppConfig()
+
+const container = ref<HTMLElement | null>(null)
+const is3D = ref(true)
+const exaggeration = ref<1 | 1.5 | 2.2>(1.5)
+const basemap = ref<BasemapId>('cyclosm')
+const colorMode = ref<TrackColorMode>('grade')
+const cameraMode = ref<CameraMode>('fly')
+const isPlaying = ref(false)
+const playbackSpeed = ref<number>(5)
+const playProgress = ref(0) // 0 .. trackLength - 1 (float for smooth animation)
+const mapReady = ref(false)
+
+let map: MapLibreMap | null = null
+let styleReady = false
+let rafId: number | null = null
+let lastFrameTs = 0
+let smoothedBearing = 0
+
+/** Normalized telemetry array (uses rich telemetry when available, otherwise wraps raw GeoPoints). */
+const trackPoints = computed<AlignedTrackPoint[]>(() => {
+  if (props.telemetry.length > 0) {
+    return props.telemetry
+  }
+  return props.points.map((p, index) => ({
+    index,
+    lat: p.lat,
+    lng: p.lng,
+    distanceM: 0,
+    elevationM: null,
+    gradePct: null,
+    speedKmh: null,
+    hr: null,
+    power: null,
+    cadence: null,
+    bearing: 0,
+  }))
+})
+
+const supportedColorModes = computed(() => availableColorModes(trackPoints.value))
+
+watch(
+  supportedColorModes,
+  (modes) => {
+    if (!modes.includes(colorMode.value)) {
+      colorMode.value = modes.includes('grade')
+        ? 'grade'
+        : modes.includes('elevation')
+          ? 'elevation'
+          : 'solid'
+    }
+  },
+  { immediate: true },
+)
+
+const coloredTrack = computed(() =>
+  buildColoredTrackGeoJson(
+    trackPoints.value,
+    colorMode.value,
+    themeColor('--color-brand') || '#1d9e75',
+  ),
+)
+
+const currentIndex = computed<number>(() => {
+  const maxIdx = Math.max(0, trackPoints.value.length - 1)
+  if (isPlaying.value) {
+    return Math.min(maxIdx, Math.max(0, Math.round(playProgress.value)))
+  }
+  if (props.activeIndex !== null && props.activeIndex >= 0) {
+    return Math.min(maxIdx, props.activeIndex)
+  }
+  return Math.min(maxIdx, Math.max(0, Math.round(playProgress.value)))
+})
+
+const currentPoint = computed<AlignedTrackPoint | null>(
+  () => trackPoints.value[currentIndex.value] ?? null,
+)
+
+const totalDistanceDisplay = computed(() => {
+  const last = trackPoints.value[trackPoints.value.length - 1]
+  if (!last || last.distanceM <= 0) return null
+  return props.units === 'imperial'
+    ? `${(last.distanceM / 1609.34).toFixed(1)} mi`
+    : `${(last.distanceM / 1000).toFixed(1)} km`
+})
+
+const currentDistanceDisplay = computed(() => {
+  const pt = currentPoint.value
+  if (!pt || pt.distanceM <= 0) return '0.0'
+  return props.units === 'imperial'
+    ? `${(pt.distanceM / 1609.34).toFixed(2)} mi`
+    : `${(pt.distanceM / 1000).toFixed(2)} km`
+})
+
+const showHud = computed(
+  () =>
+    trackPoints.value.length > 1 &&
+    (isPlaying.value || playProgress.value > 0 || props.activeIndex !== null),
+)
+
+const SPEED_OPTIONS = [1, 2, 5, 10, 25] as const
+const EXAGGERATION_OPTIONS: readonly (1 | 1.5 | 2.2)[] = [1, 1.5, 2.2]
+
+const COLOR_MODE_LABELS: Record<TrackColorMode, string> = {
+  solid: 'activities.map3d.color.solid',
+  elevation: 'activities.map3d.color.elevation',
+  grade: 'activities.map3d.color.grade',
+  speed: 'activities.map3d.color.speed',
+  hr: 'activities.map3d.color.hr',
+  power: 'activities.map3d.color.power',
+}
+
+/** Builds GeoJSON for start/finish markers. */
+function buildEndpointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point, { role: string }> {
+  const pts = trackPoints.value
+  const first = pts[0]
+  const last = pts[pts.length - 1]
+  if (!first || !last) {
+    return { type: 'FeatureCollection', features: [] }
+  }
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: { role: 'start' },
+        geometry: { type: 'Point', coordinates: [first.lng, first.lat] },
+      },
+      {
+        type: 'Feature',
+        properties: { role: 'finish' },
+        geometry: { type: 'Point', coordinates: [last.lng, last.lat] },
+      },
+    ],
+  }
+}
+
+/** Builds GeoJSON for the animated trail up to `idx` and cursor dot. */
+function buildPlaybackGeoJson(idx: number): {
+  trail: GeoJSON.FeatureCollection<GeoJSON.LineString>
+  cursor: GeoJSON.FeatureCollection<GeoJSON.Point>
+} {
+  const pts = trackPoints.value
+  if (pts.length === 0) {
+    return {
+      trail: { type: 'FeatureCollection', features: [] },
+      cursor: { type: 'FeatureCollection', features: [] },
+    }
+  }
+  const clamped = Math.min(pts.length - 1, Math.max(0, idx))
+  const active = pts[clamped]!
+  const trailCoords = pts.slice(0, clamped + 1).map((p) => [p.lng, p.lat])
+
+  return {
+    trail: {
+      type: 'FeatureCollection',
+      features:
+        trailCoords.length >= 2
+          ? [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: { type: 'LineString', coordinates: trailCoords },
+              },
+            ]
+          : [],
+    },
+    cursor: {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'Point', coordinates: [active.lng, active.lat] },
+        },
+      ],
+    },
+  }
+}
+
+/** Fits map bounds to the full activity track. */
+function fitTrack(instant = false): void {
+  if (!map || trackPoints.value.length === 0) return
+  let minLng = Infinity
+  let maxLng = -Infinity
+  let minLat = Infinity
+  let maxLat = -Infinity
+  for (const p of trackPoints.value) {
+    if (p.lng < minLng) minLng = p.lng
+    if (p.lng > maxLng) maxLng = p.lng
+    if (p.lat < minLat) minLat = p.lat
+    if (p.lat > maxLat) maxLat = p.lat
+  }
+  map.fitBounds(
+    [
+      [minLng, minLat],
+      [maxLng, maxLat],
+    ],
+    {
+      padding: { top: 68, bottom: 92, left: 48, right: 48 },
+      pitch: is3D.value ? 56 : 0,
+      bearing: is3D.value ? -18 : 0,
+      duration: instant ? 0 : 750,
+    },
+  )
+}
+
+/** Adds or updates all route, playback, and marker sources/layers on the active MapLibre style. */
+function syncMapLayers(): void {
+  if (!map || !styleReady) return
+
+  const routeSource = map.getSource('route-segments') as GeoJSONSource | undefined
+  if (routeSource) {
+    routeSource.setData(coloredTrack.value.geojson)
+  } else {
+    map.addSource('route-segments', {
+      type: 'geojson',
+      data: coloredTrack.value.geojson,
+    })
+    map.addLayer({
+      id: 'route-casing',
+      type: 'line',
+      source: 'route-segments',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': '#090d16',
+        'line-width': 7,
+        'line-opacity': 0.45,
+      },
+    })
+    map.addLayer({
+      id: 'route-line',
+      type: 'line',
+      source: 'route-segments',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': 4.5,
+        'line-opacity': isPlaying.value ? 0.38 : 0.95,
+      },
+    })
+  }
+
+  const pb = buildPlaybackGeoJson(currentIndex.value)
+  const trailSource = map.getSource('playback-trail') as GeoJSONSource | undefined
+  if (trailSource) {
+    trailSource.setData(pb.trail)
+  } else {
+    map.addSource('playback-trail', {
+      type: 'geojson',
+      data: pb.trail,
+    })
+    map.addLayer({
+      id: 'playback-trail-glow',
+      type: 'line',
+      source: 'playback-trail',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': '#38bdf8',
+        'line-width': 9,
+        'line-opacity': 0.32,
+        'line-blur': 3,
+      },
+    })
+    map.addLayer({
+      id: 'playback-trail-line',
+      type: 'line',
+      source: 'playback-trail',
+      layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: {
+        'line-color': '#38bdf8',
+        'line-width': 4.5,
+        'line-opacity': 0.95,
+      },
+    })
+  }
+
+  const endSource = map.getSource('route-endpoints') as GeoJSONSource | undefined
+  if (endSource) {
+    endSource.setData(buildEndpointsGeoJson())
+  } else {
+    map.addSource('route-endpoints', {
+      type: 'geojson',
+      data: buildEndpointsGeoJson(),
+    })
+    map.addLayer({
+      id: 'route-endpoints-layer',
+      type: 'circle',
+      source: 'route-endpoints',
+      paint: {
+        'circle-radius': 6.5,
+        'circle-color': ['match', ['get', 'role'], 'start', '#22c55e', '#ef4444'],
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2.5,
+      },
+    })
+  }
+
+  const cursorSource = map.getSource('playback-cursor') as GeoJSONSource | undefined
+  if (cursorSource) {
+    cursorSource.setData(showHud.value ? pb.cursor : { type: 'FeatureCollection', features: [] })
+  } else {
+    map.addSource('playback-cursor', {
+      type: 'geojson',
+      data: showHud.value ? pb.cursor : { type: 'FeatureCollection', features: [] },
+    })
+    map.addLayer({
+      id: 'playback-cursor-halo',
+      type: 'circle',
+      source: 'playback-cursor',
+      paint: {
+        'circle-radius': 13,
+        'circle-color': '#38bdf8',
+        'circle-opacity': 0.35,
+      },
+    })
+    map.addLayer({
+      id: 'playback-cursor-dot',
+      type: 'circle',
+      source: 'playback-cursor',
+      paint: {
+        'circle-radius': 6,
+        'circle-color': '#0ea5e9',
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2.5,
+      },
+    })
+  }
+
+  if (map.getLayer('route-line')) {
+    map.setPaintProperty('route-line', 'line-opacity', isPlaying.value ? 0.38 : 0.95)
+  }
+}
+
+/** Updates only the animated trail & cursor sources for 60 FPS playback. */
+function syncPlaybackOverlay(): void {
+  if (!map || !styleReady) return
+  const pb = buildPlaybackGeoJson(currentIndex.value)
+  const trailSource = map.getSource('playback-trail') as GeoJSONSource | undefined
+  const cursorSource = map.getSource('playback-cursor') as GeoJSONSource | undefined
+  trailSource?.setData(
+    isPlaying.value || playProgress.value > 0
+      ? pb.trail
+      : { type: 'FeatureCollection', features: [] },
+  )
+  cursorSource?.setData(showHud.value ? pb.cursor : { type: 'FeatureCollection', features: [] })
+  if (map.getLayer('route-line')) {
+    map.setPaintProperty('route-line', 'line-opacity', isPlaying.value ? 0.38 : 0.95)
+  }
+}
+
+/** Smoothly moves the camera during playback according to `cameraMode`. */
+function updateCameraForPoint(pt: AlignedTrackPoint): void {
+  if (!map || cameraMode.value === 'free') return
+  if (cameraMode.value === 'follow') {
+    map.jumpTo({ center: [pt.lng, pt.lat] })
+    return
+  }
+  // Smooth shortest-arc bearing interpolation for cinematic 3D fly-through.
+  const diff = ((((pt.bearing - smoothedBearing) % 360) + 540) % 360) - 180
+  smoothedBearing = (smoothedBearing + diff * 0.08 + 360) % 360
+  map.jumpTo({
+    center: [pt.lng, pt.lat],
+    bearing: smoothedBearing,
+    pitch: is3D.value ? 62 : 0,
+    zoom: Math.max(map.getZoom(), 14.2),
+  })
+}
+
+function stopLoop(): void {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId)
+    rafId = null
+  }
+}
+
+function stepAnimation(ts: number): void {
+  if (!isPlaying.value) return
+  if (lastFrameTs === 0) {
+    lastFrameTs = ts
+  }
+  const dtSec = Math.min(0.1, (ts - lastFrameTs) / 1000)
+  lastFrameTs = ts
+
+  const maxIdx = Math.max(1, trackPoints.value.length - 1)
+  // Complete the whole track in ~45 seconds at 1x speed regardless of sampling density.
+  const pointsPerSec = (maxIdx / 45) * playbackSpeed.value
+  const next = playProgress.value + dtSec * pointsPerSec
+
+  if (next >= maxIdx) {
+    playProgress.value = maxIdx
+    isPlaying.value = false
+    stopLoop()
+    emit('update:activeIndex', maxIdx)
+    syncPlaybackOverlay()
+    return
+  }
+
+  playProgress.value = next
+  const idx = Math.round(next)
+  emit('update:activeIndex', idx)
+  syncPlaybackOverlay()
+  const pt = trackPoints.value[idx]
+  if (pt) {
+    updateCameraForPoint(pt)
+  }
+  rafId = requestAnimationFrame(stepAnimation)
+}
+
+function togglePlay(): void {
+  if (trackPoints.value.length < 2) return
+  if (isPlaying.value) {
+    isPlaying.value = false
+    stopLoop()
+    syncPlaybackOverlay()
+    return
+  }
+  const maxIdx = trackPoints.value.length - 1
+  if (playProgress.value >= maxIdx - 0.5) {
+    playProgress.value = 0
+  }
+  const startPt = trackPoints.value[Math.round(playProgress.value)]
+  if (startPt) {
+    smoothedBearing = startPt.bearing
+    if (cameraMode.value === 'fly' && map) {
+      map.easeTo({
+        center: [startPt.lng, startPt.lat],
+        zoom: Math.max(map.getZoom(), 14.2),
+        pitch: is3D.value ? 62 : 0,
+        bearing: startPt.bearing,
+        duration: 450,
+      })
+    }
+  }
+  isPlaying.value = true
+  lastFrameTs = 0
+  rafId = requestAnimationFrame(stepAnimation)
+}
+
+function resetPlayback(): void {
+  isPlaying.value = false
+  stopLoop()
+  playProgress.value = 0
+  emit('update:activeIndex', null)
+  syncPlaybackOverlay()
+  fitTrack()
+}
+
+function onScrub(event: Event): void {
+  const val = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(val)) return
+  playProgress.value = val
+  const idx = Math.round(val)
+  emit('update:activeIndex', idx)
+  syncPlaybackOverlay()
+  const pt = trackPoints.value[idx]
+  if (pt && cameraMode.value !== 'free' && map) {
+    map.easeTo({ center: [pt.lng, pt.lat], duration: 150 })
+  }
+}
+
+function toggle3D(): void {
+  is3D.value = !is3D.value
+  if (!map || !styleReady) return
+  if (is3D.value) {
+    map.setTerrain({ source: 'terrain-dem', exaggeration: exaggeration.value })
+    if (map.getLayer('hillshade-layer')) {
+      map.setLayoutProperty('hillshade-layer', 'visibility', 'visible')
+    }
+    map.easeTo({ pitch: 58, duration: 500 })
+  } else {
+    map.setTerrain(null)
+    if (map.getLayer('hillshade-layer')) {
+      map.setLayoutProperty('hillshade-layer', 'visibility', 'none')
+    }
+    map.easeTo({ pitch: 0, bearing: 0, duration: 500 })
+  }
+}
+
+function cycleExaggeration(): void {
+  const idx = EXAGGERATION_OPTIONS.indexOf(exaggeration.value)
+  exaggeration.value = EXAGGERATION_OPTIONS[(idx + 1) % EXAGGERATION_OPTIONS.length]!
+  if (map && is3D.value && styleReady) {
+    map.setTerrain({ source: 'terrain-dem', exaggeration: exaggeration.value })
+  }
+}
+
+function cycleCameraMode(): void {
+  const order: CameraMode[] = ['fly', 'follow', 'free']
+  cameraMode.value = order[(order.indexOf(cameraMode.value) + 1) % order.length]!
+}
+
+function cycleSpeed(): void {
+  const idx = SPEED_OPTIONS.indexOf(playbackSpeed.value as (typeof SPEED_OPTIONS)[number])
+  playbackSpeed.value = SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length]!
+}
+
+function setBasemap(next: BasemapId): void {
+  if (basemap.value === next) return
+  basemap.value = next
+  if (!map) return
+  styleReady = false
+  map.setStyle(buildMapLibreStyle(next, is3D.value, exaggeration.value, config.value.map.tileUrl))
+}
+
+async function initMap(): Promise<void> {
+  if (map || !container.value || trackPoints.value.length === 0) return
+  const maplibregl = await loadMapLibre()
+  if (!container.value) return
+
+  styleReady = false
+  map = new maplibregl.Map({
+    container: container.value,
+    style: buildMapLibreStyle(
+      basemap.value,
+      is3D.value,
+      exaggeration.value,
+      config.value.map.tileUrl,
+    ),
+    interactive: props.interactive,
+    maxPitch: 80,
+    attributionControl: false,
+  })
+
+  if (props.interactive) {
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
+  }
+  map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right')
+
+  map.on('style.load', () => {
+    styleReady = true
+    mapReady.value = true
+    syncMapLayers()
+  })
+
+  map.on('load', () => {
+    styleReady = true
+    mapReady.value = true
+    syncMapLayers()
+    fitTrack(true)
+  })
+}
+
+onMounted(() => {
+  void initMap()
+})
+
+watch(
+  () => trackPoints.value.length,
+  (len) => {
+    if (len > 0 && !map) {
+      void initMap()
+    } else if (map && mapReady.value) {
+      syncMapLayers()
+      fitTrack()
+    }
+  },
+)
+
+watch(colorMode, () => {
+  if (map && mapReady.value) {
+    syncMapLayers()
+  }
+})
+
+watch(
+  () => props.activeIndex,
+  (idx) => {
+    if (isPlaying.value) return
+    if (idx !== null && idx >= 0) {
+      playProgress.value = idx
+    }
+    syncPlaybackOverlay()
+  },
+)
+
+onBeforeUnmount(() => {
+  stopLoop()
+  styleReady = false
+  map?.remove()
+  map = null
+})
+</script>
+
+<template>
+  <div class="relative isolate size-full overflow-hidden bg-muted select-none">
+    <div ref="container" class="size-full" role="img" :aria-label="t('activities.map.label')" />
+
+    <!-- Top-left toolbar: 2D/3D, exaggeration, basemap, track color metric -->
+    <div
+      v-if="interactive && trackPoints.length > 0"
+      class="absolute top-3 left-3 z-20 flex max-w-[calc(100%-5rem)] flex-wrap items-center gap-1.5"
+    >
+      <button
+        type="button"
+        class="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium shadow-sm backdrop-blur transition-colors"
+        :class="
+          is3D ? 'bg-primary text-primary-foreground' : 'bg-card/85 text-foreground hover:bg-card'
+        "
+        @click="toggle3D"
+      >
+        <Mountain class="size-3.5" />
+        <span>{{ is3D ? t('activities.map3d.mode3d') : t('activities.map3d.mode2d') }}</span>
+      </button>
+
+      <button
+        v-if="is3D"
+        type="button"
+        class="inline-flex h-8 items-center rounded-full border border-border bg-card/85 px-2.5 text-xs font-medium text-foreground shadow-sm backdrop-blur transition-colors hover:bg-card"
+        :title="t('activities.map3d.exaggeration')"
+        @click="cycleExaggeration"
+      >
+        {{ exaggeration }}×
+      </button>
+
+      <!-- Basemap switcher -->
+      <div
+        class="inline-flex h-8 items-center rounded-full border border-border bg-card/85 p-0.5 shadow-sm backdrop-blur"
+      >
+        <Layers class="ms-2 me-1 size-3.5 text-muted-foreground" aria-hidden="true" />
+        <button
+          v-for="preset in BASEMAP_PRESETS"
+          :key="preset.id"
+          type="button"
+          class="rounded-full px-2 py-1 text-xs font-medium transition-colors"
+          :class="
+            basemap === preset.id
+              ? 'bg-primary text-primary-foreground'
+              : 'text-muted-foreground hover:text-foreground'
+          "
+          @click="setBasemap(preset.id)"
+        >
+          {{ t(preset.labelKey) }}
+        </button>
+      </div>
+
+      <!-- Color metric switcher -->
+      <div
+        v-if="supportedColorModes.length > 1"
+        class="hidden h-8 items-center rounded-full border border-border bg-card/85 p-0.5 shadow-sm backdrop-blur md:inline-flex"
+      >
+        <button
+          v-for="mode in supportedColorModes"
+          :key="mode"
+          type="button"
+          class="rounded-full px-2 py-1 text-xs font-medium transition-colors"
+          :class="
+            colorMode === mode
+              ? 'bg-secondary text-secondary-foreground'
+              : 'text-muted-foreground hover:text-foreground'
+          "
+          @click="colorMode = mode"
+        >
+          {{ t(COLOR_MODE_LABELS[mode]) }}
+        </button>
+      </div>
+
+      <!-- Recenter button (kept in top-left toolbar so top-right NavigationControl stays clear) -->
+      <button
+        type="button"
+        class="flex size-8 items-center justify-center rounded-full border border-border bg-card/85 text-foreground shadow-sm backdrop-blur transition-colors hover:bg-card"
+        :aria-label="t('activities.map.recenter')"
+        :title="t('activities.map.recenter')"
+        @click="fitTrack()"
+      >
+        <LocateFixed class="size-4" />
+      </button>
+    </div>
+
+    <!-- Color legend (above playback dock) -->
+    <div
+      v-if="coloredTrack.legend.stops.length > 0 && interactive"
+      class="absolute bottom-20 left-3 z-20 hidden items-center gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-[11px] text-foreground shadow-sm backdrop-blur sm:inline-flex"
+    >
+      <span class="font-medium text-muted-foreground">{{ t(COLOR_MODE_LABELS[colorMode]) }}</span>
+      <span
+        v-for="stop in coloredTrack.legend.stops"
+        :key="stop.label"
+        class="inline-flex items-center gap-1"
+      >
+        <span class="size-2 rounded-full" :style="{ backgroundColor: stop.color }" />
+        <span class="tabular-nums">{{ stop.label }}</span>
+      </span>
+    </div>
+
+    <!-- Live telemetry HUD while playing or scrubbing (above playback dock, opposite legend) -->
+    <div
+      v-if="showHud && currentPoint && interactive"
+      class="absolute right-3 bottom-20 z-20 flex flex-col gap-1 rounded-card border border-border bg-card/90 px-3 py-2 text-xs shadow-md backdrop-blur"
+    >
+      <div class="flex items-center justify-between gap-4">
+        <span class="text-muted-foreground">{{ t('activities.metrics.distance') }}</span>
+        <span class="font-semibold tabular-nums text-foreground">{{ currentDistanceDisplay }}</span>
+      </div>
+      <div v-if="currentPoint.elevationM !== null" class="flex items-center justify-between gap-4">
+        <span class="text-muted-foreground">{{ t('activities.streams.elevation') }}</span>
+        <span class="font-semibold tabular-nums text-foreground">
+          {{ Math.round(currentPoint.elevationM) }} m
+        </span>
+      </div>
+      <div v-if="currentPoint.gradePct !== null" class="flex items-center justify-between gap-4">
+        <span class="text-muted-foreground">{{ t('activities.map3d.color.grade') }}</span>
+        <span class="font-semibold tabular-nums text-foreground">
+          {{ currentPoint.gradePct > 0 ? `+${currentPoint.gradePct}` : currentPoint.gradePct }}%
+        </span>
+      </div>
+      <div v-if="currentPoint.speedKmh !== null" class="flex items-center justify-between gap-4">
+        <span class="text-muted-foreground">{{ t('activities.streams.speed') }}</span>
+        <span class="font-semibold tabular-nums text-foreground">
+          {{ currentPoint.speedKmh.toFixed(1) }} km/h
+        </span>
+      </div>
+      <div v-if="currentPoint.hr !== null" class="flex items-center justify-between gap-4">
+        <span class="text-muted-foreground">{{ t('activities.streams.heartRate') }}</span>
+        <span class="font-semibold tabular-nums text-foreground">
+          {{ Math.round(currentPoint.hr) }} bpm
+        </span>
+      </div>
+      <div v-if="currentPoint.power !== null" class="flex items-center justify-between gap-4">
+        <span class="text-muted-foreground">{{ t('activities.streams.power') }}</span>
+        <span class="font-semibold tabular-nums text-foreground">
+          {{ Math.round(currentPoint.power) }} W
+        </span>
+      </div>
+      <div v-if="currentPoint.cadence !== null" class="flex items-center justify-between gap-4">
+        <span class="text-muted-foreground">{{ t('activities.streams.cadence') }}</span>
+        <span class="font-semibold tabular-nums text-foreground">
+          {{ Math.round(currentPoint.cadence) }} rpm
+        </span>
+      </div>
+    </div>
+
+    <!-- Bottom animation playback dock -->
+    <div
+      v-if="interactive && trackPoints.length > 1"
+      class="absolute inset-x-3 bottom-3 z-20 flex items-center gap-2 rounded-card border border-border bg-card/90 px-3 py-2 shadow-md backdrop-blur"
+    >
+      <button
+        type="button"
+        class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
+        :aria-label="isPlaying ? t('activities.map3d.pause') : t('activities.map3d.play')"
+        @click="togglePlay"
+      >
+        <Pause v-if="isPlaying" class="size-4" />
+        <Play v-else class="size-4 translate-x-0.5" />
+      </button>
+
+      <button
+        type="button"
+        class="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        :aria-label="t('activities.map3d.reset')"
+        :title="t('activities.map3d.reset')"
+        @click="resetPlayback"
+      >
+        <RotateCcw class="size-4" />
+      </button>
+
+      <input
+        type="range"
+        min="0"
+        :max="Math.max(1, trackPoints.length - 1)"
+        step="1"
+        :value="currentIndex"
+        :aria-label="t('activities.map3d.progress')"
+        class="h-1.5 flex-1 cursor-pointer accent-primary"
+        @input="onScrub"
+      />
+
+      <span class="hidden text-xs tabular-nums text-muted-foreground sm:inline">
+        {{ currentDistanceDisplay }}
+        <template v-if="totalDistanceDisplay"> / {{ totalDistanceDisplay }}</template>
+      </span>
+
+      <button
+        type="button"
+        class="inline-flex h-7 shrink-0 items-center rounded-input border border-border bg-muted/60 px-2 text-xs font-medium tabular-nums text-foreground hover:bg-muted"
+        :title="t('activities.map3d.speed')"
+        @click="cycleSpeed"
+      >
+        {{ playbackSpeed }}×
+      </button>
+
+      <button
+        type="button"
+        class="inline-flex h-7 shrink-0 items-center gap-1 rounded-input border border-border bg-muted/60 px-2 text-xs font-medium text-foreground hover:bg-muted"
+        :title="t('activities.map3d.camera')"
+        @click="cycleCameraMode"
+      >
+        <Video v-if="cameraMode === 'fly'" class="size-3.5 text-primary" />
+        <Compass v-else class="size-3.5" />
+        <span class="hidden sm:inline">{{ t(`activities.map3d.cameraMode.${cameraMode}`) }}</span>
+      </button>
+    </div>
+  </div>
+</template>

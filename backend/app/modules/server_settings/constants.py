@@ -16,9 +16,13 @@ LOGIN_PHOTO_MAX_BYTES = 5 * 1024 * 1024
 DEFAULT_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 DEFAULT_TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 
-#: Tile domains the CSP ``img-src`` directive always allows.
+#: Tile domains the CSP ``img-src`` and ``connect-src`` directives always allow.
 DEFAULT_ALLOWED_TILE_DOMAINS: list[str] = [
     "https://*.openstreetmap.org",  # OpenStreetMap
+    "https://*.tile-cyclosm.openstreetmap.fr",  # CyclOSM cycling basemap
+    "https://*.basemaps.cartocdn.com",  # CartoDB light/dark basemaps
+    "https://server.arcgisonline.com",  # Esri World Imagery satellite
+    "https://s3.amazonaws.com",  # AWS Open Data Terrarium 3D DEM tiles
     "https://*.stadiamaps.com",  # Stadia Maps
 ]
 

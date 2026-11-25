@@ -6,10 +6,13 @@ import { ChevronLeft, ChevronRight, Trash2, X } from '@lucide/vue'
 
 import type { GeoPoint } from '@/composables/useMapProvider'
 import type { ActivityMedia } from '@/features/activities/types'
+import type { Units } from '@/features/activities/utils/format'
+import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Image } from '@/components/ui/image'
 import { Skeleton } from '@/components/ui/skeleton'
+import Activity3DMap from '@/features/activities/components/Activity3DMap.vue'
 import ActivityMap from '@/features/activities/components/ActivityMap.vue'
 import { useToasts } from '@/composables/useToasts'
 import {
@@ -45,6 +48,12 @@ const props = withDefaults(
     heightClass?: string
     /** Whether the viewer owns the activity (gates the per-photo delete button). */
     isOwner?: boolean
+    /** Optional aligned multi-metric telemetry enabling 3D terrain & playback mode. */
+    telemetry?: AlignedTrackPoint[]
+    /** Active telemetry index synced with charts. */
+    activeIndex?: number | null
+    /** Display unit system for the 3D HUD. */
+    units?: Units
   }>(),
   {
     thumbnailUrl: null,
@@ -52,8 +61,15 @@ const props = withDefaults(
     thumbnailPending: false,
     heightClass: 'h-72 lg:h-150',
     isOwner: false,
+    telemetry: () => [],
+    activeIndex: null,
+    units: 'metric',
   },
 )
+
+const emit = defineEmits<{
+  'update:activeIndex': [index: number | null]
+}>()
 
 const { t } = useI18n()
 const toasts = useToasts()
@@ -188,7 +204,15 @@ async function confirmDelete(): Promise<void> {
         :class="heightClass"
         :aria-hidden="index !== current"
       >
-        <ActivityMap v-if="slide.kind === 'map'" :points="points" />
+        <Activity3DMap
+          v-if="slide.kind === 'map' && telemetry.length > 0"
+          :points="points"
+          :telemetry="telemetry"
+          :active-index="activeIndex"
+          :units="units"
+          @update:active-index="emit('update:activeIndex', $event)"
+        />
+        <ActivityMap v-else-if="slide.kind === 'map'" :points="points" />
         <component
           :is="thumbnailTo ? RouterLink : 'div'"
           v-else-if="slide.kind === 'thumbnail'"

@@ -44,5 +44,11 @@
     "title": "无法加载摘要",
     "description": "加载您的统计数据时出错。请检查网络连接后重试。",
     "retry": "重试"
+  },
+  "charts": {
+    "trendTitle": "周期多维趋势",
+    "toggleKind": "切换柱状图或折线图",
+    "byTypeTitle": "运动类型对比",
+    "performanceTitle": "单次表现走势（距离 × 强度）"
   }
 }
