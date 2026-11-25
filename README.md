@@ -1,90 +1,168 @@
-> [!NOTE]
-> **Endurain is on a temporary feature freeze** - The project is not paused. The focus is shifting from new features to strengthening the foundations. More details [here](https://docs.endurain.com/blog/2026/05/23/pausing-new-features-so-endurain-can-keep-growing/)
+# Endurain 骑行路线可视化增强版（V1）
 
-<div align="center">
-  <img src="logo/brand_logo_dark_theme.png" width="128" height="128">
+基于开源自托管运动追踪平台 [Endurain](https://github.com/endurain-project/endurain)（v0.21.0）二次开发，专注**骑行轨迹可视化与多维数据分析**：原生支持 Strava / Garmin Connect 自动同步与 GPX / FIT / TCX 上传，并新增**骑行轨迹热力图**、**3D 地形与动态路线回放**、**多维度遥测与统计图表**。
 
-  # Endurain
+---
 
-  <a href="https://translate.codeberg.org/engage/endurain/"><img src="https://translate.codeberg.org/widget/endurain/svg-badge.svg" alt="Translation status"></a>
-  [![License](https://img.shields.io/badge/license-AGPL%20v3-blue)](./LICENSE)
-  [![Release](https://img.shields.io/github/v/release/endurain-project/endurain?label=release&color=blue)](https://github.com/endurain-project/endurain/releases)
-  [![Stars](https://img.shields.io/github/stars/endurain-project/endurain?label=stars&logo=github)](https://github.com/endurain-project/endurain)
-  [![Trademark Policy](https://img.shields.io/badge/trademark-Endurain%E2%84%A2-blue)](./TRADEMARK.md)
+## 核心功能
 
-  **A self-hosted fitness tracking service**  
-  Visit Endurain's [Mastodon profile](https://fosstodon.org/@endurain), [Bluesky profile](https://bsky.app/profile/endurain.bsky.social), [Discord server](https://discord.gg/6VUjUq2uZR) and [LinkedIn page](https://www.linkedin.com/company/endurain).
+### 1. 骑行轨迹热力图（`/heatmap`）
+- **后端聚合接口**：新增 `GET /api/v1/activities/heatmap`，按当前用户权限隔离，支持按日期区间、运动大类（骑行 / 跑步 / 徒步）和具体活动类型筛选，并自动按单条轨迹抽稀以兼顾多轨迹渲染性能。
+- **WebGL 渲染**：基于 MapLibre GL JS，支持「热力 + 轨迹 / 纯热力图 / 发光轨迹」切换、热力强度与半径实时调节。
+- **3D 与多底图**：一键切换 2D / 3D 地形，内置 4 套免 API Key 底图（骑行图 CyclOSM、标准 Esri Topo、暗黑 Esri Dark Gray、卫星 Esri World Imagery）。
+- **交互钻取**：点击任意轨迹或下方列表，高亮路线并弹出摘要卡片，一键进入该次骑行的 3D 回放与多维图表页。
 
-  <img src="screenshot_01.png" alt="Endurain Screenshot">
-</div>
+### 2. 3D 地形与动态路线动画（`/activity/:id`）
+- **免 Key 3D 地形**：集成 AWS Open Data Terrarium RGB DEM 与山体阴影，支持 2D / 3D 切换及垂直夸张倍率（`1×` / `1.5×` / `2.2×`）。
+- **多指标轨迹着色**：轨迹线可按 **坡度 / 海拔 / 速度 / 心率 / 功率 / 单色** 动态分段着色，并附实时图例。
+- **Relive 风格动态回放**：支持播放 / 暂停 / 重置、进度条拖拽、`1×`–`25×` 倍速、3 种镜头模式（`3D 飞越` / `跟随` / `自由`）以及实时遥测 HUD（距离、海拔、坡度、速度、心率、功率、踏频）。
 
-## 🚀 Try the Demo
+### 3. 多维度图表分析
+- **单次活动详情页（`/activity/:id`）**
+  - **多维度遥测联动图**：同图叠加海拔、坡度、速度、心率、功率、踏频，支持滚轮缩放 / 拖拽，并与上方 3D 地图光标双向联动。
+  - **坡度分布分析**：自动统计爬坡 / 平路 / 下坡距离占比、最陡坡度与平均爬坡坡度。
+  - **Coggan 功率区间（Z1–Z7）**：基于活动或用户 FTP 计算 7 个功率区间的时长与占比分布。
+- **周期汇总统计页（`/summary`）**
+  - **周期多维趋势图**：按周 / 月 / 年 / 全部切换，查看距离、爬升、时长、卡路里、活动数的柱状 / 折线趋势。
+  - **运动类型对比**：横向柱状图对比各运动类型贡献。
+  - **单次表现走势**：双轴展示每次活动的距离与平均速度 / 心率 / 功率变化。
 
-Experience Endurain without installation:
+### 4. 数据同步与导入（Endurain 原生能力）
+- **Strava 自动同步**（OAuth2 授权）
+- **Garmin Connect 同步**
+- **手动批量上传**：支持 `.gpx`、`.fit`、`.tcx` 轨迹文件
 
-**Demo URL:** [https://demo.endurain.com](https://demo.endurain.com)
+---
 
-- **Username:** `admin`
-- **Password:** `admin`
-- **Reset Schedule:** Daily at midnight (Europe/Lisbon timezone)
+## 技术栈
 
-> ⚠️ **Note:** The demo environment resets every day. Do not store important data.
+| 层级 | 技术选型 |
+| --- | --- |
+| 前端 | Vue 3.5 + TypeScript + Vite + Tailwind CSS v4 + shadcn-vue + TanStack Query + Pinia |
+| 地图与 3D | MapLibre GL JS（WebGL 热力图 / 3D 地形 / 动画）+ AWS Terrarium DEM + CyclOSM / Esri 底图 |
+| 图表 | Chart.js + chartjs-plugin-zoom |
+| 后端 | Python 3.13 + FastAPI + SQLAlchemy 2 + Alembic + PostgreSQL 18 |
 
-## Table of Contents
+---
 
-- [Endurain documentation](https://docs.endurain.com)
-- [What is Endurain?](#what-is-endurain)
-- [Endurain screenshots](https://docs.endurain.com/gallery/)
-- [Sponsors](#sponsors)
-- [Contributing](#contributing)
-- [Help Translate](#help-translate)
-- [License](#license)
+## 快速启动（Docker）
 
-## What is Endurain?
+### 1. 准备环境变量与前端产物
 
-Endurain is a self-hosted fitness tracking service designed to give users full control over their data and hosting environment. It's similar to Strava but focused on privacy and customization. Built with:
+```bash
+# 1) 复制环境变量模板并按需修改数据库密码、SECRET_KEY 与 ENDURAIN_HOST
+cp .env.example .env
 
-- **Frontend:** Vue.js 3 with TypeScript, Tailwind CSS and shadcn-vue components, with Pinia and TanStack Query for state management
-- **Backend:** Python FastAPI, Alembic, SQLAlchemy, stravalib and python-garminconnect for Strava and Garmin Connect integration, gpxpy, tcxreader and fitdecode for .gpx, .tcx and .fit file import respectively
-- **Database:** PostgreSQL for efficient data management
-- **Integrations:** Supports Strava and Garmin Connect. Manual upload of activities using .gpx, .tcx and .fit files are also supported
+# 2) 安装并构建前端（包含 MapLibre Worker 与最新热力图/3D/图表界面）
+cd frontend
+npm ci
+npm run build-only
+cd ..
+```
 
-To deploy Endurain, a Docker image is available, and a comprehensive example can be found in the "docker-compose.yml.example" file provided. Configuration is facilitated through environment variables, ensuring flexibility and ease of customization.
+### 2. 使用 Docker Compose 启动
 
-For more information please see the Endurain's [documentation](https://docs.endurain.com).
+可直接参考仓库自带的 [docker-compose.yml.example](./docker-compose.yml.example)，在 `endurain` 服务的 `volumes` 中挂载本地代码与构建产物即可运行本分支改动：
 
-## Sponsors
+```yaml
+services:
+  endurain:
+    image: ghcr.io/endurain-project/endurain:latest
+    env_file:
+      - .env
+    volumes:
+      - ./backend/app:/app/backend
+      - ./frontend/dist:/app/frontend/dist:ro
+      - ./docker/start.sh:/docker-entrypoint.d/start.sh:ro
+      - ./backend/data:/app/backend/data
+      - ./backend/logs:/app/backend/logs
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+```
 
-A huge thank you to the project sponsors! Your support helps keep this project going.
+启动服务并访问 `http://localhost:8080`：
 
-Support Endurain's development on:
+```bash
+docker compose up -d
+```
 
-- [Buy Me a Coffee](https://buymeacoffee.com/endurain)
-- [liberapay](https://liberapay.com/endurain/)
-- [Patreon](https://patreon.com/u84745218)
-- [GitHub Sponsors using archived repo](https://github.com/endurain-project/endurain)
+> 首次访问 `http://localhost:8080` 会进入初始化向导，创建你的管理员账号即可开始使用。  
+> 修改前端代码后，重新执行 `npm run build-only` 并 `docker compose restart endurain` 即可生效。
 
-## Contributing
+---
 
-Contributions are welcomed! Please open an issue to discuss any changes or improvements before submitting a PR. Check out the [Contributing Guidelines](CONTRIBUTING.md) for more details.
+## 接入 Strava 自动同步
 
-## Help Translate
+1. 前往 [Strava API Settings](https://www.strava.com/settings/api) 创建应用。
+2. 将 **Authorization Callback Domain** 设为你的访问域名（本地使用填 `localhost`）。
+3. 登录 Endurain → 右上角账号菜单 → **设置 → 集成（Integrations）→ Strava**，填入 `Client ID` 与 `Client Secret` 并完成 OAuth 授权。
+4. 授权后可在集成页面开启自动同步或手动触发历史活动拉取。
 
-Endurain has multi-language support, and you can help translate it into more languages via [Codeberg Translate](https://translate.codeberg.org/projects/endurain/). 
+> **说明**：如果受 Strava 订阅或 API 限制，也可在同一菜单接入 **Garmin Connect**，或在首页直接拖拽上传 `.gpx` / `.fit` / `.tcx` 文件。
 
-## License
+---
 
-This project is licensed under the AGPL-3.0 License - see the [LICENSE](LICENSE) file for details.
+## 二次开发指南
 
-## Trademark Notice
+### 主要新增 / 修改模块
 
-Endurain® is a trademark of João Vitória Silva.  
+```text
+backend/
+├── app/api.py                                        # 注册 /api/v1/activities/heatmap 路由
+├── app/core/middleware.py                            # CSP 放行 MapLibre Worker 与底图/DEM 域名
+├── app/modules/server_settings/constants.py          # 瓦片域名白名单（CyclOSM / Esri / Terrarium）
+├── app/modules/activities/activity/
+│   ├── heatmap_router.py                             # GET /api/v1/activities/heatmap
+│   ├── heatmap_service.py                            # 坐标过滤与等距抽稀聚合
+│   ├── heatmap_crud.py                               # 用户范围活动查询
+│   └── heatmap_schema.py                             # Pydantic 响应模型
+└── tests/activities/test_heatmap.py                  # 热力图抽稀与接口测试
 
-You are welcome to self-host Endurain and use the name and logo, including for personal, educational, research, or community (non-commercial) use.  
-Commercial use of the Endurain name or logos (such as offering paid hosting, products, or services) is **not permitted without prior written permission**.
+frontend/
+├── vite.config.ts                                    # 生产构建 fallback CSP
+└── src/
+    ├── features/heatmap/                             # /heatmap 页面、查询与服务封装
+    ├── features/activities/
+    │   ├── components/Activity3DMap.vue              # 3D 地形 + 着色 + 动态回放 + HUD
+    │   ├── components/ActivityMultiMetricChart.vue   # 多指标叠加缩放与地图联动图
+    │   ├── components/ActivityGradeCard.vue          # 爬坡/平路/下坡分段统计
+    │   ├── components/ActivityPowerZones.vue         # Coggan Z1–Z7 功率区间
+    │   └── utils/{map3d.ts,trackTelemetry.ts}        # MapLibre 加载器、底图预设与遥测计算
+    ├── features/summary/components/SummaryAnalyticsCharts.vue  # 周期多维统计图表
+    └── i18n/locales/{en,zh-Hans}/                    # 中英文界面文案
+```
 
-See [`TRADEMARK.md`](./TRADEMARK.md) for full details.
+### 常用研发命令
 
-<div align="center">
-  <sub>Built with ❤️ from Portugal | Part of the <a href="https://github.com/endurain-project">Endurain</a> ecosystem</sub>
-</div>
+```bash
+# 前端：格式化、类型检查、Lint 与单元测试
+cd frontend
+npm run format
+npm run check
+npm run build-only
+
+# 后端接口变更后，从运行中的服务重新生成前端 OpenAPI TypeScript 类型
+ENDURAIN_OPENAPI_SOURCE=http://localhost:8080/openapi.json npm run gen:api
+
+# 后端单元测试（需 Python 3.13 环境或容器内运行）
+cd backend
+uv run pytest tests/activities/test_heatmap.py
+```
+
+### 地图底图与 CSP 说明
+- 所有内置底图与 3D DEM 均为免 API Key 公共服务：
+  - `CyclOSM`：`https://{a,b,c}.tile-cyclosm.openstreetmap.fr`
+  - `Esri Topo / Dark Gray / World Imagery`：`https://server.arcgisonline.com`
+  - `AWS Terrarium DEM`：`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`
+- 如需接入自建瓦片服务或其它第三方地图源，需同步更新 `backend/app/modules/server_settings/constants.py`、`docker/start.sh` 及 `frontend/vite.config.ts` 中的 `connect-src` 白名单。
+
+---
+
+## 上游项目与开源协议
+
+- 本项目基于 [endurain-project/endurain](https://github.com/endurain-project/endurain) 构建，遵循 **[AGPL-3.0](./LICENSE)** 开源协议。
+- Endurain® 商标归原作者 João Vitória Silva 所有，详情见 [TRADEMARK.md](./TRADEMARK.md)。
