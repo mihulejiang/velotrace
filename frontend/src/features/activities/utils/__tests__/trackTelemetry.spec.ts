@@ -60,7 +60,7 @@ describe('map3d utilities', () => {
   })
 
   it('builds 3D MapLibre style with AWS Terrarium terrain when enabled', () => {
-    const style3d = buildMapLibreStyle('cyclosm', true, 1.8)
+    const style3d = buildMapLibreStyle('satellite', true, 1.8)
     expect(style3d.terrain).toEqual({ source: 'terrain-dem', exaggeration: 1.8 })
     expect(style3d.sources['terrain-dem']).toBeDefined()
 

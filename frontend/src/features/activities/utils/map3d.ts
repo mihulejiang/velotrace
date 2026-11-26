@@ -24,7 +24,7 @@ export function loadMapLibre(): Promise<typeof import('maplibre-gl')> {
 }
 
 /** Available free, no-API-key basemap styles for cycling and 3D terrain. */
-export type BasemapId = 'cyclosm' | 'osm' | 'dark' | 'satellite'
+export type BasemapId = 'satellite' | 'osm' | 'dark'
 
 export interface BasemapDefinition {
   id: BasemapId
@@ -43,18 +43,15 @@ export const TERRARIUM_DEM_TILES: readonly string[] = [
 
 export const BASEMAP_PRESETS: readonly BasemapDefinition[] = [
   {
-    id: 'cyclosm',
-    labelKey: 'activities.map3d.basemap.cyclosm',
+    id: 'satellite',
+    labelKey: 'activities.map3d.basemap.satellite',
     tiles: [
-      'https://a.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png',
-      'https://b.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png',
-      'https://c.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png',
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     ],
-    attribution:
-      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://www.cyclosm.org/">CyclOSM</a>',
-    maxzoom: 19,
+    attribution: '&copy; Esri, Maxar, Earthstar Geographics',
+    maxzoom: 18,
     tileSize: 256,
-    backgroundColor: '#e8ece6',
+    backgroundColor: '#161b22',
   },
   {
     id: 'osm',
@@ -78,21 +75,10 @@ export const BASEMAP_PRESETS: readonly BasemapDefinition[] = [
     tileSize: 256,
     backgroundColor: '#222326',
   },
-  {
-    id: 'satellite',
-    labelKey: 'activities.map3d.basemap.satellite',
-    tiles: [
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    ],
-    attribution: '&copy; Esri, Maxar, Earthstar Geographics',
-    maxzoom: 18,
-    tileSize: 256,
-    backgroundColor: '#161b22',
-  },
 ]
 
 /**
- * Resolves a basemap definition by id, falling back to CyclOSM.
+ * Resolves a basemap definition by id, falling back to satellite (the default).
  *
  * @param id - Requested basemap preset id.
  * @returns The matching basemap definition.

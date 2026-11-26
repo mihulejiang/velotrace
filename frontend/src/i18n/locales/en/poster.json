@@ -27,7 +27,6 @@
   },
   "mapStyle": {
     "label": "Map style",
-    "cycling": "Cycling",
     "topo": "Topo",
     "satellite": "Satellite",
     "dark": "Dark",

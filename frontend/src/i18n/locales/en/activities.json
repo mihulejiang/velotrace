@@ -292,7 +292,6 @@
     "gestureHintMac": "Use ⌘ + scroll to zoom the map",
     "gestureHintMobile": "Use two fingers to move the map",
     "basemap": {
-      "cyclosm": "Cycling",
       "osm": "Standard",
       "dark": "Dark",
       "satellite": "Satellite"

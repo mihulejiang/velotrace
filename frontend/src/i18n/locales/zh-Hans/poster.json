@@ -27,7 +27,6 @@
   },
   "mapStyle": {
     "label": "地图风格",
-    "cycling": "骑行",
     "topo": "地形",
     "satellite": "卫星",
     "dark": "暗夜",

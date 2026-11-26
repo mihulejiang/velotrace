@@ -80,7 +80,7 @@ const { config } = useAppConfig()
 const container = ref<HTMLElement | null>(null)
 const is3D = ref(false)
 const exaggeration = ref<1 | 1.5 | 2.2>(1.5)
-const basemap = ref<BasemapId>('cyclosm')
+const basemap = ref<BasemapId>('satellite')
 const activeBasemapLabelKey = computed(
   () => BASEMAP_PRESETS.find((preset) => preset.id === basemap.value)?.labelKey ?? '',
 )

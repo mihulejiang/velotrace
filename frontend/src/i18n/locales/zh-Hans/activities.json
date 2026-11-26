@@ -292,7 +292,6 @@
     "gestureHintMac": "按住 ⌘ 并滚动以缩放地图",
     "gestureHintMobile": "使用双指移动地图",
     "basemap": {
-      "cyclosm": "骑行图",
       "osm": "标准",
       "dark": "暗黑",
       "satellite": "卫星"

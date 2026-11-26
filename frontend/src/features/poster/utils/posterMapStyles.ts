@@ -21,7 +21,6 @@ export interface PosterMapStyle {
 }
 
 export const POSTER_MAP_STYLES: readonly PosterMapStyle[] = [
-  { id: 'cycling', labelKey: 'poster.mapStyle.cycling', basemap: 'cyclosm', routeColor: '#e11d48' },
   { id: 'topo', labelKey: 'poster.mapStyle.topo', basemap: 'osm', routeColor: '#e11d48' },
   {
     id: 'satellite',

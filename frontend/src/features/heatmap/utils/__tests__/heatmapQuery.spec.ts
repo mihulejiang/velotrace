@@ -6,7 +6,7 @@ import {
   heatmapStateToQuery,
 } from '@/features/heatmap/utils/heatmapQuery'
 
-const BASEMAPS = ['cyclosm', 'osm', 'dark', 'satellite']
+const BASEMAPS = ['satellite', 'osm', 'dark']
 
 describe('heatmap URL state', () => {
   it('keeps a plain visit on a clean URL', () => {

@@ -32,7 +32,7 @@ describe('buildPosterMapStyle', () => {
   })
 
   it('turns the tile attribution into plain text, and has none without tiles', () => {
-    expect(posterAttribution(styleById('cycling'))).toBe('© OpenStreetMap © CyclOSM')
+    expect(posterAttribution(styleById('satellite'))).toBe('© Esri, Maxar, Earthstar Geographics')
     expect(posterAttribution(styleById('blank'))).toBeNull()
   })
 
