@@ -62,11 +62,11 @@ cd ..
 
 ### 2. 使用 Docker Compose 启动
 
-可直接参考仓库自带的 [docker-compose.yml.example](./docker-compose.yml.example)，在 `endurain` 服务的 `volumes` 中挂载本地代码与构建产物即可运行本分支改动：
+可直接参考仓库自带的 [docker-compose.yml.example](./docker-compose.yml.example)，在 `velotrace` 服务的 `volumes` 中挂载本地代码与构建产物即可运行本分支改动：
 
 ```yaml
 services:
-  endurain:
+  velotrace:
     image: ghcr.io/endurain-project/endurain:latest
     env_file:
       - .env
@@ -91,7 +91,7 @@ docker compose up -d
 ```
 
 > 首次访问 `http://localhost:8080` 会进入初始化向导，创建你的管理员账号即可开始使用。  
-> 修改前端代码后，重新执行 `npm run build-only` 并 `docker compose restart endurain` 即可生效。
+> 修改前端代码后，重新执行 `npm run build-only` 并 `docker compose restart velotrace` 即可生效。
 
 ---
 

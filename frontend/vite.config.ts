@@ -53,7 +53,7 @@ const CONTENT_SECURITY_POLICY = [
  */
 function cspPlugin(): Plugin {
   return {
-    name: 'endurain-csp',
+    name: 'velotrace-csp',
     apply: 'build',
     transformIndexHtml(html) {
       return {

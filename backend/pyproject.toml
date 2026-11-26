@@ -1,7 +1,7 @@
 [project]
-name = "endurain"
+name = "velotrace"
 version = "0.21.0"
-description = "Endurain API for the Endurain app"
+description = "VeloTrace API — cycling route 3D visualization and activity analytics (based on Endurain)"
 authors = [{name = "João Vitória Silva", email = "joao@endurain.com"}]
 # readme intentionally omitted — internal app, not published to PyPI
 requires-python = ">=3.13,<4.0"
