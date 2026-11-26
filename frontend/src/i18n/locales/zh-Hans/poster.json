@@ -1,0 +1,55 @@
+{
+  "title": "分享图",
+  "subtitle": "把这次骑行的路线和数据放到地图或你自己的照片上，保存成图片。",
+  "open": "生成分享图",
+  "back": "返回活动",
+  "save": "保存图片",
+  "saving": "正在生成…",
+  "saveError": "图片生成失败，请换一个背景再试。",
+  "loading": "正在加载活动…",
+  "notFound": "该活动无法生成分享图。",
+  "size": {
+    "label": "尺寸",
+    "portrait": "4:5",
+    "square": "1:1",
+    "story": "9:16",
+    "landscape": "16:9"
+  },
+  "background": {
+    "label": "背景",
+    "map": "地图",
+    "photo": "活动照片",
+    "local": "本地照片",
+    "color": "纯色",
+    "pickLocal": "选择照片",
+    "localHint": "照片只在本机使用，不会上传。",
+    "noPhotos": "这条活动还没有照片。"
+  },
+  "mapStyle": {
+    "label": "地图风格",
+    "cycling": "骑行",
+    "topo": "地形",
+    "satellite": "卫星",
+    "dark": "暗夜",
+    "mono": "黑白",
+    "vintage": "复古",
+    "midnight": "深蓝",
+    "blank": "仅路线",
+    "hint": "可在预览中拖动、缩放地图调整构图。"
+  },
+  "route": {
+    "label": "路线颜色"
+  },
+  "text": {
+    "label": "文字",
+    "title": "标题",
+    "light": "浅色文字",
+    "dark": "深色文字",
+    "scrim": "文字底部遮罩",
+    "profile": "海拔剖面",
+    "brand": "水印"
+  },
+  "metrics": {
+    "label": "数据"
+  }
+}

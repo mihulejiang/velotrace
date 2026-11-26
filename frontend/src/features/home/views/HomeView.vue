@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Activity as ActivityIcon, Plus, RefreshCw, Users as UsersIcon } from '@lucide/vue'
-import type { LucideIcon } from '@lucide/vue'
+import { Activity as ActivityIcon, Plus, RefreshCw } from '@lucide/vue'
 
 import HomeProfileCard from '@/features/home/components/HomeProfileCard.vue'
 import UserDistanceStats from '@/features/home/components/UserDistanceStats.vue'
@@ -14,7 +13,6 @@ import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { useToasts } from '@/composables/useToasts'
 import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
@@ -27,7 +25,6 @@ import {
 } from '@/features/upload/composables/useUpload'
 import {
   useActivityStatsQuery,
-  useFollowersActivitiesFeed,
   useGoalResultsQuery,
   useRefreshActivitiesMutation,
   useUserActivitiesFeed,
@@ -52,73 +49,24 @@ const monthStats = useActivityStatsQuery(currentUserId, 'month')
 // --- Goal results (right) ---
 const goalResults = useGoalResultsQuery()
 
-// --- Feed (center) ---
-type FeedScope = 'mine' | 'following'
-const scope = ref<FeedScope>('mine')
+// --- Feed (center): the viewer's own activities only ---
+const mine = useUserActivitiesFeed(currentUserId)
 
-/** The feed-scope tab options, in display order. */
-const SCOPE_OPTIONS: ReadonlyArray<{ value: FeedScope; labelKey: string; icon: LucideIcon }> = [
-  { value: 'mine', labelKey: 'home.feed.myActivities', icon: ActivityIcon },
-  { value: 'following', labelKey: 'home.feed.following', icon: UsersIcon },
-]
-
-/**
- * String proxy for the Tabs primitive, whose model is a plain `string`. Reads
- * and writes flow through the typed `scope` ref so the rest of the view keeps
- * full `FeedScope` narrowing; unknown values are ignored.
- */
-const scopeModel = computed<string>({
-  get: () => scope.value,
-  set: (value) => {
-    const match = SCOPE_OPTIONS.find((option) => option.value === value)
-    if (match) {
-      scope.value = match.value
-    }
-  },
-})
-
-const mine = useUserActivitiesFeed(currentUserId, undefined, () => scope.value === 'mine')
-const following = useFollowersActivitiesFeed(
-  currentUserId,
-  undefined,
-  () => scope.value === 'following',
-)
-
-const activities = computed(() =>
-  scope.value === 'mine'
-    ? (mine.data.value?.pages.flatMap((slice) => slice.items) ?? [])
-    : (following.data.value?.pages.flatMap((slice) => slice.items) ?? []),
-)
-const isPending = computed(() =>
-  scope.value === 'mine' ? mine.isPending.value : following.isPending.value,
-)
-const isError = computed(() =>
-  scope.value === 'mine' ? mine.isError.value : following.isError.value,
-)
-const hasNextPage = computed(() =>
-  scope.value === 'mine' ? mine.hasNextPage.value : following.hasNextPage.value,
-)
-const isFetchingNextPage = computed(() =>
-  scope.value === 'mine' ? mine.isFetchingNextPage.value : following.isFetchingNextPage.value,
-)
+const activities = computed(() => mine.data.value?.pages.flatMap((slice) => slice.items) ?? [])
+const isPending = computed(() => mine.isPending.value)
+const isError = computed(() => mine.isError.value)
+const hasNextPage = computed(() => mine.hasNextPage.value)
+const isFetchingNextPage = computed(() => mine.isFetchingNextPage.value)
 const isEmpty = computed(() => !isPending.value && !isError.value && activities.value.length === 0)
 
-/** Fetches the next page of whichever feed is active. */
+/** Fetches the next page of the feed. */
 function fetchNextPage(): void {
-  if (scope.value === 'mine') {
-    void mine.fetchNextPage()
-  } else {
-    void following.fetchNextPage()
-  }
+  void mine.fetchNextPage()
 }
 
-/** Refetches the active feed after an error. */
+/** Refetches the feed after an error. */
 function refetchFeed(): void {
-  if (scope.value === 'mine') {
-    void mine.refetch()
-  } else {
-    void following.refetch()
-  }
+  void mine.refetch()
 }
 
 const sentinel = ref<HTMLElement | null>(null)
@@ -136,9 +84,7 @@ const acceptedFileTypes = ACTIVITY_FILE_ACCEPT
  * an upload is in flight. Scoped to the "mine" feed because that is where the
  * new activity is pinned to the top once the upload resolves.
  */
-const showUploadPlaceholder = computed(
-  () => scope.value === 'mine' && uploadMutation.isPending.value,
-)
+const showUploadPlaceholder = computed(() => uploadMutation.isPending.value)
 
 /** Opens the hidden file picker. */
 function pickFile(): void {
@@ -232,21 +178,6 @@ function onRefresh(): void {
 
     <!-- Center feed -->
     <section class="flex flex-col gap-3 lg:col-span-6">
-      <!-- Scope toggle -->
-      <Tabs v-model="scopeModel">
-        <TabsList class="grid w-full grid-cols-2" :aria-label="t('home.feed.scopeLabel')">
-          <TabsTrigger
-            v-for="option in SCOPE_OPTIONS"
-            :key="option.value"
-            :value="option.value"
-            class="gap-1.5"
-          >
-            <component :is="option.icon" class="size-4" aria-hidden="true" />
-            {{ t(option.labelKey) }}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-
       <!-- Loading -->
       <div v-if="isPending" class="flex flex-col gap-3" aria-busy="true">
         <HomeActivityCardSkeleton v-for="n in 3" :key="n" />
@@ -267,14 +198,8 @@ function onRefresh(): void {
       <!-- Empty -->
       <EmptyState
         v-else-if="isEmpty && !showUploadPlaceholder"
-        :title="
-          scope === 'mine' ? t('home.feed.empty.mine.title') : t('home.feed.empty.following.title')
-        "
-        :description="
-          scope === 'mine'
-            ? t('home.feed.empty.mine.description')
-            : t('home.feed.empty.following.description')
-        "
+        :title="t('home.feed.empty.mine.title')"
+        :description="t('home.feed.empty.mine.description')"
       >
         <template #icon>
           <ActivityIcon class="size-8" aria-hidden="true" />

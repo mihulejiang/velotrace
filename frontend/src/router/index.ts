@@ -140,6 +140,12 @@ const router = createRouter({
       meta: { requiresAuth: false, cardless: true },
     },
     {
+      path: '/activity/:id/poster',
+      name: 'activity-poster',
+      component: () => import('@/features/poster/views/PosterView.vue'),
+      meta: { requiresAuth: false, cardless: true },
+    },
+    {
       path: '/health',
       component: () => import('@/features/health/views/HealthView.vue'),
       // Cardless: the health shell supplies its own sidebar + content surfaces.
@@ -282,13 +288,6 @@ const router = createRouter({
       component: () => import('@/features/integrations/views/StravaCallbackView.vue'),
       // Transient OAuth landing: finishes the link then redirects to settings.
       meta: { requiresAuth: true, bare: true },
-    },
-    {
-      path: '/notifications',
-      name: 'notifications',
-      component: () => import('@/features/notifications/views/NotificationsView.vue'),
-      // Cardless: the view supplies its own list surface instead of the shared card.
-      meta: { requiresAuth: true, cardless: true },
     },
     {
       path: '/menu',

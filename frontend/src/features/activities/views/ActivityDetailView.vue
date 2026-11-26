@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { ArrowLeft } from '@lucide/vue'
+import { ArrowLeft, ImageDown } from '@lucide/vue'
 
 import type { ActivityOwner } from '@/features/activities/types'
 
@@ -360,6 +360,12 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
               :visibility="metricVisibility"
             />
           </div>
+          <Button as-child variant="outline" size="sm" class="self-start">
+            <RouterLink :to="{ name: 'activity-poster', params: { id: activity.id } }">
+              <ImageDown class="size-4" />
+              {{ t('poster.open') }}
+            </RouterLink>
+          </Button>
         </Card>
 
         <ActivityPrivacyAlerts :activity="activity" :current-user-id="currentUserId" />

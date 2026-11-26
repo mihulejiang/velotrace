@@ -1,0 +1,55 @@
+{
+  "title": "Share image",
+  "subtitle": "Put the ride's route and stats on a map or your own photo, then save it as an image.",
+  "open": "Create share image",
+  "back": "Back to activity",
+  "save": "Save image",
+  "saving": "Saving…",
+  "saveError": "Couldn't create the image. Try another background.",
+  "loading": "Loading activity…",
+  "notFound": "This activity can't be turned into an image.",
+  "size": {
+    "label": "Size",
+    "portrait": "4:5",
+    "square": "1:1",
+    "story": "9:16",
+    "landscape": "16:9"
+  },
+  "background": {
+    "label": "Background",
+    "map": "Map",
+    "photo": "Activity photo",
+    "local": "My photo",
+    "color": "Solid colour",
+    "pickLocal": "Choose a photo",
+    "localHint": "The photo stays on this device; it is not uploaded.",
+    "noPhotos": "This activity has no photos yet."
+  },
+  "mapStyle": {
+    "label": "Map style",
+    "cycling": "Cycling",
+    "topo": "Topo",
+    "satellite": "Satellite",
+    "dark": "Dark",
+    "mono": "Mono",
+    "vintage": "Vintage",
+    "midnight": "Midnight",
+    "blank": "Route only",
+    "hint": "Drag and zoom the preview to frame the route."
+  },
+  "route": {
+    "label": "Route colour"
+  },
+  "text": {
+    "label": "Text",
+    "title": "Title",
+    "light": "Light text",
+    "dark": "Dark text",
+    "scrim": "Shade behind text",
+    "profile": "Elevation profile",
+    "brand": "Watermark"
+  },
+  "metrics": {
+    "label": "Stats"
+  }
+}

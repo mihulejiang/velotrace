@@ -8,7 +8,6 @@ import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import AppLogo from '@/components/AppLogo.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
-import NotificationsMenu from '@/features/notifications/components/NotificationsMenu.vue'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -119,16 +118,6 @@ const profileRoute = computed<RouteLocationRaw>(() =>
         <div class="hidden items-center gap-2 lg:flex">
           <LocaleSwitcher />
           <ThemeToggle />
-        </div>
-
-        <!-- Notifications: the desktop dropdown preview. On mobile the bottom
-             nav's Alerts tab is the notifications entry point, so the navbar
-             intentionally renders no bell there.
-             NotificationsMenu's root is reka-ui's renderless PopoverRoot, so a
-             class bound on the component has no element to land on; wrap it so
-             the responsive `hidden lg:block` actually hides it on mobile. -->
-        <div v-if="auth.isAuthenticated" class="hidden lg:block">
-          <NotificationsMenu />
         </div>
 
         <!-- User menu (the navbar only renders for authenticated users) -->
