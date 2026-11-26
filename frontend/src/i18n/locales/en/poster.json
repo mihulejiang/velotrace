@@ -38,18 +38,71 @@
     "hint": "Drag and zoom the preview to frame the route."
   },
   "route": {
-    "label": "Route colour"
+    "label": "Route colour",
+    "overlay": "Route overlay",
+    "2d": "2D",
+    "3d": "3D",
+    "opacity": "Opacity",
+    "size": "Size",
+    "rotation": "Rotation",
+    "tilt": "Tilt",
+    "exaggeration": "Relief",
+    "dragHint": "Drag the route on the preview to move it",
+    "reset": "Reset"
   },
   "text": {
     "label": "Text",
     "title": "Title",
     "light": "Light text",
     "dark": "Dark text",
-    "scrim": "Shade behind text",
+    "scrim": "Text shade",
     "profile": "Elevation profile",
     "brand": "Watermark"
   },
-  "metrics": {
-    "label": "Stats"
+  "template": {
+    "label": "Template",
+    "classic": "Classic",
+    "climb": "Climb",
+    "training": "Training",
+    "minimal": "Minimal"
+  },
+  "layout": {
+    "label": "Layout",
+    "grid": "Grid",
+    "hero": "Hero number",
+    "strip": "Single row"
+  },
+  "fields": {
+    "label": "Data fields",
+    "add": "Add a field…",
+    "custom": "Custom text",
+    "customDefaultLabel": "Note",
+    "customLabel": "Label",
+    "customValue": "Value",
+    "labelAria": "Field label",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "remove": "Remove field",
+    "overflow": "This layout shows the first {count} fields; greyed ones are hidden."
+  },
+  "field": {
+    "distance": "Distance",
+    "time": "Moving time",
+    "elapsedTime": "Elapsed time",
+    "avgSpeed": "Avg speed",
+    "maxSpeed": "Max speed",
+    "elevationGain": "Elevation gain",
+    "elevationLoss": "Elevation loss",
+    "maxElevation": "Max elevation",
+    "maxGrade": "Max grade",
+    "avgPower": "Avg power",
+    "maxPower": "Max power",
+    "normalizedPower": "Normalized power",
+    "avgHr": "Avg heart rate",
+    "maxHr": "Max heart rate",
+    "avgCadence": "Avg cadence",
+    "calories": "Calories",
+    "date": "Date",
+    "location": "Location"
   }
 }

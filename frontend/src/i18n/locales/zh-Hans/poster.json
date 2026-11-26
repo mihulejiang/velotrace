@@ -38,18 +38,71 @@
     "hint": "可在预览中拖动、缩放地图调整构图。"
   },
   "route": {
-    "label": "路线颜色"
+    "label": "路线颜色",
+    "overlay": "轨迹叠加",
+    "2d": "2D",
+    "3d": "3D",
+    "opacity": "透明度",
+    "size": "大小",
+    "rotation": "旋转",
+    "tilt": "俯仰",
+    "exaggeration": "海拔夸张",
+    "dragHint": "可在预览上拖动轨迹调整位置",
+    "reset": "复位"
   },
   "text": {
     "label": "文字",
     "title": "标题",
     "light": "浅色文字",
     "dark": "深色文字",
-    "scrim": "文字底部遮罩",
+    "scrim": "文字遮罩",
     "profile": "海拔剖面",
     "brand": "水印"
   },
-  "metrics": {
-    "label": "数据"
+  "template": {
+    "label": "模板",
+    "classic": "经典",
+    "climb": "爬坡",
+    "training": "训练",
+    "minimal": "极简"
+  },
+  "layout": {
+    "label": "排版",
+    "grid": "网格",
+    "hero": "大数字",
+    "strip": "单行"
+  },
+  "fields": {
+    "label": "数据字段",
+    "add": "添加字段…",
+    "custom": "自定义文字",
+    "customDefaultLabel": "备注",
+    "customLabel": "名称",
+    "customValue": "内容",
+    "labelAria": "字段名称",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "remove": "删除字段",
+    "overflow": "当前排版只显示前 {count} 个字段，变灰的不会出现在图上。"
+  },
+  "field": {
+    "distance": "距离",
+    "time": "骑行时间",
+    "elapsedTime": "总耗时",
+    "avgSpeed": "平均速度",
+    "maxSpeed": "最高速度",
+    "elevationGain": "累计爬升",
+    "elevationLoss": "累计下降",
+    "maxElevation": "最高海拔",
+    "maxGrade": "最大坡度",
+    "avgPower": "平均功率",
+    "maxPower": "最大功率",
+    "normalizedPower": "标准化功率",
+    "avgHr": "平均心率",
+    "maxHr": "最大心率",
+    "avgCadence": "平均踏频",
+    "calories": "卡路里",
+    "date": "日期",
+    "location": "地点"
   }
 }

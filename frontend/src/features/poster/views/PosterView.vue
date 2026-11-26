@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { ArrowLeft, Download, ImagePlus } from '@lucide/vue'
+import { ArrowDown, ArrowLeft, ArrowUp, Download, ImagePlus, Move, X } from '@lucide/vue'
 
 import type { ActivityMedia } from '@/features/activities/types'
 
@@ -11,6 +11,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { resolveImageSource } from '@/components/ui/image/imageSource'
 import { useToasts } from '@/composables/useToasts'
@@ -23,7 +24,6 @@ import {
   useActivityStreamsQuery,
   useDisplayUnits,
 } from '@/features/activities/composables/useActivityDetail'
-import { buildActivityMetrics } from '@/features/activities/utils/metrics'
 import {
   buildMetricVisibility,
   canViewField,
@@ -36,7 +36,24 @@ import { isUuid } from '@/utils/validation'
 import PosterMap from '../components/PosterMap.vue'
 import { POSTER_MAP_STYLES, posterAttribution } from '../utils/posterMapStyles'
 import { POSTER_SIZES, type PosterSizeId } from '../utils/posterLayout'
-import { drawCover, drawPosterOverlay, type PosterContent } from '../utils/posterRender'
+import {
+  drawCover,
+  drawPosterOverlay,
+  type PosterContent,
+  type PosterMetric,
+} from '../utils/posterRender'
+import {
+  buildPosterFieldCatalog,
+  newEntryId,
+  POSTER_FIELD_KEYS,
+  POSTER_TEMPLATES,
+  templateEntries,
+  type PosterFieldEntry,
+  type PosterFieldKey,
+  type PosterLayout,
+  type PosterTemplate,
+} from '../utils/posterFields'
+import type { RouteSample } from '../utils/route3d'
 
 type BackgroundKind = 'map' | 'photo' | 'local' | 'color'
 
@@ -76,14 +93,17 @@ const routeCoords = computed(() =>
   canShowRoute.value ? track.value.map((p) => [p.lng, p.lat] as const) : [],
 )
 
-const metricTiles = computed(() =>
+// Every field this activity can show this viewer, formatted once.
+const catalog = computed(() =>
   activity.value
-    ? buildActivityMetrics(
+    ? buildPosterFieldCatalog(
         activity.value,
+        track.value,
         units.value,
         buildMetricVisibility(activity.value, currentUserId.value),
+        locale.value,
       )
-    : [],
+    : {},
 )
 
 // --- Options ---
@@ -100,11 +120,88 @@ const ROUTE_COLORS = ['#f97316', '#e11d48', '#facc15', '#22d3ee', '#22c55e', '#f
 const BACKGROUND_COLORS = ['#0f172a', '#1a1a18', '#14532d', '#7c2d12', '#f1efe8']
 const backgroundColor = ref(BACKGROUND_COLORS[0]!)
 const textTheme = ref<'light' | 'dark'>('light')
-const scrim = ref(true)
+/** Strength of the gradient behind the text, 0–1. */
+const scrim = ref(0.7)
 const showProfile = ref(true)
 const showBrand = ref(true)
 const title = ref('')
-const selectedMetrics = ref<string[]>([])
+
+// --- Data fields: template, placed fields, layout ---
+const templateId = ref<PosterTemplate['id'] | null>(null)
+const layout = ref<PosterLayout>('grid')
+const entries = ref<PosterFieldEntry[]>([])
+
+function applyTemplate(template: PosterTemplate): void {
+  templateId.value = template.id
+  layout.value = template.layout
+  entries.value = templateEntries(template, catalog.value)
+}
+
+/** Catalog fields not yet on the poster, for the "add field" menu. */
+const addableKeys = computed(() =>
+  POSTER_FIELD_KEYS.filter(
+    (key) => catalog.value[key] && !entries.value.some((e) => e.key === key),
+  ),
+)
+const addChoice = ref('')
+watch(addChoice, (choice) => {
+  if (!choice) return
+  entries.value = [
+    ...entries.value,
+    {
+      id: newEntryId(),
+      key: choice as PosterFieldKey | 'custom',
+      label: choice === 'custom' ? t('poster.fields.customDefaultLabel') : '',
+      value: '',
+    },
+  ]
+  templateId.value = null
+  addChoice.value = ''
+})
+
+function moveEntry(index: number, delta: -1 | 1): void {
+  const next = [...entries.value]
+  const [item] = next.splice(index, 1)
+  if (!item) return
+  next.splice(index + delta, 0, item)
+  entries.value = next
+  templateId.value = null
+}
+
+function removeEntry(id: string): void {
+  entries.value = entries.value.filter((e) => e.id !== id)
+  templateId.value = null
+}
+
+function defaultLabel(entry: PosterFieldEntry): string {
+  const field = entry.key === 'custom' ? null : catalog.value[entry.key]
+  return field ? t(field.labelKey) : ''
+}
+
+/** How many fields the chosen layout can show. */
+const layoutCapacity = computed(() => {
+  const landscape = size.value.width > size.value.height
+  if (layout.value === 'strip') return landscape ? 6 : 4
+  if (layout.value === 'hero') return 1 + (landscape ? 5 : 4)
+  return Infinity
+})
+
+// --- Route overlay on photo / plain backgrounds ---
+const routeMode = ref<'2d' | '3d'>('2d')
+const routeOpacity = ref(1)
+const routeScale = ref(1)
+const routeBearing = ref(0)
+const routePitch = ref(55)
+const routeExaggeration = ref(1.5)
+const routeOffset = ref({ x: 0, y: 0 })
+const MAX_ROUTE_SAMPLES = 600
+const routeSamples = computed<RouteSample[]>(() => {
+  if (!canShowRoute.value) return []
+  const step = Math.max(1, Math.ceil(track.value.length / MAX_ROUTE_SAMPLES))
+  return track.value
+    .filter((_, i) => i % step === 0 || i === track.value.length - 1)
+    .map((p) => [p.lng, p.lat, p.elevationM] as const)
+})
 
 watch(
   activity,
@@ -115,24 +212,17 @@ watch(
   { immediate: true },
 )
 watch(
-  metricTiles,
-  (tiles) => {
-    if (selectedMetrics.value.length === 0)
-      selectedMetrics.value = tiles.slice(0, 4).map((m) => m.key)
+  catalog,
+  (fields) => {
+    if (entries.value.length === 0 && Object.keys(fields).length > 0) {
+      applyTemplate(POSTER_TEMPLATES[0]!)
+    }
   },
   { immediate: true },
 )
 watch(canShowRoute, (can) => {
   if (!can && background.value === 'map') background.value = 'color'
 })
-
-function toggleMetric(key: string): void {
-  selectedMetrics.value = selectedMetrics.value.includes(key)
-    ? selectedMetrics.value.filter((k) => k !== key)
-    : metricTiles.value
-        .filter((m) => m.key === key || selectedMetrics.value.includes(m.key))
-        .map((m) => m.key)
-}
 
 const subtitle = computed(() => {
   const a = activity.value
@@ -149,16 +239,35 @@ const content = computed<PosterContent>(() => {
   return {
     title: title.value,
     subtitle: subtitle.value,
-    metrics: metricTiles.value
-      .filter((m) => selectedMetrics.value.includes(m.key))
-      .map((m) => ({
-        label: t(m.labelKey),
-        value: m.value,
-        unit: m.unit ? unitLabel(m.unit) : '',
-      })),
+    metrics: entries.value.flatMap((entry): PosterMetric[] => {
+      const label = entry.label.trim() || defaultLabel(entry)
+      if (entry.key === 'custom') {
+        return entry.value.trim() ? [{ label, value: entry.value.trim(), unit: '' }] : []
+      }
+      const field = catalog.value[entry.key]
+      return field
+        ? [{ label, value: field.value, unit: field.unit ? unitLabel(field.unit) : '' }]
+        : []
+    }),
+    layout: layout.value,
     elevations: showProfile.value ? elevations.filter((_, i) => i % step === 0) : null,
     // On the map the route is a map layer; elsewhere the overlay draws its shape.
-    route: background.value === 'map' || !canShowRoute.value ? null : routeCoords.value,
+    route:
+      background.value === 'map' || !canShowRoute.value
+        ? null
+        : {
+            samples: routeSamples.value,
+            view: {
+              mode: routeMode.value,
+              bearing: routeBearing.value,
+              pitch: routePitch.value,
+              exaggeration: routeExaggeration.value,
+            },
+            opacity: routeOpacity.value,
+            scale: routeScale.value,
+            offsetX: routeOffset.value.x,
+            offsetY: routeOffset.value.y,
+          },
     routeColor: routeColor.value,
     brand: showBrand.value ? config.value.branding.appName : null,
     attribution:
@@ -260,6 +369,28 @@ onMounted(async () => {
   redraw()
 })
 
+// --- Dragging the route on the preview (photo / plain backgrounds) ---
+const previewBox = ref<HTMLElement | null>(null)
+let drag: { x: number; y: number; start: { x: number; y: number } } | null = null
+
+function onDragStart(event: PointerEvent): void {
+  drag = { x: event.clientX, y: event.clientY, start: { ...routeOffset.value } }
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+}
+
+function onDragMove(event: PointerEvent): void {
+  const box = previewBox.value?.getBoundingClientRect()
+  if (!drag || !box) return
+  routeOffset.value = {
+    x: drag.start.x + (event.clientX - drag.x) / box.width,
+    y: drag.start.y + (event.clientY - drag.y) / box.height,
+  }
+}
+
+function onDragEnd(): void {
+  drag = null
+}
+
 // --- Saving ---
 const saving = ref(false)
 
@@ -336,6 +467,7 @@ const chip = (active: boolean) =>
       <!-- Preview: canvases at export resolution, scaled down by CSS. -->
       <div class="flex justify-center">
         <div
+          ref="previewBox"
           class="relative overflow-hidden rounded-card border border-border bg-muted"
           :style="{
             aspectRatio: `${size.width} / ${size.height}`,
@@ -363,6 +495,16 @@ const chip = (active: boolean) =>
             :width="size.width"
             :height="size.height"
             class="pointer-events-none absolute inset-0 size-full"
+          />
+          <!-- Drag the route overlay into place on photo / plain backgrounds. -->
+          <div
+            v-if="background !== 'map' && canShowRoute"
+            class="absolute inset-0 cursor-move touch-none"
+            :title="t('poster.route.dragHint')"
+            @pointerdown="onDragStart"
+            @pointermove="onDragMove"
+            @pointerup="onDragEnd"
+            @pointercancel="onDragEnd"
           />
         </div>
       </div>
@@ -465,6 +607,98 @@ const chip = (active: boolean) =>
         </div>
 
         <div v-if="canShowRoute" class="flex flex-col gap-2">
+          <template v-if="background !== 'map'">
+            <div class="flex items-center justify-between gap-2">
+              <Label>{{ t('poster.route.overlay') }}</Label>
+              <div class="flex gap-1.5">
+                <button
+                  v-for="mode in ['2d', '3d'] as const"
+                  :key="mode"
+                  type="button"
+                  class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+                  :class="chip(routeMode === mode)"
+                  @click="routeMode = mode"
+                >
+                  {{ t(`poster.route.${mode}`) }}
+                </button>
+              </div>
+            </div>
+            <label class="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-hint">
+              {{ t('poster.route.opacity') }}
+              <input
+                v-model.number="routeOpacity"
+                type="range"
+                min="0.1"
+                max="1"
+                step="0.05"
+                class="accent-primary"
+              />
+              <span class="text-end tabular-nums">{{ Math.round(routeOpacity * 100) }}%</span>
+            </label>
+            <label class="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-hint">
+              {{ t('poster.route.size') }}
+              <input
+                v-model.number="routeScale"
+                type="range"
+                min="0.3"
+                max="1.6"
+                step="0.05"
+                class="accent-primary"
+              />
+              <span class="text-end tabular-nums">{{ Math.round(routeScale * 100) }}%</span>
+            </label>
+            <label class="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-hint">
+              {{ t('poster.route.rotation') }}
+              <input
+                v-model.number="routeBearing"
+                type="range"
+                min="-180"
+                max="180"
+                step="5"
+                class="accent-primary"
+              />
+              <span class="text-end tabular-nums">{{ routeBearing }}°</span>
+            </label>
+            <template v-if="routeMode === '3d'">
+              <label class="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-hint">
+                {{ t('poster.route.tilt') }}
+                <input
+                  v-model.number="routePitch"
+                  type="range"
+                  min="20"
+                  max="75"
+                  step="1"
+                  class="accent-primary"
+                />
+                <span class="text-end tabular-nums">{{ routePitch }}°</span>
+              </label>
+              <label class="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-hint">
+                {{ t('poster.route.exaggeration') }}
+                <input
+                  v-model.number="routeExaggeration"
+                  type="range"
+                  min="0"
+                  max="4"
+                  step="0.1"
+                  class="accent-primary"
+                />
+                <span class="text-end tabular-nums">{{ routeExaggeration.toFixed(1) }}×</span>
+              </label>
+            </template>
+            <div class="flex items-center justify-between gap-2">
+              <p class="inline-flex items-center gap-1 text-hint">
+                <Move class="size-3.5" aria-hidden="true" />
+                {{ t('poster.route.dragHint') }}
+              </p>
+              <Button
+                variant="ghost"
+                size="sm"
+                @click="((routeOffset = { x: 0, y: 0 }), (routeScale = 1), (routeBearing = 0))"
+              >
+                {{ t('poster.route.reset') }}
+              </Button>
+            </div>
+          </template>
           <Label>{{ t('poster.route.label') }}</Label>
           <div class="flex gap-1.5">
             <button
@@ -495,25 +729,124 @@ const chip = (active: boolean) =>
               {{ t(`poster.text.${tone}`) }}
             </button>
           </div>
-          <Switch v-model="scrim">{{ t('poster.text.scrim') }}</Switch>
+          <label class="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-hint">
+            {{ t('poster.text.scrim') }}
+            <input
+              v-model.number="scrim"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              class="accent-primary"
+            />
+            <span class="text-end tabular-nums">{{ Math.round(scrim * 100) }}%</span>
+          </label>
           <Switch v-model="showProfile">{{ t('poster.text.profile') }}</Switch>
           <Switch v-model="showBrand">{{ t('poster.text.brand') }}</Switch>
         </div>
 
         <div class="flex flex-col gap-2">
-          <Label>{{ t('poster.metrics.label') }}</Label>
+          <Label>{{ t('poster.template.label') }}</Label>
           <div class="flex flex-wrap gap-1.5">
             <button
-              v-for="m in metricTiles"
-              :key="m.key"
+              v-for="tpl in POSTER_TEMPLATES"
+              :key="tpl.id"
               type="button"
               class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
-              :class="chip(selectedMetrics.includes(m.key))"
-              @click="toggleMetric(m.key)"
+              :class="chip(templateId === tpl.id)"
+              @click="applyTemplate(tpl)"
             >
-              {{ t(m.labelKey) }}
+              {{ t(tpl.labelKey) }}
             </button>
           </div>
+          <div class="flex items-center gap-2">
+            <span class="text-hint">{{ t('poster.layout.label') }}</span>
+            <div class="flex gap-1.5">
+              <button
+                v-for="value in ['grid', 'hero', 'strip'] as const"
+                :key="value"
+                type="button"
+                class="rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors"
+                :class="chip(layout === value)"
+                @click="layout = value"
+              >
+                {{ t(`poster.layout.${value}`) }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <Label>{{ t('poster.fields.label') }}</Label>
+          <ul class="flex flex-col gap-1.5">
+            <li
+              v-for="(entry, index) in entries"
+              :key="entry.id"
+              class="flex items-center gap-1.5 rounded-input border border-border p-1.5"
+              :class="index >= layoutCapacity && 'opacity-50'"
+            >
+              <div class="flex min-w-0 flex-1 flex-col gap-1">
+                <Input
+                  v-model="entry.label"
+                  class="h-7 px-2 text-xs"
+                  :placeholder="defaultLabel(entry) || t('poster.fields.customLabel')"
+                  :aria-label="t('poster.fields.labelAria')"
+                />
+                <Input
+                  v-if="entry.key === 'custom'"
+                  v-model="entry.value"
+                  class="h-7 px-2 text-xs"
+                  :placeholder="t('poster.fields.customValue')"
+                  :aria-label="t('poster.fields.customValue')"
+                />
+                <span v-else class="truncate px-1 text-hint tabular-nums">
+                  {{ catalog[entry.key]?.value }}
+                  {{ catalog[entry.key]?.unit ? unitLabel(catalog[entry.key]!.unit!) : '' }}
+                </span>
+              </div>
+              <div class="flex shrink-0 flex-col">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  class="size-6"
+                  :disabled="index === 0"
+                  :aria-label="t('poster.fields.moveUp')"
+                  @click="moveEntry(index, -1)"
+                >
+                  <ArrowUp class="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  class="size-6"
+                  :disabled="index === entries.length - 1"
+                  :aria-label="t('poster.fields.moveDown')"
+                  @click="moveEntry(index, 1)"
+                >
+                  <ArrowDown class="size-3.5" />
+                </Button>
+              </div>
+              <Button
+                variant="ghostDestructive"
+                size="icon-sm"
+                class="size-7 shrink-0"
+                :aria-label="t('poster.fields.remove')"
+                @click="removeEntry(entry.id)"
+              >
+                <X class="size-3.5" />
+              </Button>
+            </li>
+          </ul>
+          <p v-if="entries.length > layoutCapacity" class="text-hint">
+            {{ t('poster.fields.overflow', { count: layoutCapacity }) }}
+          </p>
+          <Select v-model="addChoice" class="h-8 text-xs" :aria-label="t('poster.fields.add')">
+            <option value="">{{ t('poster.fields.add') }}</option>
+            <option v-for="key in addableKeys" :key="key" :value="key">
+              {{ t(`poster.field.${key}`) }} · {{ catalog[key]?.value }}
+            </option>
+            <option value="custom">{{ t('poster.fields.custom') }}</option>
+          </Select>
         </div>
       </Card>
     </div>

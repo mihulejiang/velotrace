@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { posterBlocks, type PosterContent } from '@/features/poster/utils/posterRender'
+import {
+  posterBlocks,
+  routeOverlayBox,
+  type PosterContent,
+} from '@/features/poster/utils/posterRender'
 
 function content(overrides: Partial<PosterContent> = {}): PosterContent {
   return {
@@ -12,11 +16,9 @@ function content(overrides: Partial<PosterContent> = {}): PosterContent {
       { label: 'Time', value: '1:04:45', unit: '' },
       { label: 'Power', value: '208', unit: 'W' },
     ],
+    layout: 'grid',
     elevations: [100, 200, 150],
-    route: [
-      [116, 40],
-      [116.1, 40.1],
-    ],
+    route: null,
     routeColor: '#f00',
     brand: 'VeloTrace',
     attribution: null,
@@ -47,5 +49,39 @@ describe('posterBlocks', () => {
 
   it('omits the profile block without elevation data', () => {
     expect(posterBlocks(1080, 1080, content({ elevations: [null, null] })).profile).toBeNull()
+  })
+
+  it('gives the hero layout a tall first row plus one row for the rest', () => {
+    const b = posterBlocks(1080, 1350, content({ layout: 'hero' }))
+    expect(b.metricColumns).toBe(3)
+    expect(b.metrics.height).toBeCloseTo(196 + 118)
+  })
+
+  it('keeps the strip layout to a single short row', () => {
+    const b = posterBlocks(1080, 1350, content({ layout: 'strip' }))
+    expect(b.metricColumns).toBe(4)
+    expect(b.metrics.height).toBeCloseTo(96)
+  })
+
+  it('leaves the most room for the route with the strip layout', () => {
+    const strip = posterBlocks(1080, 1350, content({ layout: 'strip' }))
+    const grid = posterBlocks(1080, 1350, content({ layout: 'grid' }))
+    expect(strip.route.height).toBeGreaterThan(grid.route.height)
+  })
+})
+
+describe('routeOverlayBox', () => {
+  const free = { x: 64, y: 64, width: 952, height: 600 }
+
+  it('fills the free area at scale 1 without offset', () => {
+    expect(routeOverlayBox(free, { scale: 1, offsetX: 0, offsetY: 0 }, 1080, 1350)).toEqual(free)
+  })
+
+  it('shrinks around the centre and moves by a share of the poster size', () => {
+    const box = routeOverlayBox(free, { scale: 0.5, offsetX: 0.1, offsetY: -0.1 }, 1080, 1350)
+    expect(box.width).toBeCloseTo(476)
+    expect(box.height).toBeCloseTo(300)
+    expect(box.x).toBeCloseTo(64 + 238 + 108)
+    expect(box.y).toBeCloseTo(64 + 150 - 135)
   })
 })

@@ -1,4 +1,6 @@
-import { coverCrop, fitRouteToBox, type Rect } from './posterLayout'
+import { coverCrop, type Rect } from './posterLayout'
+import type { PosterLayout } from './posterFields'
+import { projectRoute, type RouteSample, type RouteView } from './route3d'
 
 export interface PosterMetric {
   label: string
@@ -6,15 +8,29 @@ export interface PosterMetric {
   unit: string
 }
 
+/** The route drawn over a photo or plain background. */
+export interface PosterRouteOverlay {
+  samples: RouteSample[]
+  view: RouteView
+  /** 0–1. */
+  opacity: number
+  /** Size relative to the free area above the text (1 = fill it). */
+  scale: number
+  /** Offset of the route's centre, as a share of the poster width / height. */
+  offsetX: number
+  offsetY: number
+}
+
 /** What the overlay draws on top of the background. */
 export interface PosterContent {
   title: string
   subtitle: string
   metrics: PosterMetric[]
+  layout: PosterLayout
   /** Elevation samples for the mini profile, or `null` to omit it. */
   elevations: (number | null)[] | null
-  /** Route to draw as a shape (photo and plain backgrounds); `null` when the map already shows it. */
-  route: (readonly [number, number])[] | null
+  /** Route to draw (photo and plain backgrounds); `null` when the map already shows it. */
+  route: PosterRouteOverlay | null
   routeColor: string
   /** Watermark text, or `null` for none. */
   brand: string | null
@@ -25,8 +41,8 @@ export interface PosterContent {
 export interface PosterTheme {
   /** Light text on a dark scrim, or dark text on a light one. */
   text: 'light' | 'dark'
-  /** Whether to darken/lighten the lower part so the text stays legible. */
-  scrim: boolean
+  /** Strength of the gradient behind the text, 0 (none) to 1. */
+  scrim: number
   fontFamily: string
 }
 
@@ -42,8 +58,27 @@ export interface PosterBlocks {
 }
 
 const METRIC_ROW = 118
+const HERO_ROW = 196
+const STRIP_ROW = 96
 const TITLE_BLOCK = 120
 const PROFILE_BLOCK = 110
+
+/** Height of the metrics block for a layout, in 1080-based units. */
+function metricsLayout(
+  layout: PosterLayout,
+  count: number,
+  landscape: boolean,
+): { height: number; columns: number } {
+  if (count === 0) return { height: 0, columns: 1 }
+  if (layout === 'strip') return { height: STRIP_ROW, columns: Math.min(count, landscape ? 6 : 4) }
+  if (layout === 'hero') {
+    const rest = count - 1
+    const columns = Math.max(1, Math.min(rest, landscape ? 5 : 4))
+    return { height: HERO_ROW + (rest > 0 ? METRIC_ROW : 0), columns }
+  }
+  const columns = Math.min(count, landscape ? 4 : 3)
+  return { height: Math.ceil(count / columns) * METRIC_ROW, columns }
+}
 
 /**
  * Lays out the overlay: the text block (title, mini profile, metrics) is
@@ -58,9 +93,8 @@ export function posterBlocks(width: number, height: number, content: PosterConte
   const unit = Math.min(width, height) / 1080
   const padding = 64 * unit
   const innerWidth = width - padding * 2
-  const metricColumns = Math.min(Math.max(content.metrics.length, 1), width > height ? 4 : 3)
-  const metricRows = Math.ceil(content.metrics.length / metricColumns)
-  const metricsHeight = metricRows * METRIC_ROW * unit
+  const m = metricsLayout(content.layout, content.metrics.length, width > height)
+  const metricsHeight = m.height * unit
   const brandGap = content.brand || content.attribution ? 44 * unit : 0
 
   let y = height - padding - brandGap - metricsHeight
@@ -78,7 +112,7 @@ export function posterBlocks(width: number, height: number, content: PosterConte
     width: innerWidth,
     height: Math.max(0, y - padding * 1.5),
   }
-  return { unit, padding, route, title, profile, metrics, metricColumns }
+  return { unit, padding, route, title, profile, metrics, metricColumns: m.columns }
 }
 
 function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
@@ -112,7 +146,105 @@ export function drawCover(
 }
 
 /**
- * Draws the poster overlay (scrim, route shape, title, mini profile, metrics,
+ * The box the route overlay is fitted into: the free area above the text,
+ * resized by `scale` and moved by the offsets.
+ *
+ * @param free - The free area from {@link posterBlocks}.
+ * @param overlay - Scale and offsets.
+ * @param width - Poster width.
+ * @param height - Poster height.
+ * @returns The route box in pixels.
+ */
+export function routeOverlayBox(
+  free: Rect,
+  overlay: Pick<PosterRouteOverlay, 'scale' | 'offsetX' | 'offsetY'>,
+  width: number,
+  height: number,
+): Rect {
+  const w = free.width * overlay.scale
+  const h = free.height * overlay.scale
+  return {
+    x: free.x + (free.width - w) / 2 + overlay.offsetX * width,
+    y: free.y + (free.height - h) / 2 + overlay.offsetY * height,
+    width: w,
+    height: h,
+  }
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.replace('#', '').padEnd(6, '0').slice(0, 6), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+
+function drawRoute(
+  ctx: CanvasRenderingContext2D,
+  overlay: PosterRouteOverlay,
+  box: Rect,
+  color: string,
+  u: number,
+): void {
+  const projected = projectRoute(overlay.samples, overlay.view, box)
+  if (!projected) return
+  const { top, ground, segmentOrder } = projected
+  const [r, g, b] = hexToRgb(color)
+  const line = (pts: { x: number; y: number }[]): void => {
+    ctx.beginPath()
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
+  }
+
+  ctx.save()
+  ctx.globalAlpha = overlay.opacity
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
+
+  if (ground) {
+    // Curtain from the footprint up to the raised line, painted far to near.
+    const ys = top.map((p) => p.y)
+    const curtain = ctx.createLinearGradient(0, Math.min(...ys), 0, box.y + box.height)
+    curtain.addColorStop(0, `rgba(${r},${g},${b},0.55)`)
+    curtain.addColorStop(1, `rgba(${r},${g},${b},0.04)`)
+    ctx.fillStyle = curtain
+    for (const i of segmentOrder) {
+      ctx.beginPath()
+      ctx.moveTo(ground[i]!.x, ground[i]!.y)
+      ctx.lineTo(ground[i + 1]!.x, ground[i + 1]!.y)
+      ctx.lineTo(top[i + 1]!.x, top[i + 1]!.y)
+      ctx.lineTo(top[i]!.x, top[i]!.y)
+      ctx.closePath()
+      ctx.fill()
+    }
+    ctx.strokeStyle = `rgba(${r},${g},${b},0.35)`
+    ctx.lineWidth = 3 * u
+    line(ground)
+    ctx.stroke()
+  }
+
+  ctx.shadowColor = `rgba(${r},${g},${b},0.6)`
+  ctx.shadowBlur = 22 * u
+  ctx.strokeStyle = color
+  ctx.lineWidth = 9 * u
+  line(top)
+  ctx.stroke()
+  ctx.shadowBlur = 0
+
+  for (const [p, fill] of [
+    [top[0]!, '#22c55e'],
+    [top[top.length - 1]!, '#ef4444'],
+  ] as const) {
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, 11 * u, 0, Math.PI * 2)
+    ctx.fillStyle = '#ffffff'
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, 7 * u, 0, Math.PI * 2)
+    ctx.fillStyle = fill
+    ctx.fill()
+  }
+  ctx.restore()
+}
+
+/**
+ * Draws the poster overlay (scrim, route, title, mini profile, metrics,
  * watermark) at export resolution.
  *
  * @param ctx - Target context, sized `width` × `height`.
@@ -136,30 +268,21 @@ export function drawPosterOverlay(
   const font = (size: number, weight = 500) =>
     `${weight} ${Math.round(size * u)}px ${theme.fontFamily}`
 
-  if (theme.scrim) {
+  if (theme.scrim > 0) {
     const top = b.title.y - 120 * u
     const gradient = ctx.createLinearGradient(0, top, 0, height)
     const shade = light ? '0,0,0' : '255,255,255'
+    const s = Math.min(1, theme.scrim)
     gradient.addColorStop(0, `rgba(${shade},0)`)
-    gradient.addColorStop(0.35, `rgba(${shade},0.45)`)
-    gradient.addColorStop(1, `rgba(${shade},0.78)`)
+    gradient.addColorStop(0.35, `rgba(${shade},${0.58 * s})`)
+    gradient.addColorStop(1, `rgba(${shade},${0.95 * s})`)
     ctx.fillStyle = gradient
     ctx.fillRect(0, top, width, height - top)
   }
 
   if (content.route && b.route.height > 40 * u) {
-    const pts = fitRouteToBox(content.route, b.route)
-    ctx.save()
-    ctx.lineJoin = 'round'
-    ctx.lineCap = 'round'
-    ctx.shadowColor = 'rgba(0,0,0,0.35)'
-    ctx.shadowBlur = 18 * u
-    ctx.strokeStyle = content.routeColor
-    ctx.lineWidth = 10 * u
-    ctx.beginPath()
-    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
-    ctx.stroke()
-    ctx.restore()
+    const box = routeOverlayBox(b.route, content.route, width, height)
+    drawRoute(ctx, content.route, box, content.routeColor, u)
   }
 
   ctx.textBaseline = 'alphabetic'
@@ -194,26 +317,50 @@ export function drawPosterOverlay(
     ctx.restore()
   }
 
-  const colWidth = b.metrics.width / b.metricColumns
-  content.metrics.forEach((m, i) => {
-    const col = i % b.metricColumns
-    const row = Math.floor(i / b.metricColumns)
-    const x = b.metrics.x + col * colWidth
-    const y = b.metrics.y + row * METRIC_ROW * u
+  /** One label + value (+ unit) cell at the given sizes. */
+  const cell = (
+    m: PosterMetric,
+    x: number,
+    y: number,
+    maxWidth: number,
+    labelSize: number,
+    valueSize: number,
+  ): void => {
     ctx.fillStyle = muted
-    ctx.font = font(26, 500)
-    ctx.fillText(fitText(ctx, m.label, colWidth - 16 * u), x, y + 30 * u)
+    ctx.font = font(labelSize, 500)
+    ctx.fillText(fitText(ctx, m.label, maxWidth), x, y + labelSize * 1.15 * u)
     ctx.fillStyle = ink
-    ctx.font = font(58, 600)
-    const value = fitText(ctx, m.value, colWidth - 16 * u)
-    ctx.fillText(value, x, y + 92 * u)
+    ctx.font = font(valueSize, 600)
+    const baseline = y + (labelSize * 1.3 + valueSize) * u
+    const value = fitText(ctx, m.value, maxWidth)
+    ctx.fillText(value, x, baseline)
     if (m.unit) {
       const vw = ctx.measureText(value).width
       ctx.fillStyle = muted
-      ctx.font = font(26, 500)
-      ctx.fillText(m.unit, x + vw + 8 * u, y + 92 * u)
+      ctx.font = font(Math.max(22, valueSize * 0.42), 500)
+      ctx.fillText(m.unit, x + vw + 8 * u, baseline)
     }
-  })
+  }
+
+  const metrics = content.metrics
+  const colWidth = b.metrics.width / b.metricColumns
+  if (content.layout === 'hero' && metrics.length > 0) {
+    cell(metrics[0]!, b.metrics.x, b.metrics.y, b.metrics.width, 30, 132)
+    metrics.slice(1, 1 + b.metricColumns).forEach((m, i) => {
+      cell(m, b.metrics.x + i * colWidth, b.metrics.y + HERO_ROW * u, colWidth - 16 * u, 24, 52)
+    })
+  } else if (content.layout === 'strip') {
+    metrics.slice(0, b.metricColumns).forEach((m, i) => {
+      cell(m, b.metrics.x + i * colWidth, b.metrics.y, colWidth - 16 * u, 22, 44)
+    })
+  } else {
+    metrics.forEach((m, i) => {
+      const col = i % b.metricColumns
+      const row = Math.floor(i / b.metricColumns)
+      const y = b.metrics.y + row * METRIC_ROW * u
+      cell(m, b.metrics.x + col * colWidth, y, colWidth - 16 * u, 26, 58)
+    })
+  }
 
   const footerY = height - b.padding + 8 * u
   if (content.brand) {
