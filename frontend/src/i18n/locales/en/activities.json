@@ -47,7 +47,9 @@
     "empty": {
       "title": "No activities yet",
       "description": "Import a workout file or connect Strava or Garmin Connect to see your activities here.",
-      "filteredTitle": "No activities match your filters."
+      "filteredTitle": "No activities match your filters.",
+      "importAction": "Import files",
+      "connectAction": "Connect Strava or Garmin"
     },
     "error": {
       "title": "Couldn't load activities",

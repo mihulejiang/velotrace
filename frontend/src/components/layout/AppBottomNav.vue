@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Bell, Bike, Heart, House, Menu, type LucideIcon } from '@lucide/vue'
+import { Bell, Flame, House, List, Menu, type LucideIcon } from '@lucide/vue'
 
 import { useUnreadNotificationsCount } from '@/features/notifications/composables/useNotifications'
 import { useAuthStore } from '@/features/auth/stores/auth'
@@ -26,21 +26,21 @@ const alertsLabel = computed(() =>
 )
 
 /**
- * Leading destinations of the mobile bottom bar, mirroring v1's
- * NavbarBottomMobileComponent. Alerts and Menu render separately because they
- * carry an unread indicator / fixed destination.
+ * Leading destinations of the mobile bottom bar: the ride-centred pages.
+ * Alerts and Menu render separately because they carry an unread indicator /
+ * fixed destination; summary, gear and health are reached from Menu.
  */
 const links = computed<BottomNavLink[]>(() => [
   { name: 'home', label: t('nav.home'), icon: House },
-  { name: 'gears', label: t('nav.gear'), icon: Bike },
-  { name: 'health', label: t('nav.health'), icon: Heart },
+  { name: 'activities', label: t('nav.activities'), icon: List },
+  { name: 'heatmap', label: t('nav.heatmap'), icon: Flame },
 ])
 </script>
 
 <template>
   <!--
     Mobile primary navigation. Mirrors the v1 bottom navbar: a sticky bar
-    pinned to the bottom on small screens (Home, Gear, Health, Alerts, Menu),
+    pinned to the bottom on small screens (Home, Rides, Heatmap, Alerts, Menu),
     hidden from `lg` up where the top navbar takes over. Authenticated only.
   -->
   <nav

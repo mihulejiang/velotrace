@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { RouterLink, useRoute, type RouteLocationRaw } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, LogOut, Settings } from '@lucide/vue'
+import { ChevronDown, Heart, LogOut, Settings } from '@lucide/vue'
 
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
@@ -152,6 +152,12 @@ const profileRoute = computed<RouteLocationRaw>(() =>
                   size-class="size-4"
                 />
                 <span>{{ t('nav.profile') }}</span>
+              </RouterLink>
+            </DropdownMenuItem>
+            <DropdownMenuItem as-child>
+              <RouterLink :to="{ name: 'health' }">
+                <Heart class="size-4" />
+                <span>{{ t('nav.health') }}</span>
               </RouterLink>
             </DropdownMenuItem>
             <DropdownMenuItem as-child>

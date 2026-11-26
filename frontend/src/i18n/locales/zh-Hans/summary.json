@@ -1,8 +1,8 @@
 {
-  "title": "摘要",
+  "title": "统计",
   "subtitle": "查看您的训练总量和长期趋势。",
   "viewType": {
-    "label": "摘要周期",
+    "label": "统计周期",
     "week": "周",
     "month": "月",
     "year": "年",

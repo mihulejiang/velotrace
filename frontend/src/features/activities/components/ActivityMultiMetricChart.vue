@@ -9,9 +9,11 @@ import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemet
 import type { Units } from '@/features/activities/utils/format'
 
 import { Card } from '@/components/ui/card'
+import { installChartTheme } from '@/lib/chartTheme'
 import { themeColor } from '@/lib/themeColor'
 
 Chart.register(...registerables, zoomPlugin)
+installChartTheme()
 
 type OverlayMetric = 'elevation' | 'grade' | 'speed' | 'hr' | 'power' | 'cadence'
 

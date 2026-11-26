@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Activity, Calendar, LogOut, Search, Settings, User } from '@lucide/vue'
+import { Activity, Bike, Calendar, Heart, LogOut, Search, Settings, User } from '@lucide/vue'
 
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
@@ -36,7 +36,7 @@ const profileRoute = computed<RouteLocationRaw>(() =>
   <!--
     Mobile-only "Menu" destination reached from the bottom navigation. Mirrors
     the v1 MenuMobileView: stacked, full-width, touch-friendly groups (Search;
-    Activities/Summary; Settings/Profile; Logout) plus the footer (which is
+    Activities/Summary; Gear/Health; Settings/Profile; Logout) plus the footer (which is
     hidden in the main shell on small screens).
   -->
   <section class="flex flex-col gap-3">
@@ -72,6 +72,25 @@ const profileRoute = computed<RouteLocationRaw>(() =>
         >
           <Calendar class="size-4" />
           <span>{{ t('nav.summary') }}</span>
+        </RouterLink>
+      </Card>
+
+      <!-- Gear / Health -->
+      <Card padding="none" class="overflow-hidden">
+        <RouterLink
+          :to="{ name: 'gears' }"
+          class="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-accent hover:text-accent-foreground"
+        >
+          <Bike class="size-4" />
+          <span>{{ t('nav.gear') }}</span>
+        </RouterLink>
+        <hr class="border-border" />
+        <RouterLink
+          :to="{ name: 'health' }"
+          class="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-accent hover:text-accent-foreground"
+        >
+          <Heart class="size-4" />
+          <span>{{ t('nav.health') }}</span>
         </RouterLink>
       </Card>
 

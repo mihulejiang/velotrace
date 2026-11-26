@@ -15,18 +15,12 @@ import type {
   ChartRenderOptions,
 } from '@/composables/useChartProvider'
 import { numberLocale } from '@/utils/formatNumber'
+import { DEFAULT_CHART_PALETTE, installChartTheme } from '@/lib/chartTheme'
 
 Chart.register(...registerables, zoomPlugin)
+installChartTheme()
 
-/** Design-token-aligned series palette, brand teal first. */
-export const DEFAULT_CHART_PALETTE: readonly string[] = [
-  '#1d9e75',
-  '#2563eb',
-  '#f59e0b',
-  '#ef4444',
-  '#8b5cf6',
-  '#14b8a6',
-]
+export { DEFAULT_CHART_PALETTE }
 
 /** Configuration for the Chart.js provider. */
 export interface ChartJsChartProviderConfig {

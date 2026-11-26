@@ -97,7 +97,8 @@ Slightly warm grays feel more organic and less "SaaS dashboard".
 ### Activity badge colors
 
 Each sport gets a consistent badge color so activities are recognizable when
-scanning a list. Endurain uses **conventional sport colors** (running red,
+scanning a list. Dark mode overrides each pair with a dark tint and light text
+(`.dark` block in `main.css`). Endurain uses **conventional sport colors** (running red,
 cycling green, swimming blue), apply them through the
 [`ActivityTypeBadge`](#activity-primitives) primitive rather than by hand.
 
@@ -116,18 +117,19 @@ component written with them needs no per-element `dark:` variant.
 
 | Utility | Light | Dark |
 |---|---|---|
-| `bg-background` / `text-foreground` | `#F1EFE8` / `#2C2C2A` | `#18181B` / `#F4F4F5` |
-| `bg-card` / `text-card-foreground` | `#FFFFFF` / `#2C2C2A` | `#27272A` / `#F4F4F5` |
+| `bg-background` / `text-foreground` | `#F1EFE8` / `#2C2C2A` | `#1A1A18` / `#F1EFE8` |
+| `bg-card` / `text-card-foreground` | `#FFFFFF` / `#2C2C2A` | `#242421` / `#F1EFE8` |
 | `bg-primary` / `text-primary-foreground` | `#1D9E75` / `#FFFFFF` | `#5DCAA5` / `#04342C` |
 | `bg-secondary` / `text-secondary-foreground` | `#E1F5EE` / `#0F6E56` | `#04342C` / `#5DCAA5` |
-| `text-muted-foreground` | `#888780` | `#A1A1AA` |
+| `text-muted-foreground` | `#888780` | `#A3A199` |
 | `bg-destructive` | `#E24B4A` | `#E24B4A` |
 | `border` | `rgba(0,0,0,0.08)` | `rgba(255,255,255,0.08)` |
 
 ## Typography
 
 The UI font is **Inter** (variable), loaded via `@fontsource-variable/inter`
-in `src/main.ts` and exposed as `--font-sans`. Use only two weights,
+in `src/main.ts` and exposed as `--font-sans`; Chinese text falls back to the
+platform CJK UI font (PingFang SC, Microsoft YaHei, Noto Sans SC). Use only two weights,
 **400 regular** and **500 medium**. Never 600/700; they read as heavy in a
 data-dense UI.
 

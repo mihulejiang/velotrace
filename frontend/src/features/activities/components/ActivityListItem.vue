@@ -26,9 +26,11 @@ import {
   formatSpeed,
 } from '@/features/activities/utils/format'
 import { formatNumber } from '@/utils/formatNumber'
+import { getBackendAssetUrl } from '@/services/runtime'
 
 /**
- * One activity row in the activities list: a type icon, the linked name, the
+ * One activity row in the activities list: the route thumbnail (or a type icon
+ * when there is none), the linked name, the
  * start date and location, then the headline metrics in fixed columns
  * (distance, duration, pace/speed, elevation, plus an optional sort-only
  * calories/avg-HR column) that line up with the list's column header. Columns
@@ -49,6 +51,11 @@ const { locale } = useI18n()
 const { unitLabel, formatMetric } = useUnitFormat()
 
 const presentation = computed(() => presentActivityType(props.activity.activityType))
+
+/** Static route-map thumbnail; the backend only sends it when the viewer may see the map. */
+const thumbnailUrl = computed(() =>
+  props.activity.mapThumbnailUrl ? getBackendAssetUrl(props.activity.mapThumbnailUrl) : null,
+)
 const isDistanceBased = computed(() => activityTypeIsDistanceBased(props.activity.activityType))
 const usesPace = computed(() => activityTypeUsesPace(props.activity.activityType))
 
@@ -139,7 +146,15 @@ const mobileSummary = computed(() => {
   >
     <!-- Identity: type icon, linked name, date · location, mobile metric summary. -->
     <div class="flex min-w-0 items-center gap-3 sm:flex-1">
+      <img
+        v-if="thumbnailUrl"
+        :src="thumbnailUrl"
+        alt=""
+        loading="lazy"
+        class="size-10 shrink-0 rounded-input border border-border bg-muted object-cover"
+      />
       <span
+        v-else
         class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
       >
         <component :is="presentation.icon" class="size-6" aria-hidden="true" />

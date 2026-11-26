@@ -47,7 +47,9 @@
     "empty": {
       "title": "暂无活动",
       "description": "导入训练文件，或连接 Strava 或 Garmin Connect 以在此处查看您的活动。",
-      "filteredTitle": "没有符合筛选条件的活动。"
+      "filteredTitle": "没有符合筛选条件的活动。",
+      "importAction": "导入文件",
+      "connectAction": "连接 Strava 或 Garmin"
     },
     "error": {
       "title": "无法加载活动",

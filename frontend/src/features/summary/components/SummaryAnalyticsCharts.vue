@@ -15,9 +15,11 @@ import type {
 import { Card } from '@/components/ui/card'
 import { presentActivityType } from '@/features/activities/utils/activityType'
 import { monthNameLabel, weekdayLabel } from '@/features/summary/utils/period'
+import { DEFAULT_CHART_PALETTE, installChartTheme } from '@/lib/chartTheme'
 import { themeColor } from '@/lib/themeColor'
 
 Chart.register(...registerables)
+installChartTheme()
 
 type TrendMetric = 'distance' | 'elevation' | 'duration' | 'calories' | 'count'
 type PerfMetric = 'speed' | 'hr' | 'power'
@@ -205,7 +207,7 @@ function renderTypeChart(): void {
   const labels = props.typeRows.map((r) => t(presentActivityType(r.activityType).labelKey))
   const values = props.typeRows.map((r) => pickRowMetric(r, trendMetric.value))
   const unit = metricUnit(trendMetric.value)
-  const palette = ['#1d9e75', '#378add', '#ef9f27', '#e24b4a', '#a855f7', '#639922']
+  const palette = DEFAULT_CHART_PALETTE
 
   typeChart?.destroy()
   typeChart = new Chart<'bar', number[], string>(typeCanvas.value, {

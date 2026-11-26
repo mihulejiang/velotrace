@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { Activity as ActivityIcon, ArrowDown, ArrowUp, Search, X } from '@lucide/vue'
 
 import type {
@@ -354,6 +354,20 @@ useRouteQueryReplacement(activitiesQueryState)
           >
             <template #icon>
               <ActivityIcon class="size-8" aria-hidden="true" />
+            </template>
+            <template v-if="!hasActiveFilters" #action>
+              <div class="flex flex-wrap justify-center gap-2">
+                <Button as-child size="sm">
+                  <RouterLink :to="{ name: 'settings-import' }">
+                    {{ t('activities.list.empty.importAction') }}
+                  </RouterLink>
+                </Button>
+                <Button as-child size="sm" variant="outline">
+                  <RouterLink :to="{ name: 'settings-integrations' }">
+                    {{ t('activities.list.empty.connectAction') }}
+                  </RouterLink>
+                </Button>
+              </div>
             </template>
           </EmptyState>
         </template>

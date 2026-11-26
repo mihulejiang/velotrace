@@ -44,7 +44,10 @@
   --color-activity-other-text: #5f5e5a;
 
   /* Typography */
-  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  /* Inter for Latin and digits; CJK falls through to the platform's Chinese UI font. */
+  --font-sans:
+    'Inter Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC',
+    system-ui, sans-serif;
 
   /* Radii */
   --radius-card: 12px;
@@ -166,18 +169,19 @@
 }
 
 .dark {
-  --background: #18181b;
-  --foreground: #f4f4f5;
-  --card: #27272a;
-  --card-foreground: #f4f4f5;
-  --popover: #27272a;
-  --popover-foreground: #f4f4f5;
+  /* Warm dark grays, the same hue family as the light-mode neutrals. */
+  --background: #1a1a18;
+  --foreground: #f1efe8;
+  --card: #242421;
+  --card-foreground: #f1efe8;
+  --popover: #242421;
+  --popover-foreground: #f1efe8;
   --primary: #5dcaa5;
   --primary-foreground: #04342c;
   --secondary: #04342c;
   --secondary-foreground: #5dcaa5;
-  --muted: #27272a;
-  --muted-foreground: #a1a1aa;
+  --muted: #2c2c29;
+  --muted-foreground: #a3a199;
   --accent: #04342c;
   --accent-foreground: #5dcaa5;
   --destructive: #e24b4a;
@@ -190,6 +194,18 @@
   --border: rgba(255, 255, 255, 0.08);
   --input: rgba(255, 255, 255, 0.15);
   --ring: #5dcaa5;
+
+  /* Activity badges: dark tints with light text instead of light pastel chips. */
+  --color-activity-running-bg: #3a1d1b;
+  --color-activity-running-text: #f4a29b;
+  --color-activity-cycling-bg: #26341a;
+  --color-activity-cycling-text: #b5d98a;
+  --color-activity-swimming-bg: #182a3d;
+  --color-activity-swimming-text: #8fc1ef;
+  --color-activity-hiking-bg: #3a2a12;
+  --color-activity-hiking-text: #f0c47e;
+  --color-activity-other-bg: #2c2c29;
+  --color-activity-other-text: #c2c0b6;
 }
 
 @theme inline {
