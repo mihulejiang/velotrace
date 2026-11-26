@@ -277,6 +277,10 @@ class Settings(BaseSettings):
     # access logs, proxy histories, and browser history.
     # Enable only if you have integrations that cannot set custom headers.
     ALLOW_API_KEY_QUERY_PARAM: bool = False
+    # Single-user local mode: when set, POST /auth/local-sign-in signs anyone who can reach the server in as this
+    # user without a password, so the web app skips its login page. Off by default; never set it on a server that
+    # other people can reach.
+    LOCAL_AUTO_SIGN_IN_USERNAME: str | None = None
 
     # --- Session and token policy ---
     # Deprecated: imported into ``server_settings`` on boot, removed in v0.22.0.

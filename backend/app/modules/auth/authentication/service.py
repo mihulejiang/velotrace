@@ -891,6 +891,55 @@ def _require_password_change(
     return auth_schema.PasswordChangeRequiredRead(next_step="password_change", password_change_challenge=challenge)
 
 
+def local_sign_in(
+    ip_address: str,
+    user_agent: str,
+    token_manager: access_tokens_integration.TokenManager,
+    db: Session,
+    *,
+    device_id: str | None,
+) -> auth_schema.AuthOutcome[auth_schema.FinishedLoginRead]:
+    """Sign the configured local user in without a password (single-user local mode).
+
+    Creates the same web session, tokens, known-device record and login audit row as a password sign-in, so the
+    rest of the app is unchanged. Only available while ``LOCAL_AUTO_SIGN_IN_USERNAME`` names an active account.
+
+    Args:
+        ip_address: Client address, recorded on the session.
+        user_agent: Client user agent, recorded on the session.
+        token_manager: Token manager that signs the tokens.
+        db: Database session.
+        device_id: Device id from the browser's device cookie, or None when it sent no valid one.
+
+    Returns:
+        The tokens and refresh cookie of the new session.
+
+    Raises:
+        NotFoundError: When local mode is off or the configured account does not exist or is inactive.
+    """
+    username = core_config.settings.LOCAL_AUTO_SIGN_IN_USERNAME
+    user = users_integration.get_user_by_username(username, db) if username else None
+    if user is None or not user.active:
+        raise core_exceptions.NotFoundError("Local sign-in is not enabled")
+    logger.warning(
+        "Local sign-in without a password for user <user_id> (LOCAL_AUTO_SIGN_IN_USERNAME is set)",
+        extra=core_logger.context(user_id=str(user.id)),
+    )
+    return finish_login(
+        ip_address,
+        user_agent,
+        user,
+        auth_constants.ClientType.WEB,
+        None,
+        None,
+        token_manager,
+        db,
+        mfa=False,
+        device_id=device_id,
+        security_generation=security_generation_integration.current_generation(user.id, db),
+    )
+
+
 def login_for_access_token(
     ip_address: str,
     user_agent: str,

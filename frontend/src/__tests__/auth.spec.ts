@@ -10,6 +10,7 @@ import { queryKeys } from '@/services/queryKeys'
 import { fetchCurrentUser } from '@/features/auth/services/profile'
 import {
   changePasswordAtLogin,
+  localSignIn,
   loginWithPassword,
   logoutSession,
   refreshSession,
@@ -34,6 +35,7 @@ vi.mock('@/features/auth/services/profile', () => ({
 }))
 
 vi.mock('@/features/auth/services/session', () => ({
+  localSignIn: vi.fn<typeof localSignIn>(),
   loginWithPassword: vi.fn<typeof loginWithPassword>(),
   logoutSession: vi.fn<typeof logoutSession>(),
   refreshSession: vi.fn<typeof refreshSession>(),
@@ -83,6 +85,8 @@ describe('auth store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    // Local single-user mode is off unless a test turns it on.
+    vi.mocked(localSignIn).mockRejectedValue(new HttpError(404, 'Not Found'))
     localStorage.clear()
     queryClient.clear()
   })
@@ -274,6 +278,30 @@ describe('auth store', () => {
     expect(queryClient.getQueryData(queryKeys.currentUser())).toBeUndefined()
     expect(auth.isAuthenticated).toBe(false)
     expect(auth.sessionId).toBeNull()
+    expect(auth.isReady).toBe(true)
+  })
+
+  it('signs in through local mode when there is no session to restore', async () => {
+    vi.mocked(refreshSession).mockRejectedValue(new HttpError(401, 'Unauthorized'))
+    vi.mocked(localSignIn).mockResolvedValue(tokenResponse)
+    vi.mocked(fetchCurrentUser).mockResolvedValue(authUser)
+
+    const auth = useAuthStore()
+    await auth.restoreSession()
+
+    expect(setAuthTokens).toHaveBeenCalledWith('access-token')
+    expect(auth.isAuthenticated).toBe(true)
+    expect(auth.isReady).toBe(true)
+  })
+
+  it('stays signed out when local mode is off', async () => {
+    vi.mocked(refreshSession).mockRejectedValue(new HttpError(401, 'Unauthorized'))
+
+    const auth = useAuthStore()
+    await auth.restoreSession()
+
+    expect(localSignIn).toHaveBeenCalled()
+    expect(auth.isAuthenticated).toBe(false)
     expect(auth.isReady).toBe(true)
   })
 

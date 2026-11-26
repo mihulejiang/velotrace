@@ -22,6 +22,7 @@ import { queryKeys } from '@/services/queryKeys'
 import { fetchCurrentUser } from '@/features/auth/services/profile'
 import {
   changePasswordAtLogin,
+  localSignIn,
   loginWithPassword,
   logoutSession,
   refreshSession,
@@ -239,9 +240,27 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /**
+   * Signs in through the server's single-user local mode when it offers one, so the login page
+   * is skipped. A 404 means the mode is off and leaves the viewer signed out.
+   */
+  async function signInLocally(): Promise<void> {
+    try {
+      const response = await localSignIn()
+      if (isWebTokenAnswer(response)) {
+        await completeTokenLogin(response)
+      }
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 404)) {
+        useTelemetry().captureError(error, { scope: 'localSignIn' })
+      }
+    }
+  }
+
+  /**
    * Restores a session after page reload using the HTTP-only refresh cookie. Only the server
    * refusing the session (401 or 403) ends it; any other failure leaves the session as it is
    * and sets {@link restoreFailed}, so the user is offered a retry instead of being signed out.
+   * Without a session, a server in single-user local mode signs the viewer straight in.
    */
   async function restoreSession(): Promise<void> {
     if (isReady.value) {
@@ -255,9 +274,10 @@ export const useAuthStore = defineStore('auth', () => {
         }
         await completeTokenLogin(response)
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         if (isSessionRefused(error) || error instanceof UnsupportedTokenAnswerError) {
           clearLocalSession()
+          await signInLocally()
           return
         }
         restoreFailed.value = true

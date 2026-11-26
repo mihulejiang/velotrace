@@ -141,6 +141,40 @@ def login_for_access_token(
 
 
 @router.post(
+    "/local-sign-in",
+    response_model=auth_schema.FinishedLoginRead,
+    responses={
+        200: {"headers": core_openapi_contract.NO_STORE_RESPONSE_HEADERS},
+        404: {"description": "Local single-user mode is off."},
+    },
+)
+@core_rate_limit.limiter.limit(core_rate_limit.SENSITIVE)
+def local_sign_in(
+    response: Response,
+    request: Request,
+    token_manager: Annotated[
+        access_tokens_integration.TokenManager,
+        Depends(access_tokens_integration.get_token_manager),
+    ],
+    db: core_dependencies.DbSession,
+    device_id: known_devices_dependencies.DeviceId,
+) -> auth_schema.FinishedLoginRead:
+    """Sign in as the server's configured local user without a password.
+
+    Available only when the server sets ``LOCAL_AUTO_SIGN_IN_USERNAME`` (single-user local mode); otherwise 404. The
+    web app calls it before showing its login page.
+    """
+    outcome = auth_service.local_sign_in(
+        core_network.get_ip_address(request),
+        core_network.get_user_agent(request),
+        token_manager,
+        db,
+        device_id=device_id,
+    )
+    return authentication_dependencies.deliver_auth_outcome(response, outcome)
+
+
+@router.post(
     "/mfa/verify",
     response_model=auth_schema.MFAVerifyRead,
     responses={

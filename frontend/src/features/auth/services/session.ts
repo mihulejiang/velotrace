@@ -35,6 +35,22 @@ export function loginWithPassword(username: string, password: string): Promise<L
 }
 
 /**
+ * Signs in as the server's configured local user without a password. Only a
+ * server in single-user local mode (`LOCAL_AUTO_SIGN_IN_USERNAME`) answers; any
+ * other answers 404.
+ *
+ * @returns The answer, whose `next_step` is `tokens` for a web client.
+ * @throws {HttpError} 404 when local mode is off.
+ */
+export function localSignIn(): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>('/auth/local-sign-in', {
+    method: 'POST',
+    auth: false,
+    retryOnUnauthorized: false,
+  })
+}
+
+/**
  * Verifies a pending MFA login and completes authentication.
  *
  * @param request - The login's challenge plus TOTP/backup code.
