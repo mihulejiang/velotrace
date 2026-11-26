@@ -24,6 +24,7 @@ import {
   availableColorModes,
   buildColoredTrackGeoJson,
 } from '@/features/activities/utils/trackTelemetry'
+import { nearestProjectedIndex } from '@/features/activities/utils/trackSegment'
 
 type CameraMode = 'free' | 'follow' | 'fly'
 
@@ -39,12 +40,15 @@ const props = withDefaults(
     units?: Units
     /** Interactive pan/zoom/animation controls. */
     interactive?: boolean
+    /** Track index range selected on the profile; highlighted and framed on the map. */
+    highlightRange?: readonly [number, number] | null
   }>(),
   {
     telemetry: () => [],
     activeIndex: null,
     units: 'metric',
     interactive: true,
+    highlightRange: null,
   },
 )
 
@@ -190,6 +194,27 @@ function buildEndpointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point, { rol
   }
 }
 
+/** Builds GeoJSON for the selected stretch, drawn as a halo under the coloured route. */
+function buildHighlightGeoJson(): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  const range = props.highlightRange
+  const coords = range
+    ? trackPoints.value.slice(range[0], range[1] + 1).map((p) => [p.lng, p.lat])
+    : []
+  return {
+    type: 'FeatureCollection',
+    features:
+      coords.length >= 2
+        ? [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates: coords },
+            },
+          ]
+        : [],
+  }
+}
+
 /** Builds GeoJSON for the animated trail up to `idx` and cursor dot. */
 function buildPlaybackGeoJson(idx: number): {
   trail: GeoJSON.FeatureCollection<GeoJSON.LineString>
@@ -233,19 +258,32 @@ function buildPlaybackGeoJson(idx: number): {
   }
 }
 
-const TRACK_PADDING = { top: 68, bottom: 92, left: 48, right: 48 }
-
-/** Bounding box of the full activity track. */
-function trackBounds(): [[number, number], [number, number]] | null {
-  return coordinateBounds(trackPoints.value.map((p) => [p.lng, p.lat] as const))
+/** Fit padding that clears the toolbar and playback dock, shrunk on short (mobile) maps. */
+function trackPadding(): { top: number; bottom: number; left: number; right: number } {
+  const h = container.value?.clientHeight ?? 600
+  const scale = Math.min(1, h / 480)
+  return {
+    top: Math.round(68 * scale),
+    bottom: Math.round(92 * scale),
+    left: Math.round(48 * scale),
+    right: Math.round(48 * scale),
+  }
 }
 
-/** Fits map bounds to the full activity track. */
+/** Bounding box of the track, or of the `[from, to]` stretch of it. */
+function trackBounds(
+  range: readonly [number, number] | null = null,
+): [[number, number], [number, number]] | null {
+  const pts = range ? trackPoints.value.slice(range[0], range[1] + 1) : trackPoints.value
+  return coordinateBounds(pts.map((p) => [p.lng, p.lat] as const))
+}
+
+/** Fits the map to the selected stretch when there is one, otherwise to the whole track. */
 function fitTrack(): void {
-  const bounds = trackBounds()
+  const bounds = trackBounds(props.highlightRange)
   if (!map || !bounds) return
   map.fitBounds(bounds, {
-    padding: TRACK_PADDING,
+    padding: trackPadding(),
     pitch: is3D.value ? 56 : 0,
     bearing: is3D.value ? -18 : 0,
     duration: 750,
@@ -341,6 +379,23 @@ function syncMapLayers(): void {
         'circle-stroke-width': 2.5,
       },
     })
+  }
+
+  const highlightSource = map.getSource('route-highlight') as GeoJSONSource | undefined
+  if (highlightSource) {
+    highlightSource.setData(buildHighlightGeoJson())
+  } else {
+    map.addSource('route-highlight', { type: 'geojson', data: buildHighlightGeoJson() })
+    map.addLayer(
+      {
+        id: 'route-highlight-line',
+        type: 'line',
+        source: 'route-highlight',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': 9, 'line-opacity': 0.85 },
+      },
+      'route-line',
+    )
   }
 
   const cursorSource = map.getSource('playback-cursor') as GeoJSONSource | undefined
@@ -557,7 +612,7 @@ async function initMap(): Promise<void> {
     // Open framed on the track instead of waiting for the `load` event, which
     // only fires after every basemap and DEM tile has arrived.
     bounds: trackBounds() ?? undefined,
-    fitBoundsOptions: { padding: TRACK_PADDING },
+    fitBoundsOptions: { padding: trackPadding() },
     interactive: props.interactive,
     // The map sits inside a scrolling page: plain wheel/one-finger gestures scroll the page.
     cooperativeGestures: props.interactive,
@@ -570,6 +625,25 @@ async function initMap(): Promise<void> {
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
   }
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right')
+
+  if (props.interactive) {
+    // Hovering near the route reports the closest track point, so the charts follow the map.
+    let hoverFrame: number | null = null
+    map.on('mousemove', (e) => {
+      if (isPlaying.value || hoverFrame !== null) return
+      hoverFrame = requestAnimationFrame(() => {
+        hoverFrame = null
+        if (!map) return
+        const projected = trackPoints.value.map((p) => map!.project([p.lng, p.lat]))
+        const idx = nearestProjectedIndex(projected, e.point.x, e.point.y, 24)
+        map.getCanvas().style.cursor = idx === null ? '' : 'crosshair'
+        emit('update:activeIndex', idx)
+      })
+    })
+    map.on('mouseout', () => {
+      if (!isPlaying.value) emit('update:activeIndex', null)
+    })
+  }
 
   map.on('style.load', () => {
     styleReady = true
@@ -595,6 +669,16 @@ watch(
   },
 )
 
+watch(
+  () => props.highlightRange,
+  () => {
+    if (map && mapReady.value) {
+      syncMapLayers()
+      fitTrack()
+    }
+  },
+)
+
 watch(colorMode, () => {
   if (map && mapReady.value) {
     syncMapLayers()
@@ -603,11 +687,10 @@ watch(colorMode, () => {
 
 watch(
   () => props.activeIndex,
-  (idx) => {
+  () => {
+    // Hovering the charts or the map only moves the cursor; the playback position stays where
+    // playback or the scrubber left it, so no played trail lingers after the pointer leaves.
     if (isPlaying.value) return
-    if (idx !== null && idx >= 0) {
-      playProgress.value = idx
-    }
     syncPlaybackOverlay()
   },
 )

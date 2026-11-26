@@ -311,11 +311,6 @@
       "free": "自由"
     }
   },
-  "multiChart": {
-    "title": "多维度遥测联动分析",
-    "subtitle": "悬停或点击图表可在上方地图同步定位，按住 Ctrl 滚轮缩放。",
-    "resetZoom": "重置缩放"
-  },
   "gradeAnalysis": {
     "title": "坡度与爬坡分布",
     "maxClimb": "最大爬坡",
@@ -361,5 +356,19 @@
     "openActivity": "查看 3D 回放与多维图表",
     "recentTracks": "当前筛选轨迹",
     "pointsCount": "共 {count} 个轨迹点"
+  },
+  "track": {
+    "avg": "平均",
+    "max": "最高",
+    "gain": "爬升",
+    "loss": "下降",
+    "avgGrade": "平均坡度",
+    "selection": "选中区段",
+    "clearSelection": "清除选择",
+    "selectHint": "在剖面上拖动可选取一段路线查看区段数据。",
+    "profile": "海拔剖面",
+    "tabAnalysis": "分析",
+    "tabSplits": "分段",
+    "tabGear": "装备"
   }
 }

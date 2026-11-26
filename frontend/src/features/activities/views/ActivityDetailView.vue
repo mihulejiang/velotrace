@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import { ArrowLeft } from '@lucide/vue'
 
-import type { ActivityOwner, HrZoneBucket } from '@/features/activities/types'
-import type { StreamChart } from '@/features/activities/utils/streams'
+import type { ActivityOwner } from '@/features/activities/types'
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -21,10 +20,12 @@ import ActivityGradeCard from '@/features/activities/components/ActivityGradeCar
 import ActivityHrZones from '@/features/activities/components/ActivityHrZones.vue'
 import ActivityLapsTable from '@/features/activities/components/ActivityLapsTable.vue'
 import ActivityMetricsGrid from '@/features/activities/components/ActivityMetricsGrid.vue'
-import ActivityMultiMetricChart from '@/features/activities/components/ActivityMultiMetricChart.vue'
+import ActivityElevationProfile from '@/features/activities/components/ActivityElevationProfile.vue'
 import ActivityPowerZones from '@/features/activities/components/ActivityPowerZones.vue'
 import ActivityPrivacyAlerts from '@/features/activities/components/ActivityPrivacyAlerts.vue'
+import ActivitySegmentStrip from '@/features/activities/components/ActivitySegmentStrip.vue'
 import ActivityStreamChart from '@/features/activities/components/ActivityStreamChart.vue'
+import ActivityTrackAnalysis from '@/features/activities/components/ActivityTrackAnalysis.vue'
 import ActivityWorkoutSets from '@/features/activities/components/ActivityWorkoutSets.vue'
 import {
   useActivityExerciseTitlesQuery,
@@ -49,6 +50,7 @@ import {
   computeGradeSummary,
   computePowerZones,
 } from '@/features/activities/utils/trackTelemetry'
+import { computeSegmentStats, withVisibleMetrics } from '@/features/activities/utils/trackSegment'
 import { isUuid } from '@/utils/validation'
 
 const route = useRoute()
@@ -100,14 +102,40 @@ const metricVisibility = computed(() =>
 )
 
 const trackPoints = computed(() => extractTrackPoints(streams.value ?? []))
-const alignedTrack = computed(() => buildAlignedTrack(streams.value ?? [], activity.value))
+// Telemetry the viewer may see; hidden metrics are blanked before any chart or the map uses them.
+const alignedTrack = computed(() =>
+  activity.value
+    ? withVisibleMetrics(
+        buildAlignedTrack(streams.value ?? [], activity.value),
+        streamMetricVisibility(activity.value, currentUserId.value),
+      )
+    : [],
+)
 const activeTrackIndex = ref<number | null>(null)
+/** Track index range dragged out on the profile or a metric chart. */
+const selection = ref<[number, number] | null>(null)
+const segmentStats = computed(() =>
+  selection.value
+    ? computeSegmentStats(alignedTrack.value, selection.value[0], selection.value[1])
+    : null,
+)
+watch(activityId, () => {
+  selection.value = null
+  activeTrackIndex.value = null
+})
 const showMap = computed(
   () =>
     !!activity.value &&
     canViewField(activity.value, 'hideMap', currentUserId.value) &&
     trackPoints.value.length > 0,
 )
+const hasProfile = computed(
+  () => showMap.value && alignedTrack.value.some((p) => p.elevationM !== null),
+)
+/** Map + profile render as linked track charts; without them the plain stream charts remain. */
+const hasTrackAnalysis = computed(() => showMap.value && alignedTrack.value.length > 1)
+const detailTab = ref('analysis')
+
 const gradeSummary = computed(() => {
   if (!activity.value || !canViewField(activity.value, 'hideElevation', currentUserId.value)) {
     return null
@@ -171,31 +199,6 @@ const showHrZones = computed(
     canViewField(activity.value, 'hideHr', currentUserId.value) &&
     (hrZones.value?.length ?? 0) > 0,
 )
-
-// One chart-grid panel: either a metric chart or the HR-zones card. The HR
-// zones are inserted immediately after the HR chart so they sit side by side
-// in the two-column grid.
-type ChartGridPanel =
-  | { kind: 'chart'; key: string; chart: StreamChart }
-  | { kind: 'hr-zones'; key: string; zones: HrZoneBucket[] }
-
-const chartPanels = computed<ChartGridPanel[]>(() => {
-  const panels: ChartGridPanel[] = []
-  const zones = showHrZones.value ? hrZones.value : null
-  let zonesInserted = false
-  for (const chart of streamCharts.value) {
-    panels.push({ kind: 'chart', key: chart.metric, chart })
-    if (chart.metric === 'hr' && zones) {
-      panels.push({ kind: 'hr-zones', key: 'hr-zones', zones })
-      zonesInserted = true
-    }
-  }
-  // HR zones present but no HR chart (unlikely) — still surface them.
-  if (zones && !zonesInserted) {
-    panels.push({ kind: 'hr-zones', key: 'hr-zones', zones })
-  }
-  return panels
-})
 
 // `data` is `null` (not `undefined`) once a fetch resolves to a missing or
 // non-shareable activity; distinguish that from the still-loading state.
@@ -299,104 +302,164 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
       </Button>
     </Card>
 
-    <!-- Content -->
-    <template v-else-if="activity && metricVisibility">
-      <!-- Summary: title/user + at-a-glance metrics, before the map (v1 order). -->
-      <Card class="flex flex-col gap-3">
-        <ActivityDetailHeader
-          :activity="activity"
+    <!-- Content: on large screens the map and profile stay pinned on the left while the
+         panel on the right scrolls; on small screens they pin to the top above the panel. -->
+    <div
+      v-else-if="activity && metricVisibility"
+      class="flex flex-col gap-3 lg:grid lg:items-start"
+      :class="
+        showMap ? 'lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_28rem]' : ''
+      "
+    >
+      <div
+        v-if="showMap"
+        class="sticky top-14 z-30 -mx-3 flex flex-col gap-2 bg-background px-3 pb-2 lg:top-[4.25rem] lg:mx-0 lg:px-0 lg:pb-0"
+      >
+        <ActivityGallery
+          v-model:active-index="activeTrackIndex"
+          :points="trackPoints"
+          :telemetry="alignedTrack"
           :units="units"
-          :current-user-id="currentUserId"
-          :owner="owner"
+          :activity-id="activity.id"
+          :is-owner="isOwner"
+          :highlight-range="selection"
+          :height-class="
+            hasProfile
+              ? 'h-[38dvh] lg:h-[calc(100dvh-19rem)]'
+              : 'h-[36dvh] lg:h-[calc(100dvh-5.5rem)]'
+          "
         />
-        <div class="border-t border-border pt-4">
-          <ActivityMetricsGrid :activity="activity" :units="units" :visibility="metricVisibility" />
-        </div>
-      </Card>
-
-      <ActivityPrivacyAlerts :activity="activity" :current-user-id="currentUserId" />
-
-      <ActivityGallery
-        v-model:active-index="activeTrackIndex"
-        :points="showMap ? trackPoints : []"
-        :telemetry="showMap ? alignedTrack : []"
-        :units="units"
-        :activity-id="activity.id"
-        :is-owner="isOwner"
-      />
-
-      <ActivityMultiMetricChart
-        v-if="showMap && alignedTrack.length > 1"
-        :telemetry="alignedTrack"
-        :active-index="activeTrackIndex"
-        :units="units"
-        @hover-index="activeTrackIndex = $event"
-      />
-
-      <ActivityGearCard v-if="isOwner" :activity="activity" />
-
-      <div v-if="gradeSummary || powerZoneData" class="grid gap-3 lg:grid-cols-2">
-        <ActivityGradeCard v-if="gradeSummary" :summary="gradeSummary" :units="units" />
-        <ActivityPowerZones
-          v-if="powerZoneData"
-          :reference-ftp="powerZoneData.referenceFtp"
-          :zones="powerZoneData.zones"
-        />
-      </div>
-
-      <div v-if="chartPanels.length > 0" class="grid gap-3 lg:grid-cols-2">
-        <template v-for="panel in chartPanels" :key="panel.key">
-          <ActivityStreamChart
-            v-if="panel.kind === 'chart'"
-            :title="t(panel.chart.titleKey)"
-            :render="panel.chart.render"
-            :stats="panel.chart.stats"
-          />
-          <Card v-else class="flex min-w-0 flex-col gap-3">
-            <div class="flex items-center gap-2">
-              <span class="bg-hr size-2.5 rounded-full" aria-hidden="true" />
-              <h3 class="text-card-heading">{{ t('activities.hrZones.title') }}</h3>
-            </div>
-            <div class="flex flex-1 items-center">
-              <ActivityHrZones :zones="panel.zones" class="w-full" />
-            </div>
-          </Card>
-        </template>
-      </div>
-
-      <Card v-if="showLaps || showWorkout" class="flex flex-col gap-3">
-        <!-- Both available → switch between Laps and Sets (mirrors v1's pills). -->
-        <Tabs v-if="showLaps && showWorkout" v-model="splitsTab">
-          <TabsList>
-            <TabsTrigger value="laps">{{ t('activities.laps.title') }}</TabsTrigger>
-            <TabsTrigger value="sets">{{ t('activities.workout.title') }}</TabsTrigger>
-          </TabsList>
-          <TabsContent value="laps">
-            <ActivityLapsTable :laps="laps ?? []" :activity="activity" :units="units" />
-          </TabsContent>
-          <TabsContent value="sets">
-            <ActivityWorkoutSets
-              :workout-steps="workoutSteps ?? []"
-              :workout-sets="workoutSets ?? []"
-              :exercise-titles="exerciseTitles ?? []"
+        <Card v-if="hasProfile" padding="sm" class="flex flex-col gap-1">
+          <ActivitySegmentStrip :stats="segmentStats" :units="units" @clear="selection = null" />
+          <div class="h-12 lg:h-32" :aria-label="t('activities.track.profile')" role="img">
+            <ActivityElevationProfile
+              :telemetry="alignedTrack"
+              :units="units"
+              :active-index="activeTrackIndex"
+              :selection="selection"
+              @hover-index="activeTrackIndex = $event"
+              @select-range="selection = $event"
             />
+          </div>
+        </Card>
+      </div>
+
+      <div class="flex min-w-0 flex-col gap-3">
+        <!-- Summary: title/user + at-a-glance metrics. -->
+        <Card class="flex flex-col gap-3">
+          <ActivityDetailHeader
+            :activity="activity"
+            :units="units"
+            :current-user-id="currentUserId"
+            :owner="owner"
+          />
+          <div class="border-t border-border pt-4">
+            <ActivityMetricsGrid
+              :activity="activity"
+              :units="units"
+              :visibility="metricVisibility"
+            />
+          </div>
+        </Card>
+
+        <ActivityPrivacyAlerts :activity="activity" :current-user-id="currentUserId" />
+
+        <!-- Without a map, the gallery still carries the photos. -->
+        <ActivityGallery
+          v-if="!showMap"
+          :points="[]"
+          :activity-id="activity.id"
+          :is-owner="isOwner"
+        />
+
+        <Tabs v-model="detailTab" class="flex flex-col gap-3">
+          <TabsList v-if="showLaps || showWorkout || isOwner" class="self-start">
+            <TabsTrigger value="analysis">{{ t('activities.track.tabAnalysis') }}</TabsTrigger>
+            <TabsTrigger v-if="showLaps || showWorkout" value="splits">
+              {{ t('activities.track.tabSplits') }}
+            </TabsTrigger>
+            <TabsTrigger v-if="isOwner" value="gear">{{
+              t('activities.track.tabGear')
+            }}</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="analysis" class="flex flex-col gap-3">
+            <Card v-if="hasTrackAnalysis">
+              <ActivityTrackAnalysis
+                :telemetry="alignedTrack"
+                :units="units"
+                :active-index="activeTrackIndex"
+                :selection="selection"
+                @hover-index="activeTrackIndex = $event"
+                @select-range="selection = $event"
+              />
+            </Card>
+            <template v-else>
+              <ActivityStreamChart
+                v-for="chart in streamCharts"
+                :key="chart.metric"
+                :title="t(chart.titleKey)"
+                :render="chart.render"
+                :stats="chart.stats"
+              />
+            </template>
+
+            <ActivityGradeCard v-if="gradeSummary" :summary="gradeSummary" :units="units" />
+            <ActivityPowerZones
+              v-if="powerZoneData"
+              :reference-ftp="powerZoneData.referenceFtp"
+              :zones="powerZoneData.zones"
+            />
+            <Card v-if="showHrZones" class="flex min-w-0 flex-col gap-3">
+              <div class="flex items-center gap-2">
+                <span class="bg-hr size-2.5 rounded-full" aria-hidden="true" />
+                <h3 class="text-card-heading">{{ t('activities.hrZones.title') }}</h3>
+              </div>
+              <ActivityHrZones :zones="hrZones ?? []" class="w-full" />
+            </Card>
+          </TabsContent>
+
+          <TabsContent v-if="showLaps || showWorkout" value="splits">
+            <Card class="flex flex-col gap-3">
+              <!-- Both available → switch between Laps and Sets (mirrors v1's pills). -->
+              <Tabs v-if="showLaps && showWorkout" v-model="splitsTab">
+                <TabsList>
+                  <TabsTrigger value="laps">{{ t('activities.laps.title') }}</TabsTrigger>
+                  <TabsTrigger value="sets">{{ t('activities.workout.title') }}</TabsTrigger>
+                </TabsList>
+                <TabsContent value="laps">
+                  <ActivityLapsTable :laps="laps ?? []" :activity="activity" :units="units" />
+                </TabsContent>
+                <TabsContent value="sets">
+                  <ActivityWorkoutSets
+                    :workout-steps="workoutSteps ?? []"
+                    :workout-sets="workoutSets ?? []"
+                    :exercise-titles="exerciseTitles ?? []"
+                  />
+                </TabsContent>
+              </Tabs>
+
+              <!-- Only one available → a plain titled table. -->
+              <template v-else-if="showLaps">
+                <h2 class="text-card-heading">{{ t('activities.laps.title') }}</h2>
+                <ActivityLapsTable :laps="laps ?? []" :activity="activity" :units="units" />
+              </template>
+              <template v-else>
+                <h2 class="text-card-heading">{{ t('activities.workout.title') }}</h2>
+                <ActivityWorkoutSets
+                  :workout-steps="workoutSteps ?? []"
+                  :workout-sets="workoutSets ?? []"
+                  :exercise-titles="exerciseTitles ?? []"
+                />
+              </template>
+            </Card>
+          </TabsContent>
+
+          <TabsContent v-if="isOwner" value="gear">
+            <ActivityGearCard :activity="activity" />
           </TabsContent>
         </Tabs>
-
-        <!-- Only one available → a plain titled table. -->
-        <template v-else-if="showLaps">
-          <h2 class="text-card-heading">{{ t('activities.laps.title') }}</h2>
-          <ActivityLapsTable :laps="laps ?? []" :activity="activity" :units="units" />
-        </template>
-        <template v-else>
-          <h2 class="text-card-heading">{{ t('activities.workout.title') }}</h2>
-          <ActivityWorkoutSets
-            :workout-steps="workoutSteps ?? []"
-            :workout-sets="workoutSets ?? []"
-            :exercise-titles="exerciseTitles ?? []"
-          />
-        </template>
-      </Card>
-    </template>
+      </div>
+    </div>
   </div>
 </template>

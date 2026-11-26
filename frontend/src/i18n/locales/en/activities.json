@@ -311,11 +311,6 @@
       "free": "Free"
     }
   },
-  "multiChart": {
-    "title": "Multi-metric telemetry",
-    "subtitle": "Hover or click to locate on the map. Ctrl + scroll to zoom.",
-    "resetZoom": "Reset zoom"
-  },
   "gradeAnalysis": {
     "title": "Grade & climb breakdown",
     "maxClimb": "Max climb",
@@ -361,5 +356,19 @@
     "openActivity": "Open 3D replay & charts",
     "recentTracks": "Matching routes",
     "pointsCount": "{count} GPS points"
+  },
+  "track": {
+    "avg": "avg",
+    "max": "max",
+    "gain": "Gain",
+    "loss": "Loss",
+    "avgGrade": "Avg grade",
+    "selection": "Selected",
+    "clearSelection": "Clear selection",
+    "selectHint": "Drag across the profile to select a stretch of the route.",
+    "profile": "Elevation profile",
+    "tabAnalysis": "Analysis",
+    "tabSplits": "Splits",
+    "tabGear": "Gear"
   }
 }

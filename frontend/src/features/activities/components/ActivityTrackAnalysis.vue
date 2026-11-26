@@ -1,0 +1,113 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import type { Units } from '@/features/activities/utils/format'
+import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
+
+import ActivityMetricTrack from '@/features/activities/components/ActivityMetricTrack.vue'
+import { themeColor } from '@/lib/themeColor'
+
+/**
+ * Speed, heart rate, power, cadence and grade stacked against distance, one
+ * small chart each, all sharing the elevation profile's cursor and selection.
+ */
+const props = defineProps<{
+  telemetry: AlignedTrackPoint[]
+  units: Units
+  activeIndex: number | null
+  selection: readonly [number, number] | null
+}>()
+
+const emit = defineEmits<{
+  'hover-index': [index: number | null]
+  'select-range': [range: [number, number]]
+}>()
+
+const { t } = useI18n()
+
+const KMH_PER_MPH = 1.609344
+
+const distance = computed(() => {
+  const div = props.units === 'imperial' ? 1609.34 : 1000
+  return props.telemetry.map((p) => p.distanceM / div)
+})
+
+interface TrackDef {
+  key: string
+  label: string
+  unit: string
+  color: string
+  digits: number
+  values: (number | null)[]
+}
+
+const tracks = computed<TrackDef[]>(() => {
+  const pts = props.telemetry
+  const imperial = props.units === 'imperial'
+  const defs: TrackDef[] = [
+    {
+      key: 'speed',
+      label: t('activities.streams.speed'),
+      unit: imperial ? 'mph' : 'km/h',
+      color: themeColor('--color-info'),
+      digits: 1,
+      values: pts.map((p) =>
+        p.speedKmh === null ? null : imperial ? p.speedKmh / KMH_PER_MPH : p.speedKmh,
+      ),
+    },
+    {
+      key: 'hr',
+      label: t('activities.streams.heartRate'),
+      unit: 'bpm',
+      color: themeColor('--color-hr'),
+      digits: 0,
+      values: pts.map((p) => p.hr),
+    },
+    {
+      key: 'power',
+      label: t('activities.streams.power'),
+      unit: 'W',
+      color: themeColor('--color-effort'),
+      digits: 0,
+      values: pts.map((p) => p.power),
+    },
+    {
+      key: 'cadence',
+      label: t('activities.streams.cadence'),
+      unit: 'rpm',
+      color: themeColor('--color-cadence'),
+      digits: 0,
+      values: pts.map((p) => p.cadence),
+    },
+    {
+      key: 'grade',
+      label: t('activities.map3d.color.grade'),
+      unit: '%',
+      color: themeColor('--color-brand'),
+      digits: 1,
+      values: pts.map((p) => p.gradePct),
+    },
+  ]
+  return defs.filter((d) => d.values.some((v) => v !== null))
+})
+</script>
+
+<template>
+  <div v-if="tracks.length > 0" class="flex flex-col gap-3">
+    <ActivityMetricTrack
+      v-for="track in tracks"
+      :key="track.key"
+      :label="track.label"
+      :unit="track.unit"
+      :color="track.color"
+      :digits="track.digits"
+      :distance="distance"
+      :values="track.values"
+      :active-index="activeIndex"
+      :selection="selection"
+      @hover-index="emit('hover-index', $event)"
+      @select-range="emit('select-range', $event)"
+    />
+  </div>
+</template>

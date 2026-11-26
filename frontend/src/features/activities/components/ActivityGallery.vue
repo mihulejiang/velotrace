@@ -54,6 +54,8 @@ const props = withDefaults(
     activeIndex?: number | null
     /** Display unit system for the 3D HUD. */
     units?: Units
+    /** Track index range selected on the profile, highlighted on the map. */
+    highlightRange?: readonly [number, number] | null
   }>(),
   {
     thumbnailUrl: null,
@@ -64,6 +66,7 @@ const props = withDefaults(
     telemetry: () => [],
     activeIndex: null,
     units: 'metric',
+    highlightRange: null,
   },
 )
 
@@ -210,6 +213,7 @@ async function confirmDelete(): Promise<void> {
           :telemetry="telemetry"
           :active-index="activeIndex"
           :units="units"
+          :highlight-range="highlightRange"
           @update:active-index="emit('update:activeIndex', $event)"
         />
         <ActivityMap v-else-if="slide.kind === 'map'" :points="points" />

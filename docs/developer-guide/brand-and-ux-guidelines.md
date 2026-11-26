@@ -23,7 +23,8 @@ hardcode hex values, font sizes, or radii in components, reference the tokens
 !!! note "Stack"
     Vue 3 (`<script setup lang="ts">`) · Tailwind CSS v4 (CSS-first, no
     `tailwind.config.js`) · shadcn-vue / reka-ui primitives · Lucide icons ·
-    Chart.js · Leaflet. Avoid PrimeVue / Vuetify / Quasar, they impose a
+    Chart.js · uPlot (activity track charts: elevation profile and metric
+    tracks with a shared cursor) · Leaflet · MapLibre. Avoid PrimeVue / Vuetify / Quasar, they impose a
     design system that conflicts with this one.
 
 ## Design philosophy
