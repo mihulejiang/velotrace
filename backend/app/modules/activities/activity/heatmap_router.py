@@ -34,9 +34,13 @@ def read_activity_heatmap(
         Query(description="Optional sport family filter (e.g. `bike`, `run`) when no single type is chosen."),
     ] = None,
     max_points_per_track: Annotated[
-        int,
-        Query(ge=20, le=600, description="Maximum simplified coordinate points returned per track."),
-    ] = activity_heatmap_service.DEFAULT_MAX_POINTS_PER_TRACK,
+        int | None,
+        Query(
+            ge=20,
+            le=600,
+            description="Resample each track to at most this many points; omit to get every recorded GPS sample.",
+        ),
+    ] = None,
 ) -> activity_heatmap_schema.HeatmapResponse:
     """Return the authenticated user's simplified GPS tracks for heatmap visualization."""
     return activity_heatmap_service.build_heatmap(

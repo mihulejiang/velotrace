@@ -66,3 +66,40 @@ def test_route_preview_simplifies_the_track_and_empties_a_track_without_gps(monk
     assert 2 <= len(preview.points) <= heatmap_service.ROUTE_PREVIEW_MAX_POINTS
     assert preview.points[0] == (116.0, 40.0)
     assert heatmap_service.build_route_preview(uuid.uuid4(), empty, db=None).points == []  # type: ignore[arg-type]
+
+
+def test_build_heatmap_returns_every_recorded_point_by_default(monkeypatch) -> None:
+    import uuid
+    from types import SimpleNamespace
+
+    ride = uuid.uuid4()
+    # 1 Hz samples, including a stop that repeats the same position.
+    waypoints = [{"lat": 40.0 + i * 0.00005, "lon": 116.0} for i in range(300)] + [
+        {"lat": 40.015, "lon": 116.0} for _ in range(50)
+    ]
+    row = SimpleNamespace(
+        id=ride,
+        name="Ride",
+        activity_type="ride",
+        start_time=None,
+        timezone=None,
+        distance=1650.0,
+        elevation_gain=None,
+        total_timer_time=None,
+        average_speed=None,
+        average_hr=None,
+        average_power=None,
+    )
+    monkeypatch.setattr(heatmap_service.activity_heatmap_crud, "list_heatmap_activities", lambda *_a, **_k: [row])
+    monkeypatch.setattr(
+        heatmap_service.activity_streams_integration,
+        "get_gps_waypoints_for_activities",
+        lambda ids, _db: {ride: waypoints},
+    )
+
+    raw = heatmap_service.build_heatmap(uuid.uuid4(), db=None)  # type: ignore[arg-type]
+    assert len(raw.tracks[0].points) == 350
+    assert raw.total_points == 350
+
+    resampled = heatmap_service.build_heatmap(uuid.uuid4(), db=None, max_points_per_track=50)  # type: ignore[arg-type]
+    assert len(resampled.tracks[0].points) <= 50

@@ -21,7 +21,7 @@ describe('heatmap URL state', () => {
       range: 'custom' as const,
       from: '2026-07-01',
       to: '2026-09-30',
-      mode: 'heatmap' as const,
+      mode: 'lines' as const,
       basemap: 'satellite',
     }
     const query = heatmapStateToQuery(state)
@@ -30,7 +30,7 @@ describe('heatmap URL state', () => {
       range: 'custom',
       from: '2026-07-01',
       to: '2026-09-30',
-      mode: 'heatmap',
+      mode: 'lines',
       map: 'satellite',
     })
     expect(heatmapStateFromQuery(query as Record<string, string>, BASEMAPS)).toEqual(state)

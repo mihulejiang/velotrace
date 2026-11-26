@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import { ExternalLink, Flame, Layers, LocateFixed, Mountain, Route, X } from '@lucide/vue'
-import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 import type { ActivityType } from '@/features/activities/types'
@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useTheme } from '@/composables/useTheme'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
@@ -86,8 +87,9 @@ useRouteQueryReplacement(
   ),
 )
 const is3D = ref(false)
-const heatIntensity = ref(1.2)
-const heatRadius = ref(14)
+/** Footprint dot opacity and size multiplier (points mode). */
+const dotOpacity = ref(0.5)
+const heatRadius = ref(1)
 
 const selectedTrackId = ref<string | null>(null)
 const container = ref<HTMLElement | null>(null)
@@ -137,8 +139,7 @@ const DATE_CHIPS: ReadonlyArray<{ value: HeatmapDatePreset; labelKey: string }> 
 ]
 
 const RENDER_MODES: ReadonlyArray<{ value: RenderMode; labelKey: string }> = [
-  { value: 'both', labelKey: 'activities.heatmap.modeBoth' },
-  { value: 'heatmap', labelKey: 'activities.heatmap.modeHeat' },
+  { value: 'points', labelKey: 'activities.heatmap.modePoints' },
   { value: 'lines', labelKey: 'activities.heatmap.modeLines' },
 ]
 
@@ -224,51 +225,14 @@ function syncHeatmapLayers(): void {
     ptsSrc.setData(pointGeo)
   } else {
     map.addSource('heatmap-points', { type: 'geojson', data: pointGeo })
+    // Every recorded GPS sample is one translucent dot in the brand colour: where
+    // the same road was ridden again, the dots simply pile up and read denser.
     map.addLayer({
-      id: 'heatmap-density',
-      type: 'heatmap',
+      id: 'footprint-dots',
+      type: 'circle',
       source: 'heatmap-points',
-      layout: {
-        visibility: renderMode.value === 'lines' ? 'none' : 'visible',
-      },
       paint: {
-        'heatmap-weight': 1,
-        'heatmap-intensity': [
-          'interpolate',
-          ['linear'],
-          ['zoom'],
-          4,
-          heatIntensity.value * 0.6,
-          14,
-          heatIntensity.value * 2.2,
-        ],
-        'heatmap-radius': [
-          'interpolate',
-          ['linear'],
-          ['zoom'],
-          4,
-          Math.max(4, heatRadius.value * 0.4),
-          14,
-          heatRadius.value * 1.5,
-        ],
-        'heatmap-opacity': 0.85,
-        'heatmap-color': [
-          'interpolate',
-          ['linear'],
-          ['heatmap-density'],
-          0,
-          'rgba(0,0,0,0)',
-          0.15,
-          'rgba(14,165,233,0.45)',
-          0.35,
-          'rgba(34,211,238,0.75)',
-          0.55,
-          'rgba(250,204,21,0.88)',
-          0.78,
-          'rgba(249,115,22,0.95)',
-          1,
-          'rgba(239,68,68,1)',
-        ],
+        'circle-pitch-alignment': 'map',
       },
     })
   }
@@ -285,10 +249,9 @@ function syncHeatmapLayers(): void {
       layout: {
         'line-join': 'round',
         'line-cap': 'round',
-        visibility: renderMode.value === 'heatmap' ? 'none' : 'visible',
+        visibility: renderMode.value === 'lines' ? 'visible' : 'none',
       },
       paint: {
-        'line-color': basemap.value === 'dark' ? '#38bdf8' : '#f97316',
         'line-width': 7,
         'line-opacity': renderMode.value === 'lines' ? 0.35 : 0.22,
         'line-blur': 3,
@@ -301,10 +264,8 @@ function syncHeatmapLayers(): void {
       layout: {
         'line-join': 'round',
         'line-cap': 'round',
-        visibility: renderMode.value === 'heatmap' ? 'none' : 'visible',
       },
       paint: {
-        'line-color': basemap.value === 'dark' ? '#fb923c' : '#ea580c',
         'line-width': renderMode.value === 'lines' ? 3 : 2,
         'line-opacity': renderMode.value === 'lines' ? 0.9 : 0.65,
       },
@@ -322,8 +283,7 @@ function syncHeatmapLayers(): void {
       source: 'heatmap-selected',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: {
-        'line-color': '#facc15',
-        'line-width': 5.5,
+        'line-width': 4,
         'line-opacity': 0.98,
       },
     })
@@ -333,58 +293,65 @@ function syncHeatmapLayers(): void {
   syncSelectedLayer()
 }
 
+/** A linear zoom-interpolated expression from `[zoom, value]` stops. */
+function byZoom(stops: readonly (readonly [number, number])[]): ExpressionSpecification {
+  return ['interpolate', ['linear'], ['zoom'], ...stops.flat()] as ExpressionSpecification
+}
+
+/** Reads an app theme token, so map layers follow the light/dark palette. */
+function themeToken(name: '--primary' | '--foreground'): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#1d9e75'
+}
+
 function applyRenderPaint(): void {
   if (!map || !styleReady) return
-  if (map.getLayer('heatmap-density')) {
-    map.setLayoutProperty(
-      'heatmap-density',
-      'visibility',
-      renderMode.value === 'lines' ? 'none' : 'visible',
-    )
-    map.setPaintProperty('heatmap-density', 'heatmap-intensity', [
-      'interpolate',
-      ['linear'],
-      ['zoom'],
-      4,
-      heatIntensity.value * 0.6,
-      14,
-      heatIntensity.value * 2.2,
-    ])
-    map.setPaintProperty('heatmap-density', 'heatmap-radius', [
-      'interpolate',
-      ['linear'],
-      ['zoom'],
-      4,
-      Math.max(4, heatRadius.value * 0.4),
-      14,
-      heatRadius.value * 1.5,
-    ])
-  }
-  const showLines = renderMode.value !== 'heatmap'
+  const points = renderMode.value === 'points'
+  const brand = themeToken('--primary')
+  if (map.getLayer('footprint-dots')) map.setPaintProperty('footprint-dots', 'circle-color', brand)
   if (map.getLayer('heatmap-tracks-glow')) {
-    map.setLayoutProperty('heatmap-tracks-glow', 'visibility', showLines ? 'visible' : 'none')
-    map.setPaintProperty(
-      'heatmap-tracks-glow',
-      'line-opacity',
-      renderMode.value === 'lines' ? 0.12 : 0.22,
-    )
+    map.setPaintProperty('heatmap-tracks-glow', 'line-color', brand)
   }
   if (map.getLayer('heatmap-tracks-core')) {
-    map.setLayoutProperty('heatmap-tracks-core', 'visibility', showLines ? 'visible' : 'none')
-    // Line mode draws every track thin and translucent, so roads ridden often build up into bright
-    // lines while one-off routes stay faint (the look of Strava's personal heatmap).
+    map.setPaintProperty('heatmap-tracks-core', 'line-color', brand)
+  }
+  if (map.getLayer('heatmap-selected-line')) {
+    map.setPaintProperty('heatmap-selected-line', 'line-color', themeToken('--foreground'))
+  }
+  const size = heatRadius.value
+  if (map.getLayer('footprint-dots')) {
+    map.setLayoutProperty('footprint-dots', 'visibility', points ? 'visible' : 'none')
+    map.setPaintProperty(
+      'footprint-dots',
+      'circle-radius',
+      byZoom([
+        [4, 0.6 * size],
+        [10, 1.1 * size],
+        [14, 2 * size],
+        [17, 3.5 * size],
+      ]),
+    )
+    map.setPaintProperty('footprint-dots', 'circle-opacity', dotOpacity.value)
+  }
+  if (map.getLayer('heatmap-tracks-glow')) {
+    map.setLayoutProperty('heatmap-tracks-glow', 'visibility', points ? 'none' : 'visible')
+    map.setPaintProperty('heatmap-tracks-glow', 'line-opacity', 0.12)
+  }
+  if (map.getLayer('heatmap-tracks-core')) {
+    // Always laid out so a click still picks a track; transparent (a wide hit
+    // area) under the footprint dots. Line mode draws every track thin and
+    // translucent, so roads ridden often build up into bright lines.
     map.setPaintProperty(
       'heatmap-tracks-core',
       'line-width',
-      renderMode.value === 'lines'
-        ? ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 2, 15, 3.5]
-        : 2,
+      points
+        ? 10
+        : byZoom([
+            [8, 1],
+            [12, 2],
+            [15, 3.5],
+          ]),
     )
-    map.setPaintProperty(
-      'heatmap-tracks-core',
-      'line-opacity',
-      renderMode.value === 'lines' ? 0.4 : 0.65,
-    )
+    map.setPaintProperty('heatmap-tracks-core', 'line-opacity', points ? 0 : 0.4)
   }
 }
 
@@ -469,7 +436,7 @@ watch(tracks, (next) => {
   }
 })
 
-watch([renderMode, heatIntensity, heatRadius], applyRenderPaint)
+watch([renderMode, dotOpacity, heatRadius, useTheme().theme], applyRenderPaint, { flush: 'post' })
 
 onBeforeUnmount(() => {
   styleReady = false
@@ -611,7 +578,7 @@ function formatTrackDate(iso: string | null): string {
             "
             @click="renderMode = mode.value"
           >
-            <Flame v-if="mode.value === 'heatmap'" class="size-3" />
+            <Flame v-if="mode.value === 'points'" class="size-3" />
             <Route v-else-if="mode.value === 'lines'" class="size-3" />
             <span>{{ t(mode.labelKey) }}</span>
           </button>
@@ -664,17 +631,17 @@ function formatTrackDate(iso: string | null): string {
 
       <!-- Bottom-left heat tuning sliders -->
       <div
-        v-if="renderMode !== 'lines' && tracks.length > 0"
+        v-if="renderMode === 'points' && tracks.length > 0"
         class="absolute bottom-3 left-3 z-20 hidden items-center gap-3 rounded-card border border-border bg-card/90 px-3 py-2 text-xs shadow-sm backdrop-blur sm:flex"
       >
         <label class="flex items-center gap-2">
           <span class="text-muted-foreground">{{ t('activities.heatmap.intensity') }}</span>
           <input
-            v-model.number="heatIntensity"
+            v-model.number="dotOpacity"
             type="range"
-            min="0.4"
-            max="3"
-            step="0.1"
+            min="0.1"
+            max="1"
+            step="0.05"
             class="w-20 accent-primary"
           />
         </label>
@@ -683,9 +650,9 @@ function formatTrackDate(iso: string | null): string {
           <input
             v-model.number="heatRadius"
             type="range"
-            min="6"
-            max="30"
-            step="1"
+            min="0.5"
+            max="2.5"
+            step="0.1"
             class="w-20 accent-primary"
           />
         </label>

@@ -13,9 +13,7 @@ import modules.activities.activity.heatmap_crud as activity_heatmap_crud
 import modules.activities.activity.heatmap_schema as activity_heatmap_schema
 import modules.activities.activity_streams.integration_service as activity_streams_integration
 
-#: Default cap on sampled coordinates per activity to keep multi-track payloads fast.
-DEFAULT_MAX_POINTS_PER_TRACK = 240
-#: Closest spacing of heatmap points along a track, in metres.
+#: Closest spacing of points along a track when a caller asks for resampling, in metres.
 MIN_POINT_SPACING_M = 25.0
 #: Default maximum number of activities returned in one heatmap query.
 DEFAULT_HEATMAP_LIMIT = 500
@@ -63,15 +61,11 @@ def _resample_by_distance(points: list[tuple[float, float]], max_points: int) ->
     return out
 
 
-def _extract_simplified_points(
-    waypoints: list[dict[str, Any]],
-    max_points: int,
-) -> list[tuple[float, float]]:
-    """Extract valid ``(lon, lat)`` points and resample them evenly by distance.
+def _extract_valid_points(waypoints: list[dict[str, Any]]) -> list[tuple[float, float]]:
+    """Every recorded GPS sample with a usable position, in track order, unchanged.
 
     Args:
         waypoints: Raw GPS stream waypoints containing ``lat`` and ``lon`` keys.
-        max_points: Upper bound on returned points for one track.
 
     Returns:
         Ordered ``(longitude, latitude)`` tuples rounded to 5 decimal places (~1.1 m precision).
@@ -88,10 +82,26 @@ def _extract_simplified_points(
             continue
         if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
             continue
-        valid.append((lon, lat))
+        valid.append((round(lon, 5), round(lat, 5)))
+    return valid
 
+
+def _extract_simplified_points(
+    waypoints: list[dict[str, Any]],
+    max_points: int,
+) -> list[tuple[float, float]]:
+    """Extract valid ``(lon, lat)`` points and resample them evenly by distance.
+
+    Args:
+        waypoints: Raw GPS stream waypoints containing ``lat`` and ``lon`` keys.
+        max_points: Upper bound on returned points for one track.
+
+    Returns:
+        Ordered ``(longitude, latitude)`` tuples rounded to 5 decimal places (~1.1 m precision).
+    """
+    valid = _extract_valid_points(waypoints)
     if len(valid) < 2:
-        return [(round(lon, 5), round(lat, 5)) for lon, lat in valid]
+        return valid
     return _resample_by_distance(valid, max_points)
 
 
@@ -103,7 +113,7 @@ def build_heatmap(
     end_date: date | None = None,
     activity_type: activity_constants.ActivityType | None = None,
     sport: str | None = None,
-    max_points_per_track: int = DEFAULT_MAX_POINTS_PER_TRACK,
+    max_points_per_track: int | None = None,
     limit: int = DEFAULT_HEATMAP_LIMIT,
 ) -> activity_heatmap_schema.HeatmapResponse:
     """Build the authenticated user's aggregated GPS heatmap payload.
@@ -115,7 +125,8 @@ def build_heatmap(
         end_date: Optional inclusive local end date.
         activity_type: Optional single activity type filter.
         sport: Optional sport group key (e.g. ``"bike"``).
-        max_points_per_track: Maximum coordinate points kept per activity.
+        max_points_per_track: When set, resample each track evenly to at most this many points;
+            ``None`` (the default) returns every recorded GPS sample as is.
         limit: Maximum activities inspected.
 
     Returns:
@@ -148,7 +159,11 @@ def build_heatmap(
         raw_waypoints = gps_by_activity.get(row.id)
         if not raw_waypoints:
             continue
-        points = _extract_simplified_points(raw_waypoints, max_points_per_track)
+        points = (
+            _extract_valid_points(raw_waypoints)
+            if max_points_per_track is None
+            else _extract_simplified_points(raw_waypoints, max_points_per_track)
+        )
         if len(points) < 2:
             continue
 

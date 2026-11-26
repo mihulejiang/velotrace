@@ -4,7 +4,11 @@ import type { HeatmapSportFilter } from '../types'
 import type { HeatmapDatePreset } from './dateRange'
 
 /** How the heatmap draws the tracks. */
-export type HeatmapRenderMode = 'both' | 'heatmap' | 'lines'
+/**
+ * `points` draws every GPS sample as a dot, so roads ridden often build up into
+ * bright lines and hot spots on their own; `lines` draws each track as a line.
+ */
+export type HeatmapRenderMode = 'points' | 'lines'
 
 /** The heatmap view state that lives in the URL, so a view can be shared or returned to. */
 export interface HeatmapUrlState {
@@ -24,13 +28,13 @@ export const DEFAULT_HEATMAP_STATE: HeatmapUrlState = {
   range: 'all',
   from: '',
   to: '',
-  mode: 'lines',
+  mode: 'points',
   basemap: 'dark',
 }
 
 const SPORTS: readonly HeatmapSportFilter[] = ['', 'bike', 'run', 'walk', 'hike', 'swim']
 const RANGES: readonly HeatmapDatePreset[] = ['all', 'year', '90d', '30d', 'custom']
-const MODES: readonly HeatmapRenderMode[] = ['both', 'heatmap', 'lines']
+const MODES: readonly HeatmapRenderMode[] = ['points', 'lines']
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 function scalar(value: unknown): string {
