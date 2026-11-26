@@ -309,7 +309,9 @@
       "fly": "3D 飞越",
       "follow": "跟随",
       "free": "自由"
-    }
+    },
+    "colorBy": "轨迹着色",
+    "basemapLabel": "底图"
   },
   "gradeAnalysis": {
     "title": "坡度与爬坡分布",
@@ -329,7 +331,8 @@
     "z4": "乳酸阈值",
     "z5": "最大摄氧",
     "z6": "无氧耐力",
-    "z7": "神经冲刺"
+    "z7": "神经冲刺",
+    "estimated": "按本次骑行估算，去设置 FTP"
   },
   "heatmap": {
     "title": "骑行轨迹热力图",
@@ -355,7 +358,11 @@
     "radius": "半径",
     "openActivity": "查看 3D 回放与多维图表",
     "recentTracks": "当前筛选轨迹",
-    "pointsCount": "共 {count} 个轨迹点"
+    "pointsCount": "共 {count} 个轨迹点",
+    "truncated": "只显示了最近 {count} 条活动的轨迹，缩小日期范围可查看更早的活动。",
+    "totalsLine": "{count} 次骑行",
+    "allRideTypes": "全部骑行类型",
+    "listLimit": "仅列出最近 {count} 条"
   },
   "track": {
     "avg": "平均",

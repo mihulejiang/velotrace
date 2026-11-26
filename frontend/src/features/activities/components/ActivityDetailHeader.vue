@@ -93,21 +93,22 @@ const showPrivateNotes = computed(
     <div class="flex items-start justify-between gap-3">
       <div class="flex min-w-0 items-center gap-3">
         <UserAvatar
+          v-if="!isOwner"
           :src="owner?.avatarUrl"
           :alt="owner?.name ?? ''"
           size-class="size-16"
           icon-class="size-7"
         />
         <div class="min-w-0">
-          <p class="truncate text-item-title">
+          <p v-if="!isOwner" class="truncate text-item-title">
             <bdi>{{ owner ? owner.name : t('activities.athlete') }}</bdi>
           </p>
-          <div class="mt-1.5 flex flex-wrap items-center gap-2">
+          <div :class="['flex flex-wrap items-center gap-2', !isOwner && 'mt-1.5']">
             <ActivityTypeBadge :type="presentation.badge" :icon="presentation.icon">
               {{ t(presentation.labelKey) }}
             </ActivityTypeBadge>
             <Badge v-if="isVirtual" variant="outline">{{ t('activities.virtual') }}</Badge>
-            <Badge variant="secondary" class="gap-1">
+            <Badge v-if="activity.visibility !== 'private'" variant="secondary" class="gap-1">
               <component :is="visibilityIcon" class="size-3.5 shrink-0" aria-hidden="true" />
               {{ t(visibilityLabel) }}
             </Badge>

@@ -22,6 +22,7 @@ import {
   CURRENCY_OPTIONS,
   GENDER_OPTIONS,
   heightCmValidator,
+  ftpValidator,
   maxHeartRateValidator,
   numberRange,
   resolveHeightCm,
@@ -64,6 +65,7 @@ interface ProfileFormValues {
   heightFeet: number | null
   heightInches: number | null
   maxHeartRate: number | null
+  ftp: number | null
   preferredLanguage: Schemas['Language']
   firstDayOfWeek: Schemas['WeekDay']
   timezone: string
@@ -126,6 +128,7 @@ async function submitForm(values: ProfileFormValues): Promise<void> {
     // `v-model.number` leaves a stale '' in place instead of `null` when a
     // cleared field can't parse as a finite number.
     maxHeartRate: toNumberOrNull(values.maxHeartRate ?? ''),
+    ftp: toNumberOrNull(values.ftp ?? ''),
     preferredLanguage: values.preferredLanguage,
     firstDayOfWeek: values.firstDayOfWeek,
     timezone: values.timezone || null,
@@ -164,6 +167,7 @@ const FORM_KEYS = [
   'heightCm',
   'heightFeet',
   'maxHeartRate',
+  'ftp',
   'timezone',
 ] as const
 
@@ -191,6 +195,7 @@ const {
     heightFeet: null,
     heightInches: null,
     maxHeartRate: null,
+    ftp: null,
     preferredLanguage: 'en',
     firstDayOfWeek: 'monday',
     timezone: '',
@@ -202,6 +207,7 @@ const {
     ),
     heightCm: heightCmValidator(t('settings.users.form.heightInvalid')),
     maxHeartRate: maxHeartRateValidator(t('settings.users.form.maxHeartRateInvalid')),
+    ftp: ftpValidator(t('settings.users.form.ftpInvalid')),
     // Height is captured per unit system and only the active system's inputs
     // are rendered. Skip the imperial validators in metric mode (and vice
     // versa) so a hidden field's seed value can't silently fail validation and
@@ -246,6 +252,7 @@ function populate(): void {
   values.currency = profile.currency
   values.heightCm = profile.height
   values.maxHeartRate = profile.maxHeartRate
+  values.ftp = profile.ftp
   values.preferredLanguage = profile.preferredLanguage
   values.firstDayOfWeek = profile.firstDayOfWeek
   // An unset timezone stays empty so saving the form keeps it unset.
@@ -508,6 +515,29 @@ watch(open, (isOpen) => {
             :placeholder="t('units.bpm')"
             :disabled="isSubmitting"
             @blur="handleBlur('maxHeartRate')"
+          />
+        </template>
+      </FormField>
+
+      <FormField
+        :label="t('settings.users.form.ftp')"
+        :error="errors.ftp"
+        :hint="t('settings.users.form.ftpHint')"
+      >
+        <template #default="{ fieldId, describedBy, invalid }">
+          <input
+            :id="fieldId"
+            v-model.number="values.ftp"
+            :class="inputFieldClass"
+            :aria-describedby="describedBy"
+            :aria-invalid="invalid"
+            name="ftp"
+            type="number"
+            min="30"
+            max="2000"
+            :placeholder="t('units.w')"
+            :disabled="isSubmitting"
+            @blur="handleBlur('ftp')"
           />
         </template>
       </FormField>

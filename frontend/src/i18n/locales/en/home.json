@@ -43,7 +43,7 @@
     }
   },
   "stats": {
-    "title": "Stats",
+    "title": "Cycling",
     "metricLabel": "Stat metric",
     "thisWeek": "This week",
     "thisMonth": "This month",
@@ -52,7 +52,8 @@
       "distance": "Distance",
       "time": "Time",
       "calories": "Calories"
-    }
+    },
+    "viewSummary": "Stats"
   },
   "sports": {
     "run": "Running",

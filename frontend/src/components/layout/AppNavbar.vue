@@ -4,7 +4,6 @@ import { RouterLink, useRoute, type RouteLocationRaw } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, Heart, LogOut, Settings } from '@lucide/vue'
 
-import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import AppLogo from '@/components/AppLogo.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -57,7 +56,9 @@ const profileRoute = computed<RouteLocationRaw>(() =>
 </script>
 
 <template>
-  <header class="sticky top-0 z-40 border-b border-border bg-card pt-safe">
+  <header
+    class="sticky top-0 z-40 border-b border-border bg-background/75 pt-safe backdrop-blur-md backdrop-saturate-150"
+  >
     <div class="mx-auto flex h-14 w-full max-w-7xl items-center gap-3 px-3 sm:px-3">
       <!-- Brand -->
       <RouterLink
@@ -114,9 +115,8 @@ const profileRoute = computed<RouteLocationRaw>(() =>
 
       <!-- Right-aligned controls -->
       <div class="ms-auto flex items-center gap-2">
-        <!-- Locale/theme on desktop only; on mobile they live in the menu view. -->
+        <!-- Theme on desktop only; the language lives in profile settings and the mobile menu. -->
         <div class="hidden items-center gap-2 lg:flex">
-          <LocaleSwitcher />
           <ThemeToggle />
         </div>
 

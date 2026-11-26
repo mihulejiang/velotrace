@@ -18,11 +18,11 @@ import { SafeHtml } from '@/components/federation'
 import UserAvatar from '@/components/UserAvatar.vue'
 import ActivityActionsMenu from '@/features/activities/components/ActivityActionsMenu.vue'
 import ActivityGallery from '@/features/activities/components/ActivityGallery.vue'
+import ActivityRoutePreview from '@/features/activities/components/ActivityRoutePreview.vue'
 import ActivityMetricsGrid from '@/features/activities/components/ActivityMetricsGrid.vue'
 import { INTEGRATION_LOGOS } from '@/constants/integrationLogos'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useActivityOwnerQuery } from '@/features/activities/composables/useActivityDetail'
-import { isAwaitingThumbnail } from '@/features/upload/composables/usePendingThumbnails'
 import { formatZonedDateTime } from '@/utils/datetime'
 import {
   activityTypeIsVirtual,
@@ -34,7 +34,6 @@ import {
   isActivityOwner,
 } from '@/features/activities/utils/privacy'
 import { cn } from '@/lib/utils'
-import { getBackendAssetUrl } from '@/services/runtime'
 
 const props = defineProps<{
   /** The feed activity to render. */
@@ -116,32 +115,8 @@ const garminUrl = computed(() =>
 
 const metricVisibility = computed(() => buildMetricVisibility(props.activity, props.currentUserId))
 
-/**
- * The map thumbnail URL, or `null` when there is no thumbnail or the viewer may
- * not see the map. The backend returns a ready-to-use URL: a same-origin signed
- * path (`/api/v1/activities/42/thumbnail?t=…`) for local storage, or an absolute
- * (presigned) URL for remote object storage; `getBackendAssetUrl` handles both.
- */
-const thumbnailUrl = computed(() => {
-  const url = props.activity.mapThumbnailUrl
-  if (!url || !canViewField(props.activity, 'hideMap', props.currentUserId)) {
-    return null
-  }
-  return getBackendAssetUrl(url)
-})
-
-/**
- * Whether to hold the map slot with a placeholder: the activity was just
- * uploaded and its thumbnail is still being rendered by a background job. Only
- * ever true for activities this session uploaded, so the many activities that
- * legitimately have no map (no GPS track) never show a placeholder.
- */
-const thumbnailPending = computed(
-  () =>
-    thumbnailUrl.value === null &&
-    canViewField(props.activity, 'hideMap', props.currentUserId) &&
-    isAwaitingThumbnail(props.activity.id),
-)
+/** Whether the viewer may see this activity's map (owners always can). */
+const canSeeMap = computed(() => canViewField(props.activity, 'hideMap', props.currentUserId))
 
 const activityRoute = computed(() => ({ name: 'activity', params: { id: props.activity.id } }))
 
@@ -152,18 +127,33 @@ const ownerRoute = computed(() =>
 </script>
 
 <template>
-  <Card :class="cn('flex flex-col gap-3', activity.isHidden && 'border-effort/60')">
+  <Card
+    :class="
+      cn(
+        'relative isolate flex flex-col gap-2 overflow-hidden transition-colors hover:border-foreground/15',
+        activity.isHidden && 'border-effort/60',
+      )
+    "
+  >
+    <!-- Basemap + route on the right, fading out towards the card's content. -->
+    <ActivityRoutePreview
+      :activity-id="activity.id"
+      :enabled="isOwner && canSeeMap"
+      class="absolute inset-y-0 right-0 -z-10 w-[45%]"
+    />
+
     <!-- Athlete header -->
     <div class="flex items-start justify-between gap-3">
       <div class="flex min-w-0 items-center gap-3">
         <UserAvatar
+          v-if="!isOwner"
           :src="owner?.avatarUrl"
           :alt="owner?.name ?? ''"
           size-class="size-16"
           icon-class="size-5"
         />
         <div class="min-w-0">
-          <p class="truncate text-item-title">
+          <p v-if="!isOwner" class="truncate text-item-title">
             <RouterLink v-if="owner && ownerRoute" :to="ownerRoute" class="hover:underline">
               <bdi>{{ owner.name }}</bdi>
             </RouterLink>
@@ -171,12 +161,12 @@ const ownerRoute = computed(() =>
               ><bdi>{{ owner ? owner.name : t('activities.athlete') }}</bdi></span
             >
           </p>
-          <div class="mt-1 flex flex-wrap items-center gap-2">
+          <div :class="cn('flex flex-wrap items-center gap-2', !isOwner && 'mt-1')">
             <ActivityTypeBadge :type="presentation.badge" :icon="presentation.icon">
               {{ t(presentation.labelKey) }}
             </ActivityTypeBadge>
             <Badge v-if="isVirtual" variant="outline">{{ t('activities.virtual') }}</Badge>
-            <Badge variant="secondary" class="gap-1">
+            <Badge v-if="activity.visibility !== 'private'" variant="secondary" class="gap-1">
               <component :is="visibilityIcon" class="size-3.5 shrink-0" aria-hidden="true" />
               {{ t(visibilityLabel) }}
             </Badge>
@@ -231,14 +221,16 @@ const ownerRoute = computed(() =>
     />
 
     <!-- Metrics -->
-    <ActivityMetricsGrid :activity="activity" :units="units" :visibility="metricVisibility" />
+    <ActivityMetricsGrid
+      :activity="activity"
+      :units="units"
+      :visibility="metricVisibility"
+      class="pr-[30%]"
+    />
 
-    <!-- Media gallery: the static map thumbnail leads, then the photos. -->
+    <!-- Photos only: the route preview above replaces the static map thumbnail. -->
     <ActivityGallery
       :points="[]"
-      :thumbnail-url="thumbnailUrl"
-      :thumbnail-to="activityRoute"
-      :thumbnail-pending="thumbnailPending"
       :activity-id="activity.id"
       :is-owner="isOwner"
       height-class="h-65"

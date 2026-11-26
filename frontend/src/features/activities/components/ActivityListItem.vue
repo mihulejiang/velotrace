@@ -26,7 +26,7 @@ import {
   formatSpeed,
 } from '@/features/activities/utils/format'
 import { formatNumber } from '@/utils/formatNumber'
-import { getBackendAssetUrl } from '@/services/runtime'
+import ActivityRoutePreview from '@/features/activities/components/ActivityRoutePreview.vue'
 
 /**
  * One activity row in the activities list: the route thumbnail (or a type icon
@@ -38,6 +38,7 @@ import { getBackendAssetUrl } from '@/services/runtime'
  * dash so the remaining columns stay aligned. On mobile the columns collapse
  * into a single compact summary line.
  */
+
 const props = defineProps<{
   /** The activity to render. */
   activity: ActivitySummary
@@ -52,10 +53,6 @@ const { unitLabel, formatMetric } = useUnitFormat()
 
 const presentation = computed(() => presentActivityType(props.activity.activityType))
 
-/** Static route-map thumbnail; the backend only sends it when the viewer may see the map. */
-const thumbnailUrl = computed(() =>
-  props.activity.mapThumbnailUrl ? getBackendAssetUrl(props.activity.mapThumbnailUrl) : null,
-)
 const isDistanceBased = computed(() => activityTypeIsDistanceBased(props.activity.activityType))
 const usesPace = computed(() => activityTypeUsesPace(props.activity.activityType))
 
@@ -146,19 +143,13 @@ const mobileSummary = computed(() => {
   >
     <!-- Identity: type icon, linked name, date · location, mobile metric summary. -->
     <div class="flex min-w-0 items-center gap-3 sm:flex-1">
-      <img
-        v-if="thumbnailUrl"
-        :src="thumbnailUrl"
-        alt=""
-        loading="lazy"
-        class="size-10 shrink-0 rounded-input border border-border bg-muted object-cover"
-      />
-      <span
-        v-else
-        class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+      <ActivityRoutePreview
+        :activity-id="activity.id"
+        variant="thumb"
+        class="flex size-10 shrink-0 items-center justify-center rounded-input bg-muted text-muted-foreground"
       >
         <component :is="presentation.icon" class="size-6" aria-hidden="true" />
-      </span>
+      </ActivityRoutePreview>
       <div class="min-w-0 flex-1">
         <RouterLink
           :to="{ name: 'activity', params: { id: activity.id } }"

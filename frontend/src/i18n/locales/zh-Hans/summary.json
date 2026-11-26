@@ -48,7 +48,19 @@
   "charts": {
     "trendTitle": "周期多维趋势",
     "toggleKind": "切换柱状图或折线图",
+    "cumulative": "累计",
+    "cumulativeTitle": "年度累计曲线",
     "byTypeTitle": "运动类型对比",
     "performanceTitle": "单次表现走势（距离 × 强度）"
+  },
+  "calendar": {
+    "title": "{year} 年度活动日历",
+    "activeDays": "活跃 {count} 天",
+    "longestStreak": "最长连续 {count} 天",
+    "less": "少",
+    "more": "多",
+    "noActivity": "无活动记录",
+    "activitiesCount": "{count} 项活动",
+    "viewWeek": "查看该周"
   }
 }

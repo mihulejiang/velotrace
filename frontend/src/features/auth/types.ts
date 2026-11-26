@@ -40,6 +40,8 @@ export interface User {
   weightUnits: Schemas['Units']
   currency: Schemas['Currency']
   firstDayOfWeek: Schemas['WeekDay']
+  /** Functional threshold power in watts, or `null` when the user has not set one. */
+  ftp: number | null
 }
 
 /**
@@ -67,6 +69,7 @@ export type UserProfileDto = Pick<
   | 'weight_units'
   | 'currency'
   | 'first_day_of_week'
+  | 'ftp'
 >
 
 /**

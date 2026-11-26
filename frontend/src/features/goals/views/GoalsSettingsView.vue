@@ -26,8 +26,6 @@ import { useToasts } from '@/composables/useToasts'
 import { isStaleWrite } from '@/services/ifMatch'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import {
-  ACTIVITY_TYPE_LABEL_KEYS,
-  GOAL_ACTIVITY_TYPES,
   GOAL_INTERVALS,
   GOAL_METRICS,
   GOAL_METRIC_LABEL_KEYS,
@@ -171,17 +169,6 @@ function confirmDelete(): void {
                       <option value="">{{ t('settings.goals.filter.all') }}</option>
                       <option v-for="value in GOAL_INTERVALS" :key="value" :value="value">
                         {{ t(INTERVAL_LABEL_KEYS[value]) }}
-                      </option>
-                    </Select>
-                  </template>
-                </FormField>
-
-                <FormField :label="t('settings.goals.filter.activityType')">
-                  <template #default="{ fieldId }">
-                    <Select :id="fieldId" v-model="selectedActivityType">
-                      <option value="">{{ t('settings.goals.filter.all') }}</option>
-                      <option v-for="value in GOAL_ACTIVITY_TYPES" :key="value" :value="value">
-                        {{ t(ACTIVITY_TYPE_LABEL_KEYS[value]) }}
                       </option>
                     </Select>
                   </template>

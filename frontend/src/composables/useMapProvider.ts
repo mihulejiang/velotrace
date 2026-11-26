@@ -1,6 +1,6 @@
 /**
  * Map provider seam. Activity and Home surfaces render GPS tracks through this
- * abstraction so the concrete mapping library (Leaflet, MapLibre, MapTiler, …)
+ * abstraction so the concrete mapping library (MapLibre, MapTiler, …)
  * can be swapped — or omitted entirely on minimal builds — without touching any
  * view. Self-hosted instances run the default no-op until a provider is
  * registered during bootstrap.

@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+/// <reference types="geojson" />
 
 interface ImportMetaEnv {
   /** Bootstrap origin for API calls (e.g. `/api/v1`). Defaults same-origin. */

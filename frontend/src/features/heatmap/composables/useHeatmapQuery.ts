@@ -2,7 +2,7 @@ import { computed, type MaybeRefOrGetter, toValue } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 
 import { queryKeys } from '@/services/queryKeys'
-import { fetchActivityHeatmap } from '../services/heatmap'
+import { fetchActivityHeatmap, fetchRoutePreview } from '../services/heatmap'
 import type { HeatmapFilters } from '../types'
 
 /**
@@ -26,5 +26,26 @@ export function useHeatmapQuery(filters: MaybeRefOrGetter<HeatmapFilters>) {
     queryKey: computed(() => queryKeys.activities.heatmap(normalized.value)),
     queryFn: ({ signal }) => fetchActivityHeatmap(normalized.value, signal),
     staleTime: 2 * 60_000,
+  })
+}
+
+/**
+ * Loads one activity's simplified route for its card map preview. A route never
+ * changes once recorded, so it is cached for the session.
+ *
+ * @param activityId - The activity id.
+ * @param enabled - Whether the viewer may see the map (e.g. owner only).
+ * @returns The TanStack Query result.
+ */
+export function useRoutePreviewQuery(
+  activityId: MaybeRefOrGetter<string>,
+  enabled: MaybeRefOrGetter<boolean> = true,
+) {
+  return useQuery({
+    queryKey: computed(() => queryKeys.activities.routePreview(toValue(activityId))),
+    queryFn: ({ signal }) => fetchRoutePreview(toValue(activityId), signal),
+    enabled: computed(() => toValue(enabled)),
+    staleTime: Infinity,
+    gcTime: 30 * 60_000,
   })
 }

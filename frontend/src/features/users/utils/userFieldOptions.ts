@@ -122,6 +122,22 @@ export function maxHeartRateValidator(message: string): Validator<string | numbe
   return numberBetween(MAX_HEART_RATE_MIN, MAX_HEART_RATE_MAX, message)
 }
 
+/** Smallest FTP in watts the backend accepts. */
+const FTP_MIN = 30
+
+/** Largest FTP in watts the backend accepts. */
+const FTP_MAX = 2000
+
+/**
+ * Builds the validator for the FTP field in watts.
+ *
+ * @param message - Error message when the FTP is outside the accepted range.
+ * @returns A validator for the FTP.
+ */
+export function ftpValidator(message: string): Validator<string | number | null> {
+  return numberBetween(FTP_MIN, FTP_MAX, message)
+}
+
 /** The unit-aware height fields shared by the account/profile edit forms. */
 export interface HeightUnitFields {
   units: Schemas['Units']

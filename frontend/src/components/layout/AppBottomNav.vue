@@ -36,7 +36,7 @@ const links = computed<BottomNavLink[]>(() => [
   -->
   <nav
     v-if="auth.isAuthenticated"
-    class="sticky bottom-0 z-40 flex items-stretch justify-around border-t border-border bg-card pb-safe lg:hidden"
+    class="sticky bottom-0 z-40 flex items-stretch justify-around border-t border-border bg-background/75 pb-safe backdrop-blur-md backdrop-saturate-150 lg:hidden"
     :aria-label="t('nav.primary')"
   >
     <RouterLink

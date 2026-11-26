@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+import core.exceptions as core_exceptions
 import modules.activities.activity.constants as activity_constants
 import modules.activities.activity.heatmap_crud as activity_heatmap_crud
 import modules.activities.activity.heatmap_schema as activity_heatmap_schema
@@ -14,15 +15,59 @@ import modules.activities.activity_streams.integration_service as activity_strea
 
 #: Default cap on sampled coordinates per activity to keep multi-track payloads fast.
 DEFAULT_MAX_POINTS_PER_TRACK = 240
+#: Closest spacing of heatmap points along a track, in metres.
+MIN_POINT_SPACING_M = 25.0
 #: Default maximum number of activities returned in one heatmap query.
 DEFAULT_HEATMAP_LIMIT = 500
+
+
+def _haversine_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Great-circle distance in metres between two ``(lon, lat)`` points."""
+    lon1, lat1, lon2, lat2 = map(math.radians, (*a, *b))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 2 * 6_371_000 * math.asin(math.sqrt(h))
+
+
+def _resample_by_distance(points: list[tuple[float, float]], max_points: int) -> list[tuple[float, float]]:
+    """Place points evenly along the track, at least ``MIN_POINT_SPACING_M`` apart and at most ``max_points``.
+
+    Even spacing by distance gives every kilometre the same weight in the heatmap, so a short ride is no denser than
+    a long one and a stop, where the recorder kept logging in place, does not show up as a hot spot.
+
+    Args:
+        points: Valid ``(lon, lat)`` points in track order.
+        max_points: Upper bound on returned points.
+
+    Returns:
+        Evenly spaced ``(lon, lat)`` points including both ends, rounded to 5 decimal places.
+    """
+    cumulative = [0.0]
+    for a, b in zip(points, points[1:], strict=False):
+        cumulative.append(cumulative[-1] + _haversine_m(a, b))
+    total = cumulative[-1]
+    if total <= 0 or max_points < 2:
+        return [points[0], points[-1]] if len(points) > 1 else points
+
+    intervals = max(1, min(max_points - 1, math.floor(total / MIN_POINT_SPACING_M)))
+    spacing = total / intervals
+    out: list[tuple[float, float]] = []
+    seg = 0
+    for k in range(intervals + 1):
+        target = min(total, k * spacing)
+        while seg < len(points) - 2 and cumulative[seg + 1] < target:
+            seg += 1
+        span = cumulative[seg + 1] - cumulative[seg]
+        f = 0.0 if span <= 0 else (target - cumulative[seg]) / span
+        (lon0, lat0), (lon1, lat1) = points[seg], points[seg + 1]
+        out.append((round(lon0 + (lon1 - lon0) * f, 5), round(lat0 + (lat1 - lat0) * f, 5)))
+    return out
 
 
 def _extract_simplified_points(
     waypoints: list[dict[str, Any]],
     max_points: int,
 ) -> list[tuple[float, float]]:
-    """Extract valid ``(lon, lat)`` points and downsample evenly while preserving endpoints.
+    """Extract valid ``(lon, lat)`` points and resample them evenly by distance.
 
     Args:
         waypoints: Raw GPS stream waypoints containing ``lat`` and ``lon`` keys.
@@ -43,18 +88,11 @@ def _extract_simplified_points(
             continue
         if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
             continue
-        valid.append((round(lon, 5), round(lat, 5)))
+        valid.append((lon, lat))
 
-    count = len(valid)
-    if count <= max_points or max_points < 2:
-        return valid
-
-    sampled: list[tuple[float, float]] = []
-    step = (count - 1) / (max_points - 1)
-    for i in range(max_points - 1):
-        sampled.append(valid[round(i * step)])
-    sampled.append(valid[-1])
-    return sampled
+    if len(valid) < 2:
+        return [(round(lon, 5), round(lat, 5)) for lon, lat in valid]
+    return _resample_by_distance(valid, max_points)
 
 
 def build_heatmap(
@@ -142,4 +180,34 @@ def build_heatmap(
         total_elevation_gain=total_elevation_gain,
         total_duration=total_duration,
         total_points=total_points,
+        truncated=len(rows) >= limit,
     )
+
+
+#: Points kept for a card preview: enough for a smooth line at card size, small enough for a feed of them.
+ROUTE_PREVIEW_MAX_POINTS = 150
+
+
+def build_route_preview(
+    user_id: uuid.UUID,
+    activity_id: uuid.UUID,
+    db: Session,
+) -> activity_heatmap_schema.RoutePreviewResponse:
+    """Return the owner's simplified route for one activity's card preview.
+
+    Args:
+        user_id: Authenticated user; only their own activities are readable.
+        activity_id: Activity identifier.
+        db: Database session.
+
+    Returns:
+        The preview; ``points`` is empty when the activity has no usable GPS track.
+
+    Raises:
+        NotFoundError: When the activity does not exist or belongs to someone else.
+    """
+    if not activity_heatmap_crud.is_activity_owned_by(activity_id, user_id, db):
+        raise core_exceptions.NotFoundError("Activity not found")
+    waypoints = activity_streams_integration.get_gps_waypoints_for_activities([activity_id], db).get(activity_id)
+    points = _extract_simplified_points(waypoints, ROUTE_PREVIEW_MAX_POINTS) if waypoints else []
+    return activity_heatmap_schema.RoutePreviewResponse(id=activity_id, points=points if len(points) >= 2 else [])

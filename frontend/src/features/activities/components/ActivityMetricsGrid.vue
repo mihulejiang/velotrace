@@ -23,7 +23,7 @@ const tiles = computed(() => buildActivityMetrics(props.activity, props.units, p
 </script>
 
 <template>
-  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-3">
+  <div class="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3 lg:grid-cols-3">
     <MetricPill
       v-for="tile in tiles"
       :key="tile.key"

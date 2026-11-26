@@ -47,12 +47,20 @@ export interface SummaryTypeBreakdownRow extends SummaryTotals {
   activityType: ActivityType
 }
 
+/** One active day in the yearly calendar breakdown (`date` is `YYYY-MM-DD`). */
+export interface SummaryDailyRow extends SummaryTotals {
+  /** Local calendar date (`YYYY-MM-DD`). */
+  date: string
+}
+
 /** A complete activity summary for one view type, period, and optional type filter. */
 export interface ActivitySummary {
   /** The totals across the whole period. */
   totals: SummaryTotals
   /** Sub-period breakdown rows, in chronological order. */
   breakdown: SummaryBreakdownRow[]
+  /** Daily totals for active days in the year view (empty for other views). */
+  daily: SummaryDailyRow[]
   /**
    * Per-activity-type breakdown, ordered by activity count descending. Empty
    * when the summary is already filtered to a single activity type.

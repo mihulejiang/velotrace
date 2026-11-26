@@ -29,6 +29,7 @@ import { fetchActivitySummary } from '@/features/summary/services/summary'
 export function useActivitySummaryQuery(
   viewType: MaybeRefOrGetter<SummaryViewType>,
   params: MaybeRefOrGetter<ActivitySummaryParams>,
+  enabled: MaybeRefOrGetter<boolean> = true,
 ) {
   const { isAuthenticated } = storeToRefs(useAuthStore())
 
@@ -38,6 +39,6 @@ export function useActivitySummaryQuery(
     ),
     queryFn: ({ signal }) => fetchActivitySummary(toValue(viewType), toValue(params), signal),
     placeholderData: keepPreviousData,
-    enabled: isAuthenticated,
+    enabled: computed(() => isAuthenticated.value && Boolean(toValue(enabled))),
   })
 }

@@ -92,14 +92,7 @@ export function hoursMinutesToSeconds(hours: number, minutes: number): number {
 export const GOAL_INTERVALS: readonly GoalInterval[] = ['daily', 'weekly', 'monthly', 'yearly']
 
 /** Activity types in display order, shared by the goal form and filters. */
-export const GOAL_ACTIVITY_TYPES: readonly GoalActivityType[] = [
-  'run',
-  'bike',
-  'swim',
-  'walk',
-  'strength',
-  'cardio',
-]
+export const GOAL_ACTIVITY_TYPES: readonly GoalActivityType[] = ['bike']
 
 /** Goal metrics in display order, shared by the goal form and filters. */
 export const GOAL_METRICS: readonly GoalMetric[] = [

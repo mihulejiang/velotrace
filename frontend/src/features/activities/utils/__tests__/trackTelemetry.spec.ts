@@ -13,6 +13,7 @@ import {
   computeGradeSummary,
   computePowerZones,
   gradeColor,
+  sampleAtTime,
 } from '@/features/activities/utils/trackTelemetry'
 
 function makeClimbStreams(): ActivityStream[] {
@@ -106,5 +107,67 @@ describe('trackTelemetry', () => {
     expect(geojson.features.length).toBeGreaterThan(1)
     expect(legend.stops.length).toBe(6)
     expect(gradeColor(10)).toBe('#ef4444')
+  })
+})
+
+describe('time-based alignment', () => {
+  const iso = (s: number) => new Date(Date.UTC(2026, 10, 1, 8, 0, s)).toISOString().slice(0, 19)
+
+  it('reads each metric at the GPS sample time, whatever its own sampling rate', () => {
+    // GPS every 2 s for 20 s; heart rate every 5 s, rising 1 bpm per second.
+    const map = Array.from({ length: 11 }, (_, i) => ({
+      lat: 40 + i * 0.0001,
+      lon: 116,
+      time: iso(i * 2),
+    }))
+    const hr = Array.from({ length: 5 }, (_, i) => ({ hr: 100 + i * 5, time: iso(i * 5) }))
+    const aligned = buildAlignedTrack([
+      { id: 'm', streamType: 'map', waypoints: map, hrZones: null },
+      { id: 'h', streamType: 'heart_rate', waypoints: hr, hrZones: null },
+    ])
+    expect(aligned[3]!.timeS).toBe(6)
+    expect(aligned[3]!.hr).toBeCloseTo(106)
+    expect(aligned[5]!.hr).toBeCloseTo(110)
+  })
+
+  it('leaves a metric empty across a sensor dropout longer than the gap limit', () => {
+    expect(sampleAtTime({ times: [0, 60_000], values: [100, 160] }, 30_000)).toBeNull()
+    expect(sampleAtTime({ times: [0, 60_000], values: [100, 160] }, 4_000)).toBe(100)
+  })
+})
+
+describe('computePowerZones by time', () => {
+  const iso = (s: number) => new Date(Date.UTC(2026, 10, 1, 8, 0, s)).toISOString().slice(0, 19)
+
+  it('scales zones to the rider FTP and weights samples by duration, capping pauses', () => {
+    // 10 samples at 150 W one second apart, then 10 at 300 W one second apart, with a 5-minute pause between.
+    const waypoints = [
+      ...Array.from({ length: 10 }, (_, i) => ({ power: 150, time: iso(i) })),
+      ...Array.from({ length: 10 }, (_, i) => ({ power: 300, time: iso(310 + i) })),
+    ]
+    const result = computePowerZones(
+      [{ id: 'p', streamType: 'power', waypoints, hrZones: null }],
+      null,
+      250,
+    )!
+    expect(result.referenceFtp).toBe(250)
+    expect(result.ftpSource).toBe('user')
+    const z2 = result.zones.find((z) => z.zone === 2)!
+    const z5 = result.zones.find((z) => z.zone === 5)!
+    // 150 W = 60 % of FTP (Z2), 300 W = 120 % (Z6 starts at 120 %, so Z6).
+    expect(z2.seconds).toBe(19) // 9 s of samples plus the pause capped at 10 s
+    expect(z5.seconds).toBe(0)
+    // 9 s between the 300 W samples, plus the last sample counted as one second.
+    expect(result.zones.find((z) => z.zone === 6)!.seconds).toBe(10)
+  })
+
+  it('falls back to an estimate without an FTP', () => {
+    const waypoints = Array.from({ length: 20 }, (_, i) => ({ power: 200, time: iso(i) }))
+    const result = computePowerZones([{ id: 'p', streamType: 'power', waypoints, hrZones: null }], {
+      normalizedPower: 210,
+      averagePower: 200,
+    })!
+    expect(result.ftpSource).toBe('estimated')
+    expect(result.referenceFtp).toBe(210)
   })
 })

@@ -32,13 +32,14 @@ def _apply_activity_type_filter[*Ts](
 
     Args:
         stmt: SQLAlchemy select statement.
-        activity_type: Optional activity type.
+        activity_type: Optional activity type; ``None`` keeps every type in
+            ``PRODUCT_ACTIVITY_TYPE_IDS`` (cycling).
 
     Returns:
         The filtered statement.
     """
     if activity_type is None:
-        return stmt
+        return stmt.where(activity_models.Activity.activity_type.in_(activity_constants.PRODUCT_ACTIVITY_TYPE_IDS))
     return stmt.where(activity_models.Activity.activity_type == activity_type.stored)
 
 
@@ -282,6 +283,62 @@ def get_monthly_summary(
     )
 
 
+def _get_daily_breakdown(
+    user_id: uuid.UUID,
+    start_date: date,
+    end_date: date,
+    db: Session,
+    *,
+    activity_type: activity_constants.ActivityType | None = None,
+) -> list[activity_summary_schema.CalendarDaySummary]:
+    """Get daily activity summaries for active days in a local date window.
+
+    Args:
+        user_id: Target user ID.
+        start_date: Period start (inclusive).
+        end_date: Period end (exclusive).
+        db: Database session.
+        activity_type: Optional activity type filter.
+
+    Returns:
+        Daily summaries ordered chronologically by local calendar date.
+    """
+    day_expr = func.date(activity_query.local_start_time_expression())
+    stmt = select(
+        day_expr.label("day"),
+        func.coalesce(func.sum(activity_models.Activity.distance), 0).label("total_distance"),
+        func.coalesce(
+            func.sum(activity_models.Activity.total_timer_time),
+            0.0,
+        ).label("total_duration"),
+        func.coalesce(func.sum(activity_models.Activity.elevation_gain), 0).label("total_elevation_gain"),
+        func.coalesce(func.sum(activity_models.Activity.calories), 0).label("total_calories"),
+        func.count(activity_models.Activity.id).label("activity_count"),
+    ).where(
+        activity_models.Activity.user_id == user_id,
+        *activity_query.local_date_range_conditions(start_date, end_date, end_exclusive=True),
+    )
+
+    stmt = _apply_activity_type_filter(stmt, activity_type)
+    stmt = stmt.group_by(day_expr).order_by(day_expr.asc())
+
+    rows = db.execute(stmt).all()
+    daily: list[activity_summary_schema.CalendarDaySummary] = []
+    for row in rows:
+        day_val = date.fromisoformat(row.day) if isinstance(row.day, str) else row.day
+        daily.append(
+            activity_summary_schema.CalendarDaySummary(
+                date=day_val,
+                total_distance=float(row.total_distance),
+                total_duration=float(row.total_duration),
+                total_elevation_gain=float(row.total_elevation_gain),
+                total_calories=float(row.total_calories),
+                activity_count=int(row.activity_count),
+            )
+        )
+    return daily
+
+
 def get_yearly_summary(
     user_id: uuid.UUID,
     year: int,
@@ -299,7 +356,7 @@ def get_yearly_summary(
             filter name.
 
     Returns:
-        Yearly summary with monthly breakdowns.
+        Yearly summary with monthly and daily breakdowns.
     """
     start_of_year = date(year, 1, 1)
     end_of_year = date(year + 1, 1, 1)
@@ -358,6 +415,13 @@ def get_yearly_summary(
         total_calories=overall.total_calories,
         activity_count=overall.activity_count,
         breakdown=breakdown,
+        daily=_get_daily_breakdown(
+            user_id,
+            start_of_year,
+            end_of_year,
+            db,
+            activity_type=activity_type,
+        ),
         type_breakdown=_get_type_breakdown(
             user_id,
             start_of_year,

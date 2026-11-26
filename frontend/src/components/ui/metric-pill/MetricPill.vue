@@ -23,7 +23,7 @@ const props = defineProps<Props>()
 
 <template>
   <div data-slot="metric-pill" :class="cn('min-w-[100px] rounded-input', props.class)">
-    <p class="mb-1 text-caption">
+    <p class="mb-0.5 text-caption">
       {{ label }}
     </p>
     <p :class="metricPillValueVariants({ accent })">

@@ -206,7 +206,8 @@ def _apply_user_activity_filters[*Ts](
 
     Args:
         stmt: SQLAlchemy select statement.
-        activity_type: Optional activity type filter.
+        activity_type: Optional activity type filter; ``None`` keeps every type in
+            ``PRODUCT_ACTIVITY_TYPE_IDS`` (cycling).
         start_date: Optional inclusive start date filter.
         end_date: Optional inclusive end date filter.
         name_search: Optional case-insensitive name search.
@@ -223,6 +224,8 @@ def _apply_user_activity_filters[*Ts](
         stmt = stmt.where(activity_models.Activity.gear_id == gear_id)
     if activity_type:
         stmt = stmt.where(activity_models.Activity.activity_type == activity_type.stored)
+    else:
+        stmt = stmt.where(activity_models.Activity.activity_type.in_(activity_constants.PRODUCT_ACTIVITY_TYPE_IDS))
     # Date filters are evaluated in each activity's own timezone, so a
     # user filtering "1 May" gets their 1 May, not UTC's.
     stmt = stmt.where(*activity_query.local_date_range_conditions(start_date, end_date, end_exclusive=False))
@@ -445,7 +448,10 @@ def get_distinct_activity_types_for_user(user_id: uuid.UUID, db: Session) -> lis
     """
     stmt = (
         select(activity_models.Activity.activity_type)
-        .where(activity_models.Activity.user_id == user_id)
+        .where(
+            activity_models.Activity.user_id == user_id,
+            activity_models.Activity.activity_type.in_(activity_constants.PRODUCT_ACTIVITY_TYPE_IDS),
+        )
         .distinct()
         .order_by(activity_models.Activity.activity_type)
     )
@@ -721,7 +727,11 @@ def get_own_feed_after(
     Returns:
         The slice, newest first (empty when there is nothing more).
     """
-    return _feed_slice([activity_models.Activity.user_id == user_id], after, num_records, db, requester_user_id=user_id)
+    conditions = [
+        activity_models.Activity.user_id == user_id,
+        activity_models.Activity.activity_type.in_(activity_constants.PRODUCT_ACTIVITY_TYPE_IDS),
+    ]
+    return _feed_slice(conditions, after, num_records, db, requester_user_id=user_id)
 
 
 def sum_gear_usage(gear_id: uuid.UUID, user_id: uuid.UUID, db: Session) -> gears_contracts.UsageTotals:

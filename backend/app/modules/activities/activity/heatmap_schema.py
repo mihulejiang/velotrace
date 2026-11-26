@@ -55,6 +55,7 @@ class HeatmapResponse(BaseModel):
         total_elevation_gain: Sum of elevation gains across included activities in meters.
         total_duration: Sum of active timer durations across included activities in seconds.
         total_points: Total coordinate points returned across all tracks.
+        truncated: Whether more activities matched than the limit returned.
     """
 
     tracks: list[HeatmapActivityTrack] = Field(default_factory=list, description="GPS tracks matching the filter")
@@ -63,5 +64,23 @@ class HeatmapResponse(BaseModel):
     total_elevation_gain: float = Field(default=0.0, description="Total elevation gain in meters")
     total_duration: float = Field(default=0.0, description="Total moving time in seconds")
     total_points: int = Field(default=0, description="Total coordinate points returned")
+    truncated: bool = Field(default=False, description="More activities matched than the limit returned")
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class RoutePreviewResponse(BaseModel):
+    """A light, simplified route for an activity card's map preview.
+
+    Attributes:
+        id: Activity identifier.
+        points: Ordered ``[longitude, latitude]`` pairs, empty when the activity has no GPS track.
+    """
+
+    id: uuid.UUID = Field(..., description="Activity identifier")
+    points: list[tuple[float, float]] = Field(
+        default_factory=list,
+        description="Ordered [longitude, latitude] coordinate pairs",
+    )
 
     model_config = ConfigDict(extra="forbid")

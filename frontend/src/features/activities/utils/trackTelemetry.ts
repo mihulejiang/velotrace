@@ -26,6 +26,8 @@ export interface AlignedTrackPoint {
   cadence: number | null
   /** Compass heading in degrees for camera follow mode. */
   bearing: number
+  /** Seconds since the first GPS sample, or `null` when the track has no timestamps. */
+  timeS: number | null
 }
 
 /** Climb / flat / descent breakdown derived from smoothed track gradients. */
@@ -48,6 +50,8 @@ export interface PowerZoneBucket {
   rangeWatts: string
   percent: number
   sampleCount: number
+  /** Seconds spent in the zone (gaps between samples count up to {@link MAX_SAMPLE_GAP_S}). */
+  seconds: number
   color: string
 }
 
@@ -90,6 +94,75 @@ function extractSeries(
   return match.waypoints.map((wp) => validNumber(wp[field]))
 }
 
+/** Longest gap between samples that still counts as continuous recording (longer gaps are pauses). */
+export const MAX_SAMPLE_GAP_S = 10
+
+/** Parses a stream timestamp (UTC text, usually without a zone suffix, or epoch seconds/ms) to epoch ms. */
+function parseStreamTime(value: string | number | null | undefined): number | null {
+  if (typeof value === 'number')
+    return Number.isFinite(value) ? (value < 1e12 ? value * 1000 : value) : null
+  if (!value) return null
+  const ms = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value}Z`)
+  return Number.isFinite(ms) ? ms : null
+}
+
+/** A stream's samples that carry both a timestamp and a value, in time order. */
+interface TimedSeries {
+  times: number[]
+  values: number[]
+}
+
+function extractTimedSeries(
+  streams: readonly ActivityStream[],
+  streamType: string,
+  field: 'ele' | 'vel' | 'hr' | 'power' | 'cad',
+): TimedSeries | null {
+  const match = streams.find((s) => s.streamType === streamType)
+  if (!match) return null
+  const times: number[] = []
+  const values: number[] = []
+  for (const wp of match.waypoints) {
+    const t = parseStreamTime(wp.time)
+    const v = validNumber(wp[field])
+    if (t !== null && v !== null) {
+      times.push(t)
+      values.push(v)
+    }
+  }
+  return times.length > 0 ? { times, values } : null
+}
+
+/**
+ * Reads a timed series at a moment: linear between the samples around it when both are within
+ * {@link MAX_SAMPLE_GAP_S}, the nearest sample when only that one is, otherwise `null` (a dropout).
+ *
+ * @param series - Time-ordered samples.
+ * @param t - Moment in epoch milliseconds.
+ * @returns The value at `t`, or `null`.
+ */
+export function sampleAtTime(series: TimedSeries, t: number): number | null {
+  const { times, values } = series
+  let lo = 0
+  let hi = times.length - 1
+  if (t <= times[0]!) return times[0]! - t <= MAX_SAMPLE_GAP_S * 1000 ? values[0]! : null
+  if (t >= times[hi]!) return t - times[hi]! <= MAX_SAMPLE_GAP_S * 1000 ? values[hi]! : null
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (times[mid]! <= t) lo = mid
+    else hi = mid
+  }
+  const t0 = times[lo]!
+  const t1 = times[hi]!
+  const gap = MAX_SAMPLE_GAP_S * 1000
+  if (t1 - t0 <= gap) {
+    const f = t1 === t0 ? 0 : (t - t0) / (t1 - t0)
+    return values[lo]! + (values[hi]! - values[lo]!) * f
+  }
+  if (t - t0 <= gap) return values[lo]!
+  if (t1 - t <= gap) return values[hi]!
+  return null
+}
+
 /** Samples an auxiliary series onto a target index along the GPS track by normalized fraction. */
 function sampleAtFraction(series: readonly (number | null)[], fraction: number): number | null {
   if (series.length === 0) {
@@ -119,12 +192,12 @@ export function buildAlignedTrack(
     return []
   }
 
-  const rawCoords: Array<{ lat: number; lng: number }> = []
+  const rawCoords: Array<{ lat: number; lng: number; time: number | null }> = []
   for (const wp of gpsStream.waypoints) {
     const lat = validNumber(wp.lat)
     const lng = validNumber(wp.lon)
     if (lat !== null && lng !== null) {
-      rawCoords.push({ lat, lng })
+      rawCoords.push({ lat, lng, time: parseStreamTime(wp.time) })
     }
   }
   if (rawCoords.length === 0) {
@@ -136,6 +209,31 @@ export function buildAlignedTrack(
   const hrSeries = extractSeries(streams, STREAM_TYPE.hr, 'hr')
   const powerSeries = extractSeries(streams, STREAM_TYPE.power, 'power')
   const cadSeries = extractSeries(streams, STREAM_TYPE.cadence, 'cad')
+
+  // With timestamps on every GPS sample, each metric is read at the GPS sample's moment, so streams
+  // recorded at different rates, or with dropouts, stay in step with the position. Without them the
+  // metric is read at the same share of its own samples.
+  const timed = rawCoords.every((c) => c.time !== null)
+  const startTime = timed ? rawCoords[0]!.time! : null
+  const timedSeries = timed
+    ? {
+        ele: extractTimedSeries(streams, STREAM_TYPE.elevation, 'ele'),
+        vel: extractTimedSeries(streams, STREAM_TYPE.velocity, 'vel'),
+        hr: extractTimedSeries(streams, STREAM_TYPE.hr, 'hr'),
+        power: extractTimedSeries(streams, STREAM_TYPE.power, 'power'),
+        cad: extractTimedSeries(streams, STREAM_TYPE.cadence, 'cad'),
+      }
+    : null
+  const read = (
+    key: 'ele' | 'vel' | 'hr' | 'power' | 'cad',
+    fallback: readonly (number | null)[],
+    time: number | null,
+    frac: number,
+  ): number | null => {
+    const series = timedSeries?.[key]
+    if (series && time !== null) return sampleAtTime(series, time)
+    return sampleAtFraction(fallback, frac)
+  }
 
   const count = rawCoords.length
   const cumDistances: number[] = [0]
@@ -154,7 +252,7 @@ export function buildAlignedTrack(
 
   const points: AlignedTrackPoint[] = rawCoords.map((coord, i) => {
     const frac = count === 1 ? 0 : i / (count - 1)
-    const velMs = sampleAtFraction(velSeries, frac)
+    const velMs = read('vel', velSeries, coord.time, frac)
     const nextCoord = rawCoords[Math.min(count - 1, i + 2)] ?? coord
     const prevCoord = rawCoords[Math.max(0, i - 2)] ?? coord
     const bearing =
@@ -167,13 +265,14 @@ export function buildAlignedTrack(
       lat: coord.lat,
       lng: coord.lng,
       distanceM: (cumDistances[i] ?? 0) * scaleFactor,
-      elevationM: sampleAtFraction(eleSeries, frac),
+      elevationM: read('ele', eleSeries, coord.time, frac),
       gradePct: null,
       speedKmh: velMs !== null ? velMs * 3.6 : null,
-      hr: sampleAtFraction(hrSeries, frac),
-      power: sampleAtFraction(powerSeries, frac),
-      cadence: sampleAtFraction(cadSeries, frac),
+      hr: read('hr', hrSeries, coord.time, frac),
+      power: read('power', powerSeries, coord.time, frac),
+      cadence: read('cad', cadSeries, coord.time, frac),
       bearing,
+      timeS: startTime !== null && coord.time !== null ? (coord.time - startTime) / 1000 : null,
     }
   })
 
@@ -264,63 +363,83 @@ export function computeGradeSummary(points: readonly AlignedTrackPoint[]): Grade
 }
 
 /**
- * Derives 7 Coggan power zones from an activity's power stream. Uses the
- * activity's normalized power (or 95% of 90th-percentile power) as a practical
- * reference threshold when no explicit FTP is stored.
+ * Buckets the ride's power into the Coggan 7-zone model by time spent in each zone. Zones are a
+ * share of the rider's FTP when one is set; otherwise of an estimate from this ride (normalized
+ * power, else average power, else 92 % of the 90th-percentile sample), which is flagged so the
+ * view can say so, since an estimate makes every ride look alike.
+ *
+ * Each sample counts for the time until the next one, capped at {@link MAX_SAMPLE_GAP_S} so a
+ * pause does not count as time in a zone; samples without timestamps count one second each.
  *
  * @param streams - Activity streams.
- * @param activity - Parent activity metrics.
- * @returns Estimated FTP and zone buckets, or `null` when no power stream exists.
+ * @param activity - Parent activity metrics, for the estimate.
+ * @param ftp - The rider's FTP in watts, or `null` to estimate.
+ * @returns The reference FTP, where it came from, and the zone buckets; `null` without power data.
  */
 export function computePowerZones(
   streams: readonly ActivityStream[],
   activity?: Pick<Activity, 'normalizedPower' | 'averagePower'> | null,
-): { referenceFtp: number; zones: PowerZoneBucket[] } | null {
-  const powerSamples = extractSeries(streams, STREAM_TYPE.power, 'power').filter(
-    (v): v is number => v !== null && v >= 0,
-  )
-  if (powerSamples.length < 10) {
+  ftp: number | null = null,
+): { referenceFtp: number; ftpSource: 'user' | 'estimated'; zones: PowerZoneBucket[] } | null {
+  const stream = streams.find((s) => s.streamType === STREAM_TYPE.power)
+  const samples: { w: number; t: number | null }[] = []
+  for (const wp of stream?.waypoints ?? []) {
+    const w = validNumber(wp.power)
+    if (w !== null && w >= 0) samples.push({ w, t: parseStreamTime(wp.time) })
+  }
+  if (samples.length < 10) {
     return null
   }
 
-  const nonZero = powerSamples.filter((v) => v > 0).sort((a, b) => a - b)
+  const nonZero = samples
+    .map((s) => s.w)
+    .filter((v) => v > 0)
+    .sort((a, b) => a - b)
   if (nonZero.length < 5) {
     return null
   }
   const p90 = nonZero[Math.floor(nonZero.length * 0.9)] ?? 200
-  const referenceFtp = Math.max(
-    100,
-    Math.round(activity?.normalizedPower ?? activity?.averagePower ?? p90 * 0.92),
-  )
+  const referenceFtp =
+    ftp && ftp > 0
+      ? ftp
+      : Math.max(100, Math.round(activity?.normalizedPower ?? activity?.averagePower ?? p90 * 0.92))
 
+  const seconds = POWER_ZONE_SPEC.map(() => 0)
   const counts = POWER_ZONE_SPEC.map(() => 0)
-  for (const w of powerSamples) {
-    const ratio = w / referenceFtp
+  samples.forEach((sample, i) => {
+    const next = samples[i + 1]
+    const dt =
+      sample.t !== null && next?.t != null
+        ? Math.min(MAX_SAMPLE_GAP_S, Math.max(0, (next.t - sample.t) / 1000))
+        : 1
+    const ratio = sample.w / referenceFtp
     const idx = POWER_ZONE_SPEC.findIndex(
       (z) => ratio >= z.minPct && (z.maxPct === null || ratio < z.maxPct),
     )
     if (idx >= 0) {
+      seconds[idx] = (seconds[idx] ?? 0) + dt
       counts[idx] = (counts[idx] ?? 0) + 1
     }
-  }
+  })
 
-  const total = powerSamples.length
+  const total = seconds.reduce((a, b) => a + b, 0) || 1
   const zones: PowerZoneBucket[] = POWER_ZONE_SPEC.map((spec, idx) => {
     const minW = Math.round(spec.minPct * referenceFtp)
     const maxW = spec.maxPct !== null ? Math.round(spec.maxPct * referenceFtp) : null
     const rangeWatts = maxW !== null ? `${minW}–${maxW} W` : `>${minW} W`
-    const sampleCount = counts[idx] ?? 0
+    const zoneSeconds = seconds[idx] ?? 0
     return {
       zone: spec.zone,
       nameKey: spec.nameKey,
       rangeWatts,
-      percent: Number(((sampleCount / total) * 100).toFixed(1)),
-      sampleCount,
+      percent: Number(((zoneSeconds / total) * 100).toFixed(1)),
+      sampleCount: counts[idx] ?? 0,
+      seconds: Math.round(zoneSeconds),
       color: spec.color,
     }
   })
 
-  return { referenceFtp, zones }
+  return { referenceFtp, ftpSource: ftp && ftp > 0 ? 'user' : 'estimated', zones }
 }
 
 /** Maps a cycling grade percentage to a classic climb-profile colour. */

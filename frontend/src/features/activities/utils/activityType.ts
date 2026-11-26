@@ -101,6 +101,12 @@ const CYCLING_TYPES = new Set<ActivityType>([
   'ebike_ride',
   'ebike_mountain_ride',
 ])
+/**
+ * The cycling disciplines VeloTrace offers wherever a type is picked (activity
+ * edit form). The backend scopes lists, summaries and the heatmap to the same
+ * set (`PRODUCT_ACTIVITY_TYPE_IDS`).
+ */
+export const CYCLING_ACTIVITY_TYPES: readonly ActivityType[] = [...CYCLING_TYPES]
 const SWIMMING_TYPES = new Set<ActivityType>(['lap_swimming', 'open_water_swimming'])
 // 44 (snowshoeing) is intentionally in both walking and snow groups, mirroring
 // v1: it is paced like walking but uses snow gear.

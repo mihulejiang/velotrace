@@ -3,7 +3,6 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Activity as ActivityIcon, Plus, RefreshCw } from '@lucide/vue'
 
-import HomeProfileCard from '@/features/home/components/HomeProfileCard.vue'
 import UserDistanceStats from '@/features/home/components/UserDistanceStats.vue'
 import UserGoalResults from '@/features/home/components/UserGoalResults.vue'
 import HomeActivityCard from '@/features/home/components/HomeActivityCard.vue'
@@ -12,7 +11,6 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
-import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { useToasts } from '@/composables/useToasts'
 import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
@@ -42,12 +40,15 @@ const canRefresh = computed(
   () => !!currentUser.value?.isStravaLinked || !!currentUser.value?.isGarminConnectLinked,
 )
 
-// --- Distance stats (left) ---
+// --- Cycling stats (sidebar) ---
 const weekStats = useActivityStatsQuery(currentUserId, 'week')
 const monthStats = useActivityStatsQuery(currentUserId, 'month')
 
-// --- Goal results (right) ---
+// --- Goal results (sidebar, only once the viewer has set a goal) ---
 const goalResults = useGoalResultsQuery()
+const showGoals = computed(
+  () => goalResults.isLoading.value || (goalResults.data.value?.length ?? 0) > 0,
+)
 
 // --- Feed (center): the viewer's own activities only ---
 const mine = useUserActivitiesFeed(currentUserId)
@@ -119,24 +120,8 @@ function onRefresh(): void {
 
 <template>
   <div class="grid grid-cols-1 gap-3 lg:grid-cols-12">
-    <!-- Left sidebar -->
-    <aside class="flex flex-col gap-3 lg:col-span-3">
-      <!-- Profile (photo + username) — hidden on small screens. -->
-      <div class="hidden lg:block">
-        <HomeProfileCard
-          v-if="currentUser"
-          :name="currentUser.name"
-          :username="currentUser.username"
-          :avatar-url="currentUser.avatarUrl"
-        />
-        <Card v-else class="flex flex-col items-center gap-3">
-          <Skeleton class="size-20 rounded-full" />
-          <Skeleton class="h-5 w-32" />
-          <Skeleton class="h-4 w-24" />
-        </Card>
-      </div>
-
-      <!-- Actions -->
+    <!-- Sidebar: actions, cycling stats and goals. First on mobile, right on desktop. -->
+    <aside class="flex flex-col gap-3 lg:order-2 lg:col-span-4">
       <Card class="flex flex-col gap-2">
         <Button :disabled="uploadMutation.isPending.value" @click="pickFile">
           <Plus class="size-4" aria-hidden="true" />
@@ -165,19 +150,24 @@ function onRefresh(): void {
         />
       </Card>
 
-      <!-- Distance stats — hidden on small screens. -->
-      <div class="hidden lg:block">
+      <div class="hidden flex-col gap-3 lg:flex">
         <UserDistanceStats
           :week-stats="weekStats.data.value"
           :month-stats="monthStats.data.value"
           :units="units"
           :is-loading="weekStats.isLoading.value || monthStats.isLoading.value"
         />
+        <UserGoalResults
+          v-if="showGoals"
+          :goals="goalResults.data.value ?? []"
+          :units="units"
+          :is-loading="goalResults.isLoading.value"
+        />
       </div>
     </aside>
 
-    <!-- Center feed -->
-    <section class="flex flex-col gap-3 lg:col-span-6">
+    <!-- Feed -->
+    <section class="flex flex-col gap-3 lg:order-1 lg:col-span-8">
       <!-- Loading -->
       <div v-if="isPending" class="flex flex-col gap-3" aria-busy="true">
         <HomeActivityCardSkeleton v-for="n in 3" :key="n" />
@@ -227,14 +217,5 @@ function onRefresh(): void {
         </div>
       </template>
     </section>
-
-    <!-- Right sidebar (hidden on small screens, matching v1). -->
-    <aside class="hidden flex-col gap-3 lg:col-span-3 lg:flex">
-      <UserGoalResults
-        :goals="goalResults.data.value ?? []"
-        :units="units"
-        :is-loading="goalResults.isLoading.value"
-      />
-    </aside>
   </div>
 </template>

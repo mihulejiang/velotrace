@@ -49,5 +49,25 @@ export async function fetchActivityHeatmap(
     totalElevationGain: dto.total_elevation_gain ?? 0,
     totalDuration: dto.total_duration ?? 0,
     totalPoints: dto.total_points ?? 0,
+    truncated: dto.truncated ?? false,
   }
+}
+
+/**
+ * Fetches one activity's simplified route (at most 150 points) for its card
+ * map preview. Owner-only on the backend.
+ *
+ * @param activityId - The activity id.
+ * @param signal - Optional abort signal from TanStack Query.
+ * @returns `[longitude, latitude]` pairs; empty when the activity has no GPS track.
+ */
+export async function fetchRoutePreview(
+  activityId: string,
+  signal?: AbortSignal,
+): Promise<[number, number][]> {
+  const dto = await apiFetch<Schemas['RoutePreviewResponse']>(
+    `/activities/heatmap/previews/${encodeURIComponent(activityId)}`,
+    { signal },
+  )
+  return (dto.points ?? []).map(([lon, lat]) => [lon, lat])
 }

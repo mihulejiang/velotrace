@@ -43,7 +43,7 @@
     }
   },
   "stats": {
-    "title": "统计",
+    "title": "骑行",
     "metricLabel": "统计指标",
     "thisWeek": "本周",
     "thisMonth": "本月",
@@ -52,7 +52,8 @@
       "distance": "距离",
       "time": "时间",
       "calories": "卡路里"
-    }
+    },
+    "viewSummary": "查看统计"
   },
   "sports": {
     "run": "跑步",

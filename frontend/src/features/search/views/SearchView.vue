@@ -13,16 +13,9 @@ import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
 import { ListPanel } from '@/components/ui/list-panel'
-import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSearch } from '@/features/search/composables/useSearch'
-import {
-  ACTIVITY_CATEGORY_FILTERS,
-  ALL_ACTIVITY_CATEGORIES,
-  ALL_GEAR_TYPES,
-} from '@/features/search/utils/filters'
-import { GEAR_TYPE_VALUES, presentGearType } from '@/features/gears/utils/gearType'
 
 const { t } = useI18n()
 
@@ -30,8 +23,6 @@ const {
   scope,
   searchTerm,
   debouncedSearch,
-  activityCategory,
-  gearTypeFilter,
   isSearching,
   minUserSearchLength,
   isPending,
@@ -89,32 +80,6 @@ const scopeModel = computed<string>({
           </TabsTrigger>
         </TabsList>
       </Tabs>
-
-      <!-- Sub-type filter for the active scope (activities and gear only). -->
-      <Select
-        v-if="scope === 'activities'"
-        v-model="activityCategory"
-        :aria-label="t('search.filters.activityType')"
-      >
-        <option :value="ALL_ACTIVITY_CATEGORIES">{{ t('search.filters.all') }}</option>
-        <option
-          v-for="category in ACTIVITY_CATEGORY_FILTERS"
-          :key="category.value"
-          :value="category.value"
-        >
-          {{ t(`search.activityCategories.${category.value}`) }}
-        </option>
-      </Select>
-      <Select
-        v-else-if="scope === 'gears'"
-        v-model="gearTypeFilter"
-        :aria-label="t('search.filters.gearType')"
-      >
-        <option :value="ALL_GEAR_TYPES">{{ t('search.filters.all') }}</option>
-        <option v-for="type in GEAR_TYPE_VALUES" :key="type" :value="type">
-          {{ t(presentGearType(type).labelKey) }}
-        </option>
-      </Select>
 
       <div class="relative">
         <Search

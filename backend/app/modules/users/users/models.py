@@ -28,6 +28,7 @@ class Users(Base):
             null follows units.
         height: User's height in centimeters.
         max_heart_rate: User maximum heart rate (bpm).
+        ftp: User functional threshold power (W), the reference for power zones.
         access_type: User type (regular, admin).
         photo_path: Path to user's photo.
         active: Whether the user is active.
@@ -120,6 +121,10 @@ class Users(Base):
     max_heart_rate: Mapped[int | None] = mapped_column(
         nullable=True,
         comment="User maximum heart rate (bpm)",
+    )
+    ftp: Mapped[int | None] = mapped_column(
+        nullable=True,
+        comment="User functional threshold power (W)",
     )
     access_type: Mapped[str] = mapped_column(
         String(20),

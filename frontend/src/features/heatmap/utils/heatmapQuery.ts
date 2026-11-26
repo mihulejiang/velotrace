@@ -1,0 +1,90 @@
+import type { LocationQuery, LocationQueryRaw } from 'vue-router'
+
+import type { HeatmapSportFilter } from '../types'
+import type { HeatmapDatePreset } from './dateRange'
+
+/** How the heatmap draws the tracks. */
+export type HeatmapRenderMode = 'both' | 'heatmap' | 'lines'
+
+/** The heatmap view state that lives in the URL, so a view can be shared or returned to. */
+export interface HeatmapUrlState {
+  sport: HeatmapSportFilter
+  /** A single activity type (its API value), or `''` for all of the sport. */
+  type: string
+  range: HeatmapDatePreset
+  from: string
+  to: string
+  mode: HeatmapRenderMode
+  basemap: string
+}
+
+export const DEFAULT_HEATMAP_STATE: HeatmapUrlState = {
+  sport: '',
+  type: '',
+  range: 'all',
+  from: '',
+  to: '',
+  mode: 'lines',
+  basemap: 'dark',
+}
+
+const SPORTS: readonly HeatmapSportFilter[] = ['', 'bike', 'run', 'walk', 'hike', 'swim']
+const RANGES: readonly HeatmapDatePreset[] = ['all', 'year', '90d', '30d', 'custom']
+const MODES: readonly HeatmapRenderMode[] = ['both', 'heatmap', 'lines']
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+function scalar(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function oneOf<T extends string>(value: string, allowed: readonly T[], fallback: T): T {
+  return (allowed as readonly string[]).includes(value) ? (value as T) : fallback
+}
+
+/**
+ * Reads the heatmap state from a route query, falling back to defaults for
+ * missing or unknown values.
+ *
+ * @param query - The current route query.
+ * @param basemaps - Basemap ids the map offers.
+ * @returns The state to start from.
+ */
+export function heatmapStateFromQuery(
+  query: LocationQuery,
+  basemaps: readonly string[],
+): HeatmapUrlState {
+  const d = DEFAULT_HEATMAP_STATE
+  const from = scalar(query.from)
+  const to = scalar(query.to)
+  return {
+    sport: oneOf(scalar(query.sport), SPORTS, d.sport),
+    type: scalar(query.type),
+    range: oneOf(scalar(query.range), RANGES, d.range),
+    from: ISO_DATE.test(from) ? from : '',
+    to: ISO_DATE.test(to) ? to : '',
+    mode: oneOf(scalar(query.mode), MODES, d.mode),
+    basemap: oneOf(scalar(query.map), basemaps, d.basemap),
+  }
+}
+
+/**
+ * Writes the heatmap state as a route query, leaving defaults out so a plain
+ * visit keeps a clean URL.
+ *
+ * @param state - The current view state.
+ * @returns Query parameters for the route.
+ */
+export function heatmapStateToQuery(state: HeatmapUrlState): LocationQueryRaw {
+  const d = DEFAULT_HEATMAP_STATE
+  const query: LocationQueryRaw = {}
+  if (state.type) query.type = state.type
+  else if (state.sport !== d.sport) query.sport = state.sport
+  if (state.range !== d.range) query.range = state.range
+  if (state.range === 'custom') {
+    if (state.from) query.from = state.from
+    if (state.to) query.to = state.to
+  }
+  if (state.mode !== d.mode) query.mode = state.mode
+  if (state.basemap !== d.basemap) query.map = state.basemap
+  return query
+}

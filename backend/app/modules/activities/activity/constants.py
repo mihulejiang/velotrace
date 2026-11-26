@@ -136,6 +136,12 @@ ACTIVITY_TYPES_BY_SPORT: dict[str, tuple[int, ...]] = {
     "inline_skating": (45,),
 }
 
+#: VeloTrace is a cycling product. Activity lists, the own feed, summaries, the
+#: heatmap and the "types I have recorded" list only surface these types unless
+#: the caller asks for one specific type, so a run or swim synced from Strava or
+#: Garmin stays stored but never shows up or counts towards any total.
+PRODUCT_ACTIVITY_TYPE_IDS: tuple[int, ...] = ACTIVITY_TYPES_BY_SPORT["bike"]
+
 #: Running/foot activity types whose cadence may be reported as a single-leg rate
 #: (revolutions per minute) rather than steps per minute (spm). Mirrors the
 #: frontend ``RUNNING_TYPES`` set (``activityType.ts``).

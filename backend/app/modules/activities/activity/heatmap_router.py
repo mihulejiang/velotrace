@@ -48,3 +48,19 @@ def read_activity_heatmap(
         sport=sport,
         max_points_per_track=max_points_per_track,
     )
+
+
+@router.get(
+    "/previews/{activity_id}",
+    response_model=activity_heatmap_schema.RoutePreviewResponse,
+    dependencies=[Security(auth_dependencies.check_scopes, scopes=["activities:read"])],
+)
+@core_rate_limit.limiter.limit(core_rate_limit.DEFAULT)
+def read_activity_route_preview(
+    request: Request,
+    activity_id: activity_dependencies.ActivityId,
+    token_user_id: auth_dependencies.CurrentUserId,
+    db: core_dependencies.DbSession,
+) -> activity_heatmap_schema.RoutePreviewResponse:
+    """Return a simplified route (at most 150 points) for the owner's activity card map preview."""
+    return activity_heatmap_service.build_route_preview(token_user_id, activity_id, db)

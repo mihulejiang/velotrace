@@ -34,6 +34,8 @@ hardcode hex values, font sizes, or radii in components, reference the tokens
   in accordions.
 - **Flat and calm.** No gradients, no drop shadows on cards, no decorative
   effects. Hierarchy comes from spacing, weight, and color, not elevation.
+  In dark mode, depth comes from three luminance steps (page < card <
+  floating surface), not from shadows on cards.
 - **Dark mode first.** Users check stats after a workout, often outdoors or in
   low light. Every color decision must work on dark backgrounds.
 - **Athlete-grade precision.** Numbers are the hero. Units are secondary.
@@ -118,13 +120,15 @@ component written with them needs no per-element `dark:` variant.
 
 | Utility | Light | Dark |
 |---|---|---|
-| `bg-background` / `text-foreground` | `#F1EFE8` / `#2C2C2A` | `#1A1A18` / `#F1EFE8` |
-| `bg-card` / `text-card-foreground` | `#FFFFFF` / `#2C2C2A` | `#242421` / `#F1EFE8` |
+| `bg-background` / `text-foreground` | `#F3F2ED` / `#2C2C2A` | `#141413` / `#F1EFE8` |
+| `bg-card` / `text-card-foreground` | `#FFFFFF` / `#2C2C2A` | `#1C1C1A` / `#F1EFE8` |
+| `bg-popover` (menus, popovers, dialogs) | `#FFFFFF` | `#232320` |
+| `bg-muted` | `#F1EFE8` | `#292926` |
 | `bg-primary` / `text-primary-foreground` | `#1D9E75` / `#FFFFFF` | `#5DCAA5` / `#04342C` |
 | `bg-secondary` / `text-secondary-foreground` | `#E1F5EE` / `#0F6E56` | `#04342C` / `#5DCAA5` |
 | `text-muted-foreground` | `#888780` | `#A3A199` |
 | `bg-destructive` | `#E24B4A` | `#E24B4A` |
-| `border` | `rgba(0,0,0,0.08)` | `rgba(255,255,255,0.08)` |
+| `border` | `rgba(0,0,0,0.07)` | `rgba(255,255,255,0.07)` |
 
 ## Typography
 
@@ -140,9 +144,9 @@ correct token color, so they stay dark-aware:
 
 | Utility | Size / weight | Role |
 |---|---|---|
-| `text-page-title` | 26px / 500 | Page title |
-| `text-card-heading` | 22px / 500 | Card heading |
-| `text-section-heading` | 18px / 500 | Section heading |
+| `text-page-title` | 22px / 500 | Page title |
+| `text-card-heading` | 18px / 500 | Card heading |
+| `text-section-heading` | 16px / 500 | Section heading |
 | `text-item-title` | 15px / 500 | List item / card title |
 | `text-body` | 14px / 400, muted | Body / metadata |
 | `text-caption` | 11px / 500, uppercase, tracked, muted | Section labels, metric captions |
@@ -154,13 +158,16 @@ across multiple colors:
 
 | Utility | Size | Typical use |
 |---|---|---|
-| `text-display` | 44px | Hero numbers |
-| `text-metric` | 22px | Metric values |
+| `text-display` | 36px | Hero numbers |
+| `text-metric` | 20px | Metric values |
 | `text-meta` | 13px | Dense chrome |
 | `text-micro` | 11px | Smallest labels |
 
 **Rules**
 
+- Body text enables Inter's open digits (`ss01`); `text-metric` and
+  `text-display` also use tabular figures so numbers line up and don't jitter
+  while they update. Headings tighten tracking slightly (−0.01 to −0.02em).
 - Metric values are the hero, make them visually dominant.
 - Unit labels (km, bpm, min/km) never compete with the number, keep them
   small and muted (`text-hint`).
@@ -171,13 +178,26 @@ across multiple colors:
 
 - **Vertical rhythm** between sections uses `rem` (`1rem`, `1.5rem`, `2rem`);
   component-internal gaps use `px` (`8px`, `12px`, `16px`).
-- **Card padding:** `16px` standard, `20px` for detail views.
+- **Card padding:** compact by default — `Card` `padding` steps are `sm` 10px, `default` 12px, `lg` 20–24px.
 - **Radii** come from tokens: `rounded-card` (12px), `rounded-input` (8px,
   inputs & buttons), `rounded-badge` (20px). shadcn primitives also use the
   `--radius` scale (`rounded-sm/md/lg/xl`).
 - **No box shadows on cards.** Use a hairline border instead,
-  `border border-border` (resolves to `rgba(0,0,0,0.08)` light /
-  `rgba(255,255,255,0.08)` dark).
+  `border border-border` (resolves to `rgba(0,0,0,0.07)` light /
+  `rgba(255,255,255,0.07)` dark). The `Card` primitive adds a 1px inset top
+  highlight (`--card-highlight`), which reads as material, not elevation.
+- **Floating surfaces** (dropdown menus, popovers, dialogs) use `bg-popover`
+  and `shadow-popover`; they are the only elements with a drop shadow.
+
+## Motion
+
+- Tokens in `main.css`: `--ease-out` `cubic-bezier(0.23, 1, 0.32, 1)` (default
+  for every Tailwind `transition-*`), `--ease-in-out`, and a 150ms default
+  duration. Keep UI motion under 300ms; menus and popovers 150–200ms.
+- Buttons scale to 0.97 while pressed. Clickable cards brighten their border
+  on hover; they do not lift or move.
+- `prefers-reduced-motion: reduce` turns transitions and animations off
+  globally.
 
 ## Component primitives
 
@@ -249,6 +269,13 @@ composable (`@custom-variant dark` in `main.css`).
 **Activity list**, paginated, with server-side filters (activity type and
 date range). Each row shows its core stats inline (no "expand to see stats");
 selecting a row opens the detail view.
+
+**Route previews**, every ride card carries a static map preview
+(`ActivityRoutePreview`): raster tiles as plain `<img>` plus the route as SVG,
+so a feed costs no WebGL contexts. Feed cards put it on the right and fade it
+out towards the card content (left); list rows use a 40px thumbnail. Dark mode
+uses Esri's dark canvas, light mode a desaturated Esri World Topo. Data comes
+from `GET /activities/heatmap/previews/{id}` (owner only, at most 150 points).
 
 **Activity detail**, map and gallery at the top, then a metric grid, a
 lap-splits table, the HR zones and the stream charts (HR, pace, elevation).

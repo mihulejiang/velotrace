@@ -731,7 +731,7 @@ def _public_activity(**overrides):
     fields = {
         "user_id": _USER_1,
         "distance": 1000,
-        "activity_type": 1,
+        "activity_type": 4,
         "start_time": datetime(2024, 1, 1, tzinfo=UTC),
         "end_time": datetime(2024, 1, 1, 1, tzinfo=UTC),
         "created_at": datetime(2024, 1, 1, tzinfo=UTC),
@@ -1046,6 +1046,50 @@ class TestGetViewableActivityByIdForUser:
             crud.get_viewable_activity_by_id_for_user(activity_id=_UNKNOWN_ID, user_id=_USER_1, db=sqlite_session)
             is None
         )
+
+
+class TestCyclingProductScope:
+    """Lists, the own feed and the type list surface rides only unless a type is asked for."""
+
+    @patch("modules.activities.activity.crud.activity_serializers.to_read_schema")
+    def test_list_and_count_leave_out_a_run_by_default(self, mock_ser, sqlite_session):
+        import modules.activities.activity.crud as crud
+
+        mock_ser.side_effect = lambda activity: MagicMock(id=activity.id)
+        sqlite_session.add_all(
+            [
+                _public_activity(id=_ACTIVITY_ID, activity_type=4),
+                _public_activity(id=_SECOND_ID, activity_type=1),
+            ]
+        )
+        sqlite_session.commit()
+
+        listed = crud.get_user_activities_with_pagination(user_id=_USER_1, db=sqlite_session, user_is_owner=True)
+        count = crud.count_user_activities(user_id=_USER_1, db=sqlite_session, user_is_owner=True)
+        runs = crud.get_user_activities_with_pagination(
+            user_id=_USER_1, db=sqlite_session, user_is_owner=True, activity_type=ActivityType.RUN
+        )
+
+        assert [activity.id for activity in listed or []] == [_ACTIVITY_ID]
+        assert count == 1
+        assert [activity.id for activity in runs or []] == [_SECOND_ID]
+
+    def test_distinct_types_and_own_feed_skip_a_run(self, sqlite_session):
+        import modules.activities.activity.crud as crud
+
+        sqlite_session.add_all(
+            [
+                _public_activity(id=_ACTIVITY_ID, activity_type=5),
+                _public_activity(id=_SECOND_ID, activity_type=1),
+            ]
+        )
+        sqlite_session.commit()
+
+        assert crud.get_distinct_activity_types_for_user(_USER_1, sqlite_session) == [ActivityType.GRAVEL_RIDE]
+        with patch("modules.activities.activity.crud.activity_serializers.serialize_and_mask") as mock_mask:
+            mock_mask.side_effect = lambda rows, **_: [MagicMock(id=row.id) for row in rows]
+            feed = crud.get_own_feed_after(_USER_1, None, 10, sqlite_session)
+        assert [entry.cursor_id for entry in feed] == [_ACTIVITY_ID]
 
 
 class TestStravaApiVisibilityPolicy:

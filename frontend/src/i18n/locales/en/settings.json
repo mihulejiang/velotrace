@@ -174,7 +174,10 @@
       "stepUpDescription": "Changing the email, access type or active status of {username} signs them out everywhere. Confirm it is you to continue.",
       "stepUpCreateDescription": "Creating an administrator account grants full access. Confirm it is you to continue.",
       "stepUpConfirm": "Save changes",
-      "approvalPending": "This user is awaiting approval. Approve them instead of activating them here."
+      "approvalPending": "This user is awaiting approval. Approve them instead of activating them here.",
+      "ftp": "FTP",
+      "ftpInvalid": "FTP must be between 30 and 2000 W",
+      "ftpHint": "Functional threshold power: the watts you can hold for about an hour. Power zones are a share of it."
     },
     "delete": {
       "title": "Delete user",

@@ -84,10 +84,11 @@ describe('fetchActivitySummary', () => {
     expect(result.typeBreakdown).toEqual([])
   })
 
-  it('requests the year endpoint with the year query and maps month-number buckets', async () => {
+  it('requests the year endpoint with the year query and maps month-number buckets and daily rows', async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({
       ...metrics,
       breakdown: [{ ...metrics, month_number: 12 }],
+      daily: [{ ...metrics, date: '2024-12-01' }],
       type_breakdown: [],
     })
 
@@ -98,6 +99,16 @@ describe('fetchActivitySummary', () => {
       expect.objectContaining({ signal: undefined }),
     )
     expect(result.breakdown[0]?.bucket).toBe(12)
+    expect(result.daily).toEqual([
+      {
+        date: '2024-12-01',
+        totalDistance: 10000,
+        totalDuration: 3600,
+        totalElevationGain: 100,
+        totalCalories: 500,
+        activityCount: 2,
+      },
+    ])
   })
 
   it('requests the lifetime endpoint with no query and maps year-number buckets', async () => {
@@ -139,6 +150,7 @@ describe('fetchActivitySummary', () => {
         activityCount: 0,
       },
       breakdown: [],
+      daily: [],
       typeBreakdown: [],
     })
   })

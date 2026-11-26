@@ -112,6 +112,8 @@ export interface ProfileDetails {
   currency: Schemas['Currency']
   height: number | null
   maxHeartRate: number | null
+  /** Functional threshold power in watts, the reference for power zones, or `null`. */
+  ftp: number | null
   preferredLanguage: Schemas['Language']
   firstDayOfWeek: Schemas['WeekDay']
   timezone: string | null
@@ -148,6 +150,8 @@ export interface ProfileEditInput {
   currency: Schemas['Currency']
   height: number | null
   maxHeartRate: number | null
+  /** Functional threshold power in watts, the reference for power zones, or `null`. */
+  ftp: number | null
   preferredLanguage: Schemas['Language']
   firstDayOfWeek: Schemas['WeekDay']
   /**

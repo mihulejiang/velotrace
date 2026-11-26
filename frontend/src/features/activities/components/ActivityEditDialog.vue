@@ -26,7 +26,7 @@ import {
   useFullActivityReader,
 } from '@/features/activities/composables/useActivityDetail'
 import {
-  ACTIVITY_TYPE_LABEL_KEYS,
+  CYCLING_ACTIVITY_TYPES,
   isActivityType,
   presentActivityType,
   sortActivityTypesByLabel,
@@ -130,14 +130,21 @@ watch(open, (isOpen) => {
   }
 })
 
-/** Activity-type options, sorted by label, for the type selector. */
-const activityTypeOptions = computed(() =>
-  sortActivityTypesByLabel(
-    Object.keys(ACTIVITY_TYPE_LABEL_KEYS).filter(isActivityType),
-    t,
-    locale.value,
-  ).map((value) => ({ value, labelKey: presentActivityType(value).labelKey })),
-)
+/**
+ * Cycling type options, sorted by label. A legacy non-cycling type stays in the
+ * list so opening such an activity does not silently retype it.
+ */
+const activityTypeOptions = computed(() => {
+  const current = form.activityType
+  const types =
+    isActivityType(current) && !CYCLING_ACTIVITY_TYPES.includes(current)
+      ? [...CYCLING_ACTIVITY_TYPES, current]
+      : [...CYCLING_ACTIVITY_TYPES]
+  return sortActivityTypesByLabel(types, t, locale.value).map((value) => ({
+    value,
+    labelKey: presentActivityType(value).labelKey,
+  }))
+})
 
 const visibilityOptions: { value: ActivityVisibility; labelKey: string }[] = [
   { value: 'public', labelKey: 'activities.visibility.public' },

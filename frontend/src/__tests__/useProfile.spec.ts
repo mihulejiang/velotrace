@@ -31,6 +31,7 @@ const profileInput: ProfileEditInput = {
   currency: 'euro',
   height: null,
   maxHeartRate: null,
+  ftp: null,
   preferredLanguage: 'en',
   firstDayOfWeek: 'sunday',
   timezone: 'Europe/Lisbon',

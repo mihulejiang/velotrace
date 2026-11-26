@@ -15,6 +15,7 @@ import type { ActivityType } from '@/features/activities/types'
 import type {
   ActivitySummary,
   SummaryBreakdownRow,
+  SummaryDailyRow,
   SummaryTotals,
   SummaryTypeBreakdownRow,
   SummaryViewType,
@@ -96,11 +97,16 @@ export function mapActivitySummary(
     ...mapTotals(row),
     bucket: bucketOf(viewType, row),
   }))
+  const rawDaily = viewType === 'year' ? ((dto as Schemas['YearlySummaryRead']).daily ?? []) : []
+  const daily: SummaryDailyRow[] = rawDaily.map((row) => ({
+    ...mapTotals(row),
+    date: row.date,
+  }))
   const typeBreakdown: SummaryTypeBreakdownRow[] = (dto.type_breakdown ?? []).map((row) => ({
     ...mapTotals(row),
     activityType: row.activity_type,
   }))
-  return { totals: mapTotals(dto), breakdown, typeBreakdown }
+  return { totals: mapTotals(dto), breakdown, daily, typeBreakdown }
 }
 
 /** An all-zero summary response, returned when the backend yields no body. */

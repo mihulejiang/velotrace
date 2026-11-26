@@ -48,7 +48,19 @@
   "charts": {
     "trendTitle": "Period trend",
     "toggleKind": "Switch bar or line chart",
+    "cumulative": "Cumulative",
+    "cumulativeTitle": "Year-to-date cumulative",
     "byTypeTitle": "Comparison by sport",
     "performanceTitle": "Ride performance progression"
+  },
+  "calendar": {
+    "title": "{year} activity calendar",
+    "activeDays": "{count} active days",
+    "longestStreak": "Longest streak: {count}d",
+    "less": "Less",
+    "more": "More",
+    "noActivity": "No activities",
+    "activitiesCount": "{count} activities",
+    "viewWeek": "View week"
   }
 }

@@ -249,6 +249,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/activities/heatmap/previews/{activity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Activity Route Preview
+         * @description Return a simplified route (at most 150 points) for the owner's activity card map preview.
+         */
+        get: operations["read_activity_route_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/activities/exercise-titles": {
         parameters: {
             query?: never;
@@ -6073,6 +6093,51 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * CalendarDaySummary
+         * @description Daily activity summary within a year, keyed by local calendar date.
+         *
+         *     Attributes:
+         *         date: Local calendar date (YYYY-MM-DD).
+         */
+        CalendarDaySummary: {
+            /**
+             * Total Distance
+             * @description Total distance in meters
+             * @default 0
+             */
+            total_distance: number;
+            /**
+             * Total Duration
+             * @description Total duration in seconds
+             * @default 0
+             */
+            total_duration: number;
+            /**
+             * Total Elevation Gain
+             * @description Total elevation gain in meters
+             * @default 0
+             */
+            total_elevation_gain: number;
+            /**
+             * Activity Count
+             * @description Number of activities
+             * @default 0
+             */
+            activity_count: number;
+            /**
+             * Total Calories
+             * @description Total calories burned
+             * @default 0
+             */
+            total_calories: number;
+            /**
+             * Date
+             * Format: date
+             * @description Local calendar date (YYYY-MM-DD)
+             */
+            date: string;
+        };
+        /**
          * ChartBucket
          * @description Calendar span one chart point aggregates.
          *
@@ -9395,6 +9460,7 @@ export interface components {
          *         total_elevation_gain: Sum of elevation gains across included activities in meters.
          *         total_duration: Sum of active timer durations across included activities in seconds.
          *         total_points: Total coordinate points returned across all tracks.
+         *         truncated: Whether more activities matched than the limit returned.
          */
         HeatmapResponse: {
             /**
@@ -9432,6 +9498,12 @@ export interface components {
              * @default 0
              */
             total_points: number;
+            /**
+             * Truncated
+             * @description More activities matched than the limit returned
+             * @default false
+             */
+            truncated: boolean;
         };
         /**
          * HrZone
@@ -11683,6 +11755,7 @@ export interface components {
          *         weight_units: Preferred weight units, independent of units; null follows units.
          *         height: User's height in centimeters.
          *         max_heart_rate: Maximum heart rate in bpm.
+         *         ftp: Functional threshold power in watts.
          *         first_day_of_week: First day of the week.
          *         currency: Preferred currency.
          *         timezone: IANA timezone the athlete lives in.
@@ -11712,6 +11785,8 @@ export interface components {
             height?: number | null;
             /** Max Heart Rate */
             max_heart_rate?: number | null;
+            /** Ftp */
+            ftp?: number | null;
             first_day_of_week?: components["schemas"]["WeekDay"] | null;
             currency?: components["schemas"]["Currency"] | null;
             /** Timezone */
@@ -11771,6 +11846,30 @@ export interface components {
          * @enum {string}
          */
         RequireMfa: "off" | "administrators" | "everyone";
+        /**
+         * RoutePreviewResponse
+         * @description A light, simplified route for an activity card's map preview.
+         *
+         *     Attributes:
+         *         id: Activity identifier.
+         *         points: Ordered ``[longitude, latitude]`` pairs, empty when the activity has no GPS track.
+         */
+        RoutePreviewResponse: {
+            /**
+             * Id
+             * Format: uuid
+             * @description Activity identifier
+             */
+            readonly id: string;
+            /**
+             * Points
+             * @description Ordered [longitude, latitude] coordinate pairs
+             */
+            points?: [
+                number,
+                number
+            ][];
+        };
         /**
          * ServerSettingsAdminRead
          * @description Complete server settings response for admins; API keys are never returned.
@@ -13010,6 +13109,11 @@ export interface components {
              */
             max_heart_rate?: number | null;
             /**
+             * Ftp
+             * @description Functional threshold power in watts
+             */
+            ftp?: number | null;
+            /**
              * @description First day of the week
              * @default monday
              */
@@ -13065,6 +13169,8 @@ export interface components {
             height?: number | null;
             /** Max Heart Rate */
             max_heart_rate?: number | null;
+            /** Ftp */
+            ftp?: number | null;
             first_day_of_week?: components["schemas"]["WeekDay"] | null;
             currency?: components["schemas"]["Currency"] | null;
             /** Timezone */
@@ -13865,6 +13971,11 @@ export interface components {
              */
             max_heart_rate?: number | null;
             /**
+             * Ftp
+             * @description Functional threshold power in watts
+             */
+            ftp?: number | null;
+            /**
              * @description First day of the week
              * @default monday
              */
@@ -14396,6 +14507,11 @@ export interface components {
              */
             max_heart_rate?: number | null;
             /**
+             * Ftp
+             * @description Functional threshold power in watts
+             */
+            ftp?: number | null;
+            /**
              * @description First day of the week
              * @default monday
              */
@@ -14850,10 +14966,11 @@ export interface components {
         };
         /**
          * YearlySummaryRead
-         * @description Yearly summary with monthly breakdowns.
+         * @description Yearly summary with monthly and daily breakdowns.
          *
          *     Attributes:
          *         breakdown: List of monthly summaries.
+         *         daily: Daily summaries for active days in the year, ordered by date.
          *         type_breakdown: Optional breakdown by type.
          */
         YearlySummaryRead: {
@@ -14892,6 +15009,11 @@ export interface components {
              * @description List of monthly summaries
              */
             breakdown: components["schemas"]["MonthSummary"][];
+            /**
+             * Daily
+             * @description Daily summaries for active days in the year, ordered by date
+             */
+            daily?: components["schemas"]["CalendarDaySummary"][];
             /**
              * Type Breakdown
              * @description Optional breakdown by activity type
@@ -16099,6 +16221,101 @@ export interface operations {
             };
             /** @description The caller is signed in but not allowed, for example a scope is missing. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    read_activity_route_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutePreviewResponse"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The resource does not exist, or is concealed from the caller. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

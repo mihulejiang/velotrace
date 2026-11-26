@@ -81,6 +81,8 @@ def list_heatmap_activities(
         sport_type_ids = activity_constants.ACTIVITY_TYPES_BY_SPORT.get(sport)
         if sport_type_ids:
             stmt = stmt.where(activity_models.Activity.activity_type.in_(sport_type_ids))
+    else:
+        stmt = stmt.where(activity_models.Activity.activity_type.in_(activity_constants.PRODUCT_ACTIVITY_TYPE_IDS))
 
     stmt = stmt.order_by(activity_models.Activity.start_time.desc().nullslast()).limit(limit)
 
@@ -101,3 +103,21 @@ def list_heatmap_activities(
         )
         for row in rows
     ]
+
+
+def is_activity_owned_by(activity_id: uuid.UUID, user_id: uuid.UUID, db: Session) -> bool:
+    """Return whether ``activity_id`` exists and belongs to ``user_id``.
+
+    Args:
+        activity_id: Activity identifier.
+        user_id: Requesting user.
+        db: Database session.
+
+    Returns:
+        ``True`` only for the owner's own activity.
+    """
+    stmt = select(activity_models.Activity.id).where(
+        activity_models.Activity.id == activity_id,
+        activity_models.Activity.user_id == user_id,
+    )
+    return db.execute(stmt).first() is not None

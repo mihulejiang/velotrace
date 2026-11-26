@@ -8,6 +8,7 @@ import type { ActivitySummary as ActivityRecord } from '@/features/activities/ty
 import type { Units } from '@/features/activities/utils/format'
 import type {
   SummaryBreakdownRow,
+  SummaryDailyRow,
   SummaryTypeBreakdownRow,
   SummaryViewType,
 } from '@/features/summary/types'
@@ -15,6 +16,7 @@ import type {
 import { Card } from '@/components/ui/card'
 import { presentActivityType } from '@/features/activities/utils/activityType'
 import { monthNameLabel, weekdayLabel } from '@/features/summary/utils/period'
+import { accumulateValues, buildYearCumulativeSeries } from '@/features/summary/utils/yearCalendar'
 import { DEFAULT_CHART_PALETTE, installChartTheme } from '@/lib/chartTheme'
 import { themeColor } from '@/lib/themeColor'
 
@@ -31,9 +33,15 @@ const props = withDefaults(
     typeRows: SummaryTypeBreakdownRow[]
     activities?: ActivityRecord[]
     units: Units
+    year?: number
+    daily?: SummaryDailyRow[]
+    previousYearDaily?: SummaryDailyRow[]
   }>(),
   {
     activities: () => [],
+    year: undefined,
+    daily: () => [],
+    previousYearDaily: () => [],
   },
 )
 
@@ -41,13 +49,16 @@ const { t, locale } = useI18n()
 
 const trendMetric = ref<TrendMetric>('distance')
 const trendKind = ref<'bar' | 'line'>('bar')
+const trendCumulative = ref(false)
 const perfMetric = ref<PerfMetric>('speed')
 
 const trendCanvas = ref<HTMLCanvasElement | null>(null)
+const cumulativeCanvas = ref<HTMLCanvasElement | null>(null)
 const typeCanvas = ref<HTMLCanvasElement | null>(null)
 const perfCanvas = ref<HTMLCanvasElement | null>(null)
 
 let trendChart: Chart<'bar' | 'line', number[], string> | null = null
+let cumulativeChart: Chart<'line', (number | null)[], string> | null = null
 let typeChart: Chart<'bar', number[], string> | null = null
 let perfChart: Chart<'bar' | 'line', (number | null)[], string> | null = null
 
@@ -150,6 +161,47 @@ watch(
   { immediate: true },
 )
 
+const showYtdCumulative = computed(
+  () => props.viewType === 'year' && props.year !== undefined && props.daily.length > 0,
+)
+
+const ytdSeries = computed(() =>
+  showYtdCumulative.value && props.year !== undefined
+    ? buildYearCumulativeSeries(props.year, props.daily, trendMetric.value, props.units)
+    : [],
+)
+
+const prevYearCumulativeValues = computed<(number | null)[] | null>(() => {
+  if (
+    !showYtdCumulative.value ||
+    props.year === undefined ||
+    props.previousYearDaily.length === 0
+  ) {
+    return null
+  }
+  const prev = buildYearCumulativeSeries(
+    props.year - 1,
+    props.previousYearDaily,
+    trendMetric.value,
+    props.units,
+  )
+  if (prev.length === 0) return null
+  return ytdSeries.value.map((_, index) => prev[index]?.value ?? null)
+})
+
+const ytdLatestDisplay = computed(() => {
+  const last = ytdSeries.value[ytdSeries.value.length - 1]
+  if (!last) return ''
+  const unit = metricUnit(trendMetric.value)
+  return `${last.value} ${unit}`.trim()
+})
+
+function shortMonthTick(monthNumber: number): string {
+  return new Intl.DateTimeFormat(locale.value, { month: 'short', timeZone: 'UTC' }).format(
+    new Date(Date.UTC(2024, monthNumber - 1, 1)),
+  )
+}
+
 function renderTrend(): void {
   if (!trendCanvas.value || props.rows.length === 0) {
     trendChart?.destroy()
@@ -158,12 +210,20 @@ function renderTrend(): void {
   }
   const meta = TREND_OPTIONS.find((o) => o.key === trendMetric.value) ?? TREND_OPTIONS[0]!
   const unit = metricUnit(trendMetric.value)
-  const labels = props.rows.map((r) => bucketLabel(r.bucket))
-  const values = props.rows.map((r) => pickRowMetric(r, trendMetric.value))
+  const useCumulative = props.viewType !== 'year' && trendCumulative.value
+  // Lifetime breakdown arrives newest-first from the backend; accumulate chronologically.
+  const orderedRows =
+    useCumulative && props.viewType === 'lifetime'
+      ? [...props.rows].sort((a, b) => a.bucket - b.bucket)
+      : props.rows
+  const labels = orderedRows.map((r) => bucketLabel(r.bucket))
+  const rawValues = orderedRows.map((r) => pickRowMetric(r, trendMetric.value))
+  const values = useCumulative ? accumulateValues(rawValues) : rawValues
+  const chartKind = useCumulative ? 'line' : trendKind.value
 
   trendChart?.destroy()
   trendChart = new Chart<'bar' | 'line', number[], string>(trendCanvas.value, {
-    type: trendKind.value,
+    type: chartKind,
     data: {
       labels,
       datasets: [
@@ -171,10 +231,10 @@ function renderTrend(): void {
           label: t(meta.labelKey),
           data: values,
           borderColor: meta.color,
-          backgroundColor: trendKind.value === 'bar' ? `${meta.color}cc` : `${meta.color}24`,
+          backgroundColor: chartKind === 'bar' ? `${meta.color}cc` : `${meta.color}24`,
           borderWidth: 2,
-          borderRadius: trendKind.value === 'bar' ? 6 : 0,
-          fill: trendKind.value === 'line',
+          borderRadius: chartKind === 'bar' ? 6 : 0,
+          fill: chartKind === 'line',
           tension: 0.3,
         },
       ],
@@ -192,6 +252,98 @@ function renderTrend(): void {
         },
       },
       scales: {
+        y: { beginAtZero: true },
+      },
+    },
+  })
+}
+
+function renderCumulativeChart(): void {
+  if (!cumulativeCanvas.value || !showYtdCumulative.value || ytdSeries.value.length === 0) {
+    cumulativeChart?.destroy()
+    cumulativeChart = null
+    return
+  }
+  const meta = TREND_OPTIONS.find((o) => o.key === trendMetric.value) ?? TREND_OPTIONS[0]!
+  const unit = metricUnit(trendMetric.value)
+  const labels = ytdSeries.value.map((p) => p.date)
+  const values = ytdSeries.value.map((p) => p.value)
+  const mutedColor =
+    typeof document !== 'undefined'
+      ? getComputedStyle(document.documentElement).getPropertyValue('--muted-foreground').trim() ||
+        'rgba(128,128,128,0.7)'
+      : 'rgba(128,128,128,0.7)'
+
+  const datasets: Array<{
+    label: string
+    data: (number | null)[]
+    borderColor: string
+    backgroundColor?: string
+    borderWidth: number
+    borderDash?: number[]
+    pointRadius: number
+    pointHitRadius: number
+    fill: boolean
+    tension: number
+  }> = [
+    {
+      label: String(props.year),
+      data: values,
+      borderColor: meta.color,
+      backgroundColor: `${meta.color}24`,
+      borderWidth: 2,
+      pointRadius: 0,
+      pointHitRadius: 8,
+      fill: true,
+      tension: 0.2,
+    },
+  ]
+
+  if (prevYearCumulativeValues.value && props.year !== undefined) {
+    datasets.push({
+      label: String(props.year - 1),
+      data: prevYearCumulativeValues.value,
+      borderColor: mutedColor,
+      borderWidth: 1.5,
+      borderDash: [5, 4],
+      pointRadius: 0,
+      pointHitRadius: 8,
+      fill: false,
+      tension: 0.2,
+    })
+  }
+
+  cumulativeChart?.destroy()
+  cumulativeChart = new Chart<'line', (number | null)[], string>(cumulativeCanvas.value, {
+    type: 'line',
+    data: { labels, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: datasets.length > 1 },
+        tooltip: {
+          callbacks: {
+            label: (ctx) =>
+              ctx.parsed.y === null ? '' : `${ctx.dataset.label}: ${ctx.parsed.y} ${unit}`.trim(),
+          },
+        },
+      },
+      scales: {
+        x: {
+          ticks: {
+            autoSkip: false,
+            maxRotation: 0,
+            callback: (_val, index) => {
+              const dateStr = labels[index]
+              if (!dateStr?.endsWith('-01')) return ''
+              return shortMonthTick(Number(dateStr.slice(5, 7)))
+            },
+          },
+          grid: { display: false },
+        },
         y: { beginAtZero: true },
       },
     },
@@ -345,6 +497,7 @@ function renderPerfChart(): void {
 
 onMounted(() => {
   renderTrend()
+  renderCumulativeChart()
   renderTypeChart()
   renderPerfChart()
 })
@@ -357,9 +510,15 @@ watch(
     () => props.units,
     trendMetric,
     trendKind,
+    trendCumulative,
     locale,
   ],
   renderTrend,
+  { flush: 'post' },
+)
+watch(
+  [cumulativeCanvas, ytdSeries, prevYearCumulativeValues, trendMetric, locale],
+  renderCumulativeChart,
   { flush: 'post' },
 )
 watch([typeCanvas, () => props.typeRows, () => props.units, trendMetric, locale], renderTypeChart, {
@@ -373,6 +532,7 @@ watch(
 
 onBeforeUnmount(() => {
   trendChart?.destroy()
+  cumulativeChart?.destroy()
   typeChart?.destroy()
   perfChart?.destroy()
 })
@@ -383,7 +543,11 @@ onBeforeUnmount(() => {
     <!-- Period trend chart -->
     <Card
       class="flex min-w-0 flex-col gap-3"
-      :class="typeRows.length === 0 && perfActivities.length < 2 ? 'lg:col-span-2' : ''"
+      :class="
+        typeRows.length === 0 && perfActivities.length < 2 && !showYtdCumulative
+          ? 'lg:col-span-2'
+          : ''
+      "
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-item-title">{{ t('summary.charts.trendTitle') }}</h2>
@@ -403,6 +567,20 @@ onBeforeUnmount(() => {
             {{ t(opt.labelKey) }}
           </button>
           <button
+            v-if="viewType !== 'year'"
+            type="button"
+            class="ms-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
+            :class="
+              trendCumulative
+                ? 'border-border bg-secondary text-secondary-foreground'
+                : 'border-border bg-card text-muted-foreground hover:text-foreground'
+            "
+            @click="trendCumulative = !trendCumulative"
+          >
+            {{ t('summary.charts.cumulative') }}
+          </button>
+          <button
+            v-if="viewType === 'year' || !trendCumulative"
             type="button"
             class="ms-1 inline-flex size-7 items-center justify-center rounded-input border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
             :aria-label="t('summary.charts.toggleKind')"
@@ -415,6 +593,17 @@ onBeforeUnmount(() => {
       </div>
       <div class="relative h-60 w-full min-w-0">
         <canvas ref="trendCanvas" />
+      </div>
+    </Card>
+
+    <!-- Year-to-date cumulative curve -->
+    <Card v-if="showYtdCumulative && ytdSeries.length > 0" class="flex min-w-0 flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-item-title">{{ t('summary.charts.cumulativeTitle') }}</h2>
+        <span class="text-hint font-medium tabular-nums">{{ ytdLatestDisplay }}</span>
+      </div>
+      <div class="relative h-60 w-full min-w-0">
+        <canvas ref="cumulativeCanvas" />
       </div>
     </Card>
 

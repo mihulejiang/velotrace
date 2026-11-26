@@ -32,6 +32,21 @@ export function applyChartTheme(): void {
   Chart.defaults.color = read('--muted-foreground') || Chart.defaults.color
   Chart.defaults.borderColor = read('--border') || Chart.defaults.borderColor
   Chart.defaults.font.family = read('--font-sans') || Chart.defaults.font.family
+
+  // Tooltips match the app's floating surfaces (menus, popovers) instead of
+  // Chart.js's default black box.
+  const tooltip = Chart.defaults.plugins.tooltip
+  tooltip.backgroundColor = read('--popover') || tooltip.backgroundColor
+  tooltip.titleColor = read('--popover-foreground') || tooltip.titleColor
+  tooltip.bodyColor = read('--popover-foreground') || tooltip.bodyColor
+  tooltip.footerColor = read('--muted-foreground') || tooltip.footerColor
+  tooltip.borderColor = read('--border') || tooltip.borderColor
+  tooltip.borderWidth = 1
+  tooltip.cornerRadius = 8
+  tooltip.padding = 10
+  tooltip.boxPadding = 4
+  tooltip.titleFont = { weight: 500 }
+  tooltip.usePointStyle = true
   for (const chart of Object.values(Chart.instances)) {
     chart.update('none')
   }

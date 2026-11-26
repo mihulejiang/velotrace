@@ -31,6 +31,7 @@ const profile: ProfileDetails = {
   currency: 'euro',
   height: 172,
   maxHeartRate: null,
+  ftp: null,
   preferredLanguage: 'en',
   firstDayOfWeek: 'monday',
   timezone: 'UTC',

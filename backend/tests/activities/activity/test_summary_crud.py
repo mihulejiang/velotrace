@@ -175,7 +175,7 @@ class TestGetMonthlySummary:
         base_values = {
             "user_id": _USER_1,
             "distance": 1000,
-            "activity_type": 1,
+            "activity_type": 4,
             "end_time": datetime(2024, 1, 6, 9, tzinfo=UTC),
             "created_at": datetime(2024, 1, 6, 8, tzinfo=UTC),
             "total_elapsed_time": Decimal("3600"),
@@ -236,10 +236,12 @@ class TestGetYearlySummary:
         mock_db.execute.return_value.all.side_effect = [
             [row],
             [],
+            [],
         ]
         r = crud.get_yearly_summary(user_id=_USER_1, year=2024, db=mock_db)
         assert r.activity_count == 5
         assert len(r.breakdown) == 12
+        assert r.daily == []
 
     def test_empty(self, mock_db):
         import modules.activities.activity.summary_crud as crud
@@ -247,9 +249,11 @@ class TestGetYearlySummary:
         mock_db.execute.return_value.all.side_effect = [
             [],
             [],
+            [],
         ]
         r = crud.get_yearly_summary(user_id=_USER_1, year=2024, db=mock_db)
         assert r.activity_count == 0
+        assert r.daily == []
 
     def test_with_type_filter(self, mock_db):
         import modules.activities.activity.summary_crud as crud
@@ -264,9 +268,79 @@ class TestGetYearlySummary:
         mock_db.execute.return_value.all.side_effect = [
             [row],
             [],
+            [],
         ]
         r = crud.get_yearly_summary(user_id=_USER_1, year=2024, activity_type=ActivityType.RIDE, db=mock_db)
         assert r.activity_count == 1
+
+    def test_daily_aggregates_by_local_date(self, sqlite_session):
+        """Activities on the same local day merge into one CalendarDaySummary ordered by date."""
+        import modules.activities.activity.models as activity_models
+        import modules.activities.activity.summary_crud as crud
+
+        base_values = {
+            "user_id": _USER_1,
+            "activity_type": 6,
+            "visibility": 0,
+            "is_hidden": False,
+            "hide_start_time": False,
+            "hide_location": False,
+            "hide_map": False,
+            "hide_hr": False,
+            "hide_power": False,
+            "hide_cadence": False,
+            "hide_elevation": False,
+            "hide_speed": False,
+            "hide_pace": False,
+            "hide_laps": False,
+            "hide_workout_sets_steps": False,
+            "hide_gear": False,
+        }
+        sqlite_session.execute(
+            insert(activity_models.Activity),
+            [
+                {
+                    **base_values,
+                    "distance": 12000,
+                    "elevation_gain": 200,
+                    "calories": 400,
+                    "start_time": datetime(2024, 5, 10, 8, tzinfo=UTC),
+                    "end_time": datetime(2024, 5, 10, 9, tzinfo=UTC),
+                    "created_at": datetime(2024, 5, 10, 9, tzinfo=UTC),
+                    "total_elapsed_time": Decimal("3600"),
+                    "total_timer_time": Decimal("3500"),
+                },
+                {
+                    **base_values,
+                    "distance": 8000,
+                    "elevation_gain": 100,
+                    "calories": 250,
+                    "start_time": datetime(2024, 5, 10, 18, tzinfo=UTC),
+                    "end_time": datetime(2024, 5, 10, 19, tzinfo=UTC),
+                    "created_at": datetime(2024, 5, 10, 19, tzinfo=UTC),
+                    "total_elapsed_time": Decimal("2400"),
+                    "total_timer_time": Decimal("2200"),
+                },
+                {
+                    **base_values,
+                    "distance": 5000,
+                    "elevation_gain": 50,
+                    "calories": 150,
+                    "start_time": datetime(2024, 3, 2, 7, tzinfo=UTC),
+                    "end_time": datetime(2024, 3, 2, 8, tzinfo=UTC),
+                    "created_at": datetime(2024, 3, 2, 8, tzinfo=UTC),
+                    "total_elapsed_time": Decimal("1800"),
+                    "total_timer_time": Decimal("1800"),
+                },
+            ],
+        )
+        sqlite_session.commit()
+
+        result = crud.get_yearly_summary(user_id=_USER_1, year=2024, db=sqlite_session)
+        assert [(d.date, d.activity_count, d.total_distance, d.total_elevation_gain) for d in result.daily] == [
+            (date(2024, 3, 2), 1, 5000.0, 50.0),
+            (date(2024, 5, 10), 2, 20000.0, 300.0),
+        ]
 
 
 class TestGetLifetimeSummary:
@@ -334,12 +408,56 @@ class TestGetLifetimeSummary:
 
 
 class TestApplyActivityTypeFilter:
-    def test_no_filter(self):
+    def test_no_filter_scopes_to_cycling(self):
         import modules.activities.activity.summary_crud as crud
 
         stmt = MagicMock()
-        assert crud._apply_activity_type_filter(stmt, None) is stmt
-        stmt.where.assert_not_called()
+        assert crud._apply_activity_type_filter(stmt, None) is stmt.where.return_value
+        stmt.where.assert_called_once()
+
+    def test_yearly_summary_counts_only_rides_unless_a_type_is_asked(self, sqlite_session):
+        """A run is stored but left out of the default totals; asking for runs still finds it."""
+        import modules.activities.activity.models as activity_models
+        import modules.activities.activity.summary_crud as crud
+
+        base_values = {
+            "user_id": _USER_1,
+            "distance": 10000,
+            "start_time": datetime(2024, 5, 10, 8, tzinfo=UTC),
+            "end_time": datetime(2024, 5, 10, 9, tzinfo=UTC),
+            "created_at": datetime(2024, 5, 10, 9, tzinfo=UTC),
+            "total_elapsed_time": Decimal("3600"),
+            "total_timer_time": Decimal("3600"),
+            "visibility": 0,
+            "is_hidden": False,
+            "hide_start_time": False,
+            "hide_location": False,
+            "hide_map": False,
+            "hide_hr": False,
+            "hide_power": False,
+            "hide_cadence": False,
+            "hide_elevation": False,
+            "hide_speed": False,
+            "hide_pace": False,
+            "hide_laps": False,
+            "hide_workout_sets_steps": False,
+            "hide_gear": False,
+        }
+        sqlite_session.execute(
+            insert(activity_models.Activity),
+            [
+                {**base_values, "activity_type": 4},
+                {**base_values, "activity_type": 1, "distance": 5000},
+            ],
+        )
+        sqlite_session.commit()
+
+        default = crud.get_yearly_summary(user_id=_USER_1, year=2024, db=sqlite_session)
+        runs = crud.get_yearly_summary(user_id=_USER_1, year=2024, activity_type=ActivityType.RUN, db=sqlite_session)
+
+        assert (default.activity_count, default.total_distance) == (1, 10000)
+        assert [row.activity_type for row in default.type_breakdown] == [ActivityType.RIDE]
+        assert (runs.activity_count, runs.total_distance) == (1, 5000)
 
     def test_a_type_filters_on_its_stored_id(self):
         import modules.activities.activity.summary_crud as crud
@@ -404,6 +522,7 @@ class TestLocalTimeBuckets:
         row.week_number = 1
         row.month_number = 1
         row.year_number = 2024
+        row.day = date(2024, 1, 15)
         row.activity_type = 1
         row.total_distance = 0
         row.total_duration = 0.0

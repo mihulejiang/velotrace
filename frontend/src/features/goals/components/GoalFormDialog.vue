@@ -22,8 +22,6 @@ import { isStaleWrite } from '@/services/ifMatch'
 import { toNumberOrNull } from '@/utils/number'
 import { baseValueUnlessEdited } from '@/utils/units'
 import {
-  ACTIVITY_TYPE_LABEL_KEYS,
-  GOAL_ACTIVITY_TYPES,
   GOAL_INTERVALS,
   GOAL_METRICS,
   GOAL_METRIC_LABEL_KEYS,
@@ -77,7 +75,7 @@ interface GoalFormValues {
 function defaultValues(): GoalFormValues {
   return {
     interval: 'daily',
-    activityType: 'run',
+    activityType: 'bike',
     goalType: 'distance',
     calories: '',
     activitiesNumber: '',
@@ -301,16 +299,6 @@ watch(open, (isOpen) => {
           <Select :id="fieldId" v-model="values.interval" :disabled="isSubmitting">
             <option v-for="value in GOAL_INTERVALS" :key="value" :value="value">
               {{ t(INTERVAL_LABEL_KEYS[value]) }}
-            </option>
-          </Select>
-        </template>
-      </FormField>
-
-      <FormField :label="t('settings.goals.form.activityType')" required>
-        <template #default="{ fieldId }">
-          <Select :id="fieldId" v-model="values.activityType" :disabled="isSubmitting">
-            <option v-for="value in GOAL_ACTIVITY_TYPES" :key="value" :value="value">
-              {{ t(ACTIVITY_TYPE_LABEL_KEYS[value]) }}
             </option>
           </Select>
         </template>

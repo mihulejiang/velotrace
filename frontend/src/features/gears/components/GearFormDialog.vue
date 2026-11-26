@@ -8,7 +8,6 @@ import type { Schemas } from '@/types'
 import { FormDialog } from '@/components/ui/form-dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { inputFieldClass } from '@/components/ui/input/fieldClasses'
 import { useForm } from '@/composables/useForm'
@@ -21,7 +20,7 @@ import { toNumberOrNull } from '@/utils/number'
 import { baseValueUnlessEdited, kmToMiles, milesToKm } from '@/utils/units'
 import { compose, maxLength, required } from '@/utils/validators'
 import { currencySymbol } from '@/features/gears/utils/format'
-import { GEAR_TYPE, GEAR_TYPE_VALUES, presentGearType } from '@/features/gears/utils/gearType'
+import { GEAR_TYPE } from '@/features/gears/utils/gearType'
 import { useCreateGearMutation, useUpdateGearMutation } from '@/features/gears/composables/useGears'
 
 const open = defineModel<boolean>('open', { required: true })
@@ -268,16 +267,6 @@ watch(open, (isOpen) => {
             :disabled="isSubmitting"
             @blur="handleBlur('nickname')"
           />
-        </template>
-      </FormField>
-
-      <FormField :label="t('gears.form.gearType')" :error="errors.gearType">
-        <template #default="{ fieldId }">
-          <Select :id="fieldId" v-model="values.gearType" :disabled="isSubmitting">
-            <option v-for="type in GEAR_TYPE_VALUES" :key="type" :value="type">
-              {{ t(presentGearType(type).labelKey) }}
-            </option>
-          </Select>
         </template>
       </FormField>
 

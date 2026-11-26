@@ -32,6 +32,7 @@ import SummaryAnalyticsCharts from '@/features/summary/components/SummaryAnalyti
 import SummaryBreakdownTable from '@/features/summary/components/SummaryBreakdownTable.vue'
 import SummaryTotals from '@/features/summary/components/SummaryTotals.vue'
 import SummaryTypeBreakdownTable from '@/features/summary/components/SummaryTypeBreakdownTable.vue'
+import SummaryYearCalendar from '@/features/summary/components/SummaryYearCalendar.vue'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -67,7 +68,6 @@ import {
   currentYear,
   formatPeriodDate,
   monthEnd,
-  monthLabel,
   monthStart,
   shiftMonths,
   shiftWeeks,
@@ -190,6 +190,22 @@ const summary = computed(() => summaryQuery.data.value ?? null)
 const isSummaryPending = computed(() => summaryQuery.isPending.value)
 const isSummaryError = computed(() => summaryQuery.isError.value)
 
+const isYearView = computed(() => viewType.value === 'year' && year.value > 1900)
+const previousYearParams = computed<ActivitySummaryParams>(() => ({
+  year: year.value - 1,
+  type: selectedType.value,
+}))
+const previousYearQuery = useActivitySummaryQuery('year', previousYearParams, isYearView)
+const previousYearDaily = computed(() =>
+  isYearView.value ? (previousYearQuery.data.value?.daily ?? []) : [],
+)
+
+/** Navigates directly to the week view anchored on a clicked calendar day. */
+function jumpToWeek(isoDate: string): void {
+  weekAnchor.value = isoDate
+  viewType.value = 'week'
+}
+
 // Mirror the active filter state into the URL query so it survives page
 // refreshes and can be bookmarked/shared; browser back/forward then also works.
 const summaryQueryState = computed<Record<string, string>>(() => {
@@ -213,19 +229,11 @@ const showPeriodNav = computed(() => viewType.value !== 'lifetime')
 const showTypeBreakdown = computed(() => typeFilter.value === '')
 const showActivities = computed(() => viewType.value !== 'lifetime')
 
-/** Human-readable label for the selected period, shown under the controls. */
-const periodLabel = computed(() => {
-  switch (viewType.value) {
-    case 'week':
-      return `${formatPeriodDate(weekStart(safeWeekAnchor.value, firstDayOfWeek.value), locale.value)} – ${formatPeriodDate(weekEnd(safeWeekAnchor.value, firstDayOfWeek.value), locale.value)}`
-    case 'month':
-      return monthLabel(monthStart(safeMonth.value), locale.value)
-    case 'year':
-      return String(year.value)
-    default:
-      return t('summary.period.allTime')
-  }
-})
+/** The week view's date range; its picker shows only the anchor day. */
+const weekRangeLabel = computed(
+  () =>
+    `${formatPeriodDate(weekStart(safeWeekAnchor.value, firstDayOfWeek.value), locale.value)} – ${formatPeriodDate(weekEnd(safeWeekAnchor.value, firstDayOfWeek.value), locale.value)}`,
+)
 
 /**
  * Whether the active period already reaches the present, so stepping forward
@@ -322,6 +330,20 @@ const listQuery = useUserActivitiesQuery(
 )
 
 const activities = computed(() => listQuery.data.value?.records ?? [])
+
+// The per-ride performance chart needs every ride in the period, not the list's
+// current page, so it reads its own oldest-first window (capped by the API's
+// page-size limit).
+const PERF_CHART_MAX_RIDES = 200
+const perfQuery = useUserActivitiesQuery(
+  listUserId,
+  1,
+  PERF_CHART_MAX_RIDES,
+  activityFilters,
+  'start_time',
+  'asc',
+)
+const perfActivities = computed(() => perfQuery.data.value?.records ?? [])
 const totalCount = computed(() => listQuery.data.value?.total ?? 0)
 const { totalPages: listTotalPages, reset: resetPage } = useListPagination(
   page,
@@ -354,10 +376,7 @@ function refetchList(): void {
 
 <template>
   <section class="flex flex-col gap-3">
-    <header class="flex flex-col gap-1">
-      <h1 class="text-page-title">{{ t('summary.title') }}</h1>
-      <p class="text-body">{{ t('summary.subtitle') }}</p>
-    </header>
+    <h1 class="text-page-title">{{ t('summary.title') }}</h1>
 
     <!-- Controls: view-type switch, type filter, and period navigation. -->
     <Card class="flex flex-col gap-3">
@@ -447,7 +466,7 @@ function refetchList(): void {
         </div>
       </div>
 
-      <p class="text-hint">{{ periodLabel }}</p>
+      <p v-if="viewType === 'week'" class="text-hint">{{ weekRangeLabel }}</p>
     </Card>
 
     <!-- Summary error / loading / content. -->
@@ -478,12 +497,23 @@ function refetchList(): void {
 
     <template v-else-if="summary">
       <SummaryTotals :totals="summary.totals" :units="units" />
+      <SummaryYearCalendar
+        v-if="viewType === 'year'"
+        :year="year"
+        :daily="summary.daily"
+        :units="units"
+        :first-day-of-week="firstDayOfWeek"
+        @select-week="jumpToWeek"
+      />
       <SummaryAnalyticsCharts
         :view-type="viewType"
         :rows="summary.breakdown"
         :type-rows="showTypeBreakdown ? summary.typeBreakdown : []"
-        :activities="activities"
+        :activities="perfActivities"
         :units="units"
+        :year="year"
+        :daily="summary.daily"
+        :previous-year-daily="previousYearDaily"
       />
       <SummaryBreakdownTable :view-type="viewType" :rows="summary.breakdown" :units="units" />
       <SummaryTypeBreakdownTable

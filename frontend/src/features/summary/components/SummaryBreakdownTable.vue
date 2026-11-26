@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Units } from '@/features/activities/utils/format'
@@ -26,6 +27,9 @@ const props = defineProps<{
 const { t, locale } = useI18n()
 const { formatMetric, duration } = useUnitFormat()
 
+/** Periods without a single ride add nothing the charts above do not already show. */
+const activeRows = computed(() => props.rows.filter((row) => row.activityCount > 0))
+
 /** Renders the aggregate duration in the localized hours-and-minutes format. */
 function summaryDuration(seconds: number): string {
   const { hours, minutes } = formatSummaryDuration(seconds)
@@ -51,7 +55,7 @@ function periodLabel(bucket: number): string {
   <Card class="flex flex-col gap-3">
     <h2 class="text-item-title">{{ t('summary.breakdown.title') }}</h2>
 
-    <p v-if="rows.length === 0" class="text-hint">{{ t('summary.empty.description') }}</p>
+    <p v-if="activeRows.length === 0" class="text-hint">{{ t('summary.empty.description') }}</p>
 
     <div v-else class="overflow-x-auto">
       <table class="w-full border-collapse text-body">
@@ -78,7 +82,11 @@ function periodLabel(bucket: number): string {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in rows" :key="row.bucket" class="border-b border-border last:border-0">
+          <tr
+            v-for="row in activeRows"
+            :key="row.bucket"
+            class="border-b border-border last:border-0"
+          >
             <td class="py-2 pe-3">{{ periodLabel(row.bucket) }}</td>
             <td class="px-3 py-2 text-end tabular-nums">
               {{ formatMetric(formatSummaryDistance(row.totalDistance, units)) }}

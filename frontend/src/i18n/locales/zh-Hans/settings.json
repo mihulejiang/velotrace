@@ -174,7 +174,10 @@
       "stepUpDescription": "更改 {username} 的邮箱、访问类型或启用状态会使其在所有设备上退出登录。请确认是您本人操作以继续。",
       "stepUpCreateDescription": "创建管理员账户将授予完全访问权限。请确认是您本人操作以继续。",
       "stepUpConfirm": "保存更改",
-      "approvalPending": "该用户正在等待审批。请批准该用户，而不是在此处激活。"
+      "approvalPending": "该用户正在等待审批。请批准该用户，而不是在此处激活。",
+      "ftp": "功能阈值功率 (FTP)",
+      "ftpInvalid": "FTP 必须介于 30 到 2000 W 之间",
+      "ftpHint": "约一小时可持续输出的功率，功率区间按它的百分比划分。"
     },
     "delete": {
       "title": "删除用户",

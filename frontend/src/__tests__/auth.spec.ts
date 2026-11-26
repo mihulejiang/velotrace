@@ -79,6 +79,7 @@ const authUser: User = {
   weightUnits: 'metric',
   currency: 'euro',
   firstDayOfWeek: 'sunday',
+  ftp: null,
 }
 
 describe('auth store', () => {

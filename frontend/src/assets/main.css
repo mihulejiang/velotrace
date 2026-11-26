@@ -53,6 +53,18 @@
   --radius-card: 12px;
   --radius-badge: 20px;
   --radius-input: 8px;
+
+  /*
+   * Motion. Strong ease-out for anything that responds to the user, kept short
+   * (micro-interactions 150ms, menus/popovers <= 200ms).
+   */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /* Floating surfaces only (menus, popovers, dialogs); cards stay flat. */
+  --shadow-popover: 0 1px 2px rgb(0 0 0 / 0.08), 0 8px 24px -6px rgb(0 0 0 / 0.18);
 }
 
 /*
@@ -83,15 +95,15 @@
  * without per-usage `dark:` variants.
  */
 @utility text-page-title {
-  @apply text-[26px] font-medium text-foreground;
+  @apply text-[22px] leading-tight font-medium tracking-[-0.02em] text-foreground;
 }
 
 @utility text-card-heading {
-  @apply text-[22px] font-medium text-foreground;
+  @apply text-[18px] leading-snug font-medium tracking-[-0.015em] text-foreground;
 }
 
 @utility text-section-heading {
-  @apply text-[18px] font-medium text-foreground;
+  @apply text-[16px] leading-snug font-medium tracking-[-0.01em] text-foreground;
 }
 
 @utility text-item-title {
@@ -120,11 +132,11 @@
  * roles that recur across multiple colors (hero numbers, labels, small chrome).
  */
 @utility text-display {
-  @apply text-[44px];
+  @apply text-[36px] tracking-[-0.02em] tabular-nums;
 }
 
 @utility text-metric {
-  @apply text-[22px];
+  @apply text-[20px] tracking-[-0.01em] tabular-nums;
 }
 
 @utility text-meta {
@@ -142,7 +154,7 @@
 :root {
   --radius: 0.5rem;
 
-  --background: #f1efe8;
+  --background: #f3f2ed;
   --foreground: #2c2c2a;
   --card: #ffffff;
   --card-foreground: #2c2c2a;
@@ -163,24 +175,27 @@
   --sleep-rem: #60a5fa;
   --sleep-light: #2563eb;
   --sleep-deep: #1e40af;
-  --border: rgba(0, 0, 0, 0.08);
-  --input: rgba(0, 0, 0, 0.15);
+  --border: rgba(0, 0, 0, 0.07);
+  --input: rgba(0, 0, 0, 0.14);
   --ring: #1d9e75;
+
+  /* 1px top highlight on cards: reads as material, not elevation. */
+  --card-highlight: inset 0 1px 0 0 rgb(255 255 255 / 0.6);
 }
 
 .dark {
   /* Warm dark grays, the same hue family as the light-mode neutrals. */
-  --background: #1a1a18;
+  --background: #141413;
   --foreground: #f1efe8;
-  --card: #242421;
+  --card: #1c1c1a;
   --card-foreground: #f1efe8;
-  --popover: #242421;
+  --popover: #232320;
   --popover-foreground: #f1efe8;
   --primary: #5dcaa5;
   --primary-foreground: #04342c;
   --secondary: #04342c;
   --secondary-foreground: #5dcaa5;
-  --muted: #2c2c29;
+  --muted: #292926;
   --muted-foreground: #a3a199;
   --accent: #04342c;
   --accent-foreground: #5dcaa5;
@@ -191,9 +206,11 @@
   --sleep-rem: #93c5fd;
   --sleep-light: #3b82f6;
   --sleep-deep: #2563eb;
-  --border: rgba(255, 255, 255, 0.08);
-  --input: rgba(255, 255, 255, 0.15);
+  --border: rgba(255, 255, 255, 0.07);
+  --input: rgba(255, 255, 255, 0.13);
   --ring: #5dcaa5;
+  --card-highlight: inset 0 1px 0 0 rgb(255 255 255 / 0.04);
+  --shadow-popover: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px -8px rgb(0 0 0 / 0.6);
 
   /* Activity badges: dark tints with light text instead of light pastel chips. */
   --color-activity-running-bg: #3a1d1b;
@@ -245,8 +262,35 @@
     @apply border-border;
   }
 
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: var(--muted) transparent;
+  }
+
   body {
     @apply bg-background text-foreground font-sans antialiased;
+    /* Inter open digits (ss01) keep 3/6/9 distinct at small sizes. */
+    font-feature-settings: 'ss01' 1;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--primary) 30%, transparent);
+  }
+
+  :focus-visible {
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 
   /*

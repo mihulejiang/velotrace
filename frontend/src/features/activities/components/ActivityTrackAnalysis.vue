@@ -80,14 +80,6 @@ const tracks = computed<TrackDef[]>(() => {
       digits: 0,
       values: pts.map((p) => p.cadence),
     },
-    {
-      key: 'grade',
-      label: t('activities.map3d.color.grade'),
-      unit: '%',
-      color: themeColor('--color-brand'),
-      digits: 1,
-      values: pts.map((p) => p.gradePct),
-    },
   ]
   return defs.filter((d) => d.values.some((v) => v !== null))
 })

@@ -68,7 +68,7 @@ describe('GoalFormDialog', () => {
       },
     })
     await wrapper.setProps({ open: true })
-    const type = wrapper.findAll('select')[2]!
+    const type = wrapper.findAll('select')[1]!
     await type.setValue('distance')
     await wrapper.get('input[type="number"]').setValue('999999')
     await wrapper.find('form').trigger('submit')

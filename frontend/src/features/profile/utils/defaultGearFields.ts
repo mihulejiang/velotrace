@@ -25,36 +25,11 @@ export interface DefaultGearGroup {
 
 /**
  * The default-gear selectors grouped by activity family, each field pointing at
- * the gear type that populates its options. This single source of truth drives
+ * the gear type that populates its options. VeloTrace only offers the cycling
+ * family; the other per-sport default-gear fields stay in the API untouched. This single source of truth drives
  * both the form layout and the set of gear types to prefetch.
  */
 export const DEFAULT_GEAR_GROUPS: readonly DefaultGearGroup[] = [
-  {
-    titleKey: 'settings.profile.defaultGear.shoeActivities',
-    fields: [
-      { key: 'runGearId', labelKey: 'settings.profile.defaultGear.run', gearType: GEAR_TYPE.SHOES },
-      {
-        key: 'trailRunGearId',
-        labelKey: 'settings.profile.defaultGear.trailRun',
-        gearType: GEAR_TYPE.SHOES,
-      },
-      {
-        key: 'virtualRunGearId',
-        labelKey: 'settings.profile.defaultGear.virtualRun',
-        gearType: GEAR_TYPE.SHOES,
-      },
-      {
-        key: 'walkGearId',
-        labelKey: 'settings.profile.defaultGear.walk',
-        gearType: GEAR_TYPE.SHOES,
-      },
-      {
-        key: 'hikeGearId',
-        labelKey: 'settings.profile.defaultGear.hike',
-        gearType: GEAR_TYPE.SHOES,
-      },
-    ],
-  },
   {
     titleKey: 'settings.profile.defaultGear.bikeActivities',
     fields: [
@@ -77,51 +52,6 @@ export const DEFAULT_GEAR_GROUPS: readonly DefaultGearGroup[] = [
         key: 'virtualRideGearId',
         labelKey: 'settings.profile.defaultGear.virtualRide',
         gearType: GEAR_TYPE.BICYCLE,
-      },
-    ],
-  },
-  {
-    titleKey: 'settings.profile.defaultGear.waterActivities',
-    fields: [
-      {
-        key: 'owsGearId',
-        labelKey: 'settings.profile.defaultGear.ows',
-        gearType: GEAR_TYPE.WETSUIT,
-      },
-      {
-        key: 'windsurfGearId',
-        labelKey: 'settings.profile.defaultGear.windsurf',
-        gearType: GEAR_TYPE.WINDSURF,
-      },
-    ],
-  },
-  {
-    titleKey: 'settings.profile.defaultGear.racquetActivities',
-    fields: [
-      {
-        key: 'tennisGearId',
-        labelKey: 'settings.profile.defaultGear.tennis',
-        gearType: GEAR_TYPE.RACQUET,
-      },
-    ],
-  },
-  {
-    titleKey: 'settings.profile.defaultGear.snowActivities',
-    fields: [
-      {
-        key: 'alpineSkiGearId',
-        labelKey: 'settings.profile.defaultGear.alpineSki',
-        gearType: GEAR_TYPE.SKIS,
-      },
-      {
-        key: 'nordicSkiGearId',
-        labelKey: 'settings.profile.defaultGear.nordicSki',
-        gearType: GEAR_TYPE.SKIS,
-      },
-      {
-        key: 'snowboardGearId',
-        labelKey: 'settings.profile.defaultGear.snowboard',
-        gearType: GEAR_TYPE.SNOWBOARD,
       },
     ],
   },

@@ -49,6 +49,7 @@ function makeProfile(overrides: Partial<ProfileDetails> = {}): ProfileDetails {
     currency: 'euro',
     height: 170,
     maxHeartRate: null,
+    ftp: null,
     preferredLanguage: 'en',
     firstDayOfWeek: 'monday',
     timezone: null,

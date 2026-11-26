@@ -1,23 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
-import {
-  Bike,
-  ExternalLink,
-  Flame,
-  Footprints,
-  Layers,
-  LocateFixed,
-  Mountain,
-  Route,
-  X,
-} from '@lucide/vue'
+import { RouterLink, useRoute } from 'vue-router'
+import { ExternalLink, Flame, Layers, LocateFixed, Mountain, Route, X } from '@lucide/vue'
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 import type { ActivityType } from '@/features/activities/types'
-import type { HeatmapFilters, HeatmapSportFilter, HeatmapTrack } from '../types'
+import type { HeatmapFilters, HeatmapTrack } from '../types'
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -49,28 +39,52 @@ import {
   formatSummaryDuration,
   formatSummaryElevation,
 } from '@/features/summary/utils/summaryFormat'
-import { formatNumber } from '@/utils/formatNumber'
 import { useHeatmapQuery } from '../composables/useHeatmapQuery'
 import { resolveHeatmapRange, type HeatmapDatePreset } from '../utils/dateRange'
+import {
+  heatmapStateFromQuery,
+  heatmapStateToQuery,
+  type HeatmapRenderMode,
+} from '../utils/heatmapQuery'
+import { useRouteQueryReplacement } from '@/composables/useRouteQuery'
 
-type RenderMode = 'both' | 'heatmap' | 'lines'
+type RenderMode = HeatmapRenderMode
 
 const { t, locale } = useI18n()
-const { unitLabel, duration } = useUnitFormat()
+const { unitLabel, formatMetric, duration } = useUnitFormat()
 const { data: currentUser } = useCurrentUser()
 const { config } = useAppConfig()
 
 const units = computed(() => currentUser.value?.units ?? 'metric')
 
-// Default to all sports or cycling-first? Start with 'bike' when user has cycling, fallback to all ('')
-const sportFilter = ref<HeatmapSportFilter>('')
-const typeFilter = ref<ActivityType | ''>('')
-const datePreset = ref<HeatmapDatePreset>('all')
-const customStart = ref('')
-const customEnd = ref('')
+// Filters, drawing mode and basemap start from the URL and are written back to it, so a view can be
+// shared, bookmarked or returned to with the browser's back button.
+const initial = heatmapStateFromQuery(
+  useRoute().query,
+  BASEMAP_PRESETS.map((p) => p.id),
+)
+const typeFilter = ref<ActivityType | ''>(initial.type as ActivityType | '')
+const datePreset = ref<HeatmapDatePreset>(initial.range)
+const customStart = ref(initial.from)
+const customEnd = ref(initial.to)
 
-const renderMode = ref<RenderMode>('both')
-const basemap = ref<BasemapId>('dark')
+const renderMode = ref<RenderMode>(initial.mode)
+const basemap = ref<BasemapId>(initial.basemap as BasemapId)
+
+useRouteQueryReplacement(
+  computed(() =>
+    heatmapStateToQuery({
+      // VeloTrace is cycling-only: the backend already scopes to rides, so no sport family is sent.
+      sport: '',
+      type: typeFilter.value,
+      range: datePreset.value,
+      from: customStart.value,
+      to: customEnd.value,
+      mode: renderMode.value,
+      basemap: basemap.value,
+    }),
+  ),
+)
 const is3D = ref(false)
 const heatIntensity = ref(1.2)
 const heatRadius = ref(14)
@@ -95,7 +109,7 @@ const filters = computed<HeatmapFilters>(() => ({
   startDate: resolvedRange.value.startDate,
   endDate: resolvedRange.value.endDate,
   activityType: typeFilter.value || null,
-  sport: typeFilter.value ? '' : sportFilter.value,
+  sport: '',
 }))
 
 const heatmapQuery = useHeatmapQuery(filters)
@@ -111,12 +125,8 @@ const summaryDurationText = computed(() => {
   return duration(hours, minutes)
 })
 
-const SPORT_CHIPS: ReadonlyArray<{ value: HeatmapSportFilter; labelKey: string }> = [
-  { value: '', labelKey: 'activities.heatmap.sportAll' },
-  { value: 'bike', labelKey: 'activities.heatmap.sportBike' },
-  { value: 'run', labelKey: 'activities.heatmap.sportRun' },
-  { value: 'hike', labelKey: 'activities.heatmap.sportHike' },
-]
+/** Tracks listed under the map as quick focus shortcuts; the full list is /activities. */
+const TRACK_LIST_LIMIT = 12
 
 const DATE_CHIPS: ReadonlyArray<{ value: HeatmapDatePreset; labelKey: string }> = [
   { value: 'all', labelKey: 'activities.heatmap.rangeAll' },
@@ -131,11 +141,6 @@ const RENDER_MODES: ReadonlyArray<{ value: RenderMode; labelKey: string }> = [
   { value: 'heatmap', labelKey: 'activities.heatmap.modeHeat' },
   { value: 'lines', labelKey: 'activities.heatmap.modeLines' },
 ]
-
-function selectSportChip(val: HeatmapSportFilter): void {
-  sportFilter.value = val
-  typeFilter.value = ''
-}
 
 function buildLineGeoJson(): GeoJSON.FeatureCollection<
   GeoJSON.LineString,
@@ -361,16 +366,24 @@ function applyRenderPaint(): void {
     map.setPaintProperty(
       'heatmap-tracks-glow',
       'line-opacity',
-      renderMode.value === 'lines' ? 0.35 : 0.22,
+      renderMode.value === 'lines' ? 0.12 : 0.22,
     )
   }
   if (map.getLayer('heatmap-tracks-core')) {
     map.setLayoutProperty('heatmap-tracks-core', 'visibility', showLines ? 'visible' : 'none')
-    map.setPaintProperty('heatmap-tracks-core', 'line-width', renderMode.value === 'lines' ? 3 : 2)
+    // Line mode draws every track thin and translucent, so roads ridden often build up into bright
+    // lines while one-off routes stay faint (the look of Strava's personal heatmap).
+    map.setPaintProperty(
+      'heatmap-tracks-core',
+      'line-width',
+      renderMode.value === 'lines'
+        ? ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 2, 15, 3.5]
+        : 2,
+    )
     map.setPaintProperty(
       'heatmap-tracks-core',
       'line-opacity',
-      renderMode.value === 'lines' ? 0.9 : 0.65,
+      renderMode.value === 'lines' ? 0.4 : 0.65,
     )
   }
 }
@@ -472,80 +485,27 @@ function formatTrackDate(iso: string | null): string {
 
 <template>
   <section class="flex flex-col gap-3">
-    <header class="flex flex-col gap-1">
+    <!-- Title with a one-line total for the current filter (the full stats live on /summary). -->
+    <header class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <h1 class="text-page-title">{{ t('activities.heatmap.title') }}</h1>
-      <p class="text-body">{{ t('activities.heatmap.subtitle') }}</p>
+      <p v-if="data" class="text-meta tabular-nums text-muted-foreground">
+        {{ t('activities.heatmap.totalsLine', { count: data.totalActivities }) }}
+        · {{ formatMetric(formatSummaryDistance(data.totalDistance, units)) }} · ↑
+        {{ formatMetric(formatSummaryElevation(data.totalElevationGain, units)) }} ·
+        {{ summaryDurationText }}
+      </p>
     </header>
-
-    <!-- KPI strip -->
-    <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <Card class="flex flex-col gap-1">
-        <p class="text-caption">{{ t('activities.heatmap.statsRoutes') }}</p>
-        <p class="text-page-title tabular-nums">
-          {{ formatNumber(data?.totalActivities ?? 0) }}
-        </p>
-      </Card>
-      <Card class="flex flex-col gap-1">
-        <p class="text-caption">{{ t('summary.metrics.distance') }}</p>
-        <p class="text-page-title tabular-nums">
-          {{ formatSummaryDistance(data?.totalDistance ?? 0, units).value }}
-          <span
-            v-if="formatSummaryDistance(data?.totalDistance ?? 0, units).unit"
-            class="text-hint"
-          >
-            {{ unitLabel(formatSummaryDistance(data?.totalDistance ?? 0, units).unit!) }}
-          </span>
-        </p>
-      </Card>
-      <Card class="flex flex-col gap-1">
-        <p class="text-caption">{{ t('summary.metrics.elevation') }}</p>
-        <p class="text-page-title tabular-nums">
-          {{ formatSummaryElevation(data?.totalElevationGain ?? 0, units).value }}
-          <span
-            v-if="formatSummaryElevation(data?.totalElevationGain ?? 0, units).unit"
-            class="text-hint"
-          >
-            {{ unitLabel(formatSummaryElevation(data?.totalElevationGain ?? 0, units).unit!) }}
-          </span>
-        </p>
-      </Card>
-      <Card class="flex flex-col gap-1">
-        <p class="text-caption">{{ t('summary.metrics.duration') }}</p>
-        <p class="text-page-title tabular-nums">{{ summaryDurationText }}</p>
-      </Card>
-    </div>
 
     <!-- Filters bar -->
     <Card class="flex flex-col gap-3">
       <div class="flex flex-wrap items-center gap-2">
-        <!-- Sport family quick chips -->
-        <div class="inline-flex flex-wrap items-center gap-1">
-          <button
-            v-for="chip in SPORT_CHIPS"
-            :key="chip.value || 'all'"
-            type="button"
-            class="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors"
-            :class="
-              !typeFilter && sportFilter === chip.value
-                ? 'border-primary bg-primary text-primary-foreground'
-                : 'border-border bg-card text-muted-foreground hover:text-foreground'
-            "
-            @click="selectSportChip(chip.value)"
-          >
-            <Bike v-if="chip.value === 'bike'" class="size-3.5" />
-            <Footprints v-else-if="chip.value === 'run'" class="size-3.5" />
-            <Mountain v-else-if="chip.value === 'hike'" class="size-3.5" />
-            <span>{{ t(chip.labelKey) }}</span>
-          </button>
-        </div>
-
         <!-- Specific type dropdown -->
         <Select
           v-model="typeFilter"
           class="h-8 w-44 text-xs"
           :aria-label="t('summary.filters.type')"
         >
-          <option value="">{{ t('summary.filters.allTypes') }}</option>
+          <option value="">{{ t('activities.heatmap.allRideTypes') }}</option>
           <option v-for="code in typeOptions" :key="code" :value="code">
             {{ t(presentActivityType(code).labelKey) }}
           </option>
@@ -581,6 +541,10 @@ function formatTrackDate(iso: string | null): string {
         </div>
       </div>
     </Card>
+
+    <p v-if="data?.truncated" class="text-hint" role="status">
+      {{ t('activities.heatmap.truncated', { count: tracks.length }) }}
+    </p>
 
     <!-- Main WebGL Heatmap Canvas (always mounted so the map instance keeps its container) -->
     <div
@@ -802,13 +766,13 @@ function formatTrackDate(iso: string | null): string {
     <Card v-if="tracks.length > 0" class="flex flex-col gap-2">
       <div class="flex items-center justify-between">
         <h2 class="text-item-title">{{ t('activities.heatmap.recentTracks') }}</h2>
-        <span class="text-hint tabular-nums">
-          {{ t('activities.heatmap.pointsCount', { count: formatNumber(data?.totalPoints ?? 0) }) }}
+        <span v-if="tracks.length > TRACK_LIST_LIMIT" class="text-hint tabular-nums">
+          {{ t('activities.heatmap.listLimit', { count: TRACK_LIST_LIMIT }) }}
         </span>
       </div>
       <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         <button
-          v-for="tr in tracks.slice(0, 12)"
+          v-for="tr in tracks.slice(0, TRACK_LIST_LIMIT)"
           :key="tr.id"
           type="button"
           class="flex items-center justify-between gap-2 rounded-input border px-3 py-2 text-left transition-colors"

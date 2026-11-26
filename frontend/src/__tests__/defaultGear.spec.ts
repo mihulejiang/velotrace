@@ -127,21 +127,12 @@ describe('default gear service requests', () => {
 })
 
 describe('default gear field config', () => {
-  it('covers all 15 activity assignments with unique keys', () => {
+  it('offers only the four cycling assignments, with unique keys', () => {
     const keys = DEFAULT_GEAR_GROUPS.flatMap((group) => group.fields.map((field) => field.key))
-    expect(keys).toHaveLength(15)
-    expect(new Set(keys).size).toBe(15)
+    expect(keys).toEqual(['rideGearId', 'mtbRideGearId', 'gravelRideGearId', 'virtualRideGearId'])
   })
 
-  it('prefetches exactly the seven distinct gear types it uses', () => {
-    expect(Array.from(DEFAULT_GEAR_TYPES).sort()).toEqual([
-      'bike',
-      'racquet',
-      'shoes',
-      'ski',
-      'snowboard',
-      'wetsuit',
-      'windsurf',
-    ])
+  it('prefetches only bicycles', () => {
+    expect(Array.from(DEFAULT_GEAR_TYPES)).toEqual(['bike'])
   })
 })

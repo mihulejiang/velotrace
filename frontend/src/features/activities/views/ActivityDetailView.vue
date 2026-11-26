@@ -146,7 +146,9 @@ const powerZoneData = computed(() => {
   if (!activity.value || !canViewField(activity.value, 'hidePower', currentUserId.value)) {
     return null
   }
-  return computePowerZones(streams.value ?? [], activity.value)
+  // The viewer's FTP only describes their own rides; anyone else's are scaled to an estimate.
+  const ftp = isOwner.value ? (currentUser.value?.ftp ?? null) : null
+  return computePowerZones(streams.value ?? [], activity.value, ftp)
 })
 
 const streamCharts = computed(() => {
@@ -330,7 +332,12 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
           "
         />
         <Card v-if="hasProfile" padding="sm" class="flex flex-col gap-1">
-          <ActivitySegmentStrip :stats="segmentStats" :units="units" @clear="selection = null" />
+          <ActivitySegmentStrip
+            :stats="segmentStats"
+            :units="units"
+            :cursor="activeTrackIndex !== null ? (alignedTrack[activeTrackIndex] ?? null) : null"
+            @clear="selection = null"
+          />
           <div class="h-12 lg:h-32" :aria-label="t('activities.track.profile')" role="img">
             <ActivityElevationProfile
               :telemetry="alignedTrack"
@@ -414,6 +421,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
             <ActivityPowerZones
               v-if="powerZoneData"
               :reference-ftp="powerZoneData.referenceFtp"
+              :ftp-source="powerZoneData.ftpSource"
               :zones="powerZoneData.zones"
             />
             <Card v-if="showHrZones" class="flex min-w-0 flex-col gap-3">

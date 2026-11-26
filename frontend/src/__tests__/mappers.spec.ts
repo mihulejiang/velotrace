@@ -48,6 +48,7 @@ describe('mapUserProfile', () => {
       weightUnits: 'metric',
       currency: 'euro',
       firstDayOfWeek: 'sunday',
+      ftp: null,
     })
   })
 

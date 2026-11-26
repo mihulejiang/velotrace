@@ -53,5 +53,6 @@ export function mapUserProfile(dto: UserProfileDto): User {
     weightUnits: dto.weight_units ?? dto.units,
     currency: dto.currency,
     firstDayOfWeek: dto.first_day_of_week ?? 'monday',
+    ftp: dto.ftp ?? null,
   }
 }

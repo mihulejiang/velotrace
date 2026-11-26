@@ -309,7 +309,9 @@
       "fly": "3D Fly",
       "follow": "Follow",
       "free": "Free"
-    }
+    },
+    "colorBy": "Colour track by",
+    "basemapLabel": "Basemap"
   },
   "gradeAnalysis": {
     "title": "Grade & climb breakdown",
@@ -329,7 +331,8 @@
     "z4": "Threshold",
     "z5": "VO2 Max",
     "z6": "Anaerobic",
-    "z7": "Neuromuscular"
+    "z7": "Neuromuscular",
+    "estimated": "Estimated from this ride — set your FTP"
   },
   "heatmap": {
     "title": "Route heatmap",
@@ -355,7 +358,11 @@
     "radius": "Radius",
     "openActivity": "Open 3D replay & charts",
     "recentTracks": "Matching routes",
-    "pointsCount": "{count} GPS points"
+    "pointsCount": "{count} GPS points",
+    "truncated": "Showing the most recent {count} activities; narrow the dates to see older ones.",
+    "totalsLine": "{count} ride | {count} rides",
+    "allRideTypes": "All ride types",
+    "listLimit": "Latest {count} shown"
   },
   "track": {
     "avg": "avg",

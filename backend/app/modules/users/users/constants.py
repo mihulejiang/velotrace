@@ -38,6 +38,7 @@ PROFILE_SELF_SERVICE_FIELDS: frozenset[str] = frozenset(
         "weight_units",
         "height",
         "max_heart_rate",
+        "ftp",
         "first_day_of_week",
         "currency",
         "timezone",

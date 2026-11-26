@@ -1,5 +1,7 @@
 """Pydantic schemas for activity summary responses."""
 
+from datetime import date as date_type
+
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -152,17 +154,35 @@ class MonthlySummaryRead(SummaryMetrics):
     )
 
 
+class CalendarDaySummary(SummaryMetrics):
+    """Daily activity summary within a year, keyed by local calendar date.
+
+    Attributes:
+        date: Local calendar date (YYYY-MM-DD).
+    """
+
+    date: date_type = Field(
+        ...,
+        description="Local calendar date (YYYY-MM-DD)",
+    )
+
+
 class YearlySummaryRead(SummaryMetrics):
-    """Yearly summary with monthly breakdowns.
+    """Yearly summary with monthly and daily breakdowns.
 
     Attributes:
         breakdown: List of monthly summaries.
+        daily: Daily summaries for active days in the year, ordered by date.
         type_breakdown: Optional breakdown by type.
     """
 
     breakdown: list[MonthSummary] = Field(
         ...,
         description="List of monthly summaries",
+    )
+    daily: list[CalendarDaySummary] = Field(
+        default_factory=list,
+        description="Daily summaries for active days in the year, ordered by date",
     )
     type_breakdown: list[TypeBreakdownItem] | None = Field(
         default=None,

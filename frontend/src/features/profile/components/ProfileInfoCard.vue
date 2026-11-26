@@ -85,6 +85,10 @@ const fields = computed<{ label: string; value: string | null }[]>(() => [
     value: props.profile.maxHeartRate ? `${props.profile.maxHeartRate} ${t('units.bpm')}` : null,
   },
   {
+    label: t('settings.users.form.ftp'),
+    value: props.profile.ftp ? `${props.profile.ftp} ${t('units.w')}` : null,
+  },
+  {
     label: t('settings.users.form.preferredLanguage'),
     value: t(`settings.users.form.languages.${props.profile.preferredLanguage}`),
   },

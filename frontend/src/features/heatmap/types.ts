@@ -32,4 +32,6 @@ export interface HeatmapData {
   totalElevationGain: number
   totalDuration: number
   totalPoints: number
+  /** More activities matched than the server returned. */
+  truncated: boolean
 }

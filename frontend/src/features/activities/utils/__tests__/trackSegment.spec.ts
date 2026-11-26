@@ -22,6 +22,7 @@ function pt(index: number, overrides: Partial<AlignedTrackPoint> = {}): AlignedT
     power: null,
     cadence: null,
     bearing: 0,
+    timeS: null,
     ...overrides,
   }
 }
