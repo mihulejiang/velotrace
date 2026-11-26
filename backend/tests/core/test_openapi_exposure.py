@@ -30,7 +30,7 @@ def test_schema_is_served_in_development_and_demo(environment):
     response = _client(environment).get("/openapi.json")
 
     assert response.status_code == 200
-    assert response.json()["info"]["title"] == "Endurain"
+    assert response.json()["info"]["title"] == "VeloTrace"
 
 
 @pytest.mark.parametrize("path", ["/openapi.json", f"{core_config.ROOT_PATH}/openapi.json"])

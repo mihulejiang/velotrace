@@ -54,8 +54,8 @@
   "ssoLogoAlt": "{provider} logo",
   "ssoInitiationError": "Could not start single sign-on.",
   "ssoTokenExchangeFailed": "Single sign-on completed, but token exchange failed",
-  "appHandoffTitle": "Open the Endurain app?",
-  "appHandoffBody": "Continue only if you just started signing in from the Endurain app. This sends your sign-in to:",
+  "appHandoffTitle": "Open the VeloTrace app?",
+  "appHandoffBody": "Continue only if you just started signing in from the VeloTrace app. This sends your sign-in to:",
   "appHandoffContinue": "Continue",
   "appHandoffCancel": "Cancel",
   "ssoFailed": "Single sign-on failed",
@@ -64,11 +64,11 @@
   "ssoAccountDisabled": "This account is disabled",
   "ssoAutoCreateDisabled": "Automatic account creation is disabled",
   "ssoEmailMissing": "The identity provider did not share an email address, so no account could be created. Ask your administrator to check the provider's email settings.",
-  "ssoEmailUnverified": "The identity provider has not verified your email address, and Endurain needs a verified address to sign you in. Verify your email with the identity provider, then try again.",
+  "ssoEmailUnverified": "The identity provider has not verified your email address, and VeloTrace needs a verified address to sign you in. Verify your email with the identity provider, then try again.",
   "ssoLinkByEmailDisabled": "An account with this email already exists, and this identity provider does not link accounts by email. Sign in with your password, then link the provider from Settings → Security.",
   "ssoErrorUndefined": "Single sign-on failed",
   "noLoginMethods": "No login methods are enabled on this server",
-  "imageAlt": "Endurain login illustration",
+  "imageAlt": "VeloTrace login illustration",
   "tagline1": "Track every move",
   "tagline2": "Own every moment",
   "accountDeleted": {
@@ -77,7 +77,7 @@
     "backToLogin": "Back to sign in"
   },
   "onboarding": {
-    "title": "Set up Endurain",
+    "title": "Set up VeloTrace",
     "subtitle": "Create the first administrator account. Copy the setup token from the server log: look for the line containing setup_token.",
     "token": "Setup token",
     "name": "Name",

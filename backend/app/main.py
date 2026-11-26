@@ -359,8 +359,8 @@ def create_app() -> FastAPI:
         redoc_url=None,
         # The schema is served where the documentation pages are, and the published API reference holds it otherwise.
         openapi_url="/openapi.json" if is_development_or_demo else None,
-        title="Endurain",
-        summary="Endurain API for the Endurain app",
+        title="VeloTrace",
+        summary="VeloTrace API for cycling route visualization and activity tracking (based on Endurain)",
         servers=OPENAPI_SERVERS,
         openapi_tags=OPENAPI_TAGS,
         version=core_config.API_VERSION,

@@ -1,6 +1,8 @@
 {
   "releaseNotes": "{version} release notes",
   "project": "Project",
+  "upstream": "Upstream",
+  "upstreamSource": "Endurain source code",
   "website": "Website",
   "documentation": "Documentation",
   "sourceCode": "Source code",
@@ -10,7 +12,7 @@
   "discord": "Endurain's Discord server",
   "linkedin": "Endurain's LinkedIn page",
   "externalLink": "opens in a new tab",
-  "trademarkNotice": "Endurain® is a registered trademark of João Vitória Silva.",
+  "trademarkNotice": "Based on Endurain. Endurain® is a registered trademark of João Vitória Silva.",
   "trademarkPolicy": "Trademark policy",
   "compatibleStrava": "Compatible with Strava",
   "worksGarmin": "Works with Garmin Connect"

@@ -10,26 +10,27 @@ function mountFooter() {
 }
 
 describe('AppFooter', () => {
-  it('links to the marketing website, documentation and source code', () => {
-    const hrefs = mountFooter()
-      .get('nav[aria-label="Project"]')
+  it('displays the VeloTrace brand name and 2026 copyright', () => {
+    const text = mountFooter().text()
+
+    expect(text).toContain('VeloTrace · 骑迹')
+    expect(text).toContain('© 2026 VeloTrace · 骑迹')
+  })
+
+  it('links only to upstream attribution pages without endurain.com or community links', () => {
+    const wrapper = mountFooter()
+    const hrefs = wrapper
+      .get('nav[aria-label="Upstream"]')
       .findAll('a')
       .map((link) => link.attributes('href'))
 
     expect(hrefs).toEqual([
-      'https://endurain.com',
-      'https://docs.endurain.com',
       'https://github.com/endurain-project/endurain',
+      'https://github.com/endurain-project/endurain/blob/master/TRADEMARK.md',
     ])
-  })
-
-  it('lists the community links as text', () => {
-    const labels = mountFooter()
-      .get('nav[aria-label="Community"]')
-      .findAll('a')
-      .map((link) => link.text())
-
-    expect(labels).toEqual(['Discord', 'Mastodon', 'Bluesky', 'LinkedIn'])
+    expect(wrapper.find('nav[aria-label="Community"]').exists()).toBe(false)
+    expect(wrapper.html()).not.toContain('https://endurain.com')
+    expect(wrapper.html()).not.toContain('https://docs.endurain.com')
   })
 
   it('opens every footer link in a new tab without leaking the opener', () => {

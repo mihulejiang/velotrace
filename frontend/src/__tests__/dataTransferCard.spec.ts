@@ -91,7 +91,7 @@ describe('DataTransferCard', () => {
     importStatus.value = null
   })
 
-  it('explains that an archive from an older Endurain version was refused', () => {
+  it('explains that an archive from an older VeloTrace version was refused', () => {
     importStatus.value = {
       status: 'failed',
       error_code: 'older_version',
@@ -100,7 +100,7 @@ describe('DataTransferCard', () => {
     const wrapper = mountCard()
 
     expect(wrapper.get('[role="status"]').text()).toBe(
-      "The import didn't complete: the archive was exported by an older Endurain version. Nothing was imported.",
+      "The import didn't complete: the archive was exported by an older VeloTrace version. Nothing was imported.",
     )
     importStatus.value = null
   })

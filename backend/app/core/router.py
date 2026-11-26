@@ -67,13 +67,13 @@ class AboutResponse(BaseModel):
 )
 async def about() -> AboutResponse:
     """
-    Returns metadata information about the Endurain API.
+    Returns metadata information about the VeloTrace API.
 
     Returns:
         API name, version, and license details.
     """
     return AboutResponse(
-        name="Endurain API",
+        name="VeloTrace API",
         version=core_config.API_VERSION,
         license=LicenseInfo(
             name=core_config.LICENSE_NAME,

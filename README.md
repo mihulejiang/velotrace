@@ -1,6 +1,6 @@
-# Endurain 骑行路线可视化增强版（V1）
+# VeloTrace · 骑迹
 
-基于开源自托管运动追踪平台 [Endurain](https://github.com/endurain-project/endurain)（v0.21.0）二次开发，专注**骑行轨迹可视化与多维数据分析**：原生支持 Strava / Garmin Connect 自动同步与 GPX / FIT / TCX 上传，并新增**骑行轨迹热力图**、**3D 地形与动态路线回放**、**多维度遥测与统计图表**。
+VeloTrace（骑迹）是基于开源自托管运动追踪平台 [Endurain](https://github.com/endurain-project/endurain)（v0.21.0）二次开发的骑行轨迹 3D 可视化与多维分析平台：原生支持 Strava / Garmin Connect 自动同步与 GPX / FIT / TCX 上传，并新增**骑行轨迹热力图**、**3D 地形与动态路线回放**、**多维度遥测与统计图表**。
 
 ---
 
@@ -99,7 +99,7 @@ docker compose up -d
 
 1. 前往 [Strava API Settings](https://www.strava.com/settings/api) 创建应用。
 2. 将 **Authorization Callback Domain** 设为你的访问域名（本地使用填 `localhost`）。
-3. 登录 Endurain → 右上角账号菜单 → **设置 → 集成（Integrations）→ Strava**，填入 `Client ID` 与 `Client Secret` 并完成 OAuth 授权。
+3. 登录 VeloTrace（骑迹）→ 右上角账号菜单 → **设置 → 集成（Integrations）→ Strava**，填入 `Client ID` 与 `Client Secret` 并完成 OAuth 授权。
 4. 授权后可在集成页面开启自动同步或手动触发历史活动拉取。
 
 > **说明**：如果受 Strava 订阅或 API 限制，也可在同一菜单接入 **Garmin Connect**，或在首页直接拖拽上传 `.gpx` / `.fit` / `.tcx` 文件。

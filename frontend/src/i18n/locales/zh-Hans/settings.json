@@ -513,7 +513,7 @@
     },
     "email": {
       "title": "邮件",
-      "description": "Endurain 通过环境中配置的 SMTP 服务器发送重置密码和注册邮件。",
+      "description": "VeloTrace 骑迹通过环境中配置的 SMTP 服务器发送重置密码和注册邮件。",
       "configured": "邮件已配置。",
       "notConfigured": "邮件未配置：",
       "send": "发送测试邮件",
@@ -742,7 +742,7 @@
     "confirmPhrase": "输入 {phrase} 以确认",
     "mfaEnrolment": {
       "title": "设置双重验证",
-      "description": "此服务器要求使用双重验证。请设置双重验证以继续使用 Endurain，或退出登录。",
+      "description": "此服务器要求使用双重验证。请设置双重验证以继续使用 VeloTrace 骑迹，或退出登录。",
       "done": "双重验证已设置完成。您可以继续。",
       "continue": "继续",
       "signOut": "退出登录"
@@ -1054,7 +1054,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "客户端密钥",
       "connectError": "无法连接到 Strava，请检查您的详细信息后重试。",
-      "scopeError": "Strava 没有获得 Endurain 所需的全部权限。请重新连接,并保持所有权限处于勾选状态。",
+      "scopeError": "Strava 没有获得 VeloTrace 骑迹所需的全部权限。请重新连接,并保持所有权限处于勾选状态。",
       "completing": "正在完成 Strava 连接…",
       "linkSuccess": "Strava 已连接",
       "retrieveActivitiesTitle": "获取 Strava 活动",
@@ -1063,7 +1063,7 @@
       "retrievingGear": "正在后台获取您的 Strava 装备…",
       "retrieveGearError": "无法开始获取 Strava 装备，请重试。",
       "unlinkTitle": "断开 Strava 连接？",
-      "unlinkBody": "Endurain 将停止从 Strava 导入，并删除从 Strava 同步的活动和装备。来自其他来源的活动（包括上传的 Strava 导出文件）会保留。",
+      "unlinkBody": "VeloTrace 骑迹将停止从 Strava 导入，并删除从 Strava 同步的活动和装备。来自其他来源的活动（包括上传的 Strava 导出文件）会保留。",
       "unlinkSuccess": "Strava 已断开连接",
       "unlinkError": "无法断开 Strava 连接，请重试。",
       "revokedNotice": "Strava 访问已于 {revokedAt} 结束。除非你重新连接，否则通过 Strava 同步的活动和装备将在 {deletionAt} 被删除。"
@@ -1094,7 +1094,7 @@
       "retrievingHealth": "正在后台获取您的 Garmin Connect 健康数据…",
       "retrieveHealthError": "无法开始获取 Garmin Connect 健康数据，请重试。",
       "unlinkTitle": "断开 Garmin Connect 连接？",
-      "unlinkBody": "Endurain 将停止从 Garmin Connect 导入。您现有的数据将保留。",
+      "unlinkBody": "VeloTrace 骑迹将停止从 Garmin Connect 导入。您现有的数据将保留。",
       "unlinkSuccess": "Garmin Connect 已断开连接",
       "unlinkError": "无法断开 Garmin Connect 连接，请重试。"
     },
@@ -1288,14 +1288,14 @@
         "failed": "导入未完成：{reason}"
       },
       "failure": {
-        "invalid_file": "该压缩包不是有效的 Endurain 导出文件，未导入任何内容。",
+        "invalid_file": "该压缩包不是有效的 VeloTrace 骑迹导出文件，未导入任何内容。",
         "too_large": "该压缩包太大，未导入任何内容。",
         "too_many_activities": "该压缩包中的活动太多，未导入任何内容。",
         "timed_out": "耗时过长，未导入任何内容，因此您可以重试。",
         "files_incomplete": "您的数据已导入，但缺少部分文件。请勿再次导入，否则会产生重复数据。",
         "processing_failed": "出了点问题，未导入任何内容，因此您可以重试。",
         "wrong_account": "该归档是从另一个账户导出的，未导入任何内容。",
-        "older_version": "该归档由较旧版本的 Endurain 导出，未导入任何内容。"
+        "older_version": "该归档由较旧版本的 VeloTrace 骑迹导出，未导入任何内容。"
       }
     },
     "blockedUsers": {

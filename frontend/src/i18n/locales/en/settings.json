@@ -511,7 +511,7 @@
     },
     "email": {
       "title": "Email",
-      "description": "Endurain sends password reset and sign-up emails through the mail server configured here.",
+      "description": "VeloTrace sends password reset and sign-up emails through the mail server configured here.",
       "configured": "Email is configured.",
       "notConfigured": "Email is not configured:",
       "send": "Send test email",
@@ -740,7 +740,7 @@
     "confirmPhrase": "Type {phrase} to confirm",
     "mfaEnrolment": {
       "title": "Set up two-step verification",
-      "description": "This server requires two-step verification. Set it up to continue using Endurain, or sign out.",
+      "description": "This server requires two-step verification. Set it up to continue using VeloTrace, or sign out.",
       "done": "Two-step verification is set up. You can continue.",
       "continue": "Continue",
       "signOut": "Sign out"
@@ -1052,7 +1052,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Client secret",
       "connectError": "Couldn't connect to Strava. Please check your details and try again.",
-      "scopeError": "Strava didn't get every permission Endurain needs. Connect again and keep all permissions ticked.",
+      "scopeError": "Strava didn't get every permission VeloTrace needs. Connect again and keep all permissions ticked.",
       "completing": "Finishing the Strava connection…",
       "linkSuccess": "Strava connected",
       "retrieveActivitiesTitle": "Retrieve Strava activities",
@@ -1061,7 +1061,7 @@
       "retrievingGear": "Retrieving your Strava gear in the background…",
       "retrieveGearError": "Couldn't start retrieving Strava gear. Please try again.",
       "unlinkTitle": "Disconnect Strava?",
-      "unlinkBody": "Endurain will stop importing from Strava and delete the activities and gear it synced from Strava. Activities from other sources, including uploaded Strava export files, are kept.",
+      "unlinkBody": "VeloTrace will stop importing from Strava and delete the activities and gear it synced from Strava. Activities from other sources, including uploaded Strava export files, are kept.",
       "unlinkSuccess": "Strava disconnected",
       "unlinkError": "Couldn't disconnect Strava. Please try again.",
       "revokedNotice": "Strava access ended on {revokedAt}. Strava-synced activities and gear will be deleted on {deletionAt} unless you reconnect."
@@ -1092,7 +1092,7 @@
       "retrievingHealth": "Retrieving your Garmin Connect health data in the background…",
       "retrieveHealthError": "Couldn't start retrieving Garmin Connect health data. Please try again.",
       "unlinkTitle": "Disconnect Garmin Connect?",
-      "unlinkBody": "Endurain will stop importing from Garmin Connect. Your existing data is kept.",
+      "unlinkBody": "VeloTrace will stop importing from Garmin Connect. Your existing data is kept.",
       "unlinkSuccess": "Garmin Connect disconnected",
       "unlinkError": "Couldn't disconnect Garmin Connect. Please try again."
     },
@@ -1286,14 +1286,14 @@
         "failed": "The import didn't complete: {reason}"
       },
       "failure": {
-        "invalid_file": "the archive isn't a valid Endurain export. Nothing was imported.",
+        "invalid_file": "the archive isn't a valid VeloTrace export. Nothing was imported.",
         "too_large": "the archive is too large. Nothing was imported.",
         "too_many_activities": "the archive has too many activities. Nothing was imported.",
         "timed_out": "it took too long. Nothing was imported, so you can try again.",
         "files_incomplete": "your data was imported but some files are missing. Don't import it again; it would duplicate your data.",
         "processing_failed": "something went wrong. Nothing was imported, so you can try again.",
         "wrong_account": "the archive was exported from a different account. Nothing was imported.",
-        "older_version": "the archive was exported by an older Endurain version. Nothing was imported."
+        "older_version": "the archive was exported by an older VeloTrace version. Nothing was imported."
       }
     },
     "blockedUsers": {
