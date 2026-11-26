@@ -12,8 +12,11 @@ import type { AlignedTrackPoint, TrackColorMode } from '@/features/activities/ut
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import { themeColor } from '@/lib/themeColor'
 import {
+  applyTerrain,
   BASEMAP_PRESETS,
   buildMapLibreStyle,
+  coordinateBounds,
+  cooperativeGestureLocale,
   loadMapLibre,
   type BasemapId,
 } from '@/features/activities/utils/map3d'
@@ -53,7 +56,7 @@ const { t } = useI18n()
 const { config } = useAppConfig()
 
 const container = ref<HTMLElement | null>(null)
-const is3D = ref(true)
+const is3D = ref(false)
 const exaggeration = ref<1 | 1.5 | 2.2>(1.5)
 const basemap = ref<BasemapId>('cyclosm')
 const colorMode = ref<TrackColorMode>('grade')
@@ -230,31 +233,23 @@ function buildPlaybackGeoJson(idx: number): {
   }
 }
 
+const TRACK_PADDING = { top: 68, bottom: 92, left: 48, right: 48 }
+
+/** Bounding box of the full activity track. */
+function trackBounds(): [[number, number], [number, number]] | null {
+  return coordinateBounds(trackPoints.value.map((p) => [p.lng, p.lat] as const))
+}
+
 /** Fits map bounds to the full activity track. */
-function fitTrack(instant = false): void {
-  if (!map || trackPoints.value.length === 0) return
-  let minLng = Infinity
-  let maxLng = -Infinity
-  let minLat = Infinity
-  let maxLat = -Infinity
-  for (const p of trackPoints.value) {
-    if (p.lng < minLng) minLng = p.lng
-    if (p.lng > maxLng) maxLng = p.lng
-    if (p.lat < minLat) minLat = p.lat
-    if (p.lat > maxLat) maxLat = p.lat
-  }
-  map.fitBounds(
-    [
-      [minLng, minLat],
-      [maxLng, maxLat],
-    ],
-    {
-      padding: { top: 68, bottom: 92, left: 48, right: 48 },
-      pitch: is3D.value ? 56 : 0,
-      bearing: is3D.value ? -18 : 0,
-      duration: instant ? 0 : 750,
-    },
-  )
+function fitTrack(): void {
+  const bounds = trackBounds()
+  if (!map || !bounds) return
+  map.fitBounds(bounds, {
+    padding: TRACK_PADDING,
+    pitch: is3D.value ? 56 : 0,
+    bearing: is3D.value ? -18 : 0,
+    duration: 750,
+  })
 }
 
 /** Adds or updates all route, playback, and marker sources/layers on the active MapLibre style. */
@@ -513,27 +508,17 @@ function onScrub(event: Event): void {
 
 function toggle3D(): void {
   is3D.value = !is3D.value
+  // Before the style loads, the `style.load` handler applies the new state.
   if (!map || !styleReady) return
-  if (is3D.value) {
-    map.setTerrain({ source: 'terrain-dem', exaggeration: exaggeration.value })
-    if (map.getLayer('hillshade-layer')) {
-      map.setLayoutProperty('hillshade-layer', 'visibility', 'visible')
-    }
-    map.easeTo({ pitch: 58, duration: 500 })
-  } else {
-    map.setTerrain(null)
-    if (map.getLayer('hillshade-layer')) {
-      map.setLayoutProperty('hillshade-layer', 'visibility', 'none')
-    }
-    map.easeTo({ pitch: 0, bearing: 0, duration: 500 })
-  }
+  applyTerrain(map, is3D.value, exaggeration.value)
+  map.easeTo(is3D.value ? { pitch: 58, duration: 500 } : { pitch: 0, bearing: 0, duration: 500 })
 }
 
 function cycleExaggeration(): void {
   const idx = EXAGGERATION_OPTIONS.indexOf(exaggeration.value)
   exaggeration.value = EXAGGERATION_OPTIONS[(idx + 1) % EXAGGERATION_OPTIONS.length]!
   if (map && is3D.value && styleReady) {
-    map.setTerrain({ source: 'terrain-dem', exaggeration: exaggeration.value })
+    applyTerrain(map, true, exaggeration.value)
   }
 }
 
@@ -569,7 +554,14 @@ async function initMap(): Promise<void> {
       exaggeration.value,
       config.value.map.tileUrl,
     ),
+    // Open framed on the track instead of waiting for the `load` event, which
+    // only fires after every basemap and DEM tile has arrived.
+    bounds: trackBounds() ?? undefined,
+    fitBoundsOptions: { padding: TRACK_PADDING },
     interactive: props.interactive,
+    // The map sits inside a scrolling page: plain wheel/one-finger gestures scroll the page.
+    cooperativeGestures: props.interactive,
+    locale: cooperativeGestureLocale(t),
     maxPitch: 80,
     attributionControl: false,
   })
@@ -582,14 +574,8 @@ async function initMap(): Promise<void> {
   map.on('style.load', () => {
     styleReady = true
     mapReady.value = true
+    if (map) applyTerrain(map, is3D.value, exaggeration.value)
     syncMapLayers()
-  })
-
-  map.on('load', () => {
-    styleReady = true
-    mapReady.value = true
-    syncMapLayers()
-    fitTrack(true)
   })
 }
 

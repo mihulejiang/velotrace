@@ -1,4 +1,4 @@
-import type { StyleSpecification } from 'maplibre-gl'
+import type { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl'
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 
 let maplibrePromise: Promise<typeof import('maplibre-gl')> | null = null
@@ -183,6 +183,63 @@ export function buildMapLibreStyle(
           exaggeration,
         }
       : undefined,
+  }
+}
+
+/**
+ * Computes the bounding box of a set of `[lng, lat]` coordinates.
+ *
+ * @param coords - Coordinates to enclose.
+ * @returns `[[minLng, minLat], [maxLng, maxLat]]`, or `null` when no coordinate is given.
+ */
+export function coordinateBounds(
+  coords: Iterable<readonly [number, number]>,
+): [[number, number], [number, number]] | null {
+  let minLng = Infinity
+  let maxLng = -Infinity
+  let minLat = Infinity
+  let maxLat = -Infinity
+  for (const [lng, lat] of coords) {
+    if (lng < minLng) minLng = lng
+    if (lng > maxLng) maxLng = lng
+    if (lat < minLat) minLat = lat
+    if (lat > maxLat) maxLat = lat
+  }
+  if (!Number.isFinite(minLng)) return null
+  return [
+    [minLng, minLat],
+    [maxLng, maxLat],
+  ]
+}
+
+/**
+ * Applies the 3D terrain and hillshade state to a map whose style has loaded.
+ * Styles built by {@link buildMapLibreStyle} always carry the DEM sources, so this
+ * only toggles terrain and the hillshade layer visibility.
+ *
+ * @param map - MapLibre map with a loaded style.
+ * @param enabled - Whether 3D terrain is on.
+ * @param exaggeration - Vertical exaggeration used when terrain is on.
+ */
+export function applyTerrain(map: MapLibreMap, enabled: boolean, exaggeration: number): void {
+  map.setTerrain(enabled ? { source: 'terrain-dem', exaggeration } : null)
+  if (map.getLayer('hillshade-layer')) {
+    map.setLayoutProperty('hillshade-layer', 'visibility', enabled ? 'visible' : 'none')
+  }
+}
+
+/**
+ * Builds the MapLibre `locale` entries for the cooperative-gesture hint so the
+ * "use Ctrl/⌘ + scroll to zoom" overlay follows the app language.
+ *
+ * @param t - vue-i18n translate function.
+ * @returns Locale overrides for the MapLibre `locale` map option.
+ */
+export function cooperativeGestureLocale(t: (key: string) => string): Record<string, string> {
+  return {
+    'CooperativeGesturesHandler.WindowsHelpText': t('activities.map3d.gestureHintWindows'),
+    'CooperativeGesturesHandler.MacHelpText': t('activities.map3d.gestureHintMac'),
+    'CooperativeGesturesHandler.MobileHelpText': t('activities.map3d.gestureHintMobile'),
   }
 }
 

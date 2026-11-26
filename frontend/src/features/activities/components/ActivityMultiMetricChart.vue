@@ -7,15 +7,15 @@ import { RotateCcw } from '@lucide/vue'
 
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 import type { Units } from '@/features/activities/utils/format'
+import type { OverlayMetric } from '@/features/activities/utils/multiMetricAxes'
 
 import { Card } from '@/components/ui/card'
 import { installChartTheme } from '@/lib/chartTheme'
 import { themeColor } from '@/lib/themeColor'
+import { metricAxes } from '@/features/activities/utils/multiMetricAxes'
 
 Chart.register(...registerables, zoomPlugin)
 installChartTheme()
-
-type OverlayMetric = 'elevation' | 'grade' | 'speed' | 'hr' | 'power' | 'cadence'
 
 const props = withDefaults(
   defineProps<{
@@ -39,49 +39,43 @@ let chart: Chart<'line', (number | null)[], string> | null = null
 
 const METRIC_META: Record<
   OverlayMetric,
-  { labelKey: string; color: string; unitMetric: string; unitImperial: string; yAxisID: string }
+  { labelKey: string; color: string; unitMetric: string; unitImperial: string }
 > = {
   elevation: {
     labelKey: 'activities.streams.elevation',
     color: themeColor('--color-goal') || '#639922',
     unitMetric: 'm',
     unitImperial: 'ft',
-    yAxisID: 'yElevation',
   },
   grade: {
     labelKey: 'activities.map3d.color.grade',
     color: themeColor('--color-brand') || '#1d9e75',
     unitMetric: '%',
     unitImperial: '%',
-    yAxisID: 'yRight',
   },
   speed: {
     labelKey: 'activities.streams.speed',
     color: themeColor('--color-info') || '#378add',
     unitMetric: 'km/h',
     unitImperial: 'mph',
-    yAxisID: 'yRight',
   },
   hr: {
     labelKey: 'activities.streams.heartRate',
     color: themeColor('--color-hr') || '#e24b4a',
     unitMetric: 'bpm',
     unitImperial: 'bpm',
-    yAxisID: 'yRight',
   },
   power: {
     labelKey: 'activities.streams.power',
     color: themeColor('--color-effort') || '#ef9f27',
     unitMetric: 'W',
     unitImperial: 'W',
-    yAxisID: 'yRight',
   },
   cadence: {
     labelKey: 'activities.streams.cadence',
     color: themeColor('--color-cadence') || '#a855f7',
     unitMetric: 'rpm',
     unitImperial: 'rpm',
-    yAxisID: 'yRight',
   },
 }
 
@@ -194,6 +188,7 @@ const activeCursorPlugin: Plugin<'line'> = {
 
 function buildDatasets(): ChartDataset<'line', (number | null)[]>[] {
   const pts = sampledPoints.value
+  const axes = metricAxes(selectedMetrics.value)
   return selectedMetrics.value.map((metric) => {
     const meta = METRIC_META[metric]
     const isEle = metric === 'elevation'
@@ -208,7 +203,7 @@ function buildDatasets(): ChartDataset<'line', (number | null)[]>[] {
       pointRadius: 0,
       pointHoverRadius: 4,
       spanGaps: true,
-      yAxisID: meta.yAxisID,
+      yAxisID: axes[metric]!.id,
     }
   })
 }
@@ -221,21 +216,31 @@ function buildLabels(): string[] {
   )
 }
 
+/** One y scale per selected metric, so each metric is scaled to its own range. */
+function buildScales() {
+  const scales: Record<string, object> = {
+    x: { display: true, ticks: { maxTicksLimit: 10 } },
+  }
+  for (const [metric, axis] of Object.entries(metricAxes(selectedMetrics.value))) {
+    scales[axis.id] = {
+      type: 'linear',
+      position: axis.position,
+      display: axis.display,
+      grid: { drawOnChartArea: axis.drawGrid },
+      ticks: { color: METRIC_META[metric as OverlayMetric].color },
+    }
+  }
+  return scales
+}
+
 function renderChart(): void {
   if (!canvasRef.value || sampledPoints.value.length < 2) return
-  const hasElevation = selectedMetrics.value.includes('elevation')
-  const hasRight = selectedMetrics.value.some((m) => m !== 'elevation')
   const distUnit = props.units === 'imperial' ? 'mi' : 'km'
 
   if (chart) {
     chart.data.labels = buildLabels()
     chart.data.datasets = buildDatasets()
-    if (chart.options.scales?.yElevation) {
-      chart.options.scales.yElevation.display = hasElevation
-    }
-    if (chart.options.scales?.yRight) {
-      chart.options.scales.yRight.display = hasRight
-    }
+    chart.options.scales = buildScales()
     chart.update('none')
     return
   }
@@ -285,28 +290,16 @@ function renderChart(): void {
           },
         },
         zoom: {
-          zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: 'x' },
+          // Ctrl + wheel, so a plain wheel keeps scrolling the page.
+          zoom: {
+            wheel: { enabled: true, modifierKey: 'ctrl' },
+            pinch: { enabled: true },
+            mode: 'x',
+          },
           pan: { enabled: true, mode: 'x' },
         },
       },
-      scales: {
-        x: {
-          display: true,
-          ticks: { maxTicksLimit: 10 },
-        },
-        yElevation: {
-          type: 'linear',
-          position: 'left',
-          display: hasElevation,
-          grid: { drawOnChartArea: true },
-        },
-        yRight: {
-          type: 'linear',
-          position: 'right',
-          display: hasRight,
-          grid: { drawOnChartArea: !hasElevation },
-        },
-      },
+      scales: buildScales(),
     },
   })
 }

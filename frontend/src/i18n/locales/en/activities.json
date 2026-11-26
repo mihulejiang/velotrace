@@ -288,6 +288,9 @@
     "progress": "Route playback progress",
     "speed": "Playback speed",
     "camera": "Camera mode",
+    "gestureHintWindows": "Use Ctrl + scroll to zoom the map",
+    "gestureHintMac": "Use ⌘ + scroll to zoom the map",
+    "gestureHintMobile": "Use two fingers to move the map",
     "basemap": {
       "cyclosm": "Cycling",
       "osm": "Standard",
@@ -310,7 +313,7 @@
   },
   "multiChart": {
     "title": "Multi-metric telemetry",
-    "subtitle": "Hover or click to locate on the 3D map. Scroll to zoom.",
+    "subtitle": "Hover or click to locate on the map. Ctrl + scroll to zoom.",
     "resetZoom": "Reset zoom"
   },
   "gradeAnalysis": {

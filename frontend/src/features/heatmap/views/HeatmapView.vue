@@ -36,8 +36,11 @@ import {
   sortActivityTypesByLabel,
 } from '@/features/activities/utils/activityType'
 import {
+  applyTerrain,
   BASEMAP_PRESETS,
   buildMapLibreStyle,
+  coordinateBounds,
+  cooperativeGestureLocale,
   loadMapLibre,
   type BasemapId,
 } from '@/features/activities/utils/map3d'
@@ -48,9 +51,9 @@ import {
 } from '@/features/summary/utils/summaryFormat'
 import { formatNumber } from '@/utils/formatNumber'
 import { useHeatmapQuery } from '../composables/useHeatmapQuery'
+import { resolveHeatmapRange, type HeatmapDatePreset } from '../utils/dateRange'
 
 type RenderMode = 'both' | 'heatmap' | 'lines'
-type DatePreset = 'all' | 'year' | '90d' | '30d' | 'custom'
 
 const { t, locale } = useI18n()
 const { unitLabel, duration } = useUnitFormat()
@@ -62,7 +65,7 @@ const units = computed(() => currentUser.value?.units ?? 'metric')
 // Default to all sports or cycling-first? Start with 'bike' when user has cycling, fallback to all ('')
 const sportFilter = ref<HeatmapSportFilter>('')
 const typeFilter = ref<ActivityType | ''>('')
-const datePreset = ref<DatePreset>('all')
+const datePreset = ref<HeatmapDatePreset>('all')
 const customStart = ref('')
 const customEnd = ref('')
 
@@ -84,31 +87,9 @@ const typeOptions = computed(() =>
   sortActivityTypesByLabel(typesQuery.data.value ?? [], t, locale.value),
 )
 
-function isoDaysAgo(days: number): string {
-  const d = new Date()
-  d.setDate(d.getDate() - days)
-  return d.toISOString().slice(0, 10)
-}
-
-const resolvedRange = computed<{ startDate: string | null; endDate: string | null }>(() => {
-  const today = new Date().toISOString().slice(0, 10)
-  if (datePreset.value === 'year') {
-    return { startDate: `${new Date().getFullYear()}-01-01`, endDate: today }
-  }
-  if (datePreset.value === '90d') {
-    return { startDate: isoDaysAgo(90), endDate: today }
-  }
-  if (datePreset.value === '30d') {
-    return { startDate: isoDaysAgo(30), endDate: today }
-  }
-  if (datePreset.value === 'custom') {
-    return {
-      startDate: customStart.value || null,
-      endDate: customEnd.value || null,
-    }
-  }
-  return { startDate: null, endDate: null }
-})
+const resolvedRange = computed(() =>
+  resolveHeatmapRange(datePreset.value, customStart.value, customEnd.value),
+)
 
 const filters = computed<HeatmapFilters>(() => ({
   startDate: resolvedRange.value.startDate,
@@ -137,7 +118,7 @@ const SPORT_CHIPS: ReadonlyArray<{ value: HeatmapSportFilter; labelKey: string }
   { value: 'hike', labelKey: 'activities.heatmap.sportHike' },
 ]
 
-const DATE_CHIPS: ReadonlyArray<{ value: DatePreset; labelKey: string }> = [
+const DATE_CHIPS: ReadonlyArray<{ value: HeatmapDatePreset; labelKey: string }> = [
   { value: 'all', labelKey: 'activities.heatmap.rangeAll' },
   { value: 'year', labelKey: 'activities.heatmap.rangeYear' },
   { value: '90d', labelKey: 'activities.heatmap.range90d' },
@@ -184,38 +165,28 @@ function buildPointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point> {
   return { type: 'FeatureCollection', features }
 }
 
-function fitAllTracks(targetTracks: readonly HeatmapTrack[] = tracks.value, instant = false): void {
-  if (!map || targetTracks.length === 0) return
-  let minLng = Infinity
-  let maxLng = -Infinity
-  let minLat = Infinity
-  let maxLat = -Infinity
-  for (const tr of targetTracks) {
-    for (const [lng, lat] of tr.points) {
-      if (lng < minLng) minLng = lng
-      if (lng > maxLng) maxLng = lng
-      if (lat < minLat) minLat = lat
-      if (lat > maxLat) maxLat = lat
-    }
-  }
-  if (!Number.isFinite(minLng)) return
-  map.fitBounds(
-    [
-      [minLng, minLat],
-      [maxLng, maxLat],
-    ],
-    {
-      padding: { top: 64, bottom: 64, left: 48, right: 48 },
-      pitch: is3D.value ? 52 : 0,
-      duration: instant ? 0 : 650,
-    },
-  )
+const TRACKS_PADDING = { top: 64, bottom: 64, left: 48, right: 48 }
+
+function tracksBounds(
+  targetTracks: readonly HeatmapTrack[],
+): [[number, number], [number, number]] | null {
+  return coordinateBounds(targetTracks.flatMap((tr) => tr.points))
+}
+
+function fitAllTracks(targetTracks: readonly HeatmapTrack[] = tracks.value): void {
+  const bounds = tracksBounds(targetTracks)
+  if (!map || !bounds) return
+  map.fitBounds(bounds, {
+    padding: TRACKS_PADDING,
+    pitch: is3D.value ? 52 : 0,
+    duration: 650,
+  })
 }
 
 function focusTrack(tr: HeatmapTrack): void {
   selectedTrackId.value = tr.id
   syncSelectedLayer()
-  fitAllTracks([tr], false)
+  fitAllTracks([tr])
 }
 
 function syncSelectedLayer(): void {
@@ -406,20 +377,10 @@ function applyRenderPaint(): void {
 
 function toggle3D(): void {
   is3D.value = !is3D.value
+  // Before the style loads, the `style.load` handler applies the new state.
   if (!map || !styleReady) return
-  if (is3D.value) {
-    map.setTerrain({ source: 'terrain-dem', exaggeration: 1.5 })
-    if (map.getLayer('hillshade-layer')) {
-      map.setLayoutProperty('hillshade-layer', 'visibility', 'visible')
-    }
-    map.easeTo({ pitch: 54, duration: 500 })
-  } else {
-    map.setTerrain(null)
-    if (map.getLayer('hillshade-layer')) {
-      map.setLayoutProperty('hillshade-layer', 'visibility', 'none')
-    }
-    map.easeTo({ pitch: 0, bearing: 0, duration: 500 })
-  }
+  applyTerrain(map, is3D.value, 1.5)
+  map.easeTo(is3D.value ? { pitch: 54, duration: 500 } : { pitch: 0, bearing: 0, duration: 500 })
 }
 
 function setBasemap(next: BasemapId): void {
@@ -441,6 +402,12 @@ async function initMap(): Promise<void> {
     style: buildMapLibreStyle(basemap.value, is3D.value, 1.5, config.value.map.tileUrl),
     center: [104.1, 35.8],
     zoom: 3.5,
+    // Tracks fetched before the map is created frame the first paint directly.
+    bounds: tracksBounds(tracks.value) ?? undefined,
+    fitBoundsOptions: { padding: TRACKS_PADDING },
+    // Track list below the map: plain wheel/one-finger gestures scroll the page.
+    cooperativeGestures: true,
+    locale: cooperativeGestureLocale(t),
     maxPitch: 75,
     attributionControl: { compact: true },
   })
@@ -461,17 +428,14 @@ async function initMap(): Promise<void> {
   })
 
   map.on('style.load', () => {
+    const firstLoad = !mapReady.value
     styleReady = true
     mapReady.value = true
+    if (map) applyTerrain(map, is3D.value, 1.5)
     syncHeatmapLayers()
-  })
-
-  map.on('load', () => {
-    styleReady = true
-    mapReady.value = true
-    syncHeatmapLayers()
-    if (tracks.value.length > 0) {
-      fitAllTracks(tracks.value, true)
+    // Tracks that arrived while the first style was loading were not fitted by the `tracks` watcher.
+    if (firstLoad && tracks.value.length > 0) {
+      fitAllTracks()
     }
   })
 }
@@ -487,7 +451,7 @@ watch(tracks, (next) => {
   if (map && styleReady) {
     syncHeatmapLayers()
     if (next.length > 0) {
-      fitAllTracks(next, false)
+      fitAllTracks(next)
     }
   }
 })
@@ -618,30 +582,32 @@ function formatTrackDate(iso: string | null): string {
       </div>
     </Card>
 
-    <!-- Error state -->
-    <Card v-if="heatmapQuery.isError.value">
-      <ErrorState
-        :title="t('activities.heatmap.errorTitle')"
-        :description="t('activities.heatmap.errorDescription')"
-      >
-        <template #action>
-          <Button variant="outline" size="sm" @click="() => heatmapQuery.refetch()">
-            {{ t('activities.error.retry') }}
-          </Button>
-        </template>
-      </ErrorState>
-    </Card>
-
-    <!-- Main WebGL Heatmap Canvas -->
+    <!-- Main WebGL Heatmap Canvas (always mounted so the map instance keeps its container) -->
     <div
-      v-else
       class="relative isolate h-[62vh] min-h-[460px] w-full overflow-hidden rounded-card border border-border bg-muted"
     >
       <div ref="container" class="size-full" />
 
+      <!-- Error overlay -->
+      <div
+        v-if="heatmapQuery.isError.value"
+        class="absolute inset-0 z-30 flex items-center justify-center bg-background/75 p-6 backdrop-blur-xs"
+      >
+        <ErrorState
+          :title="t('activities.heatmap.errorTitle')"
+          :description="t('activities.heatmap.errorDescription')"
+        >
+          <template #action>
+            <Button variant="outline" size="sm" @click="() => heatmapQuery.refetch()">
+              {{ t('activities.error.retry') }}
+            </Button>
+          </template>
+        </ErrorState>
+      </div>
+
       <!-- Loading overlay -->
       <div
-        v-if="heatmapQuery.isPending.value"
+        v-else-if="heatmapQuery.isPending.value"
         class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/50 backdrop-blur-xs"
       >
         <Skeleton class="h-10 w-44 rounded-full" />
@@ -727,7 +693,7 @@ function formatTrackDate(iso: string | null): string {
         class="absolute top-3 right-3 z-20 flex size-8 items-center justify-center rounded-full border border-border bg-card/90 text-foreground shadow-sm backdrop-blur hover:bg-card"
         :title="t('activities.map.recenter')"
         :aria-label="t('activities.map.recenter')"
-        @click="fitAllTracks(tracks, false)"
+        @click="fitAllTracks()"
       >
         <LocateFixed class="size-4" />
       </button>

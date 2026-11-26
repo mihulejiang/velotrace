@@ -288,6 +288,9 @@
     "progress": "路线回放进度",
     "speed": "播放倍速",
     "camera": "镜头模式",
+    "gestureHintWindows": "按住 Ctrl 并滚动以缩放地图",
+    "gestureHintMac": "按住 ⌘ 并滚动以缩放地图",
+    "gestureHintMobile": "使用双指移动地图",
     "basemap": {
       "cyclosm": "骑行图",
       "osm": "标准",
@@ -310,7 +313,7 @@
   },
   "multiChart": {
     "title": "多维度遥测联动分析",
-    "subtitle": "悬停或点击图表可在上方 3D 地图同步定位，支持滚轮缩放。",
+    "subtitle": "悬停或点击图表可在上方地图同步定位，按住 Ctrl 滚轮缩放。",
     "resetZoom": "重置缩放"
   },
   "gradeAnalysis": {
