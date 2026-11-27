@@ -16,7 +16,9 @@ describe('content security policy', () => {
     const config = readFileSync(join(process.cwd(), 'vite.config.ts'), 'utf8')
     const policy = config.slice(config.indexOf('CONTENT_SECURITY_POLICY = ['))
 
-    expect(policy).toContain(`"script-src 'self'"`)
+    // WebAssembly compilation only (HEIC decoder); JavaScript eval stays blocked.
+    expect(policy).toContain(`"script-src 'self' 'wasm-unsafe-eval'"`)
+    expect(policy).not.toContain(`'unsafe-eval'`)
     expect(policy).toContain(`"style-src 'self'"`)
     expect(policy).not.toContain('unsafe-inline')
   })

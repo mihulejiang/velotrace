@@ -20,6 +20,7 @@ import core.logger as core_logger
 import core.mail as core_mail
 import core.scheduler as core_scheduler
 import modules.activities.activity.audit_actions as activity_audit_actions
+import modules.activities.activity.footprint_photo_constants as footprint_photo_constants
 import modules.activities.activity.integration_service as activity_integration
 import modules.activities.activity.scheduled_jobs as activity_scheduled_jobs
 import modules.activities.activity.subscriber_registry as activity_subscriber_registry
@@ -788,6 +789,7 @@ def storage_plain_areas() -> frozenset[str]:
             activity_file_storage_constants.ACTIVITY_FILE_STORAGE_AREA,
             activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA,
             activity_media_constants.MEDIA_STORAGE_AREA,
+            footprint_photo_constants.PHOTO_STORAGE_AREA,
             activity_thumbnail_constants.THUMBNAIL_STORAGE_AREA,
             server_settings_constants.LOGIN_PHOTO_STORAGE_AREA,
             identity_providers_constants.ICON_STORAGE_AREA,

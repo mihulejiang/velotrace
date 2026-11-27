@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
+import { MotionConfig } from 'motion-v'
 
 import AppNavbar from '@/components/layout/AppNavbar.vue'
 import AppBottomNav from '@/components/layout/AppBottomNav.vue'
@@ -31,24 +32,27 @@ const showCard = computed(() => showChrome.value && !route.meta.cardless)
   <ConfigErrorOverlay v-if="configError" />
   <!-- The server could not be asked about the session, so signed-in state is unknown: offer a retry. -->
   <SessionRestoreErrorOverlay v-else-if="auth.restoreFailed" />
-  <div v-else class="flex min-h-svh flex-col bg-background text-foreground">
-    <AppNavbar v-if="showChrome" />
-    <main class="flex flex-1 flex-col">
-      <div
-        class="mx-auto w-full max-w-app px-3 py-3 lg:px-4 2xl:px-6"
-        :class="{ 'my-auto': !showChrome }"
-      >
-        <ErrorBoundary>
-          <Card v-if="showCard" padding="lg">
-            <RouterView />
-          </Card>
-          <RouterView v-else />
-        </ErrorBoundary>
-      </div>
-    </main>
-    <!-- Footer on the desktop shell only; on mobile it lives in the menu view. -->
-    <AppFooter v-if="showChrome" class="hidden lg:block" />
-    <AppBottomNav v-if="showChrome" />
-    <ToastHost :below-navbar="showChrome" />
-  </div>
+  <!-- Spring/layout animations honour the OS "reduce motion" setting. -->
+  <MotionConfig v-else reduced-motion="user">
+    <div class="flex min-h-svh flex-col bg-background text-foreground">
+      <AppNavbar v-if="showChrome" />
+      <main class="flex flex-1 flex-col">
+        <div
+          class="mx-auto w-full max-w-app px-3 py-3 lg:px-4 2xl:px-6"
+          :class="{ 'my-auto': !showChrome }"
+        >
+          <ErrorBoundary>
+            <Card v-if="showCard" padding="lg">
+              <RouterView />
+            </Card>
+            <RouterView v-else />
+          </ErrorBoundary>
+        </div>
+      </main>
+      <!-- Footer on the desktop shell only; on mobile it lives in the menu view. -->
+      <AppFooter v-if="showChrome" class="hidden lg:block" />
+      <AppBottomNav v-if="showChrome" />
+      <ToastHost :below-navbar="showChrome" />
+    </div>
+  </MotionConfig>
 </template>

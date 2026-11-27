@@ -23,7 +23,8 @@ const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "base-uri 'self'",
   "object-src 'none'",
-  "script-src 'self'",
+  // WebAssembly only (the photo import's HEIC decoder); JavaScript eval stays blocked.
+  "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self' blob:",
   "child-src 'self' blob:",
   // Vue `:style` bindings and Reka UI positioning write through the CSSOM,
@@ -111,7 +112,14 @@ export default defineConfig({
         //
         // The password strength meter's zxcvbn dictionaries (~1.6 MB) are only
         // needed on screens that set a password, so they load on demand too.
-        globIgnores: ['**/env.js', '**/assets/login-*.png', '**/assets/passwordScorer-*.js'],
+        // heic-to: the ~3 MB HEIC decoder the photo import loads only for iPhone photos in
+        // browsers without native HEIC; fetched on demand, never needed offline.
+        globIgnores: [
+          '**/env.js',
+          '**/assets/login-*.png',
+          '**/assets/passwordScorer-*.js',
+          '**/assets/heic-to-*.js',
+        ],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,

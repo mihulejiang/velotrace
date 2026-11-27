@@ -10,9 +10,12 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     DateTime,
+    Float,
     ForeignKey,
     Index,
+    Integer,
     String,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -399,3 +402,58 @@ class ActivityDeletion(TombstoneMixin, Base):
     __table_args__ = (Index("ix_activity_deletions_user_id_deleted_at_id", "user_id", "deleted_at", "id"),)
 
     record_id: Mapped[uuid.UUID] = mapped_column(nullable=False, comment="The id the deleted record had")
+
+
+class FootprintPhoto(Base):
+    """A user's photo placed on the heatmap at the spot it was taken.
+
+    Owned by the user, not by an activity: a phone photo is imported for where it
+    was taken. ``activity_id`` links the ride that was in progress when it was
+    taken, when there was one, and is cleared if that ride is deleted.
+    """
+
+    __tablename__ = "footprint_photos"
+    __table_args__ = (
+        # A re-import of the same original file is a no-op. The hash is of the
+        # original bytes as picked on the device, before any resizing.
+        Index("uq_footprint_photos_user_source_hash", "user_id", "source_hash", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="User who owns the photo",
+    )
+    activity_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("activities.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Activity in progress when the photo was taken, if any",
+    )
+    latitude: Mapped[float] = mapped_column(Float, nullable=False, comment="Latitude in degrees (WGS-84)")
+    longitude: Mapped[float] = mapped_column(Float, nullable=False, comment="Longitude in degrees (WGS-84)")
+    taken_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Capture instant, when the photo recorded its UTC offset or matched an activity",
+    )
+    taken_local: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=False),
+        nullable=True,
+        comment="Capture wall-clock time as recorded by the camera",
+    )
+    photo_path: Mapped[str] = mapped_column(String(length=250), unique=True, nullable=False, comment="Photo key")
+    thumb_path: Mapped[str] = mapped_column(String(length=250), unique=True, nullable=False, comment="Thumbnail key")
+    source_hash: Mapped[str] = mapped_column(
+        String(length=64), nullable=False, comment="SHA-256 of the original file, for re-import dedup"
+    )
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="Stored photo width in pixels")
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="Stored photo height in pixels")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        comment="When the photo was imported",
+    )

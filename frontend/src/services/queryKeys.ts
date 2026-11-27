@@ -219,6 +219,9 @@ export const queryKeys = {
      * prefix so an `all()` invalidation after an upload/delete refetches it.
      */
     heatmap: (filters: Record<string, unknown> = {}) => ['activities', 'heatmap', filters] as const,
+    /** Geotagged photos on the `/heatmap` view, for a date window. */
+    heatmapPhotos: (filters: Record<string, unknown> = {}) =>
+      ['activities', 'heatmap', 'photos', filters] as const,
     /** One activity's simplified route for its card map preview. */
     routePreview: (activityId: string) => ['activities', 'route-preview', activityId] as const,
     /**

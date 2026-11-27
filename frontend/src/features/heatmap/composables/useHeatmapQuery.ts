@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/vue-query'
 
 import { queryKeys } from '@/services/queryKeys'
 import { fetchActivityHeatmap, fetchRoutePreview } from '../services/heatmap'
+import { fetchFootprintPhotos } from '../services/footprintPhotos'
 import type { HeatmapFilters } from '../types'
 
 /**
@@ -47,5 +48,27 @@ export function useRoutePreviewQuery(
     enabled: computed(() => toValue(enabled)),
     staleTime: Infinity,
     gcTime: 30 * 60_000,
+  })
+}
+
+/**
+ * Loads the user's geotagged photos for the heatmap's date window.
+ *
+ * @param range - Reactive inclusive local-date window.
+ * @param enabled - Whether the photo layer is shown.
+ */
+export function useFootprintPhotosQuery(
+  range: MaybeRefOrGetter<{ startDate: string | null; endDate: string | null }>,
+  enabled: MaybeRefOrGetter<boolean> = true,
+) {
+  const normalized = computed(() => {
+    const r = toValue(range)
+    return { startDate: r.startDate, endDate: r.endDate }
+  })
+  return useQuery({
+    queryKey: computed(() => queryKeys.activities.heatmapPhotos(normalized.value)),
+    queryFn: ({ signal }) => fetchFootprintPhotos(normalized.value, signal),
+    enabled: computed(() => toValue(enabled)),
+    staleTime: 2 * 60_000,
   })
 }

@@ -229,6 +229,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/activities/heatmap/photos/{photo_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Footprint Photo File
+         * @description Serve a footprint photo when the signed token is valid; 404 otherwise.
+         */
+        get: operations["read_footprint_photo_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/activities/heatmap/photos/{photo_id}/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Footprint Photo Thumb
+         * @description Serve a footprint photo's map thumbnail when the signed token is valid; 404 otherwise.
+         */
+        get: operations["read_footprint_photo_thumb"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/activities/heatmap/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Footprint Photos
+         * @description Return the caller's geotagged photos within the date window, newest first.
+         */
+        get: operations["list_footprint_photos"];
+        put?: never;
+        /**
+         * Import Footprint Photos
+         * @description Import a batch of geotagged photos taken during the caller's rides.
+         *
+         *     A photo without a position or capture time, or taken outside every ride, is rejected
+         *     individually; one already imported (same file, or a copy taken at the same second and spot)
+         *     is skipped as a duplicate. Each new photo is linked to the ride in progress when it was taken.
+         */
+        post: operations["import_footprint_photos"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/activities/heatmap/photos/ride-windows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ride Windows
+         * @description Return when the caller's rides ran, so only photos taken during one are uploaded.
+         */
+        get: operations["list_ride_windows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/activities/heatmap/photos/{photo_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Footprint Photo
+         * @description Return one of the caller's photos. Not found when it is missing or not theirs.
+         */
+        get: operations["read_footprint_photo"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Footprint Photo
+         * @description Delete one of the caller's photos. Not found when it is missing or not theirs.
+         */
+        delete: operations["delete_footprint_photo"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/activities/heatmap": {
         parameters: {
             query?: never;
@@ -5966,6 +6078,19 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_import_footprint_photos */
+        Body_import_footprint_photos: {
+            /**
+             * Files
+             * @description Photos (JPEG, PNG or WebP)
+             */
+            files: string[];
+            /**
+             * Metadata
+             * @description JSON array with one FootprintPhotoMeta per file
+             */
+            metadata: string;
+        };
         /** Body_import_gear_from_strava_export */
         Body_import_gear_from_strava_export: {
             /** File */
@@ -6475,6 +6600,151 @@ export interface components {
          * @enum {string}
          */
         FollowStatus: "pending" | "accepted";
+        /**
+         * FootprintPhotoFailure
+         * @description Why one photo of an import batch was not stored.
+         *
+         *     Attributes:
+         *         index: Position of the file in the request.
+         *         reason: Machine-readable reason: ``no_location``, ``no_time``, ``outside_ride`` (not taken during a
+         *             ride), ``invalid_image``, ``too_large`` or ``unsupported``.
+         */
+        FootprintPhotoFailure: {
+            /**
+             * Index
+             * @description Position of the file in the request
+             */
+            index: number;
+            /**
+             * Reason
+             * @description Machine-readable failure reason
+             */
+            reason: string;
+        };
+        /**
+         * FootprintPhotoImportResult
+         * @description Outcome of one import batch.
+         *
+         *     Attributes:
+         *         imported: Photos newly stored.
+         *         duplicates: Photos already imported before (skipped).
+         *         failed: Photos that were rejected, with the reason.
+         */
+        FootprintPhotoImportResult: {
+            /**
+             * Imported
+             * @description Photos newly stored
+             * @default 0
+             */
+            imported: number;
+            /**
+             * Duplicates
+             * @description Photos already imported before
+             * @default 0
+             */
+            duplicates: number;
+            /**
+             * Failed
+             * @description Rejected photos
+             */
+            failed?: components["schemas"]["FootprintPhotoFailure"][];
+        };
+        /**
+         * FootprintPhotoList
+         * @description The user's photos for the current heatmap filter.
+         *
+         *     Attributes:
+         *         photos: Photos, newest first.
+         *         truncated: Whether more photos matched than were returned.
+         */
+        FootprintPhotoList: {
+            /**
+             * Photos
+             * @description Photos, newest first
+             */
+            photos?: components["schemas"]["FootprintPhotoRead"][];
+            /**
+             * Truncated
+             * @description Whether more photos matched than were returned
+             * @default false
+             */
+            truncated: boolean;
+        };
+        /**
+         * FootprintPhotoRead
+         * @description One photo on the heatmap layer.
+         *
+         *     Attributes:
+         *         id: Photo identifier.
+         *         latitude: Latitude in degrees.
+         *         longitude: Longitude in degrees.
+         *         taken_at: Capture instant (UTC), when known.
+         *         taken_local: Camera wall-clock capture time, when known.
+         *         activity_id: The ride in progress when it was taken, if any.
+         *         activity_name: That ride's title.
+         *         url: Signed URL of the photo.
+         *         thumb_url: Signed URL of the map thumbnail.
+         *         width: Stored photo width in pixels.
+         *         height: Stored photo height in pixels.
+         */
+        FootprintPhotoRead: {
+            /**
+             * Id
+             * Format: uuid
+             * @description Photo identifier
+             */
+            readonly id: string;
+            /**
+             * Latitude
+             * @description Latitude in degrees
+             */
+            latitude: number;
+            /**
+             * Longitude
+             * @description Longitude in degrees
+             */
+            longitude: number;
+            /**
+             * Taken At
+             * @description Capture instant in UTC
+             */
+            taken_at?: string | null;
+            /**
+             * Taken Local
+             * @description Camera wall-clock capture time
+             */
+            taken_local?: string | null;
+            /**
+             * Activity Id
+             * @description Activity in progress when taken
+             */
+            activity_id?: string | null;
+            /**
+             * Activity Name
+             * @description Title of that activity
+             */
+            activity_name?: string | null;
+            /**
+             * Url
+             * @description Signed photo URL
+             */
+            url: string;
+            /**
+             * Thumb Url
+             * @description Signed thumbnail URL
+             */
+            thumb_url: string;
+            /**
+             * Width
+             * @description Stored photo width in pixels
+             */
+            width?: number | null;
+            /**
+             * Height
+             * @description Stored photo height in pixels
+             */
+            height?: number | null;
+        };
         /**
          * GarminLinkStatus
          * @description Where a Garmin Connect link attempt is.
@@ -11847,6 +12117,56 @@ export interface components {
          */
         RequireMfa: "off" | "administrators" | "everyone";
         /**
+         * RideWindow
+         * @description When one ride ran.
+         *
+         *     Attributes:
+         *         start_time: Ride start (UTC).
+         *         end_time: Ride end (UTC).
+         *         start_local: Ride start on the wall clock of the ride's time zone.
+         *         end_local: Ride end on the wall clock of the ride's time zone.
+         */
+        RideWindow: {
+            /**
+             * Start Time
+             * Format: date-time
+             * @description Ride start instant
+             */
+            start_time: string;
+            /**
+             * End Time
+             * Format: date-time
+             * @description Ride end instant
+             */
+            end_time: string;
+            /**
+             * Start Local
+             * Format: date-time
+             * @description Ride start, wall clock of the ride's time zone
+             */
+            start_local: string;
+            /**
+             * End Local
+             * Format: date-time
+             * @description Ride end, wall clock of the ride's time zone
+             */
+            end_local: string;
+        };
+        /**
+         * RideWindowList
+         * @description When the user's rides ran, newest first.
+         *
+         *     Attributes:
+         *         windows: Ride time windows.
+         */
+        RideWindowList: {
+            /**
+             * Windows
+             * @description Ride time windows, newest first
+             */
+            windows?: components["schemas"]["RideWindow"][];
+        };
+        /**
          * RoutePreviewResponse
          * @description A light, simplified route for an activity card's map preview.
          *
@@ -16180,14 +16500,660 @@ export interface operations {
             };
         };
     };
+    read_footprint_photo_file: {
+        parameters: {
+            query: {
+                /** @description Signed photo access token */
+                t: string;
+            };
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            /** @description The resource does not exist, or is concealed from the caller. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    read_footprint_photo_thumb: {
+        parameters: {
+            query: {
+                /** @description Signed photo access token */
+                t: string;
+            };
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The map thumbnail. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            /** @description The resource does not exist, or is concealed from the caller. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    list_footprint_photos: {
+        parameters: {
+            query?: {
+                /** @description First day to include (inclusive, `YYYY-MM-DD`). */
+                start_date?: string | null;
+                /** @description Last day to include (inclusive, `YYYY-MM-DD`). Defaults to no upper bound. */
+                end_date?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FootprintPhotoList"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    import_footprint_photos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_footprint_photos"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FootprintPhotoImportResult"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The request conflicts with the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The body is larger than the route accepts. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The uploaded file is a type the route does not accept. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    list_ride_windows: {
+        parameters: {
+            query?: {
+                /** @description First day to include (inclusive, `YYYY-MM-DD`). */
+                start_date?: string | null;
+                /** @description Last day to include (inclusive, `YYYY-MM-DD`). Defaults to no upper bound. */
+                end_date?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RideWindowList"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    read_footprint_photo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FootprintPhotoRead"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The resource does not exist, or is concealed from the caller. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    delete_footprint_photo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The resource does not exist, or is concealed from the caller. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The request conflicts with the current state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     read_activity_heatmap: {
         parameters: {
             query?: {
                 type?: components["schemas"]["ActivityType"] | null;
                 /** @description Optional sport family filter (e.g. `bike`, `run`) when no single type is chosen. */
                 sport?: ("bike" | "run" | "walk" | "hike" | "swim") | null;
-                /** @description Maximum simplified coordinate points returned per track. */
-                max_points_per_track?: number;
+                /** @description Resample each track to at most this many points; omit to get every recorded GPS sample. */
+                max_points_per_track?: number | null;
                 /** @description First day to include (inclusive, `YYYY-MM-DD`). */
                 start_date?: string | null;
                 /** @description Last day to include (inclusive, `YYYY-MM-DD`). Defaults to no upper bound. */

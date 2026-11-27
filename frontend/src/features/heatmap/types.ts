@@ -35,3 +35,38 @@ export interface HeatmapData {
   /** More activities matched than the server returned. */
   truncated: boolean
 }
+
+/** A geotagged photo drawn on the heatmap where it was taken. */
+export interface FootprintPhoto {
+  id: string
+  latitude: number
+  longitude: number
+  /** Capture instant (ISO, UTC) when known. */
+  takenAt: string | null
+  /** Camera wall-clock capture time (ISO, no offset) when known. */
+  takenLocal: string | null
+  /** The ride in progress when it was taken, if any. */
+  activityId: string | null
+  activityName: string | null
+  url: string
+  thumbUrl: string
+  width: number | null
+  height: number | null
+}
+
+/** What the client read from a photo's EXIF, sent alongside the resized upload. */
+export interface FootprintPhotoMeta {
+  latitude: number
+  longitude: number
+  takenLocal: string | null
+  offset: string | null
+  sourceHash: string
+}
+
+/** Outcome of one import batch. */
+export interface FootprintPhotoImportResult {
+  imported: number
+  duplicates: number
+  /** Index within the batch and machine-readable reason. */
+  failed: { index: number; reason: string }[]
+}

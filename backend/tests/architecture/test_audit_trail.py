@@ -34,6 +34,7 @@ _MFA_SETUP = "only stores a pending MFA secret; enabling MFA is audited"
 
 #: Router files in which every write is a personal record.
 _UNAUDITED_ROUTERS: dict[str, str] = {
+    "activities/activity/footprint_photo_router.py": _PERSONAL,
     "activities/activity_media/router.py": _PERSONAL,
     "gears/gear/router.py": _PERSONAL,
     "gears/gear_components/router.py": _PERSONAL,

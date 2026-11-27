@@ -540,13 +540,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="rows.length > 0" class="grid gap-3 lg:grid-cols-2">
-    <!-- Period trend chart -->
+    <!-- Period trend chart: full width unless a sibling chart shares its row. -->
     <Card
       class="flex min-w-0 flex-col gap-3"
       :class="
-        typeRows.length === 0 && perfActivities.length < 2 && !showYtdCumulative
-          ? 'lg:col-span-2'
-          : ''
+        typeRows.length === 0 && !(showYtdCumulative && ytdSeries.length > 0) ? 'lg:col-span-2' : ''
       "
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -608,7 +606,12 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- Type breakdown bar chart -->
-    <Card v-if="typeRows.length > 0" class="flex min-w-0 flex-col gap-3">
+    <!-- Third half-width chart after trend + cumulative: take the whole row instead of leaving a gap. -->
+    <Card
+      v-if="typeRows.length > 0"
+      class="flex min-w-0 flex-col gap-3"
+      :class="showYtdCumulative && ytdSeries.length > 0 ? 'lg:col-span-2' : ''"
+    >
       <h2 class="text-item-title">{{ t('summary.charts.byTypeTitle') }}</h2>
       <div class="relative h-60 w-full min-w-0">
         <canvas ref="typeCanvas" />

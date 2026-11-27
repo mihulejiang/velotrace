@@ -2,7 +2,19 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { ExternalLink, Flame, Layers, LocateFixed, Mountain, Route, X } from '@lucide/vue'
+import {
+  ExternalLink,
+  Flame,
+  ImagePlus,
+  Images,
+  LocateFixed,
+  Mountain,
+  PanelRightClose,
+  PanelRightOpen,
+  Route,
+  X,
+} from '@lucide/vue'
+import { AnimatePresence, motion } from 'motion-v'
 import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
@@ -10,11 +22,11 @@ import type { ActivityType } from '@/features/activities/types'
 import type { HeatmapFilters, HeatmapTrack } from '../types'
 
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTheme } from '@/composables/useTheme'
@@ -40,7 +52,13 @@ import {
   formatSummaryDuration,
   formatSummaryElevation,
 } from '@/features/summary/utils/summaryFormat'
-import { useHeatmapQuery } from '../composables/useHeatmapQuery'
+import { useQueryClient } from '@tanstack/vue-query'
+import PhotoImportDialog from '../components/PhotoImportDialog.vue'
+import PhotoLightbox from '../components/PhotoLightbox.vue'
+import { useFootprintPhotosQuery, useHeatmapQuery } from '../composables/useHeatmapQuery'
+import { deleteFootprintPhoto } from '../services/footprintPhotos'
+import type { FootprintPhoto } from '../types'
+import { PHOTO_CLUSTER_MAX_ZOOM, PhotoMarkerLayer, photosToGeoJson } from '../utils/photoMarkers'
 import { resolveHeatmapRange, type HeatmapDatePreset } from '../utils/dateRange'
 import {
   heatmapStateFromQuery,
@@ -92,6 +110,17 @@ const dotOpacity = ref(0.5)
 const heatRadius = ref(1)
 
 const selectedTrackId = ref<string | null>(null)
+
+// Desktop: the map fills the viewport and the stats/track panel floats over its
+// right edge (collapsible). Below lg the panel flows under the map instead.
+const DESKTOP_QUERY = '(min-width: 1024px)'
+const isDesktop = ref(typeof window !== 'undefined' && window.matchMedia(DESKTOP_QUERY).matches)
+const panelOpen = ref(true)
+const panelOverMap = computed(() => isDesktop.value && panelOpen.value)
+let desktopMedia: MediaQueryList | null = null
+function onDesktopChange(e: MediaQueryListEvent): void {
+  isDesktop.value = e.matches
+}
 const container = ref<HTMLElement | null>(null)
 const mapReady = ref(false)
 
@@ -127,9 +156,6 @@ const summaryDurationText = computed(() => {
   return duration(hours, minutes)
 })
 
-/** Tracks listed under the map as quick focus shortcuts; the full list is /activities. */
-const TRACK_LIST_LIMIT = 12
-
 const DATE_CHIPS: ReadonlyArray<{ value: HeatmapDatePreset; labelKey: string }> = [
   { value: 'all', labelKey: 'activities.heatmap.rangeAll' },
   { value: 'year', labelKey: 'activities.heatmap.rangeYear' },
@@ -142,6 +168,25 @@ const RENDER_MODES: ReadonlyArray<{ value: RenderMode; labelKey: string }> = [
   { value: 'points', labelKey: 'activities.heatmap.modePoints' },
   { value: 'lines', labelKey: 'activities.heatmap.modeLines' },
 ]
+
+const renderModeOptions = computed(() =>
+  RENDER_MODES.map((m) => ({
+    value: m.value,
+    label: t(m.labelKey),
+    icon: m.value === 'points' ? Flame : Route,
+  })),
+)
+const dateOptions = computed(() =>
+  DATE_CHIPS.map((c) => ({ value: c.value, label: t(c.labelKey) })),
+)
+const basemapOptions = computed(() =>
+  BASEMAP_PRESETS.map((p) => ({ value: p.id, label: t(p.labelKey) })),
+)
+/** Basemap as a v-model: switching restyles the map through {@link setBasemap}. */
+const basemapModel = computed<BasemapId>({
+  get: () => basemap.value,
+  set: (next) => setBasemap(next),
+})
 
 function buildLineGeoJson(): GeoJSON.FeatureCollection<
   GeoJSON.LineString,
@@ -171,7 +216,15 @@ function buildPointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point> {
   return { type: 'FeatureCollection', features }
 }
 
-const TRACKS_PADDING = { top: 64, bottom: 64, left: 48, right: 48 }
+/** Keeps fitted tracks clear of the floating toolbar and, on desktop, the side panel. */
+function tracksPadding(): { top: number; bottom: number; left: number; right: number } {
+  return {
+    top: isDesktop.value ? 72 : 112,
+    bottom: 48,
+    left: 48,
+    right: panelOverMap.value ? 360 : 48,
+  }
+}
 
 function tracksBounds(
   targetTracks: readonly HeatmapTrack[],
@@ -183,7 +236,7 @@ function fitAllTracks(targetTracks: readonly HeatmapTrack[] = tracks.value): voi
   const bounds = tracksBounds(targetTracks)
   if (!map || !bounds) return
   map.fitBounds(bounds, {
-    padding: TRACKS_PADDING,
+    padding: tracksPadding(),
     pitch: is3D.value ? 52 : 0,
     duration: 650,
   })
@@ -384,14 +437,27 @@ async function initMap(): Promise<void> {
     zoom: 3.5,
     // Tracks fetched before the map is created frame the first paint directly.
     bounds: tracksBounds(tracks.value) ?? undefined,
-    fitBoundsOptions: { padding: TRACKS_PADDING },
-    // Track list below the map: plain wheel/one-finger gestures scroll the page.
-    cooperativeGestures: true,
+    fitBoundsOptions: { padding: tracksPadding() },
+    // On desktop the map fills the viewport, so the wheel zooms it directly. On
+    // touch layouts the panel sits below the map: plain one-finger drags scroll the page.
+    cooperativeGestures: !isDesktop.value,
     locale: cooperativeGestureLocale(t),
     maxPitch: 75,
-    attributionControl: { compact: true },
+    attributionControl: false,
   })
-  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right')
+  // Controls on the left: the right edge belongs to the floating panel.
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left')
+  map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
+
+  photoLayer = new PhotoMarkerLayer(
+    maplibregl,
+    map,
+    { onPhoto: openPhoto, onCluster: openCluster },
+    {
+      photo: t('activities.heatmap.photos.openPhoto'),
+      cluster: (count) => t('activities.heatmap.photos.clusterLabel', { count }),
+    },
+  )
 
   map.on('click', 'heatmap-tracks-core', (e) => {
     const id = e.features?.[0]?.properties?.id
@@ -413,6 +479,8 @@ async function initMap(): Promise<void> {
     mapReady.value = true
     if (map) applyTerrain(map, is3D.value, 1.5)
     syncHeatmapLayers()
+    // A style change drops every source, the photo source included.
+    syncPhotoLayer()
     // Tracks that arrived while the first style was loading were not fitted by the `tracks` watcher.
     if (firstLoad && tracks.value.length > 0) {
       fitAllTracks()
@@ -421,8 +489,78 @@ async function initMap(): Promise<void> {
 }
 
 onMounted(() => {
+  desktopMedia = window.matchMedia(DESKTOP_QUERY)
+  desktopMedia.addEventListener('change', onDesktopChange)
+  isDesktop.value = desktopMedia.matches
   void initMap()
 })
+
+// Opening/closing the panel changes the free map area: reframe what was in view.
+watch(panelOverMap, () => {
+  fitAllTracks(selectedTrack.value ? [selectedTrack.value] : tracks.value)
+})
+
+// --- Photo layer: geotagged photos where they were taken ---
+const queryClient = useQueryClient()
+const showPhotos = ref(true)
+const importOpen = ref(false)
+const photosQuery = useFootprintPhotosQuery(resolvedRange, showPhotos)
+const photos = computed<FootprintPhoto[]>(() => photosQuery.data.value?.photos ?? [])
+const photosById = computed(() => new Map(photos.value.map((p) => [p.id, p])))
+let photoLayer: PhotoMarkerLayer | null = null
+
+const lightboxPhotos = ref<FootprintPhoto[]>([])
+const lightboxIndex = ref<number | null>(null)
+const deletingPhoto = ref(false)
+
+function syncPhotoLayer(): void {
+  if (!map || !styleReady || !photoLayer) return
+  photoLayer.setData(photosToGeoJson(photos.value))
+  photoLayer.setVisible(showPhotos.value)
+}
+
+watch([photos, showPhotos], syncPhotoLayer)
+
+function openPhoto(photoId: string): void {
+  const photo = photosById.value.get(photoId)
+  if (!photo) return
+  lightboxPhotos.value = [photo]
+  lightboxIndex.value = 0
+}
+
+/** Zooms into a cluster; one that cannot split further (same spot) opens as a gallery. */
+async function openCluster(clusterId: number, center: [number, number]): Promise<void> {
+  if (!map || !photoLayer) return
+  const zoom = await photoLayer.clusterExpansionZoom(clusterId)
+  if (zoom !== null && zoom <= PHOTO_CLUSTER_MAX_ZOOM && map.getZoom() < PHOTO_CLUSTER_MAX_ZOOM) {
+    map.easeTo({ center, zoom: zoom + 0.2, duration: 600 })
+    return
+  }
+  const ids = await photoLayer.clusterPhotoIds(clusterId, 200)
+  const group = ids.map((id) => photosById.value.get(id)).filter((p): p is FootprintPhoto => !!p)
+  if (group.length === 0) return
+  lightboxPhotos.value = group
+  lightboxIndex.value = 0
+}
+
+async function removePhoto(photo: FootprintPhoto): Promise<void> {
+  deletingPhoto.value = true
+  try {
+    await deleteFootprintPhoto(photo.id)
+    const rest = lightboxPhotos.value.filter((p) => p.id !== photo.id)
+    lightboxPhotos.value = rest
+    lightboxIndex.value =
+      rest.length === 0 ? null : Math.min(lightboxIndex.value ?? 0, rest.length - 1)
+    await queryClient.invalidateQueries({ queryKey: ['activities', 'heatmap', 'photos'] })
+  } finally {
+    deletingPhoto.value = false
+  }
+}
+
+function clearSelection(): void {
+  selectedTrackId.value = null
+  syncSelectedLayer()
+}
 
 watch(tracks, (next) => {
   if (selectedTrackId.value && !next.some((tr) => tr.id === selectedTrackId.value)) {
@@ -439,10 +577,55 @@ watch(tracks, (next) => {
 watch([renderMode, dotOpacity, heatRadius, useTheme().theme], applyRenderPaint, { flush: 'post' })
 
 onBeforeUnmount(() => {
+  desktopMedia?.removeEventListener('change', onDesktopChange)
+  photoLayer?.clear()
+  photoLayer = null
   styleReady = false
   map?.remove()
   map = null
 })
+
+/** Distance with its localized unit, e.g. `14.73 km`. */
+function distanceText(meters: number): string {
+  return formatMetric(formatSummaryDistance(meters, units.value))
+}
+
+/** Headline totals for the current filter, shown at the top of the panel. */
+const panelStats = computed(() => {
+  const d = data.value
+  if (!d) return []
+  return [
+    {
+      key: 'rides',
+      label: t('summary.metrics.activities'),
+      value: String(d.totalActivities),
+      unit: '',
+    },
+    {
+      key: 'distance',
+      ...splitMetric(formatSummaryDistance(d.totalDistance, units.value)),
+      label: t('summary.metrics.distance'),
+    },
+    {
+      key: 'elevation',
+      ...splitMetric(formatSummaryElevation(d.totalElevationGain, units.value)),
+      label: t('activities.metrics.elevationGain'),
+    },
+    {
+      key: 'duration',
+      label: t('summary.metrics.duration'),
+      value: summaryDurationText.value,
+      unit: '',
+    },
+  ]
+})
+
+function splitMetric(metric: { value: string; unit: Parameters<typeof unitLabel>[0] | null }): {
+  value: string
+  unit: string
+} {
+  return { value: metric.value, unit: metric.unit ? unitLabel(metric.unit) : '' }
+}
 
 function formatTrackDate(iso: string | null): string {
   if (!iso) return ''
@@ -452,321 +635,377 @@ function formatTrackDate(iso: string | null): string {
 
 <template>
   <section class="flex flex-col gap-3">
-    <!-- Title with a one-line total for the current filter (the full stats live on /summary). -->
-    <header class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-      <h1 class="text-page-title">{{ t('activities.heatmap.title') }}</h1>
-      <p v-if="data" class="text-meta tabular-nums text-muted-foreground">
-        {{ t('activities.heatmap.totalsLine', { count: data.totalActivities }) }}
-        · {{ formatMetric(formatSummaryDistance(data.totalDistance, units)) }} · ↑
-        {{ formatMetric(formatSummaryElevation(data.totalElevationGain, units)) }} ·
-        {{ summaryDurationText }}
-      </p>
-    </header>
+    <h1 class="sr-only">{{ t('activities.heatmap.title') }}</h1>
 
-    <!-- Filters bar -->
-    <Card class="flex flex-col gap-3">
-      <div class="flex flex-wrap items-center gap-2">
-        <!-- Specific type dropdown -->
-        <Select
-          v-model="typeFilter"
-          class="h-8 w-44 text-xs"
-          :aria-label="t('summary.filters.type')"
-        >
-          <option value="">{{ t('activities.heatmap.allRideTypes') }}</option>
-          <option v-for="code in typeOptions" :key="code" :value="code">
-            {{ t(presentActivityType(code).labelKey) }}
-          </option>
-        </Select>
-
-        <!-- Date range chips -->
-        <div class="ms-auto inline-flex flex-wrap items-center gap-1">
-          <button
-            v-for="chip in DATE_CHIPS"
-            :key="chip.value"
-            type="button"
-            class="inline-flex h-8 items-center rounded-input border px-2.5 text-xs font-medium transition-colors"
-            :class="
-              datePreset === chip.value
-                ? 'border-border bg-secondary text-secondary-foreground'
-                : 'border-border bg-card text-muted-foreground hover:text-foreground'
-            "
-            @click="datePreset = chip.value"
-          >
-            {{ t(chip.labelKey) }}
-          </button>
-        </div>
-      </div>
-
-      <div v-if="datePreset === 'custom'" class="flex flex-wrap items-end gap-3">
-        <div class="flex flex-col gap-1">
-          <Label for="heatmap-start">{{ t('activities.list.filters.fromDate') }}</Label>
-          <Input id="heatmap-start" v-model="customStart" type="date" class="h-8 w-40" />
-        </div>
-        <div class="flex flex-col gap-1">
-          <Label for="heatmap-end">{{ t('activities.list.filters.toDate') }}</Label>
-          <Input id="heatmap-end" v-model="customEnd" type="date" class="h-8 w-40" />
-        </div>
-      </div>
-    </Card>
-
-    <p v-if="data?.truncated" class="text-hint" role="status">
-      {{ t('activities.heatmap.truncated', { count: tracks.length }) }}
-    </p>
-
-    <!-- Main WebGL Heatmap Canvas (always mounted so the map instance keeps its container) -->
-    <div
-      class="relative isolate h-[62vh] min-h-[460px] w-full overflow-hidden rounded-card border border-border bg-muted"
-    >
-      <div ref="container" class="size-full" />
-
-      <!-- Error overlay -->
+    <!-- Map stage: fills the viewport on desktop, the panel floats over its right edge. -->
+    <div class="relative">
       <div
-        v-if="heatmapQuery.isError.value"
-        class="absolute inset-0 z-30 flex items-center justify-center bg-background/75 p-6 backdrop-blur-xs"
+        class="relative isolate h-[64svh] min-h-[420px] w-full overflow-hidden rounded-card border border-border bg-muted lg:h-[calc(100svh-5.25rem)] lg:min-h-[560px]"
       >
-        <ErrorState
-          :title="t('activities.heatmap.errorTitle')"
-          :description="t('activities.heatmap.errorDescription')"
-        >
-          <template #action>
-            <Button variant="outline" size="sm" @click="() => heatmapQuery.refetch()">
-              {{ t('activities.error.retry') }}
-            </Button>
-          </template>
-        </ErrorState>
-      </div>
+        <div ref="container" class="size-full" />
 
-      <!-- Loading overlay -->
-      <div
-        v-else-if="heatmapQuery.isPending.value"
-        class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/50 backdrop-blur-xs"
-      >
-        <Skeleton class="h-10 w-44 rounded-full" />
-      </div>
-
-      <!-- Empty state overlay -->
-      <div
-        v-else-if="tracks.length === 0"
-        class="absolute inset-0 z-10 flex items-center justify-center bg-background/75 p-6 backdrop-blur-xs"
-      >
-        <EmptyState
-          :title="t('activities.heatmap.emptyTitle')"
-          :description="t('activities.heatmap.emptyDescription')"
-        >
-          <template #icon>
-            <Flame class="size-8" />
-          </template>
-        </EmptyState>
-      </div>
-
-      <!-- Top-left map controls -->
-      <div
-        class="absolute top-3 left-3 z-20 flex max-w-[calc(100%-5rem)] flex-wrap items-center gap-1.5"
-      >
+        <!-- Error overlay -->
         <div
-          class="inline-flex h-8 items-center rounded-full border border-border bg-card/90 p-0.5 shadow-sm backdrop-blur"
+          v-if="heatmapQuery.isError.value"
+          class="absolute inset-0 z-30 flex items-center justify-center bg-background/60 p-6 backdrop-blur-sm"
         >
-          <button
-            v-for="mode in RENDER_MODES"
-            :key="mode.value"
-            type="button"
-            class="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors"
-            :class="
-              renderMode === mode.value
-                ? 'bg-primary text-primary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            "
-            @click="renderMode = mode.value"
+          <ErrorState
+            :title="t('activities.heatmap.errorTitle')"
+            :description="t('activities.heatmap.errorDescription')"
           >
-            <Flame v-if="mode.value === 'points'" class="size-3" />
-            <Route v-else-if="mode.value === 'lines'" class="size-3" />
-            <span>{{ t(mode.labelKey) }}</span>
-          </button>
+            <template #action>
+              <Button variant="outline" size="sm" @click="() => heatmapQuery.refetch()">
+                {{ t('activities.error.retry') }}
+              </Button>
+            </template>
+          </ErrorState>
         </div>
 
+        <!-- Loading overlay -->
+        <div
+          v-else-if="heatmapQuery.isPending.value"
+          class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/30"
+        >
+          <Skeleton class="h-10 w-44 rounded-full" />
+        </div>
+
+        <!-- Empty state overlay -->
+        <div
+          v-else-if="tracks.length === 0"
+          class="absolute inset-0 z-10 flex items-center justify-center bg-background/50 p-6 backdrop-blur-sm"
+        >
+          <div class="glass max-w-md rounded-2xl">
+            <EmptyState
+              :title="t('activities.heatmap.emptyTitle')"
+              :description="t('activities.heatmap.emptyDescription')"
+            >
+              <template #icon>
+                <Flame class="size-8" />
+              </template>
+            </EmptyState>
+          </div>
+        </div>
+
+        <!-- Floating toolbar: drawing mode, date range, terrain, basemap. -->
+        <div
+          class="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-start gap-2 transition-[right] duration-300"
+          :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : isDesktop ? 'right-14' : 'right-3'"
+        >
+          <div class="glass pointer-events-auto flex flex-wrap items-center gap-1 rounded-full p-1">
+            <span
+              class="hidden items-center gap-1.5 ps-2.5 pe-1 text-meta font-semibold text-foreground xl:inline-flex"
+            >
+              <Flame class="size-3.5 text-primary" aria-hidden="true" />
+              {{ t('activities.heatmap.title') }}
+            </span>
+            <Segmented
+              v-model="renderMode"
+              size="sm"
+              :options="renderModeOptions"
+              :label="t('activities.heatmap.modeLabel')"
+            />
+          </div>
+
+          <div class="glass pointer-events-auto rounded-full p-1">
+            <Segmented
+              v-model="datePreset"
+              size="sm"
+              :options="dateOptions"
+              :label="t('activities.heatmap.rangeLabel')"
+            />
+          </div>
+
+          <div class="glass pointer-events-auto flex items-center gap-1 rounded-full p-1">
+            <button
+              type="button"
+              class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
+              :class="
+                is3D
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              "
+              :aria-pressed="is3D"
+              @click="toggle3D"
+            >
+              <Mountain class="size-3.5" aria-hidden="true" />
+              {{ is3D ? t('activities.map3d.mode3d') : t('activities.map3d.mode2d') }}
+            </button>
+            <Segmented
+              v-model="basemapModel"
+              size="sm"
+              :options="basemapOptions"
+              :label="t('activities.heatmap.basemapLabel')"
+            />
+            <button
+              type="button"
+              class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
+              :class="
+                showPhotos
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-foreground/70 hover:text-foreground'
+              "
+              :aria-pressed="showPhotos"
+              @click="showPhotos = !showPhotos"
+            >
+              <Images class="size-3.5" aria-hidden="true" />
+              {{ t('activities.heatmap.photos.layer') }}
+              <span v-if="photos.length > 0" class="tabular-nums opacity-80">{{
+                photos.length
+              }}</span>
+            </button>
+            <button
+              v-if="tracks.length > 0"
+              type="button"
+              class="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+              :title="t('activities.map.recenter')"
+              :aria-label="t('activities.map.recenter')"
+              @click="fitAllTracks()"
+            >
+              <LocateFixed class="size-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div
+            v-if="datePreset === 'custom'"
+            class="glass pointer-events-auto flex flex-wrap items-end gap-2 rounded-2xl px-3 py-2"
+          >
+            <div class="flex flex-col gap-1">
+              <Label for="heatmap-start" class="text-xs">{{
+                t('activities.list.filters.fromDate')
+              }}</Label>
+              <Input id="heatmap-start" v-model="customStart" type="date" class="h-7 w-36" />
+            </div>
+            <div class="flex flex-col gap-1">
+              <Label for="heatmap-end" class="text-xs">{{
+                t('activities.list.filters.toDate')
+              }}</Label>
+              <Input id="heatmap-end" v-model="customEnd" type="date" class="h-7 w-36" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Re-open the panel (desktop, when collapsed). -->
         <button
+          v-if="isDesktop && !panelOpen"
           type="button"
-          class="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium shadow-sm backdrop-blur transition-colors"
-          :class="
-            is3D ? 'bg-primary text-primary-foreground' : 'bg-card/90 text-foreground hover:bg-card'
-          "
-          @click="toggle3D"
+          class="glass absolute top-3 right-3 z-20 inline-flex size-9 items-center justify-center rounded-full text-foreground"
+          :title="t('activities.heatmap.showPanel')"
+          :aria-label="t('activities.heatmap.showPanel')"
+          @click="panelOpen = true"
         >
-          <Mountain class="size-3.5" />
-          <span>{{ is3D ? t('activities.map3d.mode3d') : t('activities.map3d.mode2d') }}</span>
+          <PanelRightOpen class="size-4" aria-hidden="true" />
         </button>
+      </div>
 
-        <div
-          class="inline-flex h-8 items-center rounded-full border border-border bg-card/90 p-0.5 shadow-sm backdrop-blur"
+      <!-- Stats + tracks panel: floats over the map on desktop, flows below it on mobile. -->
+      <AnimatePresence>
+        <motion.aside
+          v-if="panelOpen || !isDesktop"
+          key="heatmap-panel"
+          :initial="isDesktop ? { opacity: 0, x: 24, scale: 0.98 } : { opacity: 0, y: 12 }"
+          :animate="{ opacity: 1, x: 0, y: 0, scale: 1 }"
+          :exit="{ opacity: 0, x: 24, scale: 0.98 }"
+          :transition="{ type: 'spring', bounce: 0.2, duration: 0.45 }"
+          class="glass mt-3 flex flex-col overflow-hidden rounded-2xl lg:absolute lg:top-3 lg:right-3 lg:bottom-3 lg:z-20 lg:mt-0 lg:w-80"
         >
-          <Layers class="ms-2 me-1 size-3.5 text-muted-foreground" aria-hidden="true" />
-          <button
-            v-for="preset in BASEMAP_PRESETS"
-            :key="preset.id"
-            type="button"
-            class="rounded-full px-2 py-1 text-xs font-medium transition-colors"
-            :class="
-              basemap === preset.id
-                ? 'bg-secondary text-secondary-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            "
-            @click="setBasemap(preset.id)"
-          >
-            {{ t(preset.labelKey) }}
-          </button>
-        </div>
-      </div>
+          <!-- Totals for the current filter -->
+          <div class="flex flex-col gap-3 border-b border-[var(--glass-border)] p-3">
+            <div class="flex items-center justify-between gap-2">
+              <Select
+                v-model="typeFilter"
+                class="h-8 w-auto min-w-0 flex-1 bg-transparent text-xs"
+                :aria-label="t('summary.filters.type')"
+              >
+                <option value="">{{ t('activities.heatmap.allRideTypes') }}</option>
+                <option v-for="code in typeOptions" :key="code" :value="code">
+                  {{ t(presentActivityType(code).labelKey) }}
+                </option>
+              </Select>
+              <button
+                v-if="isDesktop"
+                type="button"
+                class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+                :title="t('activities.heatmap.hidePanel')"
+                :aria-label="t('activities.heatmap.hidePanel')"
+                @click="panelOpen = false"
+              >
+                <PanelRightClose class="size-4" aria-hidden="true" />
+              </button>
+            </div>
 
-      <!-- Top-right recenter button -->
-      <button
-        v-if="tracks.length > 0"
-        type="button"
-        class="absolute top-3 right-3 z-20 flex size-8 items-center justify-center rounded-full border border-border bg-card/90 text-foreground shadow-sm backdrop-blur hover:bg-card"
-        :title="t('activities.map.recenter')"
-        :aria-label="t('activities.map.recenter')"
-        @click="fitAllTracks()"
-      >
-        <LocateFixed class="size-4" />
-      </button>
+            <dl class="grid grid-cols-2 gap-x-3 gap-y-2.5 sm:grid-cols-4 lg:grid-cols-2">
+              <div v-for="stat in panelStats" :key="stat.key" class="min-w-0">
+                <dt class="text-caption">{{ stat.label }}</dt>
+                <dd class="truncate text-metric font-semibold tabular-nums text-foreground">
+                  {{ stat.value
+                  }}<span v-if="stat.unit" class="ms-1 text-hint font-normal">{{ stat.unit }}</span>
+                </dd>
+              </div>
+            </dl>
 
-      <!-- Bottom-left heat tuning sliders -->
-      <div
-        v-if="renderMode === 'points' && tracks.length > 0"
-        class="absolute bottom-3 left-3 z-20 hidden items-center gap-3 rounded-card border border-border bg-card/90 px-3 py-2 text-xs shadow-sm backdrop-blur sm:flex"
-      >
-        <label class="flex items-center gap-2">
-          <span class="text-muted-foreground">{{ t('activities.heatmap.intensity') }}</span>
-          <input
-            v-model.number="dotOpacity"
-            type="range"
-            min="0.1"
-            max="1"
-            step="0.05"
-            class="w-20 accent-primary"
-          />
-        </label>
-        <label class="flex items-center gap-2">
-          <span class="text-muted-foreground">{{ t('activities.heatmap.radius') }}</span>
-          <input
-            v-model.number="heatRadius"
-            type="range"
-            min="0.5"
-            max="2.5"
-            step="0.1"
-            class="w-20 accent-primary"
-          />
-        </label>
-      </div>
+            <!-- Footprint tuning (points mode only) -->
+            <div
+              v-if="renderMode === 'points' && tracks.length > 0"
+              class="grid grid-cols-2 gap-3 text-xs"
+            >
+              <label class="flex flex-col gap-1">
+                <span class="text-muted-foreground">{{ t('activities.heatmap.intensity') }}</span>
+                <input
+                  v-model.number="dotOpacity"
+                  type="range"
+                  min="0.1"
+                  max="1"
+                  step="0.05"
+                  class="w-full accent-primary"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                <span class="text-muted-foreground">{{ t('activities.heatmap.radius') }}</span>
+                <input
+                  v-model.number="heatRadius"
+                  type="range"
+                  min="0.5"
+                  max="2.5"
+                  step="0.1"
+                  class="w-full accent-primary"
+                />
+              </label>
+            </div>
 
-      <!-- Selected activity floating detail card -->
-      <div
-        v-if="selectedTrack"
-        class="absolute top-14 right-3 z-20 w-72 rounded-card border border-border bg-card/95 p-3 shadow-lg backdrop-blur"
-      >
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <p class="truncate text-item-title">{{ selectedTrack.name }}</p>
-            <p class="text-hint">
-              {{ t(presentActivityType(selectedTrack.activityType).labelKey) }} ·
-              {{ formatTrackDate(selectedTrack.startTime) }}
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-hint">
+                {{ t('activities.heatmap.photos.count', { count: photos.length }) }}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                class="h-7 rounded-full"
+                @click="importOpen = true"
+              >
+                <ImagePlus class="size-3.5" aria-hidden="true" />
+                {{ t('activities.heatmap.photos.import') }}
+              </Button>
+            </div>
+
+            <p v-if="data?.truncated" class="text-hint" role="status">
+              {{ t('activities.heatmap.truncated', { count: tracks.length }) }}
             </p>
           </div>
-          <button
-            type="button"
-            class="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-            :aria-label="t('activities.gallery.close')"
-            @click="
-              () => {
-                selectedTrackId = null
-                syncSelectedLayer()
-              }
-            "
-          >
-            <X class="size-4" />
-          </button>
-        </div>
 
-        <div class="mt-2.5 grid grid-cols-3 gap-2 text-xs">
-          <div>
-            <p class="text-caption">{{ t('activities.metrics.distance') }}</p>
-            <p class="font-semibold tabular-nums text-foreground">
-              {{ formatSummaryDistance(selectedTrack.distance, units).value }}
-              {{
-                formatSummaryDistance(selectedTrack.distance, units).unit
-                  ? unitLabel(formatSummaryDistance(selectedTrack.distance, units).unit!)
-                  : ''
-              }}
-            </p>
-          </div>
-          <div>
-            <p class="text-caption">{{ t('activities.metrics.elevationGain') }}</p>
-            <p class="font-semibold tabular-nums text-foreground">
-              {{
-                selectedTrack.elevationGain !== null
-                  ? `${Math.round(selectedTrack.elevationGain)} m`
-                  : '—'
-              }}
-            </p>
-          </div>
-          <div>
-            <p class="text-caption">{{ t('activities.metrics.avgSpeed') }}</p>
-            <p class="font-semibold tabular-nums text-foreground">
-              {{
-                selectedTrack.averageSpeed !== null
-                  ? `${(selectedTrack.averageSpeed * 3.6).toFixed(1)} km/h`
-                  : '—'
-              }}
-            </p>
-          </div>
-        </div>
+          <!-- Selected track -->
+          <AnimatePresence>
+            <motion.div
+              v-if="selectedTrack"
+              :key="selectedTrack.id"
+              :initial="{ opacity: 0, height: 0 }"
+              :animate="{ opacity: 1, height: 'auto' }"
+              :exit="{ opacity: 0, height: 0 }"
+              :transition="{ type: 'spring', bounce: 0.15, duration: 0.4 }"
+              class="overflow-hidden border-b border-[var(--glass-border)]"
+            >
+              <div class="flex flex-col gap-2.5 p-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="truncate text-item-title">{{ selectedTrack.name }}</p>
+                    <p class="text-hint">
+                      {{ t(presentActivityType(selectedTrack.activityType).labelKey) }} ·
+                      {{ formatTrackDate(selectedTrack.startTime) }}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="rounded-full p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+                    :aria-label="t('activities.gallery.close')"
+                    @click="clearSelection"
+                  >
+                    <X class="size-4" />
+                  </button>
+                </div>
+                <div class="grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <p class="text-caption">{{ t('activities.metrics.distance') }}</p>
+                    <p class="font-semibold tabular-nums text-foreground">
+                      {{ distanceText(selectedTrack.distance) }}
+                    </p>
+                  </div>
+                  <div>
+                    <p class="text-caption">{{ t('activities.metrics.elevationGain') }}</p>
+                    <p class="font-semibold tabular-nums text-foreground">
+                      {{
+                        selectedTrack.elevationGain !== null
+                          ? formatMetric(formatSummaryElevation(selectedTrack.elevationGain, units))
+                          : '—'
+                      }}
+                    </p>
+                  </div>
+                  <div>
+                    <p class="text-caption">{{ t('activities.metrics.avgSpeed') }}</p>
+                    <p class="font-semibold tabular-nums text-foreground">
+                      {{
+                        selectedTrack.averageSpeed !== null
+                          ? `${(selectedTrack.averageSpeed * 3.6).toFixed(1)} km/h`
+                          : '—'
+                      }}
+                    </p>
+                  </div>
+                </div>
+                <Button as-child size="sm" class="w-full">
+                  <RouterLink :to="{ name: 'activity', params: { id: selectedTrack.id } }">
+                    <span>{{ t('activities.heatmap.openActivity') }}</span>
+                    <ExternalLink class="ms-1.5 size-3.5" />
+                  </RouterLink>
+                </Button>
+              </div>
+            </motion.div>
+          </AnimatePresence>
 
-        <Button as-child size="sm" class="mt-3 w-full">
-          <RouterLink :to="{ name: 'activity', params: { id: selectedTrack.id } }">
-            <span>{{ t('activities.heatmap.openActivity') }}</span>
-            <ExternalLink class="ms-1.5 size-3.5" />
-          </RouterLink>
-        </Button>
-      </div>
+          <!-- Track list -->
+          <div v-if="tracks.length > 0" class="flex min-h-0 flex-1 flex-col">
+            <p class="px-3 pt-2.5 pb-1 text-caption">
+              {{ t('activities.heatmap.recentTracks') }} · {{ tracks.length }}
+            </p>
+            <ul class="max-h-80 min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5 lg:max-h-none">
+              <li v-for="tr in tracks" :key="tr.id">
+                <button
+                  type="button"
+                  class="group flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition-colors"
+                  :class="
+                    selectedTrackId === tr.id
+                      ? 'bg-primary/15 text-foreground'
+                      : 'hover:bg-foreground/5'
+                  "
+                  @click="focusTrack(tr)"
+                >
+                  <span class="min-w-0">
+                    <span class="block truncate text-meta font-medium text-foreground">{{
+                      tr.name
+                    }}</span>
+                    <span class="block text-caption">{{ formatTrackDate(tr.startTime) }}</span>
+                  </span>
+                  <span
+                    class="shrink-0 text-xs font-semibold tabular-nums"
+                    :class="
+                      selectedTrackId === tr.id
+                        ? 'text-primary'
+                        : 'text-muted-foreground group-hover:text-foreground'
+                    "
+                  >
+                    {{ distanceText(tr.distance) }}
+                  </span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        </motion.aside>
+      </AnimatePresence>
     </div>
 
-    <!-- Quick track switcher list -->
-    <Card v-if="tracks.length > 0" class="flex flex-col gap-2">
-      <div class="flex items-center justify-between">
-        <h2 class="text-item-title">{{ t('activities.heatmap.recentTracks') }}</h2>
-        <span v-if="tracks.length > TRACK_LIST_LIMIT" class="text-hint tabular-nums">
-          {{ t('activities.heatmap.listLimit', { count: TRACK_LIST_LIMIT }) }}
-        </span>
-      </div>
-      <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-        <button
-          v-for="tr in tracks.slice(0, TRACK_LIST_LIMIT)"
-          :key="tr.id"
-          type="button"
-          class="flex items-center justify-between gap-2 rounded-input border px-3 py-2 text-left transition-colors"
-          :class="
-            selectedTrackId === tr.id
-              ? 'border-primary bg-secondary/50'
-              : 'border-border bg-card hover:bg-muted/60'
-          "
-          @click="focusTrack(tr)"
-        >
-          <div class="min-w-0">
-            <p class="truncate text-meta font-medium text-foreground">{{ tr.name }}</p>
-            <p class="text-caption">
-              {{ formatTrackDate(tr.startTime) }} ·
-              {{ t(presentActivityType(tr.activityType).labelKey) }}
-            </p>
-          </div>
-          <span class="shrink-0 text-xs font-semibold tabular-nums text-foreground">
-            {{ formatSummaryDistance(tr.distance, units).value }}
-            {{
-              formatSummaryDistance(tr.distance, units).unit
-                ? unitLabel(formatSummaryDistance(tr.distance, units).unit!)
-                : ''
-            }}
-          </span>
-        </button>
-      </div>
-    </Card>
+    <PhotoImportDialog v-model:open="importOpen" />
+    <PhotoLightbox
+      v-model:index="lightboxIndex"
+      :photos="lightboxPhotos"
+      :deleting="deletingPhoto"
+      @delete="removePhoto"
+    />
   </section>
 </template>

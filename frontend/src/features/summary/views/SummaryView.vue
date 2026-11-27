@@ -9,6 +9,7 @@ import {
   Calendar,
   CalendarDays,
   CalendarRange,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Infinity as InfinityIcon,
@@ -41,8 +42,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ListPanel } from '@/components/ui/list-panel'
 import { Select } from '@/components/ui/select'
+import { Segmented } from '@/components/ui/segmented'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useRecordsPerPage } from '@/features/config/composables/useRecordsPerPage'
 import { useListPagination } from '@/composables/useListPagination'
@@ -117,20 +118,9 @@ function parseYearParam(value: unknown, maxYear: number): number {
 
 const viewType = ref<SummaryViewType>(parseViewTypeParam(route.query.viewType))
 
-/**
- * String proxy for the Tabs primitive, whose model is a plain `string`. Reads
- * and writes flow through the typed `viewType` ref so the rest of the view keeps
- * full `SummaryViewType` narrowing; unknown values are ignored.
- */
-const viewTypeModel = computed<string>({
-  get: () => viewType.value,
-  set: (value) => {
-    const match = VIEW_TYPE_OPTIONS.find((option) => option.value === value)
-    if (match) {
-      viewType.value = match.value
-    }
-  },
-})
+const viewTypeOptions = computed(() =>
+  VIEW_TYPE_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey), icon: o.icon })),
+)
 
 // Period anchors per view type. Native pickers can be cleared, so each value is
 // run through a guard before use to fall back to the current period. Initial
@@ -186,6 +176,32 @@ const summaryParams = computed<ActivitySummaryParams>(() => {
 })
 
 const summaryQuery = useActivitySummaryQuery(viewType, summaryParams)
+
+// The previous period of the same granularity, for the KPI change badges.
+const hasPreviousPeriod = computed(() => viewType.value !== 'lifetime')
+const previousParams = computed<ActivitySummaryParams>(() => {
+  switch (viewType.value) {
+    case 'week':
+      return {
+        date: weekStart(shiftWeeks(safeWeekAnchor.value, -1), firstDayOfWeek.value),
+        type: selectedType.value,
+      }
+    case 'month':
+      return { date: monthStart(shiftMonths(safeMonth.value, -1)), type: selectedType.value }
+    case 'year':
+      return { year: year.value - 1, type: selectedType.value }
+    default:
+      return { type: selectedType.value }
+  }
+})
+const previousQuery = useActivitySummaryQuery(viewType, previousParams, hasPreviousPeriod)
+const previousTotals = computed(() =>
+  hasPreviousPeriod.value ? (previousQuery.data.value?.totals ?? null) : null,
+)
+
+/** Breakdown tables are reference data: collapsed by default under the charts. */
+const showDetails = ref(false)
+
 const summary = computed(() => summaryQuery.data.value ?? null)
 const isSummaryPending = computed(() => summaryQuery.isPending.value)
 const isSummaryError = computed(() => summaryQuery.isError.value)
@@ -226,7 +242,10 @@ const summaryQueryState = computed<Record<string, string>>(() => {
 useRouteQueryReplacement(summaryQueryState)
 
 const showPeriodNav = computed(() => viewType.value !== 'lifetime')
-const showTypeBreakdown = computed(() => typeFilter.value === '')
+// A per-type split only says something when the period has more than one ride type.
+const showTypeBreakdown = computed(
+  () => typeFilter.value === '' && (summary.value?.typeBreakdown.length ?? 0) > 1,
+)
 const showActivities = computed(() => viewType.value !== 'lifetime')
 
 /** The week view's date range; its picker shows only the anchor day. */
@@ -376,98 +395,84 @@ function refetchList(): void {
 
 <template>
   <section class="flex flex-col gap-3">
-    <h1 class="text-page-title">{{ t('summary.title') }}</h1>
+    <!-- Sticky glass toolbar: period granularity, navigation and ride-type filter. -->
+    <div
+      class="glass sticky top-16 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3 py-2"
+    >
+      <h1 class="text-item-title font-semibold">{{ t('summary.title') }}</h1>
+      <Segmented
+        v-model="viewType"
+        :options="viewTypeOptions"
+        :label="t('summary.viewType.label')"
+        size="sm"
+      />
 
-    <!-- Controls: view-type switch, type filter, and period navigation. -->
-    <Card class="flex flex-col gap-3">
-      <Tabs v-model="viewTypeModel">
-        <TabsList class="grid w-full grid-cols-4" :aria-label="t('summary.viewType.label')">
-          <TabsTrigger
-            v-for="option in VIEW_TYPE_OPTIONS"
-            :key="option.value"
-            :value="option.value"
-            class="gap-1.5"
-          >
-            <component :is="option.icon" class="size-4" aria-hidden="true" />
-            {{ t(option.labelKey) }}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div class="flex flex-col gap-1.5">
-          <Label for="summary-type-filter">{{ t('summary.filters.type') }}</Label>
-          <Select
-            id="summary-type-filter"
-            v-model="typeFilter"
-            class="w-full sm:w-56"
-            :aria-label="t('summary.filters.type')"
-          >
-            <option value="">{{ t('summary.filters.allTypes') }}</option>
-            <option v-for="code in typeOptions" :key="code" :value="code">
-              {{ t(presentActivityType(code).labelKey) }}
-            </option>
-          </Select>
-        </div>
-
-        <div v-if="showPeriodNav" class="flex items-end gap-2">
-          <Button
-            variant="outline"
-            size="icon"
-            :aria-label="t('summary.period.previous')"
-            @click="goPrevious"
-          >
-            <ChevronLeft class="size-4" aria-hidden="true" />
-          </Button>
-
-          <div class="flex flex-col gap-1.5">
-            <Label for="summary-period-picker" class="sr-only">{{
-              t('summary.period.picker')
-            }}</Label>
-            <Input
-              v-if="viewType === 'week'"
-              id="summary-period-picker"
-              v-model="weekAnchor"
-              type="date"
-              :max="maxWeekAnchor"
-              class="h-9 w-44"
-              :aria-label="t('summary.period.picker')"
-            />
-            <Input
-              v-else-if="viewType === 'month'"
-              id="summary-period-picker"
-              v-model="month"
-              type="month"
-              :max="maxMonth"
-              class="h-9 w-44"
-              :aria-label="t('summary.period.picker')"
-            />
-            <Input
-              v-else
-              id="summary-period-picker"
-              v-model="yearModel"
-              type="number"
-              min="1900"
-              :max="thisYear"
-              class="h-9 w-28"
-              :aria-label="t('summary.period.picker')"
-            />
-          </div>
-
-          <Button
-            variant="outline"
-            size="icon"
-            :disabled="isAtLatestPeriod"
-            :aria-label="t('summary.period.next')"
-            @click="goNext"
-          >
-            <ChevronRight class="size-4" aria-hidden="true" />
-          </Button>
-        </div>
+      <div v-if="showPeriodNav" class="flex items-center gap-1">
+        <Button
+          variant="ghost"
+          size="icon"
+          class="size-8 rounded-full"
+          :aria-label="t('summary.period.previous')"
+          @click="goPrevious"
+        >
+          <ChevronLeft class="size-4" aria-hidden="true" />
+        </Button>
+        <Label for="summary-period-picker" class="sr-only">{{ t('summary.period.picker') }}</Label>
+        <Input
+          v-if="viewType === 'week'"
+          id="summary-period-picker"
+          v-model="weekAnchor"
+          type="date"
+          :max="maxWeekAnchor"
+          class="h-8 w-40 bg-transparent"
+          :aria-label="t('summary.period.picker')"
+        />
+        <Input
+          v-else-if="viewType === 'month'"
+          id="summary-period-picker"
+          v-model="month"
+          type="month"
+          :max="maxMonth"
+          class="h-8 w-40 bg-transparent"
+          :aria-label="t('summary.period.picker')"
+        />
+        <Input
+          v-else
+          id="summary-period-picker"
+          v-model="yearModel"
+          type="number"
+          min="1900"
+          :max="thisYear"
+          class="h-8 w-24 bg-transparent"
+          :aria-label="t('summary.period.picker')"
+        />
+        <Button
+          variant="ghost"
+          size="icon"
+          class="size-8 rounded-full"
+          :disabled="isAtLatestPeriod"
+          :aria-label="t('summary.period.next')"
+          @click="goNext"
+        >
+          <ChevronRight class="size-4" aria-hidden="true" />
+        </Button>
+        <span v-if="viewType === 'week'" class="ms-1 hidden text-hint tabular-nums md:inline">{{
+          weekRangeLabel
+        }}</span>
       </div>
 
-      <p v-if="viewType === 'week'" class="text-hint">{{ weekRangeLabel }}</p>
-    </Card>
+      <Select
+        id="summary-type-filter"
+        v-model="typeFilter"
+        class="ms-auto h-8 w-auto bg-transparent text-xs"
+        :aria-label="t('summary.filters.type')"
+      >
+        <option value="">{{ t('summary.filters.allTypes') }}</option>
+        <option v-for="code in typeOptions" :key="code" :value="code">
+          {{ t(presentActivityType(code).labelKey) }}
+        </option>
+      </Select>
+    </div>
 
     <!-- Summary error / loading / content. -->
     <Card v-if="isSummaryError">
@@ -483,10 +488,11 @@ function refetchList(): void {
     </Card>
 
     <div v-else-if="isSummaryPending" class="flex flex-col gap-3" aria-busy="true">
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <Card v-for="n in 5" :key="n" class="flex flex-col gap-2">
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <Card v-for="n in 6" :key="n" class="flex flex-col gap-2">
           <Skeleton class="h-3 w-16" />
-          <Skeleton class="h-6 w-20" />
+          <Skeleton class="h-7 w-24" />
+          <Skeleton class="h-7 w-full" />
         </Card>
       </div>
       <Card class="flex flex-col gap-3">
@@ -496,7 +502,13 @@ function refetchList(): void {
     </div>
 
     <template v-else-if="summary">
-      <SummaryTotals :totals="summary.totals" :units="units" />
+      <SummaryTotals
+        :totals="summary.totals"
+        :previous="previousTotals"
+        :rows="summary.breakdown"
+        :view-type="viewType"
+        :units="units"
+      />
       <SummaryYearCalendar
         v-if="viewType === 'year'"
         :year="year"
@@ -515,12 +527,27 @@ function refetchList(): void {
         :daily="summary.daily"
         :previous-year-daily="previousYearDaily"
       />
-      <SummaryBreakdownTable :view-type="viewType" :rows="summary.breakdown" :units="units" />
-      <SummaryTypeBreakdownTable
-        v-if="showTypeBreakdown"
-        :rows="summary.typeBreakdown"
-        :units="units"
-      />
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 self-start rounded-full px-2 py-1 text-meta text-muted-foreground transition-colors hover:text-foreground"
+        :aria-expanded="showDetails"
+        @click="showDetails = !showDetails"
+      >
+        <ChevronDown
+          class="size-4 transition-transform duration-300"
+          :class="showDetails && 'rotate-180'"
+          aria-hidden="true"
+        />
+        {{ showDetails ? t('summary.details.hide') : t('summary.details.show') }}
+      </button>
+      <template v-if="showDetails">
+        <SummaryBreakdownTable :view-type="viewType" :rows="summary.breakdown" :units="units" />
+        <SummaryTypeBreakdownTable
+          v-if="showTypeBreakdown"
+          :rows="summary.typeBreakdown"
+          :units="units"
+        />
+      </template>
     </template>
 
     <!-- Activities recorded in the selected period (hidden for lifetime). -->

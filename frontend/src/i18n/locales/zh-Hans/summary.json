@@ -62,5 +62,21 @@
     "noActivity": "无活动记录",
     "activitiesCount": "{count} 项活动",
     "viewWeek": "查看该周"
+  },
+  "kpi": {
+    "elevationGain": "累计爬升",
+    "rides": "骑行次数",
+    "avgSpeed": "平均速度",
+    "avgRide": "单次平均",
+    "vs": {
+      "week": "较上周",
+      "month": "较上月",
+      "year": "较去年",
+      "lifetime": "—"
+    }
+  },
+  "details": {
+    "show": "展开明细表",
+    "hide": "收起明细表"
   }
 }

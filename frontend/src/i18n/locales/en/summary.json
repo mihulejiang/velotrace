@@ -62,5 +62,21 @@
     "noActivity": "No activities",
     "activitiesCount": "{count} activities",
     "viewWeek": "View week"
+  },
+  "kpi": {
+    "elevationGain": "Elevation gain",
+    "rides": "Rides",
+    "avgSpeed": "Avg speed",
+    "avgRide": "Avg ride",
+    "vs": {
+      "week": "vs previous week",
+      "month": "vs previous month",
+      "year": "vs previous year",
+      "lifetime": "—"
+    }
+  },
+  "details": {
+    "show": "Show breakdown tables",
+    "hide": "Hide breakdown tables"
   }
 }
