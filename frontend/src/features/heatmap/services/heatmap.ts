@@ -21,7 +21,7 @@ export async function fetchActivityHeatmap(
   if (filters.startDate) params.set('start_date', filters.startDate)
   if (filters.endDate) params.set('end_date', filters.endDate)
   if (filters.activityType) {
-    params.set('activity_type', filters.activityType)
+    params.set('type', filters.activityType)
   } else if (filters.sport) {
     params.set('sport', filters.sport)
   }

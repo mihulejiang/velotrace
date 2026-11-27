@@ -5,8 +5,11 @@ import { RouterLink, useRoute } from 'vue-router'
 import {
   ExternalLink,
   Flame,
+  Grid3x3,
   ImagePlus,
   Images,
+  Pause,
+  Play,
   LocateFixed,
   Mountain,
   PanelRightClose,
@@ -55,7 +58,12 @@ import {
 import { useQueryClient } from '@tanstack/vue-query'
 import PhotoImportDialog from '../components/PhotoImportDialog.vue'
 import PhotoLightbox from '../components/PhotoLightbox.vue'
-import { useFootprintPhotosQuery, useHeatmapQuery } from '../composables/useHeatmapQuery'
+import {
+  useExplorerQuery,
+  useFootprintPhotosQuery,
+  useHeatmapQuery,
+} from '../composables/useHeatmapQuery'
+import { squareToGeoJson, tileBounds, tilesToGeoJson } from '../utils/explorerTiles'
 import { deleteFootprintPhoto } from '../services/footprintPhotos'
 import type { FootprintPhoto } from '../types'
 import { PHOTO_CLUSTER_MAX_ZOOM, PhotoMarkerLayer, photosToGeoJson } from '../utils/photoMarkers'
@@ -188,15 +196,21 @@ const basemapModel = computed<BasemapId>({
   set: (next) => setBasemap(next),
 })
 
+/** Ride start as epoch ms: what the timeline replay filters on. */
+function trackTime(tr: HeatmapTrack): number {
+  const ms = tr.startTime ? Date.parse(tr.startTime) : NaN
+  return Number.isFinite(ms) ? ms : 0
+}
+
 function buildLineGeoJson(): GeoJSON.FeatureCollection<
   GeoJSON.LineString,
-  { id: string; name: string }
+  { id: string; name: string; t: number }
 > {
   return {
     type: 'FeatureCollection',
     features: tracks.value.map((tr) => ({
       type: 'Feature',
-      properties: { id: tr.id, name: tr.name },
+      properties: { id: tr.id, name: tr.name, t: trackTime(tr) },
       geometry: { type: 'LineString', coordinates: tr.points },
     })),
   }
@@ -205,10 +219,11 @@ function buildLineGeoJson(): GeoJSON.FeatureCollection<
 function buildPointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point> {
   const features: GeoJSON.Feature<GeoJSON.Point>[] = []
   for (const tr of tracks.value) {
+    const startMs = trackTime(tr)
     for (const coord of tr.points) {
       features.push({
         type: 'Feature',
-        properties: {},
+        properties: { t: startMs },
         geometry: { type: 'Point', coordinates: coord },
       })
     }
@@ -343,6 +358,7 @@ function syncHeatmapLayers(): void {
   }
 
   applyRenderPaint()
+  applyReplayFilter()
   syncSelectedLayer()
 }
 
@@ -481,6 +497,7 @@ async function initMap(): Promise<void> {
     syncHeatmapLayers()
     // A style change drops every source, the photo source included.
     syncPhotoLayer()
+    syncExplorerLayer()
     // Tracks that arrived while the first style was loading were not fitted by the `tracks` watcher.
     if (firstLoad && tracks.value.length > 0) {
       fitAllTracks()
@@ -498,6 +515,170 @@ onMounted(() => {
 // Opening/closing the panel changes the free map area: reframe what was in view.
 watch(panelOverMap, () => {
   fitAllTracks(selectedTrack.value ? [selectedTrack.value] : tracks.value)
+})
+
+// --- Explorer tiles: zoom-14 tiles the rides passed through ---
+const explorerQuery = useExplorerQuery(filters)
+const explorer = computed(() => explorerQuery.data.value ?? null)
+const showExplorer = ref(false)
+const EXPLORER_LAYERS = ['explorer-fill', 'explorer-grid', 'explorer-square-line'] as const
+
+function syncExplorerLayer(): void {
+  if (!map || !styleReady) return
+  const ex = explorer.value
+  const zoom = ex?.zoom ?? 14
+  const tilesGeo = tilesToGeoJson(ex?.tiles ?? [], zoom, 'tile')
+  tilesGeo.features.push(...tilesToGeoJson(ex?.clusterTiles ?? [], zoom, 'cluster').features)
+  const squareGeo = squareToGeoJson(ex?.square ?? null, zoom)
+  const tilesSrc = map.getSource('explorer-tiles') as GeoJSONSource | undefined
+  const squareSrc = map.getSource('explorer-square') as GeoJSONSource | undefined
+  if (tilesSrc && squareSrc) {
+    tilesSrc.setData(tilesGeo)
+    squareSrc.setData(squareGeo)
+  } else {
+    map.addSource('explorer-tiles', { type: 'geojson', data: tilesGeo })
+    map.addSource('explorer-square', { type: 'geojson', data: squareGeo })
+    // Under the tracks and dots, so the footprint stays on top.
+    const below = map.getLayer('heatmap-tracks-glow') ? 'heatmap-tracks-glow' : undefined
+    map.addLayer(
+      {
+        id: 'explorer-fill',
+        type: 'fill',
+        source: 'explorer-tiles',
+        paint: {
+          'fill-opacity': ['match', ['get', 'kind'], 'cluster', 0.3, 0.14],
+        },
+      },
+      below,
+    )
+    map.addLayer(
+      {
+        id: 'explorer-grid',
+        type: 'line',
+        source: 'explorer-tiles',
+        filter: ['==', ['get', 'kind'], 'tile'],
+        paint: { 'line-width': 0.6, 'line-opacity': 0.45 },
+      },
+      below,
+    )
+    map.addLayer(
+      {
+        id: 'explorer-square-line',
+        type: 'line',
+        source: 'explorer-square',
+        paint: { 'line-width': 2.5, 'line-dasharray': [2, 1.5] },
+      },
+      below,
+    )
+  }
+  const brand = themeToken('--primary')
+  map.setPaintProperty('explorer-fill', 'fill-color', brand)
+  map.setPaintProperty('explorer-grid', 'line-color', brand)
+  map.setPaintProperty('explorer-square-line', 'line-color', themeToken('--foreground'))
+  for (const id of EXPLORER_LAYERS) {
+    map.setLayoutProperty(id, 'visibility', showExplorer.value ? 'visible' : 'none')
+  }
+}
+
+watch([explorer, showExplorer, useTheme().theme], syncExplorerLayer, { flush: 'post' })
+
+/** Shows the explorer layer and frames the largest explored square. */
+function focusMaxSquare(): void {
+  const sq = explorer.value?.square
+  if (!map || !sq) return
+  showExplorer.value = true
+  const [w, s, e, n] = tileBounds(sq.x, sq.y, explorer.value!.zoom, sq.size)
+  map.fitBounds(
+    [
+      [w, s],
+      [e, n],
+    ],
+    { padding: tracksPadding(), duration: 650 },
+  )
+}
+
+// --- Timeline replay: rides appear in date order ---
+const REPLAY_LAYERS = ['footprint-dots', 'heatmap-tracks-glow', 'heatmap-tracks-core'] as const
+/** Ride start times, oldest first: the steps of the timeline. */
+const replayTimes = computed(() =>
+  tracks.value
+    .map(trackTime)
+    .filter((ms) => ms > 0)
+    .sort((a, b) => a - b),
+)
+/** Timeline position (index into {@link replayTimes}); `null` shows every ride. */
+const replayIndex = ref<number | null>(null)
+const replaying = ref(false)
+let replayFrame = 0
+
+const replayCutoff = computed(() =>
+  replayIndex.value === null ? null : (replayTimes.value[replayIndex.value] ?? null),
+)
+const replayLabel = computed(() => {
+  const cutoff = replayCutoff.value
+  const count = replayIndex.value === null ? replayTimes.value.length : replayIndex.value + 1
+  const last = cutoff ?? replayTimes.value[replayTimes.value.length - 1]
+  const date = last
+    ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(last)
+    : ''
+  return t('activities.heatmap.replay.until', { date, count })
+})
+
+function applyReplayFilter(): void {
+  if (!map || !styleReady) return
+  const cutoff = replayCutoff.value
+  const filter: ExpressionSpecification | null =
+    cutoff === null ? null : ['<=', ['get', 't'], cutoff]
+  for (const id of REPLAY_LAYERS) {
+    if (map.getLayer(id)) map.setFilter(id, filter)
+  }
+}
+
+watch(replayCutoff, applyReplayFilter)
+
+function stopReplay(): void {
+  replaying.value = false
+  cancelAnimationFrame(replayFrame)
+}
+
+/** Plays the rides in date order over a few seconds, then leaves them all shown. */
+function toggleReplay(): void {
+  if (replaying.value) {
+    stopReplay()
+    return
+  }
+  const total = replayTimes.value.length
+  if (total < 2) return
+  const startIndex =
+    replayIndex.value === null || replayIndex.value >= total - 1 ? 0 : replayIndex.value
+  const durationMs = Math.min(15_000, Math.max(4_000, total * 250))
+  const startedAt = performance.now()
+  replaying.value = true
+  replayIndex.value = startIndex
+  const step = (now: number) => {
+    if (!replaying.value) return
+    const progress = Math.min(1, (now - startedAt) / durationMs)
+    replayIndex.value = Math.round(startIndex + (total - 1 - startIndex) * progress)
+    if (progress < 1) {
+      replayFrame = requestAnimationFrame(step)
+    } else {
+      replaying.value = false
+      replayIndex.value = null
+    }
+  }
+  replayFrame = requestAnimationFrame(step)
+}
+
+function onReplayScrub(event: Event): void {
+  stopReplay()
+  const value = Number((event.target as HTMLInputElement).value)
+  replayIndex.value = value >= replayTimes.value.length - 1 ? null : value
+}
+
+// New data (another filter) restarts the timeline at "everything shown".
+watch(tracks, () => {
+  stopReplay()
+  replayIndex.value = null
 })
 
 // --- Photo layer: geotagged photos where they were taken ---
@@ -577,6 +758,7 @@ watch(tracks, (next) => {
 watch([renderMode, dotOpacity, heatRadius, useTheme().theme], applyRenderPaint, { flush: 'post' })
 
 onBeforeUnmount(() => {
+  stopReplay()
   desktopMedia?.removeEventListener('change', onDesktopChange)
   photoLayer?.clear()
   photoLayer = null
@@ -740,6 +922,20 @@ function formatTrackDate(iso: string | null): string {
               type="button"
               class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
               :class="
+                showExplorer
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-foreground/70 hover:text-foreground'
+              "
+              :aria-pressed="showExplorer"
+              @click="showExplorer = !showExplorer"
+            >
+              <Grid3x3 class="size-3.5" aria-hidden="true" />
+              {{ t('activities.heatmap.explorer.layer') }}
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
+              :class="
                 showPhotos
                   ? 'bg-primary text-primary-foreground'
                   : 'text-foreground/70 hover:text-foreground'
@@ -782,6 +978,36 @@ function formatTrackDate(iso: string | null): string {
               <Input id="heatmap-end" v-model="customEnd" type="date" class="h-7 w-36" />
             </div>
           </div>
+        </div>
+
+        <!-- Timeline replay: rides appear in date order. -->
+        <div
+          v-if="replayTimes.length >= 2"
+          class="glass absolute bottom-3 left-14 z-20 flex items-center gap-2 rounded-full py-1 ps-1 pe-3 transition-[right] duration-300"
+          :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : 'right-3'"
+        >
+          <button
+            type="button"
+            class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-[0_4px_14px_-4px_var(--primary)] transition-transform active:scale-95"
+            :aria-label="
+              replaying ? t('activities.heatmap.replay.pause') : t('activities.heatmap.replay.play')
+            "
+            @click="toggleReplay"
+          >
+            <Pause v-if="replaying" class="size-4" aria-hidden="true" />
+            <Play v-else class="size-4 translate-x-px" aria-hidden="true" />
+          </button>
+          <input
+            type="range"
+            min="0"
+            :max="replayTimes.length - 1"
+            step="1"
+            :value="replayIndex ?? replayTimes.length - 1"
+            class="min-w-0 flex-1 accent-primary"
+            :aria-label="t('activities.heatmap.replay.scrub')"
+            @input="onReplayScrub"
+          />
+          <span class="hidden shrink-0 text-hint tabular-nums sm:inline">{{ replayLabel }}</span>
         </div>
 
         <!-- Re-open the panel (desktop, when collapsed). -->
@@ -870,6 +1096,41 @@ function formatTrackDate(iso: string | null): string {
                   class="w-full accent-primary"
                 />
               </label>
+            </div>
+
+            <!-- Explorer scores -->
+            <div v-if="explorer && explorer.tileCount > 0" class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-1.5 text-caption">
+                  <Grid3x3 class="size-3.5 text-primary" aria-hidden="true" />
+                  {{ t('activities.heatmap.explorer.title') }}
+                </span>
+                <button
+                  v-if="explorer.square"
+                  type="button"
+                  class="text-hint text-primary hover:underline"
+                  @click="focusMaxSquare"
+                >
+                  {{ t('activities.heatmap.explorer.showSquare') }}
+                </button>
+              </div>
+              <dl class="grid grid-cols-3 gap-2 rounded-xl bg-foreground/5 px-2.5 py-2">
+                <div>
+                  <dt class="text-caption">{{ t('activities.heatmap.explorer.tiles') }}</dt>
+                  <dd class="text-metric font-semibold tabular-nums">{{ explorer.tileCount }}</dd>
+                </div>
+                <div>
+                  <dt class="text-caption">{{ t('activities.heatmap.explorer.cluster') }}</dt>
+                  <dd class="text-metric font-semibold tabular-nums">{{ explorer.clusterSize }}</dd>
+                </div>
+                <div>
+                  <dt class="text-caption">{{ t('activities.heatmap.explorer.square') }}</dt>
+                  <dd class="text-metric font-semibold tabular-nums">
+                    {{ explorer.squareSize
+                    }}<span class="text-hint font-normal">×{{ explorer.squareSize }}</span>
+                  </dd>
+                </div>
+              </dl>
             </div>
 
             <div class="flex items-center justify-between gap-2">

@@ -78,5 +78,13 @@
   "details": {
     "show": "Show breakdown tables",
     "hide": "Hide breakdown tables"
+  },
+  "eddington": {
+    "title": "Eddington number",
+    "explain": "E means E days with at least E ridden each, in your distance unit. It gets harder the higher it goes, measuring how consistently you ride long.",
+    "meaning": "{n} days with ≥ {n} {unit} ridden",
+    "next": "{days} more days of ≥ {next} {unit} to reach {next}",
+    "axis": "Days with at least n ridden (dashed: days = n)",
+    "chartLabel": "Eddington number {n} {unit}: days with at least n ridden"
   }
 }

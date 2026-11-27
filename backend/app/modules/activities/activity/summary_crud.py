@@ -283,6 +283,21 @@ def get_monthly_summary(
     )
 
 
+def get_daily_distances(
+    user_id: uuid.UUID,
+    db: Session,
+    *,
+    activity_type: activity_constants.ActivityType | None = None,
+) -> list[float]:
+    """Total distance in metres of every local calendar day with a ride, all time."""
+    day_expr = func.date(activity_query.local_start_time_expression())
+    stmt = select(func.coalesce(func.sum(activity_models.Activity.distance), 0).label("distance")).where(
+        activity_models.Activity.user_id == user_id
+    )
+    stmt = _apply_activity_type_filter(stmt, activity_type).group_by(day_expr)
+    return [float(row.distance) for row in db.execute(stmt).all()]
+
+
 def _get_daily_breakdown(
     user_id: uuid.UUID,
     start_date: date,

@@ -78,5 +78,13 @@
   "details": {
     "show": "展开明细表",
     "hide": "收起明细表"
+  },
+  "eddington": {
+    "title": "Eddington 数",
+    "explain": "E 表示：有 E 天、每天骑行至少 E（按你的距离单位）。数字越往上越难涨，衡量的是长距离骑行的稳定程度。",
+    "meaning": "已有 {n} 天单日骑行 ≥ {n} {unit}",
+    "next": "再骑 {days} 天 ≥ {next} {unit} 即可升到 {next}",
+    "axis": "至少骑 n 的天数（虚线为天数 = n）",
+    "chartLabel": "Eddington 数 {n} {unit}：至少骑 n 的天数分布"
   }
 }

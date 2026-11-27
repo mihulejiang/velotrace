@@ -209,6 +209,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/activities/summaries/eddington": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Eddington
+         * @description Return the caller's Eddington number over all ride days, in kilometres and miles.
+         */
+        get: operations["read_eddington"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/activities/summaries": {
         parameters: {
             query?: never;
@@ -353,6 +373,26 @@ export interface paths {
          * @description Return the authenticated user's simplified GPS tracks for heatmap visualization.
          */
         get: operations["read_activity_heatmap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/activities/heatmap/explorer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Explorer Tiles
+         * @description Return the zoom-14 map tiles the caller's rides passed through, with the cluster and square scores.
+         */
+        get: operations["read_explorer_tiles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6360,6 +6400,72 @@ export interface components {
             day_of_week: number;
         };
         /**
+         * EddingtonResponse
+         * @description The Eddington number of the user's rides in kilometres and miles.
+         *
+         *     Attributes:
+         *         ride_days: Local calendar days with at least one ride.
+         *         km: Score in kilometres.
+         *         mi: Score in miles.
+         */
+        EddingtonResponse: {
+            /**
+             * Ride Days
+             * @description Days with at least one ride
+             * @default 0
+             */
+            ride_days: number;
+            /** @description Score in kilometres */
+            km: components["schemas"]["EddingtonScore"];
+            /** @description Score in miles */
+            mi: components["schemas"]["EddingtonScore"];
+        };
+        /**
+         * EddingtonScore
+         * @description The Eddington number in one unit.
+         *
+         *     Attributes:
+         *         unit: ``km`` or ``mi``.
+         *         number: E: days with at least E units ridden number at least E.
+         *         next_target: E + 1.
+         *         days_at_next: Days already at or above ``next_target``.
+         *         days_needed: More such days needed to reach ``next_target``.
+         *         days_at_least: Days with at least n units ridden, for n = 1, 2, … (index 0 is n = 1).
+         */
+        EddingtonScore: {
+            /**
+             * Unit
+             * @description Distance unit of this score
+             * @enum {string}
+             */
+            unit: "km" | "mi";
+            /**
+             * Number
+             * @description Eddington number
+             */
+            number: number;
+            /**
+             * Next Target
+             * @description The next Eddington number
+             */
+            next_target: number;
+            /**
+             * Days At Next
+             * @description Days already at or above the next target
+             */
+            days_at_next: number;
+            /**
+             * Days Needed
+             * @description More days needed to reach the next target
+             */
+            days_needed: number;
+            /**
+             * Days At Least
+             * @description Days with at least n units, n from 1
+             */
+            days_at_least?: number[];
+        };
+        /**
          * ElevationStreamRead
          * @description The elevation stream (`elevation`).
          */
@@ -6490,6 +6596,102 @@ export interface components {
             configured: boolean;
             /** Problems */
             problems: string[];
+        };
+        /**
+         * ExplorerResponse
+         * @description Explorer tiles of the user's rides: map tiles at a fixed zoom any ride passed through.
+         *
+         *     Attributes:
+         *         zoom: Tile zoom level of the grid (14).
+         *         rides: Rides with GPS that were counted.
+         *         tile_count: Explored tiles.
+         *         cluster_size: Tiles in the largest cluster (explored tiles with all four neighbours explored).
+         *         square_size: Side of the largest all-explored square, in tiles.
+         *         square: That square, when there is one.
+         *         tiles: Explored tiles as ``[x, y]``.
+         *         cluster_tiles: Tiles of the largest cluster as ``[x, y]``.
+         *         truncated: Whether the ride cap was reached and older rides were not counted.
+         */
+        ExplorerResponse: {
+            /**
+             * Zoom
+             * @description Tile zoom level
+             */
+            zoom: number;
+            /**
+             * Rides
+             * @description Rides with GPS counted
+             * @default 0
+             */
+            rides: number;
+            /**
+             * Tile Count
+             * @description Explored tiles
+             * @default 0
+             */
+            tile_count: number;
+            /**
+             * Cluster Size
+             * @description Tiles in the largest cluster
+             * @default 0
+             */
+            cluster_size: number;
+            /**
+             * Square Size
+             * @description Side of the largest explored square, in tiles
+             * @default 0
+             */
+            square_size: number;
+            /** @description The largest explored square */
+            square?: components["schemas"]["ExplorerSquare"] | null;
+            /**
+             * Tiles
+             * @description Explored tiles as [x, y]
+             */
+            tiles?: [
+                number,
+                number
+            ][];
+            /**
+             * Cluster Tiles
+             * @description Tiles of the largest cluster as [x, y]
+             */
+            cluster_tiles?: [
+                number,
+                number
+            ][];
+            /**
+             * Truncated
+             * @description Whether older rides were not counted
+             * @default false
+             */
+            truncated: boolean;
+        };
+        /**
+         * ExplorerSquare
+         * @description The largest square of explored tiles.
+         *
+         *     Attributes:
+         *         x: Tile x of its left column.
+         *         y: Tile y of its top row.
+         *         size: Side length, in tiles.
+         */
+        ExplorerSquare: {
+            /**
+             * X
+             * @description Tile x of the left column
+             */
+            x: number;
+            /**
+             * Y
+             * @description Tile y of the top row
+             */
+            y: number;
+            /**
+             * Size
+             * @description Side length in tiles
+             */
+            size: number;
         };
         /**
          * ExportFailure
@@ -16409,6 +16611,92 @@ export interface operations {
             };
         };
     };
+    read_eddington: {
+        parameters: {
+            query?: {
+                type?: components["schemas"]["ActivityType"] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EddingtonResponse"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     read_activity_summary: {
         parameters: {
             query?: {
@@ -17172,6 +17460,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HeatmapResponse"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    read_explorer_tiles: {
+        parameters: {
+            query?: {
+                type?: components["schemas"]["ActivityType"] | null;
+                /** @description First day to include (inclusive, `YYYY-MM-DD`). */
+                start_date?: string | null;
+                /** @description Last day to include (inclusive, `YYYY-MM-DD`). Defaults to no upper bound. */
+                end_date?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplorerResponse"];
                 };
             };
             /** @description The credential is missing, invalid or no longer valid. */

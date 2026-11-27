@@ -415,6 +415,20 @@
       "ridesInRange": "这段时间有 {count} 次骑行，只导入骑行途中拍的照片。",
       "outsideRide": "非骑行时拍摄",
       "outOfRange": "不在时间范围"
+    },
+    "explorer": {
+      "layer": "探索格",
+      "title": "探索格（14 级地图格）",
+      "showSquare": "定位最大正方形",
+      "tiles": "已探索",
+      "cluster": "最大连通",
+      "square": "最大正方形"
+    },
+    "replay": {
+      "play": "按时间回放",
+      "pause": "暂停回放",
+      "scrub": "拖动查看某一天为止的轨迹",
+      "until": "截至 {date} · {count} 次骑行"
     }
   },
   "track": {

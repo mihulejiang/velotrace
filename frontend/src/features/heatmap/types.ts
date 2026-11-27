@@ -70,3 +70,16 @@ export interface FootprintPhotoImportResult {
   /** Index within the batch and machine-readable reason. */
   failed: { index: number; reason: string }[]
 }
+
+/** Explorer tiles: zoom-14 map tiles the user's rides passed through. */
+export interface ExplorerData {
+  zoom: number
+  rides: number
+  tileCount: number
+  clusterSize: number
+  squareSize: number
+  square: { x: number; y: number; size: number } | null
+  tiles: [number, number][]
+  clusterTiles: [number, number][]
+  truncated: boolean
+}

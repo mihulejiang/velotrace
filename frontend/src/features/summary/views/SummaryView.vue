@@ -31,6 +31,7 @@ import {
 } from '@/features/activities/utils/activityListColumns'
 import SummaryAnalyticsCharts from '@/features/summary/components/SummaryAnalyticsCharts.vue'
 import SummaryBreakdownTable from '@/features/summary/components/SummaryBreakdownTable.vue'
+import SummaryEddingtonCard from '@/features/summary/components/SummaryEddingtonCard.vue'
 import SummaryTotals from '@/features/summary/components/SummaryTotals.vue'
 import SummaryTypeBreakdownTable from '@/features/summary/components/SummaryTypeBreakdownTable.vue'
 import SummaryYearCalendar from '@/features/summary/components/SummaryYearCalendar.vue'
@@ -509,6 +510,8 @@ function refetchList(): void {
         :view-type="viewType"
         :units="units"
       />
+      <!-- All-time view: the Eddington number is a lifetime score. -->
+      <SummaryEddingtonCard v-if="viewType === 'lifetime'" :type="selectedType" :units="units" />
       <SummaryYearCalendar
         v-if="viewType === 'year'"
         :year="year"

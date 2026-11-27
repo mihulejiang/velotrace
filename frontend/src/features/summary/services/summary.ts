@@ -19,6 +19,8 @@ import type {
   SummaryTotals,
   SummaryTypeBreakdownRow,
   SummaryViewType,
+  Eddington,
+  EddingtonScore,
 } from '@/features/summary/types'
 
 /** The metric fields shared by every summary response and breakdown row. */
@@ -152,4 +154,36 @@ export async function fetchActivitySummary(
 
   const dto = await apiFetch<SummaryResponseDto | null>(path, { signal })
   return mapActivitySummary(viewType, dto ?? EMPTY_RESPONSE)
+}
+
+function mapEddingtonScore(dto: Schemas['EddingtonScore']): EddingtonScore {
+  return {
+    unit: dto.unit,
+    number: dto.number,
+    nextTarget: dto.next_target,
+    daysAtNext: dto.days_at_next,
+    daysNeeded: dto.days_needed,
+    daysAtLeast: dto.days_at_least ?? [],
+  }
+}
+
+/**
+ * Fetches the Eddington number over all of the user's ride days.
+ *
+ * @param type - Optional single ride type; omitted counts every ride type.
+ * @param signal - Optional abort signal from TanStack Query.
+ */
+export async function fetchEddington(
+  type: ActivityType | null,
+  signal?: AbortSignal,
+): Promise<Eddington> {
+  const qs = type ? `?type=${encodeURIComponent(type)}` : ''
+  const dto = await apiFetch<Schemas['EddingtonResponse']>(`/activities/summaries/eddington${qs}`, {
+    signal,
+  })
+  return {
+    rideDays: dto.ride_days ?? 0,
+    km: mapEddingtonScore(dto.km),
+    mi: mapEddingtonScore(dto.mi),
+  }
 }

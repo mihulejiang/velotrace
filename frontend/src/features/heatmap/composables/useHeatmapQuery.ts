@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/vue-query'
 import { queryKeys } from '@/services/queryKeys'
 import { fetchActivityHeatmap, fetchRoutePreview } from '../services/heatmap'
 import { fetchFootprintPhotos } from '../services/footprintPhotos'
+import { fetchExplorer } from '../services/explorer'
 import type { HeatmapFilters } from '../types'
 
 /**
@@ -70,5 +71,22 @@ export function useFootprintPhotosQuery(
     queryFn: ({ signal }) => fetchFootprintPhotos(normalized.value, signal),
     enabled: computed(() => toValue(enabled)),
     staleTime: 2 * 60_000,
+  })
+}
+
+/**
+ * Loads the explorer tiles and scores for the heatmap filters.
+ *
+ * @param filters - Reactive heatmap filters (date window and ride type).
+ */
+export function useExplorerQuery(filters: MaybeRefOrGetter<HeatmapFilters>) {
+  const normalized = computed(() => {
+    const f = toValue(filters)
+    return { startDate: f.startDate, endDate: f.endDate, activityType: f.activityType }
+  })
+  return useQuery({
+    queryKey: computed(() => queryKeys.activities.heatmapExplorer(normalized.value)),
+    queryFn: ({ signal }) => fetchExplorer(normalized.value, signal),
+    staleTime: 5 * 60_000,
   })
 }

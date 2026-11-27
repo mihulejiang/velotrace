@@ -415,6 +415,20 @@
       "ridesInRange": "{count} rides in this period; only photos taken during them are imported.",
       "outsideRide": "Not taken on a ride",
       "outOfRange": "Outside the range"
+    },
+    "explorer": {
+      "layer": "Tiles",
+      "title": "Explorer tiles (zoom 14)",
+      "showSquare": "Show max square",
+      "tiles": "Explored",
+      "cluster": "Max cluster",
+      "square": "Max square"
+    },
+    "replay": {
+      "play": "Replay in time order",
+      "pause": "Pause replay",
+      "scrub": "Drag to show rides up to a day",
+      "until": "Up to {date} · {count} rides"
     }
   },
   "track": {

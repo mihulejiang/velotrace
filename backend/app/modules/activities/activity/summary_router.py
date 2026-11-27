@@ -16,11 +16,29 @@ import core.dependencies as core_dependencies
 import core.rate_limit as core_rate_limit
 import modules.activities.activity.constants as activity_constants
 import modules.activities.activity.dependencies as activity_dependencies
+import modules.activities.activity.eddington_schema as eddington_schema
+import modules.activities.activity.eddington_service as eddington_service
 import modules.activities.activity.summary_schema as activity_summary_schema
 import modules.activities.activity.summary_service as activity_summary_service
 import modules.auth.dependencies as auth_dependencies
 
 router = APIRouter()
+
+
+@router.get(
+    "/eddington",
+    response_model=eddington_schema.EddingtonResponse,
+    dependencies=[Security(auth_dependencies.check_scopes, scopes=["activities:read"])],
+)
+@core_rate_limit.limiter.limit(core_rate_limit.EXPENSIVE_READ)
+def read_eddington(
+    request: Request,
+    token_user_id: auth_dependencies.CurrentUserId,
+    db: core_dependencies.DbSession,
+    activity_type: activity_dependencies.ActivityTypeFilter = None,
+) -> eddington_schema.EddingtonResponse:
+    """Return the caller's Eddington number over all ride days, in kilometres and miles."""
+    return eddington_service.build_eddington(token_user_id, db, activity_type=activity_type)
 
 
 @router.get(

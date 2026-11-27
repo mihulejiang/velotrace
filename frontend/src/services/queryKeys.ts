@@ -214,11 +214,17 @@ export const queryKeys = {
      * @returns A summary query key scoped to those params.
      */
     summary: (params: Record<string, unknown> = {}) => ['activities', 'summary', params] as const,
+    /** The Eddington number over all ride days, optionally for one ride type. */
+    eddington: (params: Record<string, unknown> = {}) =>
+      ['activities', 'summary', 'eddington', params] as const,
     /**
      * Aggregated GPS tracks for the `/heatmap` view. Under the `activities`
      * prefix so an `all()` invalidation after an upload/delete refetches it.
      */
     heatmap: (filters: Record<string, unknown> = {}) => ['activities', 'heatmap', filters] as const,
+    /** Explorer tiles of the rides matching the heatmap filters. */
+    heatmapExplorer: (filters: Record<string, unknown> = {}) =>
+      ['activities', 'heatmap', 'explorer', filters] as const,
     /** Geotagged photos on the `/heatmap` view, for a date window. */
     heatmapPhotos: (filters: Record<string, unknown> = {}) =>
       ['activities', 'heatmap', 'photos', filters] as const,

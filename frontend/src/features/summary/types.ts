@@ -67,3 +67,24 @@ export interface ActivitySummary {
    */
   typeBreakdown: SummaryTypeBreakdownRow[]
 }
+
+/** The Eddington number in one distance unit. */
+export interface EddingtonScore {
+  unit: 'km' | 'mi'
+  /** E: there are at least E days with at least E units ridden. */
+  number: number
+  nextTarget: number
+  /** Days already at or above `nextTarget`. */
+  daysAtNext: number
+  /** More such days needed to reach `nextTarget`. */
+  daysNeeded: number
+  /** Days with at least n units ridden; index 0 is n = 1. */
+  daysAtLeast: number[]
+}
+
+/** The Eddington number over all ride days, in kilometres and miles. */
+export interface Eddington {
+  rideDays: number
+  km: EddingtonScore
+  mi: EddingtonScore
+}
