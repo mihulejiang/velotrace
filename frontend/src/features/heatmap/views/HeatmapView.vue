@@ -873,7 +873,9 @@ function formatTrackDate(iso: string | null): string {
           class="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-start gap-2 transition-[right] duration-300"
           :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : isDesktop ? 'right-14' : 'right-3'"
         >
-          <div class="glass pointer-events-auto flex flex-wrap items-center gap-1 rounded-full p-1">
+          <div
+            class="glass glass-liquid pointer-events-auto flex flex-wrap items-center gap-1 rounded-full p-1"
+          >
             <span
               class="hidden items-center gap-1.5 ps-2.5 pe-1 text-meta font-semibold text-foreground xl:inline-flex"
             >
@@ -888,7 +890,7 @@ function formatTrackDate(iso: string | null): string {
             />
           </div>
 
-          <div class="glass pointer-events-auto rounded-full p-1">
+          <div class="glass glass-liquid pointer-events-auto rounded-full p-1">
             <Segmented
               v-model="datePreset"
               size="sm"
@@ -897,7 +899,9 @@ function formatTrackDate(iso: string | null): string {
             />
           </div>
 
-          <div class="glass pointer-events-auto flex items-center gap-1 rounded-full p-1">
+          <div
+            class="glass glass-liquid pointer-events-auto flex items-center gap-1 rounded-full p-1"
+          >
             <button
               type="button"
               class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
@@ -924,7 +928,7 @@ function formatTrackDate(iso: string | null): string {
               :class="
                 showExplorer
                   ? 'bg-primary text-primary-foreground'
-                  : 'text-foreground/70 hover:text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
               "
               :aria-pressed="showExplorer"
               @click="showExplorer = !showExplorer"
@@ -938,7 +942,7 @@ function formatTrackDate(iso: string | null): string {
               :class="
                 showPhotos
                   ? 'bg-primary text-primary-foreground'
-                  : 'text-foreground/70 hover:text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
               "
               :aria-pressed="showPhotos"
               @click="showPhotos = !showPhotos"
@@ -963,7 +967,7 @@ function formatTrackDate(iso: string | null): string {
 
           <div
             v-if="datePreset === 'custom'"
-            class="glass pointer-events-auto flex flex-wrap items-end gap-2 rounded-2xl px-3 py-2"
+            class="glass glass-liquid pointer-events-auto flex flex-wrap items-end gap-2 rounded-2xl px-3 py-2"
           >
             <div class="flex flex-col gap-1">
               <Label for="heatmap-start" class="text-xs">{{
@@ -983,7 +987,7 @@ function formatTrackDate(iso: string | null): string {
         <!-- Timeline replay: rides appear in date order. -->
         <div
           v-if="replayTimes.length >= 2"
-          class="glass absolute bottom-3 left-14 z-20 flex items-center gap-2 rounded-full py-1 ps-1 pe-3 transition-[right] duration-300"
+          class="glass glass-liquid absolute bottom-3 left-14 z-20 flex items-center gap-2 rounded-full py-1 ps-1 pe-3 transition-[right] duration-300"
           :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : 'right-3'"
         >
           <button
@@ -1014,7 +1018,7 @@ function formatTrackDate(iso: string | null): string {
         <button
           v-if="isDesktop && !panelOpen"
           type="button"
-          class="glass absolute top-3 right-3 z-20 inline-flex size-9 items-center justify-center rounded-full text-foreground"
+          class="glass glass-liquid absolute top-3 right-3 z-20 inline-flex size-9 items-center justify-center rounded-full text-foreground"
           :title="t('activities.heatmap.showPanel')"
           :aria-label="t('activities.heatmap.showPanel')"
           @click="panelOpen = true"

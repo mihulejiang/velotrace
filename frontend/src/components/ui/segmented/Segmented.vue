@@ -50,7 +50,7 @@ const SPRING = { type: 'spring', bounce: 0.28, duration: 0.5 } as const
           block && 'flex-1',
           model === option.value
             ? 'text-primary-foreground'
-            : 'text-foreground/70 hover:text-foreground',
+            : 'text-muted-foreground hover:text-foreground',
         )
       "
       @click="model = option.value"

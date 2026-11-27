@@ -8,6 +8,7 @@ import AppBottomNav from '@/components/layout/AppBottomNav.vue'
 import AppFooter from '@/components/layout/AppFooter.vue'
 import ErrorBoundary from '@/components/layout/ErrorBoundary.vue'
 import ToastHost from '@/components/layout/ToastHost.vue'
+import { LiquidGlassDefs } from '@/components/ui/glass'
 import { Card } from '@/components/ui/card'
 import SessionRestoreErrorOverlay from '@/features/auth/components/SessionRestoreErrorOverlay.vue'
 import { useAuthStore } from '@/features/auth/stores/auth'
@@ -53,6 +54,7 @@ const showCard = computed(() => showChrome.value && !route.meta.cardless)
       <AppFooter v-if="showChrome" class="hidden lg:block" />
       <AppBottomNav v-if="showChrome" />
       <ToastHost :below-navbar="showChrome" />
+      <LiquidGlassDefs />
     </div>
   </MotionConfig>
 </template>

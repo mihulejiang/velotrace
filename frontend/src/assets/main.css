@@ -185,9 +185,16 @@
   /* 1px top highlight on cards: reads as material, not elevation. */
   --card-highlight: inset 0 1px 0 0 rgb(255 255 255 / 0.6);
 
-  /* Frosted glass for layers floating over moving content (map, scrolled page). */
-  /* Opaque enough to stay legible over the dark basemap the heatmap opens on. */
-  --glass-bg: rgb(255 255 255 / 0.84);
+  /*
+   * Frosted glass for layers floating over moving content (map, scrolled page).
+   * Sized for WCAG AA (4.5:1) on the worst backdrop, pure black or white: text,
+   * muted text and accent text on glass use the glass-specific shades below.
+   */
+  --glass-bg: rgb(255 255 255 / 0.88);
+  --glass-muted: #5f5e58;
+  --glass-primary: #0f6e56;
+  --glass-primary-text: #0f6e56;
+  --glass-rim: rgb(255 255 255 / 0.35);
   --glass-border: rgb(255 255 255 / 0.6);
   --glass-sheen: rgb(255 255 255 / 0.5);
   --glass-shadow: 0 10px 30px -12px rgb(40 40 30 / 0.28);
@@ -220,7 +227,11 @@
   --input: rgba(255, 255, 255, 0.13);
   --ring: #5dcaa5;
   --card-highlight: inset 0 1px 0 0 rgb(255 255 255 / 0.04);
-  --glass-bg: rgb(28 28 26 / 0.6);
+  --glass-bg: rgb(28 28 26 / 0.78);
+  --glass-muted: #d0cec6;
+  --glass-primary: #5dcaa5;
+  --glass-primary-text: #8fe0c3;
+  --glass-rim: rgb(255 255 255 / 0.12);
   --glass-border: rgb(255 255 255 / 0.09);
   --glass-sheen: rgb(255 255 255 / 0.07);
   --glass-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.65);
@@ -332,6 +343,33 @@
     var(--glass-shadow);
   -webkit-backdrop-filter: blur(16px) saturate(170%);
   backdrop-filter: blur(16px) saturate(170%);
+  /* Text on glass sits on an unknown backdrop: use the shades checked against the worst one. */
+  --muted-foreground: var(--glass-muted);
+  --primary: var(--glass-primary);
+}
+
+/*
+ * Liquid glass: small glass controls (toolbars, pills, round buttons) refract
+ * their backdrop at the rim through the SVG filter in LiquidGlassDefs. Only
+ * where <html> carries .liquid-glass (Chromium, transparency not reduced);
+ * everywhere else they stay plain frosted glass.
+ *
+ * The tint is clipped to the padding box, leaving a 3px rim where the bent
+ * backdrop shows through under a light edge tint: that rim is what reads as
+ * liquid. Text sits inside the padding, on the full tint, so its contrast is
+ * the same as on plain glass.
+ */
+.liquid-glass .glass-liquid {
+  -webkit-backdrop-filter: url(#liquid-lens) blur(8px) saturate(180%);
+  backdrop-filter: url(#liquid-lens) blur(8px) saturate(180%);
+  border-width: 3px;
+  border-color: var(--glass-rim);
+  background-clip: padding-box;
+}
+
+/* Accent-coloured text on glass (links, labels); filled accent surfaces keep --primary. */
+.glass .text-primary {
+  color: var(--glass-primary-text);
 }
 
 /* No backdrop blur, or the user asked for less transparency: fall back to solid. */

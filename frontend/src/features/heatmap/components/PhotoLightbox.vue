@@ -142,7 +142,7 @@ function onDelete(): void {
 
         <button
           type="button"
-          class="glass absolute top-3 right-3 inline-flex size-10 items-center justify-center rounded-full"
+          class="glass glass-liquid absolute top-3 right-3 inline-flex size-10 items-center justify-center rounded-full"
           :aria-label="t('activities.heatmap.photos.close')"
           @click="close"
         >
@@ -151,7 +151,7 @@ function onDelete(): void {
         <template v-if="photos.length > 1">
           <button
             type="button"
-            class="glass absolute top-1/2 left-3 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-full"
+            class="glass glass-liquid absolute top-1/2 left-3 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-full"
             :aria-label="t('activities.heatmap.photos.prev')"
             @click="step(-1)"
           >
@@ -159,7 +159,7 @@ function onDelete(): void {
           </button>
           <button
             type="button"
-            class="glass absolute top-1/2 right-3 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-full"
+            class="glass glass-liquid absolute top-1/2 right-3 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-full"
             :aria-label="t('activities.heatmap.photos.next')"
             @click="step(1)"
           >
