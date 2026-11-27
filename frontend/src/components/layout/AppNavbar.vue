@@ -59,7 +59,7 @@ const profileRoute = computed<RouteLocationRaw>(() =>
   <header
     class="sticky top-0 z-40 border-b border-border bg-background/75 pt-safe backdrop-blur-md backdrop-saturate-150"
   >
-    <div class="mx-auto flex h-14 w-full max-w-7xl items-center gap-3 px-3 sm:px-3">
+    <div class="mx-auto flex h-14 w-full max-w-app items-center gap-3 px-3 lg:px-4 2xl:px-6">
       <!-- Brand -->
       <RouterLink
         :to="{ name: 'home' }"

@@ -9,6 +9,9 @@
  * See devdocs/UX_INCREMENTAL_MIGRATION_PLAN.md § 12.4.
  */
 @theme {
+  /* App shell width: wide enough to use large monitors, capped so lines stay readable on ultrawide. */
+  --container-app: 110rem;
+
   /* Brand — Teal */
   --color-brand-light: #e1f5ee;
   --color-brand: #1d9e75;

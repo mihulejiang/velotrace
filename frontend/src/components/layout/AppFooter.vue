@@ -33,7 +33,7 @@ const linkClass = 'inline-flex min-h-8 items-center gap-1 hover:text-foreground'
   <!-- One compact row: brand, version and the attribution TRADEMARK.md asks forks to keep. -->
   <footer class="lg:border-t lg:border-border lg:bg-card">
     <div
-      class="mx-auto flex w-full max-w-7xl flex-col gap-2 px-3 py-3 text-hint text-muted-foreground lg:flex-row lg:items-center lg:justify-between lg:gap-4"
+      class="mx-auto flex w-full max-w-app flex-col gap-2 px-3 py-3 lg:px-4 2xl:px-6 text-hint text-muted-foreground lg:flex-row lg:items-center lg:justify-between lg:gap-4"
     >
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span class="font-medium text-foreground"

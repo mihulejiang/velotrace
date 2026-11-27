@@ -121,7 +121,9 @@ function onRefresh(): void {
 <template>
   <div class="grid grid-cols-1 gap-3 lg:grid-cols-12">
     <!-- Sidebar: actions, cycling stats and goals. First on mobile, right on desktop. -->
-    <aside class="flex flex-col gap-3 lg:order-2 lg:col-span-4">
+    <aside
+      class="flex flex-col gap-3 lg:sticky lg:top-[4.25rem] lg:order-2 lg:col-span-4 lg:self-start 2xl:col-span-3"
+    >
       <Card class="flex flex-col gap-2">
         <Button :disabled="uploadMutation.isPending.value" @click="pickFile">
           <Plus class="size-4" aria-hidden="true" />
@@ -166,16 +168,19 @@ function onRefresh(): void {
       </div>
     </aside>
 
-    <!-- Feed -->
-    <section class="flex flex-col gap-3 lg:order-1 lg:col-span-8">
+    <!-- Feed: one column, two side by side on wide screens so cards keep a sensible width. -->
+    <section
+      class="grid content-start gap-3 lg:order-1 lg:col-span-8 2xl:col-span-9 2xl:grid-cols-2"
+    >
       <!-- Loading -->
-      <div v-if="isPending" class="flex flex-col gap-3" aria-busy="true">
-        <HomeActivityCardSkeleton v-for="n in 3" :key="n" />
+      <div v-if="isPending" class="grid gap-3 2xl:col-span-2 2xl:grid-cols-2" aria-busy="true">
+        <HomeActivityCardSkeleton v-for="n in 4" :key="n" />
       </div>
 
       <!-- Error -->
       <ErrorState
         v-else-if="isError"
+        class="2xl:col-span-2"
         :title="t('home.feed.error.title')"
         :description="t('home.feed.error.description')"
         @retry="refetchFeed"
@@ -188,6 +193,7 @@ function onRefresh(): void {
       <!-- Empty -->
       <EmptyState
         v-else-if="isEmpty && !showUploadPlaceholder"
+        class="2xl:col-span-2"
         :title="t('home.feed.empty.mine.title')"
         :description="t('home.feed.empty.mine.description')"
       >
@@ -210,7 +216,7 @@ function onRefresh(): void {
         />
 
         <!-- Infinite-scroll sentinel + accessible manual fallback. -->
-        <div v-if="hasNextPage" ref="sentinel" class="flex justify-center">
+        <div v-if="hasNextPage" ref="sentinel" class="flex justify-center 2xl:col-span-2">
           <Button variant="ghost" :disabled="isFetchingNextPage" @click="fetchNextPage">
             {{ isFetchingNextPage ? t('home.feed.loading') : t('home.feed.loadMore') }}
           </Button>

@@ -35,7 +35,7 @@ const showCard = computed(() => showChrome.value && !route.meta.cardless)
     <AppNavbar v-if="showChrome" />
     <main class="flex flex-1 flex-col">
       <div
-        class="mx-auto w-full max-w-7xl px-3 py-3 sm:px-3 sm:py-3"
+        class="mx-auto w-full max-w-app px-3 py-3 lg:px-4 2xl:px-6"
         :class="{ 'my-auto': !showChrome }"
       >
         <ErrorBoundary>
