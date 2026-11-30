@@ -1,6 +1,6 @@
 /**
- * The yearly (or any period) recap film: every ride of the period drawn onto the map in date order,
- * with running totals, a month-by-month chart and a closing summary.
+ * The recap film: rides of a period (a year, any date range, or the days of a trip) drawn onto the
+ * map in date order, with running totals, a chart by chapter (month or day) and a closing summary.
  */
 
 export interface RecapRide {
@@ -8,8 +8,8 @@ export interface RecapRide {
   name: string
   /** Start, epoch ms. */
   startMs: number
-  /** Month of the start in the ride's own time zone, 0–11. */
-  month: number
+  /** Chapter the ride belongs to (index into the film's chapter names): its month, or its trip day. */
+  chapter: number
   /** Local date of the start, `YYYY-MM-DD`. */
   day: string
   distance: number
@@ -32,8 +32,19 @@ export interface RecapScript {
   introS: number
   outroS: number
   slots: RecapSlot[]
-  /** Film time each month with rides starts (first ride of that month). */
-  months: { month: number; t: number }[]
+  /** Film time each chapter with rides starts (its first ride). */
+  chapters: { chapter: number; t: number }[]
+  chapterCount: number
+}
+
+export interface RecapScriptOptions {
+  /**
+   * `calendar`: a ride's place is half by date, half by order (a year or a date range).
+   * `distance`: each ride gets film time in proportion to its distance (the days of a trip).
+   */
+  pacing?: 'calendar' | 'distance'
+  /** How many chapters the chart has (12 months, or the trip's days). */
+  chapterCount?: number
 }
 
 export interface RecapTotals {
@@ -49,10 +60,10 @@ export interface RecapState {
   /** The ride being drawn and how far (0–1), or `null`. */
   active: { index: number; progress: number } | null
   totals: RecapTotals
-  /** Distance per month so far, 12 entries. */
-  monthDistance: number[]
-  /** Month of the latest ride started, or `null` before the first. */
-  month: number | null
+  /** Distance per chapter so far. */
+  chapterDistance: number[]
+  /** Chapter of the latest ride started, or `null` before the first. */
+  chapter: number | null
 }
 
 /** Share of a ride's slot spent drawing it, and the longest a ride takes to draw. */
@@ -64,52 +75,81 @@ export function recapIntroOutro(durationS: number): { introS: number; outroS: nu
 }
 
 /**
- * Lays the rides out on the film's timeline. Each ride's place is half by date (so months keep their
- * spacing) and half by order (so a busy month does not crush its rides into a blur).
+ * Lays the rides out on the film's timeline. With calendar pacing each ride's place is half by date
+ * (so months keep their spacing) and half by order (so a busy month does not crush its rides into a
+ * blur), and a ride draws in at most 1.5 s. With distance pacing each ride gets time in proportion to
+ * its distance and draws over nearly all of it, as a trip's days should.
  *
  * @param rides - Rides in any order; those without points are skipped.
  * @param durationS - Film length.
  * @param fps - Frame rate.
+ * @param options - Pacing and chapter count.
  * @returns The script, rides in date order.
  */
 export function buildRecapScript(
   rides: readonly RecapRide[],
   durationS: number,
   fps: number,
+  options: RecapScriptOptions = {},
 ): RecapScript {
+  const pacing = options.pacing ?? 'calendar'
   const { introS, outroS } = recapIntroOutro(durationS)
   const sorted = rides.filter((r) => r.points.length >= 2).sort((a, b) => a.startMs - b.startMs)
   const body = Math.max(0, durationS - introS - outroS)
   const n = sorted.length
-  const first = sorted[0]?.startMs ?? 0
-  const last = sorted[n - 1]?.startMs ?? first
-  const span = Math.max(1, last - first)
-  const starts = sorted.map((r, i) => {
-    const byDate = n > 1 ? (r.startMs - first) / span : 0
-    const byOrder = n > 1 ? i / (n - 1) : 0
-    // Leave room after the last ride so it draws before the outro.
-    return introS + (0.5 * byDate + 0.5 * byOrder) * body * (n > 1 ? (n - 1) / n : 0)
-  })
+  let starts: number[]
+  if (pacing === 'distance') {
+    const total = sorted.reduce((sum, r) => sum + Math.max(1, r.distance), 0)
+    let acc = 0
+    starts = sorted.map((r) => {
+      const t = introS + (acc / total) * body
+      acc += Math.max(1, r.distance)
+      return t
+    })
+  } else {
+    const first = sorted[0]?.startMs ?? 0
+    const last = sorted[n - 1]?.startMs ?? first
+    const span = Math.max(1, last - first)
+    starts = sorted.map((r, i) => {
+      const byDate = n > 1 ? (r.startMs - first) / span : 0
+      const byOrder = n > 1 ? i / (n - 1) : 0
+      // Leave room after the last ride so it draws before the outro.
+      return introS + (0.5 * byDate + 0.5 * byOrder) * body * (n > 1 ? (n - 1) / n : 0)
+    })
+  }
+  const share = pacing === 'distance' ? 0.92 : DRAW_SHARE
+  const cap = pacing === 'distance' ? Infinity : MAX_DRAW_S
   const slots = sorted.map((ride, i) => {
     const next = starts[i + 1] ?? introS + body
     const t0 = starts[i]!
-    return { ride, t0, t1: t0 + Math.min(MAX_DRAW_S, Math.max(0.05, (next - t0) * DRAW_SHARE)) }
+    return { ride, t0, t1: t0 + Math.min(cap, Math.max(0.05, (next - t0) * share)) }
   })
-  const months: { month: number; t: number }[] = []
+  const chapters: { chapter: number; t: number }[] = []
   for (const slot of slots) {
-    if (months[months.length - 1]?.month !== slot.ride.month)
-      months.push({ month: slot.ride.month, t: slot.t0 })
+    if (chapters[chapters.length - 1]?.chapter !== slot.ride.chapter) {
+      chapters.push({ chapter: slot.ride.chapter, t: slot.t0 })
+    }
   }
-  return { durationS, fps, frameCount: Math.round(durationS * fps), introS, outroS, slots, months }
+  const chapterCount = options.chapterCount ?? Math.max(12, ...sorted.map((r) => r.chapter + 1))
+  return {
+    durationS,
+    fps,
+    frameCount: Math.round(durationS * fps),
+    introS,
+    outroS,
+    slots,
+    chapters,
+    chapterCount,
+  }
 }
 
-/** Where the recap stands at film time `t`: what is drawn, running totals and the month chart. */
+/** Where the recap stands at film time `t`: what is drawn, running totals and the chapter chart. */
 export function recapStateAt(script: RecapScript, t: number): RecapState {
   const totals: RecapTotals = { rides: 0, distance: 0, gain: 0, timerS: 0 }
-  const monthDistance = Array.from({ length: 12 }, () => 0)
+  const chapterDistance = Array.from({ length: script.chapterCount }, () => 0)
   let done = 0
   let active: RecapState['active'] = null
-  let month: number | null = null
+  let chapter: number | null = null
   script.slots.forEach((slot, index) => {
     if (t < slot.t0) return
     const f = t >= slot.t1 ? 1 : (t - slot.t0) / Math.max(1e-6, slot.t1 - slot.t0)
@@ -117,8 +157,8 @@ export function recapStateAt(script: RecapScript, t: number): RecapState {
     totals.distance += r.distance * f
     totals.gain += (r.gain ?? 0) * f
     totals.timerS += (r.timerS ?? 0) * f
-    monthDistance[r.month]! += r.distance * f
-    month = r.month
+    if (r.chapter < chapterDistance.length) chapterDistance[r.chapter]! += r.distance * f
+    chapter = r.chapter
     if (f >= 1) {
       totals.rides += 1
       done = index + 1
@@ -126,32 +166,33 @@ export function recapStateAt(script: RecapScript, t: number): RecapState {
       active = { index, progress: f }
     }
   })
-  return { done, active, totals, monthDistance, month }
+  return { done, active, totals, chapterDistance, chapter }
 }
 
 export interface RecapHighlights {
   longest: RecapRide | null
   biggestClimb: RecapRide | null
   activeDays: number
-  /** Month with the most distance, or `null`. */
-  topMonth: number | null
+  /** Chapter with the most distance, or `null`. */
+  topChapter: number | null
 }
 
 export function recapHighlights(rides: readonly RecapRide[]): RecapHighlights {
   let longest: RecapRide | null = null
   let biggestClimb: RecapRide | null = null
-  const perMonth = Array.from({ length: 12 }, () => 0)
+  const perChapter = new Map<number, number>()
   for (const r of rides) {
     if (!longest || r.distance > longest.distance) longest = r
     if ((r.gain ?? 0) > (biggestClimb?.gain ?? 0)) biggestClimb = r
-    perMonth[r.month]! += r.distance
+    perChapter.set(r.chapter, (perChapter.get(r.chapter) ?? 0) + r.distance)
   }
-  const top = perMonth.reduce((best, d, m) => (d > (perMonth[best] ?? 0) ? m : best), 0)
+  let top: number | null = null
+  for (const [chapter, d] of perChapter) if (top === null || d > perChapter.get(top)!) top = chapter
   return {
     longest,
     biggestClimb,
     activeDays: new Set(rides.map((r) => r.day)).size,
-    topMonth: rides.length > 0 ? top : null,
+    topChapter: top,
   }
 }
 

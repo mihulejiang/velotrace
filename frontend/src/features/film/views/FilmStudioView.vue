@@ -15,6 +15,7 @@ import {
   Play,
   RotateCcw,
   Shuffle,
+  Swords,
   Video,
   X,
   Zap,
@@ -74,6 +75,7 @@ import {
   buildIntroLine,
   downsampleProfile,
   filmChannels,
+  rideLocalDay,
   rideStartMs,
 } from '../utils/filmContent'
 import {
@@ -774,7 +776,7 @@ async function startExport(): Promise<void> {
     })
     const url = URL.createObjectURL(result.blob)
     const link = document.createElement('a')
-    const day = activity.value?.startTime?.slice(0, 10) ?? 'ride'
+    const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
     link.href = url
     link.download = `velotrace-${day}-${aspect.value}-${s.durationS}s.mp4`
     link.click()
@@ -853,6 +855,12 @@ const chip = (active: boolean) =>
         <p class="text-body">{{ t('film.subtitle') }}</p>
       </div>
       <div class="flex items-center gap-2">
+        <Button v-if="activityId && isOwner" as-child variant="outline" :disabled="exporting">
+          <RouterLink :to="{ name: 'activity-compare', params: { id: activityId } }">
+            <Swords class="size-4" />
+            {{ t('film.compare.open') }}
+          </RouterLink>
+        </Button>
         <Button v-if="exporting" variant="outline" @click="cancelExport">
           <X class="size-4" />
           {{ t('film.export.cancel') }}

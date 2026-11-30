@@ -402,16 +402,16 @@ function refetchList(): void {
       class="glass sticky top-16 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3 py-2"
     >
       <h1 class="text-item-title font-semibold">{{ t('summary.title') }}</h1>
-      <Button
-        v-if="viewType === 'year'"
-        as-child
-        variant="ghost"
-        size="sm"
-        class="order-last h-8 rounded-full"
-      >
-        <RouterLink :to="{ name: 'recap-film', query: { year: String(year) } }">
+      <Button as-child variant="ghost" size="sm" class="order-last h-8 rounded-full">
+        <RouterLink
+          :to="
+            viewType === 'year'
+              ? { name: 'recap-film', query: { year: String(year) } }
+              : { name: 'recap-film', query: { mode: 'range' } }
+          "
+        >
           <Clapperboard class="size-4" aria-hidden="true" />
-          {{ t('film.recap.open') }}
+          {{ viewType === 'year' ? t('film.recap.open') : t('film.recap.openRange') }}
         </RouterLink>
       </Button>
       <Segmented

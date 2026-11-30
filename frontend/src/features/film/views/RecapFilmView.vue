@@ -16,6 +16,7 @@ import {
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { resolveImageSource } from '@/components/ui/image/imageSource'
 import { useToasts } from '@/composables/useToasts'
@@ -27,6 +28,7 @@ import {
 } from '@/features/activities/utils/map3d'
 import { formatHmsDuration } from '@/features/activities/utils/format'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
+import { parseIsoDate, todayIsoDate, toIsoDate } from '@/utils/datetime'
 import {
   useFootprintPhotosQuery,
   useHeatmapQuery,
@@ -58,23 +60,49 @@ const toasts = useToasts()
 const { config } = useAppConfig()
 const units = useDisplayUnits()
 
-// --- Period ---
+// --- Period: a year, a date range, or the days of a trip ---
+type RecapMode = 'year' | 'range' | 'trip'
 const thisYear = new Date().getFullYear()
+const today = todayIsoDate()
+const mode = computed<RecapMode>(() =>
+  route.query.mode === 'range' || route.query.mode === 'trip' ? route.query.mode : 'year',
+)
 const year = computed(() => {
   const y = Number(route.query.year)
   return Number.isInteger(y) && y > 1990 && y <= thisYear ? y : thisYear
 })
-function goYear(delta: number): void {
-  void router.replace({ query: { ...route.query, year: String(year.value + delta) } })
+const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+function daysAgo(n: number): string {
+  const d = parseIsoDate(today)
+  d.setUTCDate(d.getUTCDate() - n)
+  return toIsoDate(d)
 }
-const range = computed(() => ({ startDate: `${year.value}-01-01`, endDate: `${year.value}-12-31` }))
+const fromDate = computed(() =>
+  isDate(route.query.from) ? route.query.from : daysAgo(mode.value === 'trip' ? 6 : 29),
+)
+const toDate = computed(() => (isDate(route.query.to) ? route.query.to : today))
+function setQuery(patch: Record<string, string | undefined>): void {
+  void router.replace({ query: { ...route.query, ...patch } })
+}
+function setMode(next: RecapMode): void {
+  excluded.value = new Set()
+  setQuery({ mode: next === 'year' ? undefined : next })
+}
+function goYear(delta: number): void {
+  setQuery({ year: String(year.value + delta) })
+}
+const range = computed(() =>
+  mode.value === 'year'
+    ? { startDate: `${year.value}-01-01`, endDate: `${year.value}-12-31` }
+    : { startDate: fromDate.value, endDate: toDate.value },
+)
 const { data: heatmap, isLoading } = useHeatmapQuery(
   computed(() => ({ ...range.value, activityType: null, sport: 'bike' as const })),
 )
 const { data: photoData } = useFootprintPhotosQuery(range, true)
 
 // --- Rides ---
-function localParts(ms: number, zone: string | null): { month: number; day: string } {
+function localParts(ms: number, zone: string | null): { y: number; m: number; day: string } {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: zone ?? undefined,
@@ -83,39 +111,105 @@ function localParts(ms: number, zone: string | null): { month: number; day: stri
       day: '2-digit',
     }).formatToParts(new Date(ms))
     const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
-    return { month: Number(get('month')) - 1, day: `${get('year')}-${get('month')}-${get('day')}` }
+    return {
+      y: Number(get('year')),
+      m: Number(get('month')) - 1,
+      day: `${get('year')}-${get('month')}-${get('day')}`,
+    }
   } catch {
     const d = new Date(ms)
-    return { month: d.getUTCMonth(), day: d.toISOString().slice(0, 10) }
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth(), day: d.toISOString().slice(0, 10) }
   }
 }
+/** Every ride of the period, before the user's selection and chapters. */
+const periodRides = computed(() =>
+  (heatmap.value?.tracks ?? [])
+    .flatMap((track) => {
+      const startMs = rideStartMs(track.startTime)
+      if (startMs === null || track.points.length < 2) return []
+      return [{ track, startMs, ...localParts(startMs, track.timezone) }]
+    })
+    .sort((a, b) => a.startMs - b.startMs),
+)
+/** Rides the user left out of a range or trip film (this visit only). */
+const excluded = ref<Set<string>>(new Set())
+function toggleRide(id: string): void {
+  const next = new Set(excluded.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  excluded.value = next
+}
+const chosen = computed(() =>
+  mode.value === 'year'
+    ? periodRides.value
+    : periodRides.value.filter((r) => !excluded.value.has(r.track.id)),
+)
+
+function monthLabel(y: number, m: number, withYear: boolean): string {
+  return new Intl.DateTimeFormat(locale.value, {
+    month: 'short',
+    ...(withYear ? { year: 'numeric' } : {}),
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(y, m, 1)))
+}
+/** Chapters: months of the year, the months a range spans, or the days of a trip. */
+const chapters = computed(() => {
+  const list = chosen.value
+  if (mode.value === 'trip') {
+    const days = [...new Set(list.map((r) => r.day))]
+    return {
+      of: (r: (typeof list)[number]) => days.indexOf(r.day),
+      names: days.map((_, i) => t('film.recap.dayN', { n: i + 1 })),
+      days,
+    }
+  }
+  if (mode.value === 'range') {
+    const [fy, fm] = fromDate.value.split('-').map(Number) as [number, number]
+    const [ty, tm] = toDate.value.split('-').map(Number) as [number, number]
+    const start = fy * 12 + fm - 1
+    const count = Math.max(1, ty * 12 + tm - 1 - start + 1)
+    return {
+      of: (r: (typeof list)[number]) => r.y * 12 + r.m - start,
+      names: Array.from({ length: count }, (_, i) =>
+        monthLabel(Math.floor((start + i) / 12), (start + i) % 12, fy !== ty),
+      ),
+      days: [],
+    }
+  }
+  return {
+    of: (r: (typeof list)[number]) => r.m,
+    names: Array.from({ length: 12 }, (_, m) => monthLabel(2026, m, false)),
+    days: [],
+  }
+})
 const rides = computed<RecapRide[]>(() =>
-  (heatmap.value?.tracks ?? []).flatMap((track) => {
-    const startMs = rideStartMs(track.startTime)
-    if (startMs === null || track.points.length < 2) return []
-    return [
-      {
-        id: track.id,
-        name: track.name,
-        startMs,
-        ...localParts(startMs, track.timezone),
-        distance: track.distance,
-        gain: track.elevationGain,
-        timerS: track.totalTimerTime,
-        points: track.points,
-      },
-    ]
-  }),
+  chosen.value.map((r) => ({
+    id: r.track.id,
+    name: r.track.name,
+    startMs: r.startMs,
+    chapter: chapters.value.of(r),
+    day: r.day,
+    distance: r.track.distance,
+    gain: r.track.elevationGain,
+    timerS: r.track.totalTimerTime,
+    points: r.track.points,
+  })),
 )
 
 // --- Options ---
 const durationS = ref<30 | 60>(30)
 const aspect = ref<'landscape' | 'portrait'>('landscape')
 const basemap = ref<BasemapId>('satellite')
+const tripTitle = ref('')
 const size = computed(() =>
   aspect.value === 'landscape' ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 },
 )
-const script = computed(() => buildRecapScript(rides.value, durationS.value, FPS))
+const script = computed(() =>
+  buildRecapScript(rides.value, durationS.value, FPS, {
+    pacing: mode.value === 'trip' ? 'distance' : 'calendar',
+    chapterCount: chapters.value.names.length,
+  }),
+)
 const sortedRides = computed(() => script.value.slots.map((s) => s.ride))
 
 // --- Content ---
@@ -123,13 +217,6 @@ const fmt = computed(() => ({
   units: units.value,
   unit: (key: FilmUnitKey) => t(`units.${key}`),
 }))
-const monthNames = computed(() =>
-  Array.from({ length: 12 }, (_, m) =>
-    new Intl.DateTimeFormat(locale.value, { month: 'short', timeZone: 'UTC' }).format(
-      new Date(Date.UTC(2026, m, 1)),
-    ),
-  ),
-)
 const totals = computed(() => recapStateAt(script.value, script.value.durationS).totals)
 const highlights = computed(() => recapHighlights(sortedRides.value))
 const fontFamily = ref('sans-serif')
@@ -150,12 +237,24 @@ watch(
   },
   { immediate: true },
 )
+function shortDate(day: string): string {
+  return new Intl.DateTimeFormat(locale.value, {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(`${day}T00:00:00Z`))
+}
+/** Distance ridden on each chapter, for the trip's day cards and highlights. */
+const chapterDistance = computed(
+  () => recapStateAt(script.value, script.value.durationS).chapterDistance,
+)
 
 const content = computed<RecapHudContent>(() => {
   const f = fmt.value
   const dist = (m: number) => formatFilmDistance(m, f, 0)
   const tot = totals.value
   const h = highlights.value
+  const names = chapters.value.names
   const hours = (s: number) => ({ value: (s / 3600).toFixed(0), unit: t('film.recap.hours') })
   const highlightLines: string[] = []
   if (h.longest) {
@@ -170,22 +269,59 @@ const content = computed<RecapHudContent>(() => {
       t('film.recap.climb', { name: h.biggestClimb.name, value: `${g.value} ${g.unit}` }),
     )
   }
-  if (h.topMonth !== null) {
-    highlightLines.push(
-      t('film.recap.days', { n: h.activeDays, month: monthNames.value[h.topMonth] ?? '' }),
-    )
+  if (h.topChapter !== null) {
+    if (mode.value === 'trip') {
+      const d = formatFilmDistance(chapterDistance.value[h.topChapter] ?? 0, f, 1)
+      highlightLines.push(
+        t('film.recap.longestDay', {
+          day: names[h.topChapter] ?? '',
+          value: `${d.value} ${d.unit}`,
+        }),
+      )
+    } else {
+      highlightLines.push(
+        t('film.recap.days', { n: h.activeDays, month: names[h.topChapter] ?? '' }),
+      )
+    }
   }
   const d = dist(tot.distance)
+  const days = chapters.value.days
+  const title =
+    mode.value === 'year'
+      ? String(year.value)
+      : mode.value === 'trip'
+        ? tripTitle.value.trim() || t('film.recap.tripTitle')
+        : `${shortDate(fromDate.value)} – ${shortDate(toDate.value)}`
+  const subtitle =
+    mode.value === 'year'
+      ? t('film.recap.subtitle')
+      : mode.value === 'trip'
+        ? days.length > 0
+          ? t('film.recap.tripSubtitle', {
+              n: days.length,
+              from: shortDate(days[0]!),
+              to: shortDate(days[days.length - 1]!),
+            })
+          : ''
+        : t('film.recap.rangeSubtitle')
   return {
-    title: String(year.value),
-    subtitle: t('film.recap.subtitle'),
+    title,
+    subtitle,
     introLine: t('film.recap.introLine', { n: tot.rides, distance: `${d.value} ${d.unit}` }),
-    monthNames: monthNames.value,
+    chapterNames: names,
     counters: [
-      {
-        label: t('film.recap.rides'),
-        value: (s: RecapState) => ({ value: String(s.totals.rides), unit: '' }),
-      },
+      mode.value === 'trip'
+        ? {
+            label: t('film.recap.dayCount'),
+            value: (s: RecapState) => ({
+              value: String(s.chapter === null ? 0 : s.chapter + 1),
+              unit: '',
+            }),
+          }
+        : {
+            label: t('film.recap.rides'),
+            value: (s: RecapState) => ({ value: String(s.totals.rides), unit: '' }),
+          },
       { label: t('film.recap.distance'), value: (s: RecapState) => dist(s.totals.distance) },
       {
         label: t('film.recap.gain'),
@@ -194,14 +330,26 @@ const content = computed<RecapHudContent>(() => {
       { label: t('film.recap.time'), value: (s: RecapState) => hours(s.totals.timerS) },
     ],
     summary: [
-      { label: t('film.recap.rides'), value: String(tot.rides), unit: '' },
+      mode.value === 'trip'
+        ? { label: t('film.recap.dayCount'), value: String(days.length), unit: '' }
+        : { label: t('film.recap.rides'), value: String(tot.rides), unit: '' },
       { label: t('film.recap.distance'), ...dist(tot.distance) },
       { label: t('film.recap.gain'), ...formatFilmElevation(tot.gain, f) },
       { label: t('film.recap.time'), value: formatHmsDuration(tot.timerS), unit: '' },
-      { label: t('film.recap.activeDays'), value: String(h.activeDays), unit: '' },
+      mode.value === 'trip'
+        ? { label: t('film.recap.rides'), value: String(tot.rides), unit: '' }
+        : { label: t('film.recap.activeDays'), value: String(h.activeDays), unit: '' },
       {
-        label: t('film.recap.average'),
-        ...formatFilmDistance(tot.rides > 0 ? tot.distance / tot.rides : 0, f, 1),
+        label: t(mode.value === 'trip' ? 'film.recap.perDay' : 'film.recap.average'),
+        ...formatFilmDistance(
+          mode.value === 'trip'
+            ? tot.distance / Math.max(1, days.length)
+            : tot.rides > 0
+              ? tot.distance / tot.rides
+              : 0,
+          f,
+          1,
+        ),
       },
     ],
     highlights: highlightLines,
@@ -212,6 +360,15 @@ const content = computed<RecapHudContent>(() => {
     brand: config.value.branding.appName,
   }
 })
+
+/** Label and sub-label of a chapter card: the month, or `第 N 天` with that day's date and distance. */
+function chapterCardText(chapter: number): { label: string; sublabel?: string } {
+  const label = chapters.value.names[chapter] ?? ''
+  if (mode.value !== 'trip') return { label }
+  const day = chapters.value.days[chapter]
+  const d = formatFilmDistance(chapterDistance.value[chapter] ?? 0, fmt.value, 1)
+  return { label, sublabel: day ? `${shortDate(day)} · ${d.value} ${d.unit}` : undefined }
+}
 
 // --- Map and frames ---
 const stage = ref<HTMLElement | null>(null)
@@ -234,25 +391,32 @@ async function setupMap(): Promise<void> {
     basemap: basemap.value,
     tileUrl: config.value.map.tileUrl,
     accent: ACCENT,
+    connectGaps: mode.value === 'trip',
   })
   recapMap = instance
   try {
     await instance.init(sortedRides.value)
     if (recapMap !== instance) return
     const list = sortedRides.value
-    const home = homeRides(list)
     const away = new Map<number, FilmCamera>()
-    list.forEach((r, i) => {
-      if (!home.has(i)) away.set(i, instance.cameraFor([r]))
-    })
-    plan.value = { home: instance.cameraFor(list.filter((_, i) => home.has(i))), away }
+    if (mode.value === 'trip') {
+      // A trip moves on every day: each ride gets its own shot, the whole trip opens and closes it.
+      list.forEach((r, i) => away.set(i, instance.cameraFor([r])))
+      plan.value = { home: instance.cameraFor(list), away }
+    } else {
+      const home = homeRides(list)
+      list.forEach((r, i) => {
+        if (!home.has(i)) away.set(i, instance.cameraFor([r]))
+      })
+      plan.value = { home: instance.cameraFor(list.filter((_, i) => home.has(i))), away }
+    }
     mapReady.value = true
     renderPreview()
   } catch {
     if (recapMap === instance) toasts.error(t('film.mapError'))
   }
 }
-watch([size, basemap, sortedRides], () => void setupMap(), { flush: 'post' })
+watch([size, basemap, sortedRides, mode], () => void setupMap(), { flush: 'post' })
 
 function hudState(tt: number) {
   const s = script.value
@@ -264,9 +428,10 @@ function hudState(tt: number) {
     1 - Math.min(1, Math.max(0, (tt - outroStart) / 0.5)),
   )
   const introAlpha = 1 - Math.min(1, Math.max(0, (tt - (s.introS - 0.6)) / 0.6))
-  const monthStart = [...s.months].reverse().find((m) => tt >= m.t)
-  const sinceMonth = monthStart ? tt - monthStart.t : Infinity
-  const monthAlpha = sinceMonth < 1.2 ? Math.min(sinceMonth / 0.25, (1.2 - sinceMonth) / 0.4, 1) : 0
+  const chapterStart = [...s.chapters].reverse().find((c) => tt >= c.t)
+  const since = chapterStart ? tt - chapterStart.t : Infinity
+  const hold = mode.value === 'trip' ? 1.8 : 1.2
+  const chapterAlpha = since < hold ? Math.min(since / 0.25, (hold - since) / 0.4, 1) : 0
   let head = null
   let activeLabel = null
   if (recap.active) {
@@ -295,9 +460,9 @@ function hudState(tt: number) {
         tt >= outroStart + 0.3
           ? { alpha: Math.min(1, (tt - outroStart - 0.3) / 0.5), localT: tt - outroStart - 0.3 }
           : null,
-      monthCard:
-        monthStart && monthAlpha > 0 && tt >= s.introS
-          ? { label: monthNames.value[monthStart.month] ?? '', alpha: monthAlpha }
+      chapterCard:
+        chapterStart && chapterAlpha > 0 && tt >= s.introS
+          ? { ...chapterCardText(chapterStart.chapter), alpha: chapterAlpha }
           : null,
       activeLabel,
       head,
@@ -412,7 +577,8 @@ async function startExport(): Promise<void> {
     const url = URL.createObjectURL(result.blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `velotrace-recap-${year.value}-${aspect.value}-${durationS.value}s.mp4`
+    const period = mode.value === 'year' ? String(year.value) : `${fromDate.value}_${toDate.value}`
+    link.download = `velotrace-${mode.value === 'trip' ? 'trip' : 'recap'}-${period}-${aspect.value}-${durationS.value}s.mp4`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 5000)
     if (result.incompleteFrames > 0)
@@ -472,7 +638,7 @@ const chip = (active: boolean) =>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-col gap-1">
         <Button as-child variant="ghost" size="sm" class="self-start">
-          <RouterLink :to="{ name: 'summary', query: { viewType: 'year', year: String(year) } }">
+          <RouterLink :to="{ name: 'summary' }">
             <ArrowLeft class="size-4" />
             {{ t('film.recap.back') }}
           </RouterLink>
@@ -531,7 +697,7 @@ const chip = (active: boolean) =>
                 isLoading
                   ? t('film.loading')
                   : sortedRides.length === 0
-                    ? t('film.recap.empty', { year })
+                    ? t('film.recap.empty')
                     : t('film.loading')
               }}
             </div>
@@ -582,8 +748,23 @@ const chip = (active: boolean) =>
 
       <Card class="flex flex-col gap-4">
         <div class="flex flex-col gap-2">
-          <Label>{{ t('film.recap.year') }}</Label>
-          <div class="flex items-center gap-2">
+          <Label>{{ t('film.recap.mode') }}</Label>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="m in ['year', 'range', 'trip'] as const"
+              :key="m"
+              type="button"
+              class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+              :class="chip(mode === m)"
+              :disabled="exporting"
+              @click="setMode(m)"
+            >
+              {{ t(`film.recap.modes.${m}`) }}
+            </button>
+          </div>
+          <p class="text-hint">{{ t(`film.recap.modes.${mode}Hint`) }}</p>
+
+          <div v-if="mode === 'year'" class="flex items-center gap-2">
             <Button
               variant="ghost"
               size="icon"
@@ -604,10 +785,60 @@ const chip = (active: boolean) =>
               <ChevronRight class="size-4" />
             </Button>
           </div>
+          <div v-else class="flex items-center gap-2 text-xs">
+            <input
+              type="date"
+              class="rounded-input border border-border bg-transparent px-2 py-1"
+              :value="fromDate"
+              :max="toDate"
+              :aria-label="t('film.recap.from')"
+              :disabled="exporting"
+              @change="setQuery({ from: ($event.target as HTMLInputElement).value || undefined })"
+            />
+            <span>–</span>
+            <input
+              type="date"
+              class="rounded-input border border-border bg-transparent px-2 py-1"
+              :value="toDate"
+              :min="fromDate"
+              :max="today"
+              :aria-label="t('film.recap.to')"
+              :disabled="exporting"
+              @change="setQuery({ to: ($event.target as HTMLInputElement).value || undefined })"
+            />
+          </div>
+          <Input
+            v-if="mode === 'trip'"
+            v-model="tripTitle"
+            :placeholder="t('film.recap.tripTitle')"
+            :aria-label="t('film.recap.tripTitleLabel')"
+            :disabled="exporting"
+          />
           <p class="text-hint">
             {{ t('film.recap.count', { n: sortedRides.length }) }}
             <template v-if="heatmap?.truncated"> · {{ t('film.recap.truncated') }}</template>
           </p>
+          <ul v-if="mode !== 'year'" class="flex max-h-56 flex-col gap-1 overflow-y-auto">
+            <li v-for="r in periodRides" :key="r.track.id">
+              <label
+                class="flex cursor-pointer items-center gap-2 rounded-input border border-border px-2 py-1 text-xs"
+                :class="excluded.has(r.track.id) ? 'opacity-50' : ''"
+              >
+                <input
+                  type="checkbox"
+                  class="accent-primary"
+                  :checked="!excluded.has(r.track.id)"
+                  :disabled="exporting"
+                  @change="toggleRide(r.track.id)"
+                />
+                <span class="tabular-nums">{{ shortDate(r.day) }}</span>
+                <span class="flex-1 truncate">{{ r.track.name }}</span>
+                <span class="tabular-nums text-muted-foreground">{{
+                  `${formatFilmDistance(r.track.distance, fmt, 1).value} ${formatFilmDistance(r.track.distance, fmt, 1).unit}`
+                }}</span>
+              </label>
+            </li>
+          </ul>
         </div>
         <div class="flex flex-col gap-2">
           <Label>{{ t('film.aspect.label') }}</Label>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { flyBetween, recapCameraAt } from '../recapRenderer'
+import { flyBetween, gapLinks, recapCameraAt } from '../recapRenderer'
 import {
   buildRecapScript,
   homeRides,
@@ -18,7 +18,7 @@ function ride(i: number, dayOfYear: number, distance = 30_000, gain = 200): Reca
     id: `r${i}`,
     name: `Ride ${i}`,
     startMs,
-    month: d.getUTCMonth(),
+    chapter: d.getUTCMonth(),
     day: d.toISOString().slice(0, 10),
     distance,
     gain,
@@ -51,24 +51,25 @@ describe('recap script', () => {
     const gapToMay = s.slots[3]!.t0 - s.slots[2]!.t0
     expect(gapToMay).toBeGreaterThan(gapJan)
     expect(gapJan).toBeGreaterThan(0.5)
-    expect(s.months.map((m) => m.month)).toEqual([0, 4, 10])
+    expect(s.chapters.map((m) => m.chapter)).toEqual([0, 4, 10])
+    expect(s.chapterCount).toBe(12)
   })
 
   it('counts up to the totals, with the ride being drawn partly counted', () => {
     const before = recapStateAt(s, 0)
     expect(before.totals.rides).toBe(0)
-    expect(before.month).toBeNull()
+    expect(before.chapter).toBeNull()
     const slot = s.slots[2]!
     const mid = recapStateAt(s, (slot.t0 + slot.t1) / 2)
     expect(mid.done).toBe(2)
     expect(mid.active?.index).toBe(2)
     expect(mid.active?.progress).toBeCloseTo(0.5)
     expect(mid.totals.distance).toBeCloseTo(60_000 + 60_000)
-    expect(mid.monthDistance[0]).toBeCloseTo(120_000)
+    expect(mid.chapterDistance[0]).toBeCloseTo(120_000)
     const end = recapStateAt(s, s.durationS)
     expect(end.totals).toEqual({ rides: 5, distance: 240_000, gain: 2300, timerS: 18_000 })
     expect(end.active).toBeNull()
-    expect(end.month).toBe(10)
+    expect(end.chapter).toBe(10)
   })
 
   it('handles a single ride and none', () => {
@@ -87,8 +88,8 @@ describe('recap highlights and framing', () => {
     expect(h.longest?.id).toBe('r2')
     expect(h.biggestClimb?.id).toBe('r2')
     expect(h.activeDays).toBe(5)
-    expect(h.topMonth).toBe(0)
-    expect(recapHighlights([]).topMonth).toBeNull()
+    expect(h.topChapter).toBe(0)
+    expect(recapHighlights([]).topChapter).toBeNull()
   })
 
   it('frames where rides mostly are, ignoring a far-away trip', () => {
@@ -151,5 +152,37 @@ describe('recap camera', () => {
     const homeSlot = s.slots[3]!
     expect(recapCameraAt(plan, s, homeSlot.t1).center).toEqual(home.center)
     expect(recapCameraAt(plan, s, s.slots[0]!.t1).center).toEqual(home.center)
+  })
+})
+
+describe('trips', () => {
+  /** Three days heading south: 50, 150 and 100 km, each day starting where the last ended but one. */
+  const day = (i: number, km: number, startLat: number, chapter: number): RecapRide => ({
+    ...ride(i, 300 + chapter),
+    chapter,
+    distance: km * 1000,
+    points: [
+      [116, startLat],
+      [116, startLat - km / 111],
+    ],
+  })
+  const trip = [day(0, 50, 40, 0), day(1, 150, 40 - 50 / 111, 1), day(2, 100, 37, 2)]
+
+  it('shares the film by distance, each day drawing over nearly all of its time', () => {
+    const s = buildRecapScript(trip, 30, 30, { pacing: 'distance', chapterCount: 3 })
+    const body = 30 - s.introS - s.outroS
+    const lengths = s.slots.map((x, i) => (s.slots[i + 1]?.t0 ?? s.introS + body) - x.t0)
+    expect(lengths[1]! / lengths[0]!).toBeCloseTo(3)
+    expect(lengths[2]! / lengths[0]!).toBeCloseTo(2)
+    for (const x of s.slots) expect(x.t1 - x.t0).toBeGreaterThan(1.5)
+    expect(s.chapters.map((c) => c.chapter)).toEqual([0, 1, 2])
+    expect(recapStateAt(s, 30).chapterDistance).toEqual([50_000, 150_000, 100_000])
+    expect(recapHighlights(trip).topChapter).toBe(1)
+  })
+
+  it('links days that do not start where the last one ended', () => {
+    const links = gapLinks(trip)
+    expect(links.map((l) => l.properties.order)).toEqual([2])
+    expect(links[0]!.geometry.coordinates[1]).toEqual([116, 37])
   })
 })

@@ -152,6 +152,12 @@ const router = createRouter({
       meta: { requiresAuth: true, cardless: true },
     },
     {
+      path: '/activity/:id/compare',
+      name: 'activity-compare',
+      component: () => import('@/features/film/views/CompareFilmView.vue'),
+      meta: { requiresAuth: true, cardless: true },
+    },
+    {
       path: '/activity/:id/film',
       name: 'activity-film',
       component: () => import('@/features/film/views/FilmStudioView.vue'),

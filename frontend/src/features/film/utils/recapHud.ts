@@ -8,7 +8,8 @@ export interface RecapHudContent {
   subtitle: string
   /** One-line totals for the intro, e.g. `86 次骑行 · 3,210 公里`. */
   introLine: string
-  monthNames: string[]
+  /** Chart and chapter-card labels: months, or trip days. */
+  chapterNames: string[]
   /** Running counters: label and formatter from the totals. */
   counters: { label: string; value: (s: RecapState) => { value: string; unit: string } }[]
   summary: FilmSummaryItem[]
@@ -28,7 +29,7 @@ export interface RecapHudState {
   dashboardAlpha: number
   introAlpha: number
   outro: { alpha: number; localT: number } | null
-  monthCard: { label: string; alpha: number } | null
+  chapterCard: { label: string; sublabel?: string; alpha: number } | null
   /** Name and date of the ride being drawn. */
   activeLabel: string | null
   /** Where the ride being drawn has reached, on the frame. */
@@ -95,15 +96,15 @@ function drawDashboard(
     ctx.globalAlpha = s.dashboardAlpha * 0.75
     ctx.fillText(v.unit, cx + vw + 8 * u, top + 76 * u)
   })
-  // Month chart: distance per month, the current month highlighted.
+  // Chapter chart: distance per month (or trip day), the current one highlighted.
   const chartTop = y + 28 * u + rows * counterH + 8 * u
-  const barW = innerW / 12
-  const max = Math.max(1, ...s.recap.monthDistance)
-  s.recap.monthDistance.forEach((d, m) => {
+  const barW = innerW / Math.max(1, s.recap.chapterDistance.length)
+  const max = Math.max(1, ...s.recap.chapterDistance)
+  s.recap.chapterDistance.forEach((d, m) => {
     const bx = x + 28 * u + m * barW
     const bh = (d / max) * (chartH - 30 * u)
-    ctx.globalAlpha = s.dashboardAlpha * (m === s.recap.month ? 1 : 0.55)
-    ctx.fillStyle = m === s.recap.month ? c.accent : 'rgba(255,255,255,0.8)'
+    ctx.globalAlpha = s.dashboardAlpha * (m === s.recap.chapter ? 1 : 0.55)
+    ctx.fillStyle = m === s.recap.chapter ? c.accent : 'rgba(255,255,255,0.8)'
     roundRect(
       ctx,
       bx + barW * 0.18,
@@ -117,7 +118,7 @@ function drawDashboard(
     ctx.fillStyle = '#ffffff'
     ctx.textAlign = 'center'
     ctx.font = font(c, 16 * u, 600)
-    ctx.fillText(c.monthNames[m] ?? '', bx + barW / 2, chartTop + chartH - 4 * u, barW)
+    ctx.fillText(c.chapterNames[m] ?? '', bx + barW / 2, chartTop + chartH - 4 * u, barW)
   })
   ctx.restore()
 
@@ -133,11 +134,11 @@ function drawDashboard(
   ctx.textAlign = 'left'
   ctx.font = font(c, 44 * u, 800)
   ctx.fillText(c.title, pad, pad + 40 * u)
-  if (s.recap.month !== null) {
+  if (s.recap.chapter !== null) {
     ctx.fillStyle = c.accent
     ctx.font = font(c, 44 * u, 800)
     const tw = ctx.measureText(c.title).width
-    ctx.fillText(c.monthNames[s.recap.month] ?? '', pad + tw + 18 * u, pad + 40 * u)
+    ctx.fillText(c.chapterNames[s.recap.chapter] ?? '', pad + tw + 18 * u, pad + 40 * u)
   }
   if (s.activeLabel) {
     ctx.fillStyle = '#ffffff'
@@ -171,10 +172,10 @@ function drawHead(
   ctx.restore()
 }
 
-function drawMonthCard(
+function drawChapterCard(
   ctx: CanvasRenderingContext2D,
   c: RecapHudContent,
-  card: NonNullable<RecapHudState['monthCard']>,
+  card: NonNullable<RecapHudState['chapterCard']>,
   W: number,
   H: number,
   u: number,
@@ -185,8 +186,13 @@ function drawMonthCard(
   ctx.textAlign = 'center'
   ctx.shadowColor = 'rgba(0,0,0,0.6)'
   ctx.shadowBlur = 30 * u
+  const y = H * (H > W ? 0.34 : 0.4)
   ctx.font = font(c, 120 * u, 900)
-  ctx.fillText(card.label, W / 2, H * (H > W ? 0.34 : 0.4))
+  ctx.fillText(card.label, W / 2, y, W * 0.9)
+  if (card.sublabel) {
+    ctx.font = font(c, 34 * u, 700)
+    ctx.fillText(card.sublabel, W / 2, y + 62 * u, W * 0.9)
+  }
   ctx.restore()
 }
 
@@ -305,8 +311,8 @@ export function drawRecapHud(
   const u = Math.min(width, height) / 1080
   drawHead(ctx, content, state, u)
   if (state.dashboardAlpha > 0) drawDashboard(ctx, content, state, width, height, u)
-  if (state.monthCard && state.monthCard.alpha > 0)
-    drawMonthCard(ctx, content, state.monthCard, width, height, u)
+  if (state.chapterCard && state.chapterCard.alpha > 0)
+    drawChapterCard(ctx, content, state.chapterCard, width, height, u)
   if (state.introAlpha > 0) drawIntro(ctx, content, state.introAlpha, width, height, u)
   if (state.outro && state.outro.alpha > 0) drawOutro(ctx, content, state.outro, width, height, u)
   ctx.save()

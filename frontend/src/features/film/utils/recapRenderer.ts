@@ -1,6 +1,6 @@
 import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 
-import type { BasemapId } from '@/features/activities/utils/map3d'
+import { haversineMeters, type BasemapId } from '@/features/activities/utils/map3d'
 
 import type { FilmCamera } from './filmCamera'
 import { progressGradient } from './filmLayers'
@@ -19,6 +19,29 @@ export interface RecapMapOptions {
   basemap: BasemapId
   tileUrl?: string
   accent: string
+  /** Draw a dashed line where one ride ends far from where the next starts (a trip's transfers). */
+  connectGaps?: boolean
+}
+
+/** One ride ending farther than this from where the next starts leaves a gap worth drawing. */
+const GAP_M = 1000
+
+/** Dashed links from the end of each ride to the start of the next, where they are far apart. */
+export function gapLinks(
+  rides: readonly RecapRide[],
+): GeoJSON.Feature<GeoJSON.LineString, { order: number }>[] {
+  const links: GeoJSON.Feature<GeoJSON.LineString, { order: number }>[] = []
+  for (let i = 1; i < rides.length; i += 1) {
+    const end = rides[i - 1]!.points[rides[i - 1]!.points.length - 1]
+    const start = rides[i]!.points[0]
+    if (!end || !start || haversineMeters(end[1], end[0], start[1], start[0]) <= GAP_M) continue
+    links.push({
+      type: 'Feature',
+      properties: { order: i },
+      geometry: { type: 'LineString', coordinates: [end, start] },
+    })
+  }
+  return links
 }
 
 /**
@@ -79,6 +102,25 @@ export class RecapMap {
       source: 'recap-rides',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: { 'line-color': '#ffffff', 'line-width': 1.6, 'line-opacity': 0 },
+    })
+    map.addSource('recap-gaps', {
+      type: 'geojson',
+      data: {
+        type: 'FeatureCollection',
+        features: this.options.connectGaps ? gapLinks(rides) : [],
+      },
+    })
+    map.addLayer({
+      id: 'recap-gaps-line',
+      type: 'line',
+      source: 'recap-gaps',
+      layout: { 'line-cap': 'round' },
+      paint: {
+        'line-color': '#ffffff',
+        'line-width': 2.5,
+        'line-dasharray': [1.5, 2],
+        'line-opacity': 0,
+      },
     })
     map.addSource('recap-active', {
       type: 'geojson',
@@ -145,6 +187,14 @@ export class RecapMap {
     const drawn: ExpressionSpecification = ['<', ['get', 'order'], state.done]
     map.setPaintProperty('recap-rides-glow', 'line-opacity', ['case', drawn, 0.35, 0])
     map.setPaintProperty('recap-rides-line', 'line-opacity', ['case', drawn, 0.75, 0])
+    // A gap shows once the ride it leads to has started drawing.
+    const started = state.done + (state.active ? 1 : 0)
+    map.setPaintProperty('recap-gaps-line', 'line-opacity', [
+      'case',
+      ['<', ['get', 'order'], started],
+      0.8,
+      0,
+    ])
     const index = state.active?.index ?? -1
     if (index !== this.activeIndex) {
       this.activeIndex = index

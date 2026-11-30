@@ -15,6 +15,7 @@ import {
   buildIntroLine,
   downsampleProfile,
   filmChannels,
+  rideLocalDay,
   rideStartMs,
 } from '../filmContent'
 import { detectClimbs, detectFilmEvents, type FilmPhoto } from '../filmEvents'
@@ -359,6 +360,10 @@ describe('filmContent', () => {
     expect(rideStartMs('2026-11-28T01:00:00')).toBe(START_MS)
     expect(rideStartMs('2026-11-28T09:00:00+08:00')).toBe(START_MS)
     expect(rideStartMs(null)).toBeNull()
+    // File names use the ride's own date: 07:07 in Beijing is the previous day in UTC.
+    expect(rideLocalDay('2026-11-22T23:07:00', 'Asia/Shanghai')).toBe('2026-11-23')
+    expect(rideLocalDay('2026-11-22T23:07:00', 'Bad/Zone')).toBe('2026-11-22')
+    expect(rideLocalDay(null, 'Asia/Shanghai')).toBe('ride')
     expect(filmChannels(RIDE)).toEqual(['distance', 'elevation', 'grade', 'hr', 'cadence'])
     expect(downsampleProfile(RIDE, 100)!.d.length).toBeLessThanOrEqual(101)
   })
