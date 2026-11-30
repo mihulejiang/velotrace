@@ -176,7 +176,17 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
-function drawRoute(
+/**
+ * Draws a route into a box: a glowing line from a green start to a red finish, raised over an elevation curtain
+ * in 3D.
+ *
+ * @param ctx - Target context.
+ * @param overlay - The route samples, view and opacity.
+ * @param box - Where to fit the route.
+ * @param color - Route colour, `#rrggbb`.
+ * @param u - Pixels per 1080-based unit.
+ */
+export function drawRoute(
   ctx: CanvasRenderingContext2D,
   overlay: PosterRouteOverlay,
   box: Rect,

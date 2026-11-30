@@ -214,6 +214,33 @@ def get_health_sleep_by_date_and_user_id(
     return health_record_crud.find_by_date(SPEC, user_id, date, db)
 
 
+def get_latest_resting_heart_rate(user_id: uuid.UUID, since: date_type, until: date_type, db: Session) -> int | None:
+    """Return the resting heart rate of a user's latest night that records one within a date window.
+
+    Args:
+        user_id: The record's owner.
+        since: First night to consider.
+        until: Last night to consider.
+        db: Database session.
+
+    Returns:
+        The resting heart rate in bpm, or ``None`` when no night in the window records one.
+    """
+    model = health_sleep_models.HealthSleep
+    stmt = (
+        select(model.resting_heart_rate)
+        .where(
+            model.user_id == user_id,
+            model.date >= since,
+            model.date <= until,
+            model.resting_heart_rate.is_not(None),
+        )
+        .order_by(model.date.desc())
+        .limit(1)
+    )
+    return db.scalar(stmt)
+
+
 def create_health_sleep(
     user_id: uuid.UUID, health_sleep: health_sleep_schema.HealthSleepNew, db: Session
 ) -> health_sleep_schema.HealthSleepRead:

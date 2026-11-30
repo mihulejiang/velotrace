@@ -1,8 +1,9 @@
 """Durable-job subscribers for the activity package.
 
-The bulk visibility edit route answers 202 and hands the work here, because changing every activity a user
-owns writes rows in bulk and does not belong on a request thread. The channel is durable-delivery only:
-without ``JOBS_ENABLED`` the request runs the same body on an in-process pool.
+The bulk edit route (visibility of every activity, or the type of picked ones) answers 202 and hands the
+work here, because changing every activity a user owns writes rows in bulk and does not belong on a request
+thread. The channel is durable-delivery only: without ``JOBS_ENABLED`` the request runs the same body on an
+in-process pool.
 """
 
 import jasil.event_versioning as platform_event_versioning
@@ -18,6 +19,7 @@ import modules.activities.activity.events as activity_events
 logger = core_logger.get_logger(__name__)
 
 VISIBILITY_EDIT_REQUESTED_SUBSCRIBER_ID = "activities.visibility_edit_requested"
+TYPE_EDIT_REQUESTED_SUBSCRIBER_ID = "activities.type_edit_requested"
 
 
 def process_visibility_edit_requested_for_event(event: Event) -> None:
@@ -48,6 +50,34 @@ def on_visibility_edit_requested_dead_letter(event: Event, error: str | None) ->
     )
 
 
+def process_type_edit_requested_for_event(event: Event) -> None:
+    """Durable handler: apply one bulk activity-type edit; raises on a failure so the worker retries.
+
+    Args:
+        event: The ``activities.type_edit_requested`` event.
+    """
+    payload = platform_event_versioning.parse_payload(activity_events.TypeEditRequestedPayload, event)
+    bulk_edit_job_service.run_type_edit(
+        payload,
+        bulk_edit_state_store.ActivityBulkEditStateStore(platform_runtime.get_active_platform().state),
+        will_retry=not event.is_last_attempt,
+    )
+    logger.debug("Bulk activity type edit job finished", extra=core_logger.context(user_id=payload.user_id))
+
+
+def on_type_edit_requested_dead_letter(event: Event, error: str | None) -> None:
+    """Close an activity-type edit the runner gave up on.
+
+    Args:
+        event: The ``activities.type_edit_requested`` event.
+        error: What the runner recorded, which the edit's own log line already carries.
+    """
+    payload = platform_event_versioning.parse_payload(activity_events.TypeEditRequestedPayload, event)
+    bulk_edit_job_service.close_dead_lettered_type_edit(
+        payload, bulk_edit_state_store.ActivityBulkEditStateStore(platform_runtime.get_active_platform().state)
+    )
+
+
 def register_durable_handlers(registry: JobHandlerRegistry) -> None:
     """Register the bulk visibility edit handler as a durable job subscriber.
 
@@ -59,4 +89,10 @@ def register_durable_handlers(registry: JobHandlerRegistry) -> None:
         VISIBILITY_EDIT_REQUESTED_SUBSCRIBER_ID,
         process_visibility_edit_requested_for_event,
         on_dead_letter=on_visibility_edit_requested_dead_letter,
+    )
+    registry.register(
+        activity_events.ACTIVITIES_TYPE_EDIT_REQUESTED,
+        TYPE_EDIT_REQUESTED_SUBSCRIBER_ID,
+        process_type_edit_requested_for_event,
+        on_dead_letter=on_type_edit_requested_dead_letter,
     )

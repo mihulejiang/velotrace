@@ -113,6 +113,12 @@ const router = createRouter({
       meta: { requiresAuth: true, cardless: true },
     },
     {
+      path: '/training',
+      name: 'training',
+      component: () => import('@/features/training/views/TrainingView.vue'),
+      meta: { requiresAuth: true, cardless: true },
+    },
+    {
       path: '/heatmap',
       name: 'heatmap',
       component: () => import('@/features/heatmap/views/HeatmapView.vue'),
@@ -143,6 +149,12 @@ const router = createRouter({
       path: '/activity/:id/poster',
       name: 'activity-poster',
       component: () => import('@/features/poster/views/PosterView.vue'),
+      meta: { requiresAuth: false, cardless: true },
+    },
+    {
+      path: '/activity/:id/share-set',
+      name: 'activity-share-set',
+      component: () => import('@/features/poster/views/ShareSetView.vue'),
       meta: { requiresAuth: false, cardless: true },
     },
     {

@@ -9,9 +9,19 @@ BulkEditStatus = core_job_status.JobState
 
 
 class BulkEditKind(StrEnum):
-    """What a queued bulk edit changes; one today, but the shared sync state is keyed by kind."""
+    """What a queued bulk edit changes; the shared sync state is keyed by kind.
+
+    Attributes:
+        VISIBILITY: The visibility of every activity the user owns.
+        ACTIVITY_TYPE: The activity type of activities the user picked.
+    """
 
     VISIBILITY = "visibility"
+    ACTIVITY_TYPE = "activity_type"
+
+
+#: The most activities one activity-type edit may name: a page of the activity list at its largest.
+MAX_TYPE_EDIT_ACTIVITIES = 200
 
 
 #: Seconds a client waits before polling a bulk edit, which can touch a whole library.

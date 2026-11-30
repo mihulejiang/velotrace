@@ -229,6 +229,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/activities/summaries/training-load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Training Load
+         * @description Return the caller's daily training load, fitness, fatigue and form, and each ride's load, over a window.
+         *
+         *     The window defaults to the 90 days ending today in the caller's timezone and spans at most two years. A ride's
+         *     load comes from normalized power and the caller's FTP when both exist, otherwise from average heart rate and the
+         *     caller's maximum heart rate; rides with neither are counted in `rides_without_load`.
+         */
+        get: operations["read_training_load"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/activities/summaries/personal-records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Personal Records
+         * @description Return the caller's all-time longest, highest-climbing and longest-moving ride.
+         */
+        get: operations["read_personal_records"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/activities/summaries": {
         parameters: {
             query?: never;
@@ -384,6 +428,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/activities/power-curve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Power Curve
+         * @description Return the caller's best average power per duration over their rides in a window, and the ride behind each.
+         *
+         *     Without `start_date` the curve covers all time; `end_date` defaults to today in the caller's timezone.
+         */
+        get: operations["read_power_curve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/activities/heatmap": {
         parameters: {
             query?: never;
@@ -485,12 +551,13 @@ export interface paths {
         head?: never;
         /**
          * Edit Activities
-         * @description Queue a bulk edit across all of the authenticated user's activities.
+         * @description Queue a bulk edit of the authenticated user's activities.
          *
          *     A PATCH on the collection with the change in the body: the value being set
          *     is data, not an identifier, and PUT would imply a full replacement of a
-         *     resource that does not exist at that path. The body shape also leaves room
-         *     for a second bulk-editable field without another endpoint.
+         *     resource that does not exist at that path. `visibility` applies to every
+         *     activity the user owns; `activity_type` applies to the activities listed in
+         *     `activity_ids` (at most 200), and one edit carries one of the two.
          *
          *     The edit can touch a whole library, so it runs as a background job: poll
          *     ``GET /jobs/{job_id}`` for the outcome.
@@ -595,6 +662,26 @@ export interface paths {
          *     ``If-Match`` when saving it.
          */
         get: operations["read_activity_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/activities/{activity_id}/power-curve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Activity Power Curve
+         * @description Return the ride's best average power over standard durations from 1 s to an hour.
+         */
+        get: operations["read_activity_power_curve"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4923,9 +5010,14 @@ export interface components {
          *
          *     Attributes:
          *         visibility: Visibility to apply to every activity the caller owns.
+         *         activity_type: Activity type to apply to the activities in ``activity_ids``.
+         *         activity_ids: The activities an ``activity_type`` edit changes; any the caller does not own are left alone.
          */
         ActivitiesBulkEdit: {
             visibility?: components["schemas"]["ActivityVisibility"] | null;
+            activity_type?: components["schemas"]["ActivityType"] | null;
+            /** Activity Ids */
+            activity_ids?: string[] | null;
         };
         /**
          * ActivitiesBulkEditStatus
@@ -5497,6 +5589,18 @@ export interface components {
              */
             type: "new_activity" | "duplicate_activity";
             options: components["schemas"]["ActivityNotificationOptions"];
+        };
+        /**
+         * ActivityPowerCurve
+         * @description One ride's power curve.
+         *
+         *     Attributes:
+         *         points: Best average power per standard duration the ride lasted, shortest first; empty when the ride has
+         *             no power, its power is hidden from the caller, or it is not computed yet.
+         */
+        ActivityPowerCurve: {
+            /** Points */
+            points?: components["schemas"]["PowerBest"][];
         };
         /**
          * ActivityRead
@@ -12096,6 +12200,134 @@ export interface components {
             token: string;
         };
         /**
+         * PersonalRecord
+         * @description The ride that holds one record.
+         *
+         *     Attributes:
+         *         activity_id: The ride.
+         *         name: The ride's name.
+         *         date: The ride's local start date.
+         *         value: The record value, in the unit its field states.
+         */
+        PersonalRecord: {
+            /**
+             * Activity Id
+             * Format: uuid
+             */
+            activity_id: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Value
+             * @description Record value, in the unit the enclosing field states
+             */
+            value: number;
+        };
+        /**
+         * PersonalRecordsResponse
+         * @description The caller's all-time ride records; a record no ride has a value for is ``null``.
+         *
+         *     Attributes:
+         *         longest_distance: Longest ride, value in metres.
+         *         most_elevation_gain: Ride with the most climbing, value in metres.
+         *         longest_moving_time: Ride with the longest moving time, value in seconds.
+         */
+        PersonalRecordsResponse: {
+            /** @description Longest ride; value in metres */
+            longest_distance?: components["schemas"]["PersonalRecord"] | null;
+            /** @description Ride with the most climbing; value in metres */
+            most_elevation_gain?: components["schemas"]["PersonalRecord"] | null;
+            /** @description Ride with the longest moving time; value in seconds */
+            longest_moving_time?: components["schemas"]["PersonalRecord"] | null;
+        };
+        /**
+         * PowerBest
+         * @description A ride's best average power over one duration.
+         *
+         *     Attributes:
+         *         duration_seconds: The duration.
+         *         watts: Best average power held for it.
+         */
+        PowerBest: {
+            /**
+             * Duration Seconds
+             * @description Duration in seconds
+             */
+            duration_seconds: number;
+            /**
+             * Watts
+             * @description Best average power over the duration, in watts
+             */
+            watts: number;
+        };
+        /**
+         * PowerCurvePoint
+         * @description The best average power over one duration across a window of rides, and the ride that set it.
+         *
+         *     Attributes:
+         *         duration_seconds: The duration.
+         *         watts: Best average power held for it.
+         *         activity_id: The ride that set it.
+         *         name: That ride's name.
+         *         date: That ride's local start date.
+         */
+        PowerCurvePoint: {
+            /**
+             * Duration Seconds
+             * @description Duration in seconds
+             */
+            duration_seconds: number;
+            /**
+             * Watts
+             * @description Best average power over the duration, in watts
+             */
+            watts: number;
+            /**
+             * Activity Id
+             * Format: uuid
+             */
+            activity_id: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+        };
+        /**
+         * PowerCurveResponse
+         * @description The caller's power curve over a window of local dates.
+         *
+         *     Attributes:
+         *         start_date: First day of the window, or ``null`` for all time.
+         *         end_date: Last day of the window.
+         *         rides_with_power: Rides in the window whose power curve is known.
+         *         points: Best average power per standard duration, shortest first.
+         */
+        PowerCurveResponse: {
+            /** Start Date */
+            start_date?: string | null;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Rides With Power
+             * @description Count of rides in the window with a power curve
+             * @default 0
+             */
+            rides_with_power: number;
+            /** Points */
+            points?: components["schemas"]["PowerCurvePoint"][];
+        };
+        /**
          * PowerStreamRead
          * @description The power stream (`power`).
          */
@@ -13597,6 +13829,145 @@ export interface components {
             /** Refresh Token Expires In */
             refresh_token_expires_in: number;
         };
+        /**
+         * TrainingLoadDay
+         * @description One day of the training-load chart.
+         *
+         *     Attributes:
+         *         date: The local calendar day.
+         *         load: Training load ridden that day, in TSS points.
+         *         fitness: Chronic training load (42-day average of the daily load) at the end of the day.
+         *         fatigue: Acute training load (7-day average of the daily load) at the end of the day.
+         *         form: Fitness minus fatigue at the end of the previous day: how fresh the rider starts the day.
+         */
+        TrainingLoadDay: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Load
+             * @description Training load ridden that day, in TSS points
+             */
+            load: number;
+            /**
+             * Fitness
+             * @description Chronic training load at the end of the day, in TSS points per day
+             */
+            fitness: number;
+            /**
+             * Fatigue
+             * @description Acute training load at the end of the day, in TSS points per day
+             */
+            fatigue: number;
+            /**
+             * Form
+             * @description Fitness minus fatigue at the start of the day, in TSS points per day
+             */
+            form: number;
+        };
+        /**
+         * TrainingLoadResponse
+         * @description The caller's training load over a window, with the references it was computed against.
+         *
+         *     Attributes:
+         *         start_date: First day of the window.
+         *         end_date: Last day of the window.
+         *         ftp_watts: The rider's FTP, which power-based loads are computed against.
+         *         max_heart_rate_bpm: The rider's maximum heart rate, which heart-rate-based loads are computed against.
+         *         resting_heart_rate_bpm: The resting heart rate used for heart-rate-based loads.
+         *         has_measured_resting_heart_rate: Whether that resting heart rate comes from a sleep record.
+         *         rides_without_load: Rides in the window with neither power and an FTP nor heart rate and a maximum.
+         *         days: One entry per day of the window, oldest first.
+         *         rides: The window's rides with a load, oldest first.
+         */
+        TrainingLoadResponse: {
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Ftp Watts
+             * @description FTP in watts
+             */
+            ftp_watts?: number | null;
+            /**
+             * Max Heart Rate Bpm
+             * @description Maximum heart rate in bpm
+             */
+            max_heart_rate_bpm?: number | null;
+            /**
+             * Resting Heart Rate Bpm
+             * @description Resting heart rate in bpm
+             */
+            resting_heart_rate_bpm: number;
+            /** Has Measured Resting Heart Rate */
+            has_measured_resting_heart_rate: boolean;
+            /**
+             * Rides Without Load
+             * @description Count of rides in the window without a load
+             * @default 0
+             */
+            rides_without_load: number;
+            /** Days */
+            days?: components["schemas"]["TrainingLoadDay"][];
+            /** Rides */
+            rides?: components["schemas"]["TrainingLoadRide"][];
+        };
+        /**
+         * TrainingLoadRide
+         * @description The training load of one ride.
+         *
+         *     Attributes:
+         *         activity_id: The ride.
+         *         name: The ride's name.
+         *         date: The ride's local start date.
+         *         load: The ride's training load, in TSS points.
+         *         intensity_factor: Normalized power over FTP, for a load computed from power.
+         *         source: What the load was computed from.
+         */
+        TrainingLoadRide: {
+            /**
+             * Activity Id
+             * Format: uuid
+             */
+            activity_id: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Load
+             * @description Training load of the ride, in TSS points
+             */
+            load: number;
+            /**
+             * Intensity Factor
+             * @description Normalized power divided by FTP (a ratio), when the load comes from power
+             */
+            intensity_factor?: number | null;
+            source: components["schemas"]["TrainingLoadSource"];
+        };
+        /**
+         * TrainingLoadSource
+         * @description What a ride's training load was computed from.
+         *
+         *     Attributes:
+         *         POWER: Normalized power against the rider's FTP (TSS).
+         *         HEART_RATE: Average heart rate against the rider's heart-rate range (TRIMP, scaled to TSS).
+         * @enum {string}
+         */
+        TrainingLoadSource: "power" | "heart_rate";
         /**
          * TypeBreakdownItem
          * @description Summary metrics broken down by activity type.
@@ -16784,6 +17155,170 @@ export interface operations {
             };
         };
     };
+    read_training_load: {
+        parameters: {
+            query?: {
+                /** @description First day to include (inclusive, `YYYY-MM-DD`). */
+                start_date?: string | null;
+                /** @description Last day to include (inclusive, `YYYY-MM-DD`). Defaults to no upper bound. */
+                end_date?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrainingLoadResponse"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    read_personal_records: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalRecordsResponse"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     read_activity_summary: {
         parameters: {
             query?: {
@@ -17563,6 +18098,95 @@ export interface operations {
             };
             /** @description The resource does not exist, or is concealed from the caller. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    read_power_curve: {
+        parameters: {
+            query?: {
+                /** @description First day to include (inclusive, `YYYY-MM-DD`). */
+                start_date?: string | null;
+                /** @description Last day to include (inclusive, `YYYY-MM-DD`). Defaults to no upper bound. */
+                end_date?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PowerCurveResponse"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18752,6 +19376,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivityDetailRead"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The resource does not exist, or is concealed from the caller. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    read_activity_power_curve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPowerCurve"];
                 };
             };
             /** @description The credential is missing, invalid or no longer valid. */

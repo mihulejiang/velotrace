@@ -35,7 +35,7 @@ The only `202` whose job you cannot read is [your own account deletion](#delete-
 | Unlink Strava | `POST /strava/unlink` | `strava_unlink` | No |
 | Export your profile | `POST /profile/export` | `profile_export` | No |
 | Import a profile | `POST /profile/import` | `profile_import` | No |
-| Bulk edit activity visibility | `PATCH /activities` | `activities_bulk_edit` | No |
+| Bulk edit activity visibility or activity type | `PATCH /activities` | `activities_bulk_edit` | No |
 | Delete a gear | `DELETE /gears/{gear_id}` | `gear_deletion` | No |
 | Delete a user (administrators) | `POST /users/{user_id}/delete` | `user_deletion` | No |
 | Delete your account | `POST /profile/delete-account` | `user_deletion`, not readable, see [below](#delete-your-account) | No |
@@ -135,9 +135,13 @@ A provider that answers with a rate limit makes the job `failed` (gear and healt
 
 **Import.** `POST /profile/import` takes a `.zip` archive in `file`, validates and stages it, and answers `202` with a `profile_import` job. The status is `running` for the database part (one transaction: a failed import leaves nothing behind) and for the writing of the files that follows. A succeeded import carries `imported`, the number of items of each kind. A failed one carries `error_code`: `invalid_file`, `too_large`, `too_many_activities`, `timed_out`, `wrong_account`, `older_version`, `files_incomplete` or `processing_failed`. `409` while an import is running.
 
-## Bulk visibility edit
+## Bulk edits
 
-`PATCH /activities` with `{"visibility": "public"|"followers"|"private"}` changes the visibility of every activity you own and answers `202` with an `activities_bulk_edit` job. `409` while an edit is pending, and `400` when the body names no field to change. This route has no `If-Match`, because it addresses no single record.
+`PATCH /activities` with `{"visibility": "public"|"followers"|"private"}` changes the visibility of every activity you own and answers `202` with an `activities_bulk_edit` job.
+
+`PATCH /activities` with `{"activity_type": "<type>", "activity_ids": ["<id>", ...]}` changes the activity type of the listed activities (1 to 200 ids) and answers `202` with an `activities_bulk_edit` job. Ids of activities you do not own, and activities that already have the type, are left alone. The type is a key of `GET /activities/types`.
+
+One request carries one of the two edits: `400` when the body names no field to change, names both, or names `activity_ids` without `activity_type`. `409` while an edit of the same kind is pending; a visibility edit and a type edit may run side by side. This route has no `If-Match`, because it addresses no single record.
 
 ## Delete a user (administrators)
 
@@ -167,7 +171,7 @@ A provider that answers with a rate limit makes the job `failed` (gear and healt
 
 A start route answers `409` with `urn:endurain:error:conflict` while the same kind of work is already running for the user. The problem document carries the running job's id as `job_id`, and the response carries `Content-Location` naming it, so a client that lost the `202` of the first request picks the job up again from there:
 
-- a bulk import, a profile export, a profile import, a bulk visibility edit, a gear deletion, a Garmin Connect link, a Garmin Connect gear or health sync, a Strava link, gear sync or unlink, an account deletion.
+- a bulk import, a profile export, a profile import, a bulk visibility or activity-type edit, a gear deletion, a Garmin Connect link, a Garmin Connect gear or health sync, a Strava link, gear sync or unlink, an account deletion.
 
 The same `409` code, with no job, also answers:
 

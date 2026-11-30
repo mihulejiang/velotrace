@@ -1,0 +1,133 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
+import { useQuery } from '@tanstack/vue-query'
+import { Trophy } from '@lucide/vue'
+
+import type { Units } from '@/features/activities/utils/format'
+import type { PersonalRecord } from '@/features/training/types'
+
+import { Card } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useUnitFormat } from '@/composables/useUnitFormat'
+import { queryKeys } from '@/services/queryKeys'
+import { formatMediumDate } from '@/utils/datetime'
+import {
+  formatDistance,
+  formatElevation,
+  formatHmsDuration,
+} from '@/features/activities/utils/format'
+import { fetchPersonalRecords, fetchPowerCurve } from '@/features/training/services/training'
+import { durationParts } from '@/features/training/utils/trainingCharts'
+
+const props = defineProps<{ units: Units }>()
+
+const { t, locale } = useI18n()
+const { formatMetric } = useUnitFormat()
+
+/** The power durations shown as records, in seconds. */
+const POWER_RECORDS = [5, 60, 300, 1200]
+
+const records = useQuery({
+  queryKey: queryKeys.activities.personalRecords(),
+  queryFn: ({ signal }) => fetchPersonalRecords(signal),
+  staleTime: 5 * 60_000,
+})
+const curve = useQuery({
+  queryKey: queryKeys.activities.powerCurve({ startDate: null }),
+  queryFn: ({ signal }) => fetchPowerCurve({ startDate: null }, signal),
+  staleTime: 5 * 60_000,
+})
+
+interface Tile {
+  key: string
+  label: string
+  value: string
+  record: PersonalRecord
+}
+
+function durationLabel(seconds: number): string {
+  const [n, unit] = durationParts(seconds)
+  return t(`training.duration.${unit}`, { n })
+}
+
+const tiles = computed<Tile[]>(() => {
+  const data = records.data.value
+  const out: Tile[] = []
+  if (data?.longestDistance) {
+    out.push({
+      key: 'distance',
+      label: t('training.records.longestDistance'),
+      value: formatMetric(formatDistance(data.longestDistance.value, 'ride', props.units)),
+      record: data.longestDistance,
+    })
+  }
+  if (data?.mostElevationGain) {
+    out.push({
+      key: 'elevation',
+      label: t('training.records.mostElevationGain'),
+      value: formatMetric(formatElevation(data.mostElevationGain.value, props.units)),
+      record: data.mostElevationGain,
+    })
+  }
+  if (data?.longestMovingTime) {
+    out.push({
+      key: 'time',
+      label: t('training.records.longestMovingTime'),
+      value: formatHmsDuration(data.longestMovingTime.value),
+      record: data.longestMovingTime,
+    })
+  }
+  for (const seconds of POWER_RECORDS) {
+    const point = curve.data.value?.points.find((p) => p.durationSeconds === seconds)
+    if (point) {
+      out.push({
+        key: `power-${seconds}`,
+        label: t('training.records.power', { duration: durationLabel(seconds) }),
+        value: `${point.watts} W`,
+        record: {
+          activityId: point.activityId,
+          name: point.name,
+          date: point.date,
+          value: point.watts,
+        },
+      })
+    }
+  }
+  return out
+})
+</script>
+
+<template>
+  <Card class="flex flex-col gap-3">
+    <div class="flex items-center gap-2">
+      <Trophy class="size-4 text-goal" aria-hidden="true" />
+      <h2 class="text-item-title">{{ t('training.records.title') }}</h2>
+    </div>
+    <div
+      v-if="records.isPending.value"
+      class="grid grid-cols-2 gap-3 sm:grid-cols-4"
+      aria-busy="true"
+    >
+      <Skeleton v-for="i in 4" :key="i" class="h-16" />
+    </div>
+    <p v-else-if="tiles.length === 0" class="text-hint">{{ t('training.records.empty') }}</p>
+    <ul v-else class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <li
+        v-for="tile in tiles"
+        :key="tile.key"
+        class="flex min-w-0 flex-col gap-0.5 rounded-lg border border-border px-3 py-2"
+      >
+        <span class="text-caption">{{ tile.label }}</span>
+        <span class="text-lg font-semibold tabular-nums text-foreground">{{ tile.value }}</span>
+        <RouterLink
+          :to="{ name: 'activity', params: { id: tile.record.activityId } }"
+          class="truncate text-hint hover:underline"
+        >
+          {{ tile.record.name }} · {{ formatMediumDate(tile.record.date, locale, 'UTC') }}
+        </RouterLink>
+      </li>
+    </ul>
+  </Card>
+</template>

@@ -1480,6 +1480,47 @@ def _lock_user_activities(user_id: uuid.UUID, db: Session, activity_ids: Sequenc
     db.execute(stmt.order_by(activity_models.Activity.id).with_for_update())
 
 
+def edit_user_activities_type(
+    user_id: uuid.UUID, activity_ids: Sequence[uuid.UUID], activity_type: int, db: Session
+) -> list[uuid.UUID]:
+    """Stage an activity-type update for those of the listed activities the user owns that do not have it yet.
+
+    The rows are locked in id order first, like every multi-row write here.
+
+    Args:
+        user_id: Owner user ID.
+        activity_ids: The activities to change.
+        activity_type: The stored activity type to apply.
+        db: Database session.
+
+    Returns:
+        The IDs of the updated activities, so the caller can publish one event per row.
+    """
+    ids = list(
+        db.scalars(
+            select(activity_models.Activity.id)
+            .where(
+                activity_models.Activity.user_id == user_id,
+                activity_models.Activity.id.in_(activity_ids),
+                activity_models.Activity.activity_type != activity_type,
+            )
+            .order_by(activity_models.Activity.id)
+            .with_for_update()
+        ).all()
+    )
+    if not ids:
+        return []
+    stmt = (
+        sa_update(activity_models.Activity)
+        .where(activity_models.Activity.user_id == user_id, activity_models.Activity.id.in_(ids))
+        # Core UPDATEs bypass the ORM version bump, so an ETag would survive a
+        # change it should have invalidated.
+        .values(activity_type=activity_type, version=activity_models.Activity.version + 1)
+        .returning(activity_models.Activity.id)
+    )
+    return [row_id for (row_id,) in db.execute(stmt).all()]
+
+
 def edit_user_activities_visibility_batch(
     user_id: uuid.UUID, visibility: int, limit: int, db: Session
 ) -> list[uuid.UUID]:

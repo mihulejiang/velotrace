@@ -10,15 +10,9 @@ import {
   unwrapBearings,
   type FilmCamera,
 } from '../filmCamera'
-import {
-  buildFilmSummary,
-  buildIntroLine,
-  downsampleProfile,
-  filmChannels,
-  rideLocalDay,
-  rideStartMs,
-} from '../filmContent'
+import { buildFilmSummary, buildIntroLine, downsampleProfile, filmChannels } from '../filmContent'
 import { detectClimbs, detectFilmEvents, type FilmPhoto } from '../filmEvents'
+import { rideLocalDay, rideStartMs } from '@/utils/datetime'
 import { progressGradient, routeColorStops } from '../filmLayers'
 import { activeCards, buildFilmScript, distanceAt, segmentAt, timeAtDistance } from '../filmScript'
 import { indexAtDistance, prepareFilmTrack, sampleAtDistance } from '../filmTrack'

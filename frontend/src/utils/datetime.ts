@@ -261,3 +261,31 @@ export function secondsToHoursMinutes(seconds: number): HoursMinutes {
   const totalMinutes = Math.max(0, Math.round(seconds / 60))
   return { hours: Math.floor(totalMinutes / 60), minutes: totalMinutes % 60 }
 }
+
+/**
+ * Epoch ms of the ride's start. Stream and activity times without a zone suffix are UTC.
+ *
+ * @param startTime - The activity's start time.
+ * @returns Epoch ms, or `null` when unknown.
+ */
+export function rideStartMs(startTime: string | null): number | null {
+  if (!startTime) return null
+  const ms = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(startTime) ? startTime : `${startTime}Z`)
+  return Number.isFinite(ms) ? ms : null
+}
+
+/** The ride's start date (`YYYY-MM-DD`) in its own time zone, for file names; `ride` when unknown. */
+export function rideLocalDay(startTime: string | null, timezone: string | null): string {
+  const ms = rideStartMs(startTime)
+  if (ms === null) return 'ride'
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone ?? undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(ms))
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10)
+  }
+}

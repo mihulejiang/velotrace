@@ -444,5 +444,20 @@
     "tabAnalysis": "Analysis",
     "tabSplits": "Splits",
     "tabGear": "Gear"
+  },
+  "bulkType": {
+    "open": "Change type",
+    "title": "Change the type of the picked activities",
+    "selected": "{n} picked | {n} picked",
+    "selectPage": "Pick this page",
+    "clearPage": "Clear this page",
+    "to": "Change to",
+    "apply": "Change type",
+    "cancel": "Cancel",
+    "pick": "Pick {name}",
+    "confirmTitle": "Change activity type",
+    "confirmBody": "Change {n} activity to {type}? | Change {n} activities to {type}?",
+    "success": "Changed {n} activity. | Changed {n} activities.",
+    "error": "Could not change the activity type"
   }
 }

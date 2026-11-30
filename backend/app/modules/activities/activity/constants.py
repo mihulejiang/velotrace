@@ -260,6 +260,34 @@ class ActivitySortOrder(StrEnum):
     DESC = "desc"
 
 
+class TrainingLoadSource(StrEnum):
+    """What a ride's training load was computed from.
+
+    Attributes:
+        POWER: Normalized power against the rider's FTP (TSS).
+        HEART_RATE: Average heart rate against the rider's heart-rate range (TRIMP, scaled to TSS).
+    """
+
+    POWER = "power"
+    HEART_RATE = "heart_rate"
+
+
+#: Days over which fitness (chronic training load) and fatigue (acute training load) average the daily load.
+TRAINING_FITNESS_DAYS = 42
+TRAINING_FATIGUE_DAYS = 7
+#: Days of rides read before a training-load window so its first fitness value has settled: after six time
+#: constants a ride left out moves fitness by under 0.3 %.
+TRAINING_LOAD_WARMUP_DAYS = 6 * TRAINING_FITNESS_DAYS
+#: Longest window the training-load chart may ask for.
+MAX_TRAINING_LOAD_WINDOW_DAYS = 2 * 366
+#: Heart-rate load: the threshold heart rate is taken as this share of the maximum, and the resting heart rate
+#: is assumed when no recent sleep record gives one.
+THRESHOLD_HEART_RATE_SHARE = 0.9
+DEFAULT_RESTING_HEART_RATE = 60
+#: How far back a sleep record's resting heart rate is still taken as the rider's current one.
+RESTING_HEART_RATE_LOOKBACK_DAYS = 90
+
+
 # Add specific variations found in define_activity_type
 ACTIVITY_NAME_TO_ID.update(
     {

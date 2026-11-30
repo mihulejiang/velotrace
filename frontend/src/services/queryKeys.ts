@@ -217,6 +217,16 @@ export const queryKeys = {
     /** The Eddington number over all ride days, optionally for one ride type. */
     eddington: (params: Record<string, unknown> = {}) =>
       ['activities', 'summary', 'eddington', params] as const,
+    /** Daily training load, fitness, fatigue and form over a window of local dates. */
+    trainingLoad: (window: Record<string, unknown> = {}) =>
+      ['activities', 'summary', 'training-load', window] as const,
+    /** All-time ride records. */
+    personalRecords: () => ['activities', 'summary', 'personal-records'] as const,
+    /** Best average power per duration across the caller's rides in a window. */
+    powerCurve: (window: Record<string, unknown> = {}) =>
+      ['activities', 'summary', 'power-curve', window] as const,
+    /** One ride's best average power per duration. */
+    activityPowerCurve: (id: string) => ['activities', 'detail', id, 'power-curve'] as const,
     /**
      * Aggregated GPS tracks for the `/heatmap` view. Under the `activities`
      * prefix so an `all()` invalidation after an upload/delete refetches it.

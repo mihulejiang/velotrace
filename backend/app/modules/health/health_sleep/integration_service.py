@@ -5,7 +5,7 @@ already scored by their provider, so nothing here scores them.
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,21 @@ def get_health_sleep_by_date(user_id: uuid.UUID, date: str, db: Session) -> heal
         The record, or ``None``.
     """
     return health_sleep_crud.get_health_sleep_by_date_and_user_id(user_id, date, db)
+
+
+def get_latest_resting_heart_rate(user_id: uuid.UUID, since: date, until: date, db: Session) -> int | None:
+    """Return the resting heart rate of a user's latest night that records one within a date window.
+
+    Args:
+        user_id: The record's owner.
+        since: First night to consider.
+        until: Last night to consider.
+        db: Database session.
+
+    Returns:
+        The resting heart rate in bpm, or ``None`` when no night in the window records one.
+    """
+    return health_sleep_crud.get_latest_resting_heart_rate(user_id, since, until, db)
 
 
 def upsert_health_sleep(

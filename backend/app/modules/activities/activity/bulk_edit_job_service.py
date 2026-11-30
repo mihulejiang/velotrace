@@ -1,4 +1,4 @@
-"""Queue a bulk visibility edit so it never runs on an API thread.
+"""Queue a bulk activity edit so it never runs on an API thread.
 
 Changing the visibility of every activity a user owns can touch tens of thousands of rows, so the request
 answers 202 and the work runs elsewhere. On the durable profile (``JOBS_ENABLED``) it stages an
@@ -9,9 +9,13 @@ state store is what the client polls, and its claim stops the same edit being qu
 The job changes the activities a batch per transaction and publishes one ``activity.updated`` per changed
 row with that batch, so no transaction holds a whole library. Only activities that do not have the
 visibility yet are touched, so every step can be repeated and a job a worker died in is simply run again.
+
+An activity-type edit names the activities (at most a page of the list) and runs the same way: queued with 202,
+applied off the request, and touching only the named activities the user owns that do not have the type yet.
 """
 
 import uuid
+from collections.abc import Callable, Sequence
 
 import jasil.audit as jasil_audit
 from sqlalchemy.orm import Session
@@ -32,6 +36,7 @@ logger = core_logger.get_logger(__name__)
 
 _Status = bulk_edit_constants.BulkEditStatus
 _Kind = bulk_edit_constants.BulkEditKind.VISIBILITY
+_TypeKind = bulk_edit_constants.BulkEditKind.ACTIVITY_TYPE
 
 # Edits are long and rare, so they get a pool of their own rather than the subscriber pool, where they
 # would hold the threads that deliver notifications and thumbnails.
@@ -120,6 +125,56 @@ def request_visibility_edit(
     return activity_schema.ActivitiesBulkEditStatus.model_validate({**job.envelope(), "status": _Status.QUEUED})
 
 
+def _run(
+    kind: bulk_edit_constants.BulkEditKind,
+    user_id: uuid.UUID,
+    job_id: uuid.UUID,
+    apply: Callable[[], int],
+    states: bulk_edit_state_store.ActivityBulkEditStateStore,
+    *,
+    will_retry: bool,
+) -> None:
+    """Run one pending bulk edit and record its outcome in the shared state.
+
+    Args:
+        kind: The edit's kind.
+        user_id: Whose activities are edited.
+        job_id: The job the edit records its state against.
+        apply: Applies the edit and returns how many activities changed.
+        states: Shared store of the edit's state.
+        will_retry: Whether a durable worker runs this again if it raises.
+
+    Raises:
+        Exception: Whatever the edit raised, when ``will_retry``, so the worker runs it again.
+    """
+    state = states.get(user_id, kind, job_id=job_id)
+    if state is None or state.status not in (_Status.QUEUED, _Status.RUNNING):
+        logger.debug("Skipped a bulk edit that is not pending", extra=core_logger.context(user_id=user_id, kind=kind))
+        return
+
+    states.set_status(user_id, kind, _Status.RUNNING, job_id=job_id)
+    try:
+        updated = apply()
+    except Exception as err:
+        if will_retry:
+            logger.warning(
+                "Bulk activity edit failed; it will be retried",
+                exc_info=err,
+                extra=core_logger.context(user_id=user_id, kind=kind),
+            )
+            states.set_status(user_id, kind, _Status.QUEUED, job_id=job_id)
+            raise
+        logger.error("Bulk activity edit failed", exc_info=err, extra=core_logger.context(user_id=user_id, kind=kind))
+        states.set_status(user_id, kind, _Status.FAILED, job_id=job_id)
+        return
+
+    states.set_status(user_id, kind, _Status.SUCCEEDED, job_id=job_id)
+    logger.info(
+        "Bulk activity edit finished",
+        extra=core_logger.context(user_id=user_id, kind=kind, updated=updated),
+    )
+
+
 def run_visibility_edit(
     payload: activity_events.VisibilityEditRequestedPayload,
     states: bulk_edit_state_store.ActivityBulkEditStateStore,
@@ -136,36 +191,14 @@ def run_visibility_edit(
         payload: Whose activities to edit and the visibility to apply.
         states: Shared store of the edit's state.
         will_retry: Whether a durable worker runs this again if it raises.
-
-    Raises:
-        Exception: Whatever the edit raised, when ``will_retry``, so the worker runs it again.
     """
-    user_id, job_id = payload.user_id, payload.job_id
-    state = states.get(user_id, _Kind, job_id=job_id)
-    if state is None or state.status not in (_Status.QUEUED, _Status.RUNNING):
-        logger.debug("Skipped a bulk edit that is not pending", extra=core_logger.context(user_id=user_id))
-        return
-
-    states.set_status(user_id, _Kind, _Status.RUNNING, job_id=job_id)
-    try:
-        updated = _apply(user_id, payload.visibility)
-    except Exception as err:
-        if will_retry:
-            logger.warning(
-                "Bulk visibility edit failed; it will be retried",
-                exc_info=err,
-                extra=core_logger.context(user_id=user_id),
-            )
-            states.set_status(user_id, _Kind, _Status.QUEUED, job_id=job_id)
-            raise
-        logger.error("Bulk visibility edit failed", exc_info=err, extra=core_logger.context(user_id=user_id))
-        states.set_status(user_id, _Kind, _Status.FAILED, job_id=job_id)
-        return
-
-    states.set_status(user_id, _Kind, _Status.SUCCEEDED, job_id=job_id)
-    logger.info(
-        "Bulk visibility edit finished",
-        extra=core_logger.context(user_id=user_id, visibility=payload.visibility, updated=updated),
+    _run(
+        _Kind,
+        payload.user_id,
+        payload.job_id,
+        lambda: _apply(payload.user_id, payload.visibility),
+        states,
+        will_retry=will_retry,
     )
 
 
@@ -217,5 +250,137 @@ def close_dead_lettered_visibility_edit(
         payload: Whose activities were to be edited.
         states: Shared store of the edit's state.
     """
-    if states.close_pending(payload.user_id, _Kind, job_id=payload.job_id):
-        logger.error("A bulk visibility edit was dead-lettered", extra=core_logger.context(user_id=payload.user_id))
+    _close_dead_lettered(_Kind, payload.user_id, payload.job_id, states)
+
+
+def _close_dead_lettered(
+    kind: bulk_edit_constants.BulkEditKind,
+    user_id: uuid.UUID,
+    job_id: uuid.UUID,
+    states: bulk_edit_state_store.ActivityBulkEditStateStore,
+) -> None:
+    """Fail a pending edit the runner gave up on and free its claim.
+
+    Args:
+        kind: The edit's kind.
+        user_id: Whose activities were to be edited.
+        job_id: The job the edit records its state against.
+        states: Shared store of the edit's state.
+    """
+    if states.close_pending(user_id, kind, job_id=job_id):
+        logger.error("A bulk activity edit was dead-lettered", extra=core_logger.context(user_id=user_id, kind=kind))
+
+
+def request_type_edit(
+    user_id: uuid.UUID,
+    activity_ids: Sequence[uuid.UUID],
+    activity_type: int,
+    states: bulk_edit_state_store.ActivityBulkEditStateStore,
+    db: Session,
+) -> activity_schema.ActivitiesBulkEditStatus:
+    """Queue the activity-type change of the listed activities a user owns.
+
+    Args:
+        user_id: The user whose activities to edit.
+        activity_ids: The activities to change; any the user does not own are left alone.
+        activity_type: The stored activity type to apply.
+        states: Shared store of the edit's state.
+        db: Database session.
+
+    Returns:
+        The edit's initial status.
+
+    Raises:
+        JobAlreadyRunningError: When an activity-type edit is already pending for the user.
+        PoolFullError: When there is no durable worker and the in-process pool is full.
+    """
+    durable = core_config.settings.JOBS_ENABLED
+    if not durable:
+        _pool.require_capacity()
+    job = states.begin(user_id, _TypeKind, conflict="An activity type edit is already in progress")
+    payload = activity_events.TypeEditRequestedPayload(
+        user_id=user_id, job_id=job.id, activity_type=activity_type, activity_ids=list(dict.fromkeys(activity_ids))
+    )
+
+    try:
+        if durable:
+            activity_event_publishers.publish_type_edit_requested(payload, db, commit=db.commit)
+        else:
+            _pool.submit(run_type_edit, payload, states)
+    except BaseException:
+        # The edit never started, so nothing else would finish its claim.
+        states.set_status(user_id, _TypeKind, _Status.FAILED, job_id=job.id)
+        raise
+
+    logger.info(
+        "Bulk activity type edit queued",
+        extra=core_logger.context(
+            user_id=user_id, activity_type=activity_type, activities=len(activity_ids), durable=durable
+        ),
+    )
+    return activity_schema.ActivitiesBulkEditStatus.model_validate({**job.envelope(), "status": _Status.QUEUED})
+
+
+def run_type_edit(
+    payload: activity_events.TypeEditRequestedPayload,
+    states: bulk_edit_state_store.ActivityBulkEditStateStore,
+    *,
+    will_retry: bool = False,
+) -> None:
+    """Apply an activity type to the listed activities and record the outcome. Blocking; call it from a worker.
+
+    Args:
+        payload: Whose activities, which ones and the type to apply.
+        states: Shared store of the edit's state.
+        will_retry: Whether a durable worker runs this again if it raises.
+    """
+    _run(
+        _TypeKind,
+        payload.user_id,
+        payload.job_id,
+        lambda: _apply_type(payload.user_id, payload.activity_ids, payload.activity_type),
+        states,
+        will_retry=will_retry,
+    )
+
+
+def _apply_type(user_id: uuid.UUID, activity_ids: list[uuid.UUID], activity_type: int) -> int:
+    """Change the listed activities' type in one transaction; the list is at most a page.
+
+    Args:
+        user_id: The user whose activities to edit.
+        activity_ids: The activities to change.
+        activity_type: The stored activity type to apply.
+
+    Returns:
+        How many activities changed.
+    """
+    with core_database.SessionLocal() as db:
+        updated_ids = activity_crud.edit_user_activities_type(user_id, activity_ids, activity_type, db)
+        if updated_ids:
+            activity_event_publishers.publish_activities_updated(
+                updated_ids,
+                user_id,
+                db,
+                changed_fields=["activity_type"],
+                source=bulk_edit_constants.BULK_EDIT_SOURCE,
+            )
+        db.commit()
+    logger.debug(
+        "Changed the type of a user's activities",
+        extra=core_logger.context(user_id=user_id, activity_type=activity_type, updated=len(updated_ids)),
+    )
+    return len(updated_ids)
+
+
+def close_dead_lettered_type_edit(
+    payload: activity_events.TypeEditRequestedPayload,
+    states: bulk_edit_state_store.ActivityBulkEditStateStore,
+) -> None:
+    """Close an activity-type edit the runner gave up on, so the user can queue it again.
+
+    Args:
+        payload: Whose activities were to be edited.
+        states: Shared store of the edit's state.
+    """
+    _close_dead_lettered(_TypeKind, payload.user_id, payload.job_id, states)

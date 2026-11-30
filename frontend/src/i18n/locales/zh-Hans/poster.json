@@ -103,5 +103,29 @@
     "calories": "卡路里",
     "date": "日期",
     "location": "地点"
+  },
+  "shareSet": {
+    "open": "分享组图",
+    "title": "分享组图",
+    "subtitle": "一次生成 4 张 3:4 图片：封面、路线、数据、图表。",
+    "titleLabel": "标题",
+    "localOnly": "图片在本机绘制，不会上传。",
+    "downloadAll": "下载全部 4 张",
+    "download": "下载",
+    "page1": "1 · 封面",
+    "page2": "2 · 路线",
+    "page3": "3 · 数据",
+    "page4": "4 · 图表",
+    "heading": {
+      "route": "路线",
+      "data": "数据",
+      "charts": "图表"
+    },
+    "series": {
+      "speed": "速度",
+      "hr": "心率",
+      "power": "功率"
+    },
+    "average": "平均"
   }
 }

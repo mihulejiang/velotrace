@@ -141,12 +141,13 @@ def edit_activities(
     states: activity_dependencies.ActivityBulkEditStateStoreDep,
     db: core_dependencies.DbSession,
 ) -> activity_schema.ActivitiesBulkEditStatus:
-    """Queue a bulk edit across all of the authenticated user's activities.
+    """Queue a bulk edit of the authenticated user's activities.
 
     A PATCH on the collection with the change in the body: the value being set
     is data, not an identifier, and PUT would imply a full replacement of a
-    resource that does not exist at that path. The body shape also leaves room
-    for a second bulk-editable field without another endpoint.
+    resource that does not exist at that path. `visibility` applies to every
+    activity the user owns; `activity_type` applies to the activities listed in
+    `activity_ids` (at most 200), and one edit carries one of the two.
 
     The edit can touch a whole library, so it runs as a background job: poll
     ``GET /jobs/{job_id}`` for the outcome.
@@ -163,13 +164,20 @@ def edit_activities(
         The edit's initial status.
 
     Raises:
-        InvalidInputError: When the body asks for no change at all. An empty
-            patch is a client bug, not a no-op worth reporting as success.
-        JobAlreadyRunningError: When a bulk edit is already pending.
+        InvalidInputError: When the body asks for no change, for both changes at once, or names activities
+            without an activity type. An empty patch is a client bug, not a no-op worth reporting as success.
+        JobAlreadyRunningError: When a bulk edit of the same kind is already pending.
     """
-    if body.visibility is None:
+    if body.activity_type is not None:
+        if body.visibility is not None or not body.activity_ids:
+            raise core_exceptions.InvalidInputError("An activity type edit names activity_ids and changes nothing else")
+        edit = activity_bulk_edit_job_service.request_type_edit(
+            token_user_id, body.activity_ids, body.activity_type.stored, states, db
+        )
+    elif body.visibility is not None and body.activity_ids is None:
+        edit = activity_bulk_edit_job_service.request_visibility_edit(token_user_id, body.visibility.stored, states, db)
+    else:
         raise core_exceptions.InvalidInputError("No supported field to update was provided")
-    edit = activity_bulk_edit_job_service.request_visibility_edit(token_user_id, body.visibility.stored, states, db)
     core_location.set_job_location(response, request, edit.id, bulk_edit_constants.BULK_EDIT_POLL_SECONDS)
     return edit
 

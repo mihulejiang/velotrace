@@ -25,6 +25,7 @@ import modules.activities.activity.crud as activity_crud
 import modules.activities.activity.ingestion_service as activity_ingestion_service
 import modules.activities.activity.schema as activity_schema
 import modules.activities.activity.service as activity_service
+import modules.activities.activity.training_crud as activity_training_crud
 import modules.gears.contracts as gears_contracts
 import modules.gears.gear.constants as gears_constants
 
@@ -672,3 +673,39 @@ def list_activity_deletions(
         The deletions in ``(deleted_at, id)`` order.
     """
     return activity_crud.get_activity_deletions(user_id, after, until, limit, db)
+
+
+def list_training_refs(
+    user_id: uuid.UUID, start_date: date, end_date: date, db: Session
+) -> list[activity_contracts.ActivityTrainingRef]:
+    """Return a user's rides between two local dates, oldest first, with the columns training analysis reads.
+
+    Args:
+        user_id: The rider.
+        start_date: First local date to include.
+        end_date: Last local date to include.
+        db: Database session.
+
+    Returns:
+        The rides' training references.
+    """
+    return activity_training_crud.get_training_refs(user_id, start_date, end_date, db)
+
+
+def list_activities_with_power(
+    db: Session,
+    *,
+    after_id: uuid.UUID | None = None,
+    limit: int = core_pagination.DEFAULT_MAINTENANCE_BATCH_SIZE,
+) -> list[activity_contracts.ActivityOwnerRef]:
+    """Return one id-ordered page of activities that recorded power, for a derived-artifact backfill.
+
+    Args:
+        db: Database session.
+        after_id: Return only activities with an id greater than this.
+        limit: Maximum number of rows to return.
+
+    Returns:
+        The activities and their owners.
+    """
+    return activity_training_crud.get_activities_with_power(db, after_id=after_id, limit=limit)

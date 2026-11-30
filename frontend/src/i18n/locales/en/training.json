@@ -1,0 +1,79 @@
+{
+  "title": "Training",
+  "subtitle": "Training load, power curve and personal records of your rides.",
+  "window": {
+    "label": "Window",
+    "days90": "90 days",
+    "days180": "180 days",
+    "year": "1 year",
+    "all": "All time"
+  },
+  "load": {
+    "title": "Training load",
+    "explain": "Each ride's load is in TSS points: an hour at threshold is 100. Fitness and fatigue average the daily load over 42 and 7 days; form is fitness minus fatigue.",
+    "fitness": "Fitness",
+    "fatigue": "Fatigue",
+    "form": "Form",
+    "load": "Load",
+    "week": "Last 7 days",
+    "zone": {
+      "fresh": "Fresh",
+      "neutral": "Maintaining",
+      "productive": "Productive training",
+      "overreaching": "Overreaching"
+    },
+    "zoneHint": "Form bands are rules of thumb: above 5 fresh, −10 to 5 maintaining, −30 to −10 productive, below −30 overreaching.",
+    "chartLabel": "Daily training load with fitness and fatigue, and form below",
+    "readout": "{date} · load {load} · fitness {fitness} · fatigue {fatigue} · form {form}",
+    "references": "FTP {ftp} · max heart rate {maxHr} · resting heart rate {restHr}",
+    "unset": "not set",
+    "restingAssumed": "{bpm} bpm (assumed: no recent sleep record)",
+    "restingMeasured": "{bpm} bpm (from sleep)",
+    "currentFtpNote": "Every ride is computed against your current FTP and heart-rate range, so changing them recomputes the history.",
+    "missingFtp": "Set your FTP so rides with power count their load from power.",
+    "missingMaxHr": "Set your maximum heart rate so rides with heart rate but no power count too.",
+    "withoutLoad": "{n} ride in this window has no load. | {n} rides in this window have no load.",
+    "setInProfile": "Set in profile",
+    "rides": "Rides",
+    "source": {
+      "power": "Power",
+      "heart_rate": "Heart rate"
+    },
+    "intensity": "IF {value}",
+    "empty": "No rides with a load in this window.",
+    "scale": "Bars up to {load} · lines up to {trend}"
+  },
+  "curve": {
+    "title": "Power curve",
+    "explain": "Your best average power held for each duration, across the rides in the window.",
+    "rides": "From {n} ride with power. | From {n} rides with power.",
+    "chartLabel": "Best average power by duration, on a logarithmic time axis",
+    "duration": "Duration",
+    "power": "Power",
+    "ride": "Ride",
+    "empty": "No ride with power in this window.",
+    "this": "This ride",
+    "best": "Best in 90 days"
+  },
+  "duration": {
+    "s": "{n} s",
+    "min": "{n} min",
+    "h": "{n} h"
+  },
+  "records": {
+    "title": "Personal records",
+    "longestDistance": "Longest ride",
+    "mostElevationGain": "Most climbing",
+    "longestMovingTime": "Longest moving time",
+    "power": "Best {duration} power",
+    "empty": "No rides yet."
+  },
+  "activity": {
+    "title": "Training",
+    "load": "Training load",
+    "intensity": "Intensity factor",
+    "source": "Computed from {source}",
+    "noLoad": "No load: set your FTP or maximum heart rate in your profile.",
+    "curveTitle": "Power curve"
+  }
+}

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { Activity as ActivityIcon, ArrowDown, ArrowUp, Search, X } from '@lucide/vue'
+import { Activity as ActivityIcon, ArrowDown, ArrowUp, ListChecks, Search, X } from '@lucide/vue'
 
 import type {
   ActivityListFilters,
@@ -10,6 +10,7 @@ import type {
   ActivitySortOrder,
 } from '@/features/activities/services/activities'
 
+import ActivityBulkTypeBar from '@/features/activities/components/ActivityBulkTypeBar.vue'
 import ActivityListItem from '@/features/activities/components/ActivityListItem.vue'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -165,6 +166,32 @@ const isPending = computed(() => listQuery.isPending.value)
 const isError = computed(() => listQuery.isError.value)
 const isEmpty = computed(() => !isPending.value && !isError.value && activities.value.length === 0)
 
+// --- Picking activities to change their type together ---
+const picking = ref(false)
+const picked = ref<Set<string>>(new Set())
+const pickedIds = computed(() => [...picked.value])
+const allPicked = computed(
+  () => activities.value.length > 0 && activities.value.every((a) => picked.value.has(a.id)),
+)
+function togglePicked(id: string): void {
+  const next = new Set(picked.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  picked.value = next
+}
+function togglePage(): void {
+  const next = new Set(picked.value)
+  for (const activity of activities.value) {
+    if (allPicked.value) next.delete(activity.id)
+    else next.add(activity.id)
+  }
+  picked.value = next
+}
+function stopPicking(): void {
+  picking.value = false
+  picked.value = new Set()
+}
+
 // Any change to the filters or sort changes the result set, so restart at page 1.
 watch([filters, sortBy, sortOrder], resetPage)
 
@@ -295,6 +322,16 @@ useRouteQueryReplacement(activitiesQueryState)
           <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <p class="text-hint">{{ t('activities.list.resultCount', { count: totalCount }) }}</p>
             <div class="flex items-center gap-2">
+              <Button
+                v-if="!picking"
+                variant="outline"
+                size="sm"
+                :disabled="activities.length === 0"
+                @click="picking = true"
+              >
+                <ListChecks class="size-4" aria-hidden="true" />
+                {{ t('activities.bulkType.open') }}
+              </Button>
               <Label for="activity-sort" class="sr-only">{{
                 t('activities.list.sort.label')
               }}</Label>
@@ -327,6 +364,13 @@ useRouteQueryReplacement(activitiesQueryState)
               </Button>
             </div>
           </div>
+          <ActivityBulkTypeBar
+            v-if="picking"
+            :selected-ids="pickedIds"
+            :all-on-page="allPicked"
+            @toggle-all="togglePage"
+            @close="stopPicking"
+          />
         </template>
 
         <template #loading>
@@ -389,8 +433,24 @@ useRouteQueryReplacement(activitiesQueryState)
             </div>
           </div>
           <ul class="divide-y divide-border">
-            <li v-for="activity in activities" :key="activity.id">
-              <ActivityListItem :activity="activity" :units="units" :columns="visibleColumns" />
+            <li v-for="activity in activities" :key="activity.id" class="flex items-center">
+              <label v-if="picking" class="flex shrink-0 items-center self-stretch ps-4">
+                <span class="sr-only">{{
+                  t('activities.bulkType.pick', { name: activity.name })
+                }}</span>
+                <input
+                  type="checkbox"
+                  class="size-4 accent-brand"
+                  :checked="picked.has(activity.id)"
+                  @change="togglePicked(activity.id)"
+                />
+              </label>
+              <ActivityListItem
+                class="min-w-0 flex-1"
+                :activity="activity"
+                :units="units"
+                :columns="visibleColumns"
+              />
             </li>
           </ul>
         </div>

@@ -81,6 +81,11 @@ _NO_CROSS_MODULE_SURFACE: dict[str, str] = {
         "Read-only and above every feature that runs a job: it resolves a job id to the feature that owns it "
         "and serves the job routes. Nothing calls it."
     ),
+    "activity_power_bests": (
+        "Reactive plus its own read routes: it computes on the activity.created event (subscribers), "
+        "reconciles on a schedule (scheduled_jobs), both wired by app/module_registry.py, and serves the "
+        "power curves itself. Nothing outside the package calls it."
+    ),
     "activity_geocoding": (
         "Purely reactive: it geocodes on the activity.created event (subscribers) and "
         "reconciles on a schedule (scheduled_jobs), both wired by app/module_registry.py. "

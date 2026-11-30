@@ -22,6 +22,7 @@ import {
   mapActivityStream,
   searchActivitiesByName,
   setActivityGear,
+  updateActivitiesType,
   updateUserActivitiesVisibility,
 } from '@/features/activities/services/activities'
 import { activityUuid, userUuid } from './fixtures/activity'
@@ -587,6 +588,39 @@ describe('updateUserActivitiesVisibility', () => {
       .mockResolvedValueOnce(bulkEdit('failed'))
 
     await expect(updateUserActivitiesVisibility('private')).rejects.toThrow(/failed/)
+  })
+})
+
+describe('updateActivitiesType', () => {
+  const bulkEdit = (status: string) => ({
+    id: '00000000-0000-4000-8000-0000000000a2',
+    kind: 'activities_bulk_edit',
+    status,
+    created_at: '2026-01-01T00:00:00Z',
+  })
+
+  it('patches the collection with the type and the picked activities, then follows the job', async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(bulkEdit('queued'))
+      .mockResolvedValueOnce(bulkEdit('succeeded'))
+
+    await updateActivitiesType(['a1', 'a2'], 'gravel_ride')
+
+    expect(apiFetch).toHaveBeenNthCalledWith(1, '/activities', {
+      method: 'PATCH',
+      body: JSON.stringify({ activity_type: 'gravel_ride', activity_ids: ['a1', 'a2'] }),
+    })
+    expect(apiFetch).toHaveBeenNthCalledWith(2, '/jobs/00000000-0000-4000-8000-0000000000a2', {
+      signal: undefined,
+    })
+  })
+
+  it('reports an edit that failed on the server', async () => {
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(bulkEdit('queued'))
+      .mockResolvedValueOnce(bulkEdit('failed'))
+
+    await expect(updateActivitiesType(['a1'], 'ride')).rejects.toThrow(/activity type failed/)
   })
 })
 

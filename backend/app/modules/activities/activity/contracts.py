@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import field_validator
 
@@ -120,6 +120,44 @@ class ActivityLocationRef:
     """
 
     id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class ActivityOwnerRef:
+    """An activity and its owner, for a derived-artifact backfill that stores rows per user.
+
+    Attributes:
+        id: The activity.
+        user_id: Its owner.
+    """
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class ActivityTrainingRef:
+    """The columns training analysis reads of one ride.
+
+    Attributes:
+        id: The activity.
+        name: Its name.
+        local_date: Its start date in its own timezone.
+        timer_seconds: Moving (timer) time in seconds.
+        distance_m: Distance in metres.
+        elevation_gain_m: Elevation gain in metres, when recorded.
+        normalized_power: Normalized power in watts, when the ride has power.
+        average_hr: Average heart rate in bpm, when the ride has heart rate.
+    """
+
+    id: uuid.UUID
+    name: str | None
+    local_date: date
+    timer_seconds: float
+    distance_m: int
+    elevation_gain_m: int | None = None
+    normalized_power: int | None = None
+    average_hr: int | None = None
 
 
 @dataclass(frozen=True)

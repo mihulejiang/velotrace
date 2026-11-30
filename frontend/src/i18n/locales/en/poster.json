@@ -103,5 +103,29 @@
     "calories": "Calories",
     "date": "Date",
     "location": "Location"
+  },
+  "shareSet": {
+    "open": "Share set",
+    "title": "Share set",
+    "subtitle": "Four 3:4 images for a social post: cover, route, data and charts.",
+    "titleLabel": "Title",
+    "localOnly": "Drawn on this device; nothing is uploaded.",
+    "downloadAll": "Download all four",
+    "download": "Download",
+    "page1": "1 · Cover",
+    "page2": "2 · Route",
+    "page3": "3 · Data",
+    "page4": "4 · Charts",
+    "heading": {
+      "route": "Route",
+      "data": "Data",
+      "charts": "Charts"
+    },
+    "series": {
+      "speed": "Speed",
+      "hr": "Heart rate",
+      "power": "Power"
+    },
+    "average": "Avg"
   }
 }

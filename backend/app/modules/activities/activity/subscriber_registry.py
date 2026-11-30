@@ -24,4 +24,12 @@ DURABLE_SUBSCRIBER_NETS: tuple[DurableSubscriberNet, ...] = (
             "still differ, so the user asks again; a stuck claim expires after an hour."
         ),
     ),
+    DurableSubscriberNet(
+        activity_subscribers.TYPE_EDIT_REQUESTED_SUBSCRIBER_ID,
+        None,
+        exempt_reason=(
+            "The activities' stored type is the source of truth and the edit only touches rows that still "
+            "differ, so the user asks again; a stuck claim expires after an hour."
+        ),
+    ),
 )

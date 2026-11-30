@@ -26,6 +26,7 @@ import core.pagination as core_pagination
 import core.partial_update as core_partial_update
 import core.timezone as core_timezone
 import core.types as core_types
+import modules.activities.activity.bulk_edit_constants as bulk_edit_constants
 import modules.activities.activity.constants as activity_constants
 import modules.users.users.schema as users_schema
 
@@ -424,13 +425,19 @@ class ActivitiesBulkEdit(core_partial_update.NotClearable):
 
     Attributes:
         visibility: Visibility to apply to every activity the caller owns.
+        activity_type: Activity type to apply to the activities in ``activity_ids``.
+        activity_ids: The activities an ``activity_type`` edit changes; any the caller does not own are left alone.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    not_clearable = ("visibility",)
+    not_clearable = ("visibility", "activity_type", "activity_ids")
 
     visibility: activity_constants.ActivityVisibility | None = None
+    activity_type: activity_constants.ActivityType | None = None
+    activity_ids: list[uuid.UUID] | None = Field(
+        default=None, min_length=1, max_length=bulk_edit_constants.MAX_TYPE_EDIT_ACTIVITIES
+    )
 
 
 class ActivityEdit(core_partial_update.NotClearable, BaseModel):

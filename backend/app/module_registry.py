@@ -40,6 +40,8 @@ import modules.activities.activity_media.constants as activity_media_constants
 import modules.activities.activity_media.integration_service as activity_media_integration
 import modules.activities.activity_media.scheduled_jobs as activity_media_scheduled_jobs
 import modules.activities.activity_media.subscriber_registry as activity_media_subscriber_registry
+import modules.activities.activity_power_bests.scheduled_jobs as activity_power_bests_scheduled_jobs
+import modules.activities.activity_power_bests.subscriber_registry as activity_power_bests_subscriber_registry
 import modules.activities.activity_profile_transfer.integration_service as activity_profile_transfer_integration
 import modules.activities.activity_sets.integration_service as activity_sets_integration
 import modules.activities.activity_streams.integration_service as activity_streams_integration
@@ -298,6 +300,20 @@ MODULES: tuple[RuntimeModule, ...] = (
                 "backfill_missing_locations",
                 "Scheduling missing activity location backfill",
                 activity_geocoding_scheduled_jobs.schedule_missing_location_backfill,
+            ),
+        ),
+    ),
+    RuntimeModule(
+        name="activity_power_bests",
+        register_bus=activity_power_bests_subscriber_registry.register_bus_subscribers,
+        register_durable=activity_power_bests_subscriber_registry.register_durable_handlers,
+        nets=activity_power_bests_subscriber_registry.DURABLE_SUBSCRIBER_NETS,
+        recurring_jobs=activity_power_bests_scheduled_jobs.recurring_jobs,
+        startup_tasks=(
+            StartupTask(
+                "backfill_power_bests",
+                "Scheduling missing power bests backfill",
+                activity_power_bests_scheduled_jobs.schedule_power_bests_backfill,
             ),
         ),
     ),

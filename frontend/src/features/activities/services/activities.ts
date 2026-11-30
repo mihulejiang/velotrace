@@ -724,11 +724,40 @@ export async function deleteActivity(id: string, version: number): Promise<void>
   await apiFetch(`/activities/${id}`, { method: 'DELETE', headers: ifMatchHeaders(version) })
 }
 
-/** How often the bulk visibility edit is checked while it runs. */
+/** How often a bulk edit is checked while it runs. */
 const BULK_EDIT_POLL_MS = 2_000
 
-/** How long the bulk visibility edit is followed before giving up. */
+/** How long a bulk edit is followed before giving up. */
 const BULK_EDIT_TIMEOUT_MS = 10 * 60_000
+
+/**
+ * Queues a bulk edit with `PATCH /activities` and follows the job until it finishes.
+ *
+ * @param body - The bulk edit body.
+ * @param what - What the edit changes, for the error messages.
+ * @throws {HttpError} When the request is refused (e.g. an edit is already running).
+ * @throws {Error} When the edit fails on the server or does not finish in time.
+ */
+async function runBulkEdit(body: Schemas['ActivitiesBulkEdit'], what: string): Promise<void> {
+  const queued = await apiFetch<Schemas['ActivitiesBulkEditStatus']>('/activities', {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+  let job: JobOf<'activities_bulk_edit'>
+  try {
+    job = await followJob<'activities_bulk_edit'>(queued.id, {
+      intervalMs: BULK_EDIT_POLL_MS,
+      timeoutMs: BULK_EDIT_TIMEOUT_MS,
+    })
+  } catch (error) {
+    throw error instanceof JobTimeoutError
+      ? new Error(`Updating ${what} did not finish in time`)
+      : error
+  }
+  if (job.status === 'failed') {
+    throw new Error(`Updating ${what} failed`)
+  }
+}
 
 /**
  * Changes the visibility of every existing activity owned by the current user.
@@ -743,24 +772,23 @@ const BULK_EDIT_TIMEOUT_MS = 10 * 60_000
 export async function updateUserActivitiesVisibility(
   visibility: Schemas['ActivityVisibility'],
 ): Promise<void> {
-  const queued = await apiFetch<Schemas['ActivitiesBulkEditStatus']>('/activities', {
-    method: 'PATCH',
-    body: JSON.stringify({ visibility }),
-  })
-  let job: JobOf<'activities_bulk_edit'>
-  try {
-    job = await followJob<'activities_bulk_edit'>(queued.id, {
-      intervalMs: BULK_EDIT_POLL_MS,
-      timeoutMs: BULK_EDIT_TIMEOUT_MS,
-    })
-  } catch (error) {
-    throw error instanceof JobTimeoutError
-      ? new Error('Updating the activities visibility did not finish in time')
-      : error
-  }
-  if (job.status === 'failed') {
-    throw new Error('Updating the activities visibility failed')
-  }
+  await runBulkEdit({ visibility }, 'the activities visibility')
+}
+
+/**
+ * Changes the activity type of the listed activities the current user owns (at most 200). The server
+ * queues the edit like the visibility one, so this follows the job until it finishes.
+ *
+ * @param activityIds - The activities to change.
+ * @param activityType - The type to apply.
+ * @throws {HttpError} When the request is refused (e.g. an edit is already running).
+ * @throws {Error} When the edit fails on the server or does not finish in time.
+ */
+export async function updateActivitiesType(
+  activityIds: string[],
+  activityType: Schemas['ActivityType'],
+): Promise<void> {
+  await runBulkEdit({ activity_type: activityType, activity_ids: activityIds }, 'the activity type')
 }
 
 /**

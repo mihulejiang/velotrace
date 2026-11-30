@@ -57,7 +57,7 @@ import {
 import { useFootprintPhotosQuery } from '@/features/heatmap/composables/useHeatmapQuery'
 import { themeColor } from '@/lib/themeColor'
 import { formatHmsDuration } from '@/features/activities/utils/format'
-import { formatZonedDateTime } from '@/utils/datetime'
+import { formatZonedDateTime, rideLocalDay, rideStartMs } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
 import FilmTimeline from '../components/FilmTimeline.vue'
@@ -75,8 +75,6 @@ import {
   buildIntroLine,
   downsampleProfile,
   filmChannels,
-  rideLocalDay,
-  rideStartMs,
 } from '../utils/filmContent'
 import {
   detectFilmEvents,

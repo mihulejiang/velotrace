@@ -41,6 +41,7 @@ ACTIVITY_DELETED = "activity.deleted"
 # Published once per accepted bulk visibility edit when durable jobs are enabled; a durable subscriber runs
 # it on a worker. Durable-delivery only: without durable jobs the edit runs on the module's in-process pool.
 ACTIVITIES_VISIBILITY_EDIT_REQUESTED = "activities.visibility_edit_requested"
+ACTIVITIES_TYPE_EDIT_REQUESTED = "activities.type_edit_requested"
 
 
 class ActivityCreatedPayload(VersionedPayload):
@@ -120,3 +121,23 @@ class VisibilityEditRequestedPayload(VersionedPayload):
     user_id: uuid.UUID
     job_id: uuid.UUID
     visibility: int
+
+
+class TypeEditRequestedPayload(VersionedPayload):
+    """Validated payload for the ``activities.type_edit_requested`` event.
+
+    Attributes:
+        user_id: The user whose activities are edited.
+        job_id: The job the edit records its state against.
+        activity_type: The stored activity type to apply.
+        activity_ids: The activities to change; any the user does not own are left alone.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    SCHEMA_VERSION: ClassVar[int] = 1
+
+    user_id: uuid.UUID
+    job_id: uuid.UUID
+    activity_type: int
+    activity_ids: list[uuid.UUID]

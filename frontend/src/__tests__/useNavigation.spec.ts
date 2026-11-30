@@ -20,6 +20,7 @@ describe('useNavigation', () => {
       'activities',
       'heatmap',
       'summary',
+      'training',
       'gears',
       'search',
     ])

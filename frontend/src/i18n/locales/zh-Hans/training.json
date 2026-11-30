@@ -1,0 +1,79 @@
+{
+  "title": "训练",
+  "subtitle": "骑行的训练负荷、功率曲线和个人纪录。",
+  "window": {
+    "label": "时间范围",
+    "days90": "90 天",
+    "days180": "180 天",
+    "year": "1 年",
+    "all": "全部"
+  },
+  "load": {
+    "title": "训练负荷",
+    "explain": "每次骑行的负荷以 TSS 计：按阈值强度骑 1 小时为 100。体能、疲劳分别是近 42 天、7 天日负荷的加权平均；状态 = 体能 − 疲劳。",
+    "fitness": "体能",
+    "fatigue": "疲劳",
+    "form": "状态",
+    "load": "负荷",
+    "week": "近 7 天",
+    "zone": {
+      "fresh": "状态充沛",
+      "neutral": "维持",
+      "productive": "有效训练",
+      "overreaching": "过度训练"
+    },
+    "zoneHint": "状态分段是经验值：高于 5 为充沛，−10～5 为维持，−30～−10 为有效训练，低于 −30 为过度训练。",
+    "chartLabel": "每日训练负荷及体能、疲劳曲线，下方为状态",
+    "readout": "{date} · 负荷 {load} · 体能 {fitness} · 疲劳 {fatigue} · 状态 {form}",
+    "references": "FTP {ftp} · 最大心率 {maxHr} · 静息心率 {restHr}",
+    "unset": "未设置",
+    "restingAssumed": "{bpm} 次/分（假定值：近期没有睡眠记录）",
+    "restingMeasured": "{bpm} 次/分（取自睡眠记录）",
+    "currentFtpNote": "所有骑行都按你当前的 FTP 和心率范围计算，修改后历史负荷会一起重算。",
+    "missingFtp": "设置 FTP 后，有功率的骑行会按功率计算负荷。",
+    "missingMaxHr": "设置最大心率后，只有心率、没有功率的骑行也能计入负荷。",
+    "withoutLoad": "这段时间有 {n} 次骑行没有负荷。",
+    "setInProfile": "去个人资料设置",
+    "rides": "骑行",
+    "source": {
+      "power": "功率",
+      "heart_rate": "心率"
+    },
+    "intensity": "IF {value}",
+    "empty": "这段时间没有可计算负荷的骑行。",
+    "scale": "柱高上限 {load} · 曲线上限 {trend}"
+  },
+  "curve": {
+    "title": "功率曲线",
+    "explain": "所选时间范围内，你在每个时长上能保持的最佳平均功率。",
+    "rides": "基于 {n} 次有功率的骑行。",
+    "chartLabel": "各时长最佳平均功率，时间轴为对数刻度",
+    "duration": "时长",
+    "power": "功率",
+    "ride": "骑行",
+    "empty": "这段时间没有带功率的骑行。",
+    "this": "本次",
+    "best": "近 90 天最佳"
+  },
+  "duration": {
+    "s": "{n} 秒",
+    "min": "{n} 分钟",
+    "h": "{n} 小时"
+  },
+  "records": {
+    "title": "个人纪录",
+    "longestDistance": "最长距离",
+    "mostElevationGain": "最多爬升",
+    "longestMovingTime": "最长骑行时间",
+    "power": "{duration}最佳功率",
+    "empty": "还没有骑行。"
+  },
+  "activity": {
+    "title": "训练",
+    "load": "训练负荷",
+    "intensity": "强度系数",
+    "source": "按{source}计算",
+    "noLoad": "无法计算负荷：请在个人资料中设置 FTP 或最大心率。",
+    "curveTitle": "功率曲线"
+  }
+}

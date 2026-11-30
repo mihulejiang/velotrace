@@ -28,7 +28,7 @@ import {
 } from '@/features/activities/utils/map3d'
 import { formatHmsDuration } from '@/features/activities/utils/format'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
-import { parseIsoDate, todayIsoDate, toIsoDate } from '@/utils/datetime'
+import { parseIsoDate, rideStartMs, todayIsoDate, toIsoDate } from '@/utils/datetime'
 import {
   useFootprintPhotosQuery,
   useHeatmapQuery,
@@ -36,7 +36,6 @@ import {
 
 import { useFilmMusic } from '../composables/useFilmMusic'
 import type { FilmCamera } from '../utils/filmCamera'
-import { rideStartMs } from '../utils/filmContent'
 import { exportFilm, FilmExportError } from '../utils/filmExport'
 import { formatFilmDistance, formatFilmElevation, type FilmUnitKey } from '../utils/filmHud'
 import { FILM_PIXEL_RATIO } from '../utils/filmRenderer'

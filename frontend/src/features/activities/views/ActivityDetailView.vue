@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { ArrowLeft, Clapperboard, ImageDown } from '@lucide/vue'
+import { ArrowLeft, Clapperboard, ImageDown, LayoutGrid } from '@lucide/vue'
 
 import type { ActivityOwner } from '@/features/activities/types'
 
@@ -22,6 +22,7 @@ import ActivityLapsTable from '@/features/activities/components/ActivityLapsTabl
 import ActivityMetricsGrid from '@/features/activities/components/ActivityMetricsGrid.vue'
 import ActivityElevationProfile from '@/features/activities/components/ActivityElevationProfile.vue'
 import ActivityPowerZones from '@/features/activities/components/ActivityPowerZones.vue'
+import ActivityTrainingCard from '@/features/training/components/ActivityTrainingCard.vue'
 import ActivityPrivacyAlerts from '@/features/activities/components/ActivityPrivacyAlerts.vue'
 import ActivitySegmentStrip from '@/features/activities/components/ActivitySegmentStrip.vue'
 import ActivityStreamChart from '@/features/activities/components/ActivityStreamChart.vue'
@@ -374,6 +375,12 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
                 {{ t('poster.open') }}
               </RouterLink>
             </Button>
+            <Button as-child variant="outline" size="sm">
+              <RouterLink :to="{ name: 'activity-share-set', params: { id: activity.id } }">
+                <LayoutGrid class="size-4" />
+                {{ t('poster.shareSet.open') }}
+              </RouterLink>
+            </Button>
             <Button v-if="showMap" as-child variant="outline" size="sm">
               <RouterLink :to="{ name: 'activity-film', params: { id: activity.id } }">
                 <Clapperboard class="size-4" />
@@ -431,6 +438,12 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
               :reference-ftp="powerZoneData.referenceFtp"
               :ftp-source="powerZoneData.ftpSource"
               :zones="powerZoneData.zones"
+            />
+            <ActivityTrainingCard
+              v-if="activity?.startTime"
+              :activity-id="activity.id"
+              :start-time="activity.startTime"
+              :is-owner="isOwner"
             />
             <Card v-if="showHrZones" class="flex min-w-0 flex-col gap-3">
               <div class="flex items-center gap-2">

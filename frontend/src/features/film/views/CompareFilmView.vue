@@ -29,7 +29,7 @@ import {
 import type { Activity } from '@/features/activities/types'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import { useHeatmapQuery } from '@/features/heatmap/composables/useHeatmapQuery'
-import { formatZonedDateTime } from '@/utils/datetime'
+import { formatZonedDateTime, rideLocalDay } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
 import { useFilmMusic } from '../composables/useFilmMusic'
@@ -38,7 +38,6 @@ import { drawCompareHud, type CompareHudContent, type CompareHudState } from '..
 import { buildRace, gapAt, riderAt, routeOverlap, type RaceClockMode } from '../utils/compareRace'
 import { CompareMap, RIDER_COLORS } from '../utils/compareRenderer'
 import type { FilmCamera } from '../utils/filmCamera'
-import { rideLocalDay } from '../utils/filmContent'
 import { exportFilm, FilmExportError } from '../utils/filmExport'
 import {
   formatFilmDistance,

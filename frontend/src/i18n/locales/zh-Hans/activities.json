@@ -444,5 +444,20 @@
     "tabAnalysis": "分析",
     "tabSplits": "分段",
     "tabGear": "装备"
+  },
+  "bulkType": {
+    "open": "批量修正类型",
+    "title": "修改所选活动的运动类型",
+    "selected": "已选 {n} 次",
+    "selectPage": "全选本页",
+    "clearPage": "取消本页",
+    "to": "改为",
+    "apply": "修改类型",
+    "cancel": "取消",
+    "pick": "选择「{name}」",
+    "confirmTitle": "修改运动类型",
+    "confirmBody": "将 {n} 次活动改为「{type}」？",
+    "success": "已修改 {n} 次活动的类型。",
+    "error": "无法修改运动类型"
   }
 }

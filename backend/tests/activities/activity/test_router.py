@@ -610,6 +610,42 @@ class TestEditVisibility:
         resp = TestClient(_build_app(mock_db)).patch("/activities", json={}, headers={"Authorization": "Bearer x"})
         assert resp.status_code == 400
 
+    def test_an_activity_type_edit_queues_the_listed_activities(self, mock_db):
+        ride = uuid.UUID(int=77)
+        with patch("modules.activities.activity.router.activity_bulk_edit_job_service.request_type_edit") as m:
+            m.return_value = activity_schema.ActivitiesBulkEditStatus(
+                id=_JOB_ID,
+                kind="activities_bulk_edit",
+                status="queued",
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+            resp = TestClient(_build_app(mock_db)).patch(
+                "/activities",
+                json={"activity_type": "gravel_ride", "activity_ids": [str(ride)]},
+                headers={"Authorization": "Bearer x"},
+            )
+            assert resp.status_code == 202
+            assert m.call_args.args[1:3] == ([ride], 5)
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"activity_type": "ride"},
+            {"activity_type": "ride", "visibility": "private", "activity_ids": [str(uuid.UUID(int=7))]},
+            {"visibility": "private", "activity_ids": [str(uuid.UUID(int=7))]},
+        ],
+    )
+    def test_an_activity_type_edit_names_activities_and_nothing_else(self, mock_db, body):
+        resp = TestClient(_build_app(mock_db)).patch("/activities", json=body, headers={"Authorization": "Bearer x"})
+        assert resp.status_code == 400
+
+    def test_refuses_more_activities_than_a_page(self, mock_db):
+        ids = [str(uuid.UUID(int=n)) for n in range(201)]
+        resp = TestClient(_build_app(mock_db)).patch(
+            "/activities", json={"activity_type": "ride", "activity_ids": ids}, headers={"Authorization": "Bearer x"}
+        )
+        assert resp.status_code == 422
+
     @pytest.mark.parametrize("visibility", [9, 1, "everyone"])
     def test_rejects_an_unknown_visibility_and_the_stored_integer(self, mock_db, visibility):
         resp = TestClient(_build_app(mock_db)).patch(

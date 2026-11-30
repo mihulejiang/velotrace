@@ -20,6 +20,8 @@ import modules.activities.activity.eddington_schema as eddington_schema
 import modules.activities.activity.eddington_service as eddington_service
 import modules.activities.activity.summary_schema as activity_summary_schema
 import modules.activities.activity.summary_service as activity_summary_service
+import modules.activities.activity.training_schema as training_schema
+import modules.activities.activity.training_service as training_service
 import modules.auth.dependencies as auth_dependencies
 
 router = APIRouter()
@@ -39,6 +41,44 @@ def read_eddington(
 ) -> eddington_schema.EddingtonResponse:
     """Return the caller's Eddington number over all ride days, in kilometres and miles."""
     return eddington_service.build_eddington(token_user_id, db, activity_type=activity_type)
+
+
+@router.get(
+    "/training-load",
+    response_model=training_schema.TrainingLoadResponse,
+    dependencies=[Security(auth_dependencies.check_scopes, scopes=["activities:read"])],
+)
+@core_rate_limit.limiter.limit(core_rate_limit.EXPENSIVE_READ)
+def read_training_load(
+    request: Request,
+    token_user_id: auth_dependencies.CurrentUserId,
+    db: core_dependencies.DbSession,
+    date_range: core_date_range.DateRangeQuery,
+) -> training_schema.TrainingLoadResponse:
+    """Return the caller's daily training load, fitness, fatigue and form, and each ride's load, over a window.
+
+    The window defaults to the 90 days ending today in the caller's timezone and spans at most two years. A ride's
+    load comes from normalized power and the caller's FTP when both exist, otherwise from average heart rate and the
+    caller's maximum heart rate; rides with neither are counted in `rides_without_load`.
+    """
+    return training_service.build_training_load(
+        token_user_id, db, start_date=date_range.start_date, end_date=date_range.end_date
+    )
+
+
+@router.get(
+    "/personal-records",
+    response_model=training_schema.PersonalRecordsResponse,
+    dependencies=[Security(auth_dependencies.check_scopes, scopes=["activities:read"])],
+)
+@core_rate_limit.limiter.limit(core_rate_limit.EXPENSIVE_READ)
+def read_personal_records(
+    request: Request,
+    token_user_id: auth_dependencies.CurrentUserId,
+    db: core_dependencies.DbSession,
+) -> training_schema.PersonalRecordsResponse:
+    """Return the caller's all-time longest, highest-climbing and longest-moving ride."""
+    return training_service.build_personal_records(token_user_id, db)
 
 
 @router.get(

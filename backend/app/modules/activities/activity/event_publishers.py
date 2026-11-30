@@ -248,3 +248,27 @@ def publish_visibility_edit_requested(
         metadata={core_event_metadata.META_USER_ID: str(user_id)},
         schema_version=payload.SCHEMA_VERSION,
     )
+
+
+def publish_type_edit_requested(
+    payload: activity_events.TypeEditRequestedPayload, db: Session, *, commit: Callable[[], None]
+) -> None:
+    """Publish ``activities.type_edit_requested`` so a durable worker applies the edit.
+
+    The event is the work, so it is staged in the transactional outbox on ``db`` and a staging failure
+    propagates.
+
+    Args:
+        payload: Whose activities to change, which ones and the type to apply.
+        db: The session to stage the event on.
+        commit: Zero-arg commit callable that ends the caller's transaction.
+    """
+    platform_publisher.publish_committing(
+        activity_events.ACTIVITIES_TYPE_EDIT_REQUESTED,
+        payload.model_dump(mode="json"),
+        source="api:bulk_edit_activities",
+        db=db,
+        commit=commit,
+        metadata={core_event_metadata.META_USER_ID: str(payload.user_id)},
+        schema_version=payload.SCHEMA_VERSION,
+    )

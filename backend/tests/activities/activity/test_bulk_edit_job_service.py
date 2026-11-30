@@ -187,3 +187,106 @@ class TestSuperseded:
         assert states.get(_USER_1, _Kind, job_id=new.id).status == _Status.QUEUED
         with pytest.raises(core_exceptions.JobAlreadyRunningError):
             states.begin(_USER_1, _Kind, conflict="x")
+
+
+_TypeKind = bulk_edit_constants.BulkEditKind.ACTIVITY_TYPE
+_RIDE_1 = uuid.UUID(int=101)
+_RIDE_2 = uuid.UUID(int=102)
+
+
+def _type_payload(job_id: uuid.UUID, activity_ids: list[uuid.UUID] | None = None):
+    return activity_events.TypeEditRequestedPayload(
+        user_id=_USER_1, job_id=job_id, activity_type=5, activity_ids=activity_ids or [_RIDE_1, _RIDE_2]
+    )
+
+
+class TestRequestTypeEdit:
+    def _request(self, states, db, *, jobs_enabled, activity_ids):
+        with (
+            patch(f"{_MODULE}.core_config.settings", MagicMock(JOBS_ENABLED=jobs_enabled)),
+            patch(f"{_MODULE}.activity_event_publishers") as publishers,
+            patch(f"{_MODULE}._pool") as pool,
+        ):
+            result = job_service.request_type_edit(_USER_1, activity_ids, 5, states, db)
+        return result, publishers, pool
+
+    def test_a_durable_request_publishes_the_listed_activities_once_each(self, states, mock_db):
+        result, publishers, pool = self._request(
+            states, mock_db, jobs_enabled=True, activity_ids=[_RIDE_1, _RIDE_2, _RIDE_1]
+        )
+
+        payload = publishers.publish_type_edit_requested.call_args.args[0]
+        assert payload.activity_ids == [_RIDE_1, _RIDE_2]
+        assert payload.activity_type == 5
+        pool.submit.assert_not_called()
+        assert result.status == _Status.QUEUED
+        assert states.get(_USER_1, _TypeKind).status == _Status.QUEUED
+
+    def test_without_durable_jobs_the_work_runs_on_the_pool(self, states, mock_db):
+        _, publishers, pool = self._request(states, mock_db, jobs_enabled=False, activity_ids=[_RIDE_1])
+
+        assert pool.submit.call_args.args[0] is job_service.run_type_edit
+        publishers.publish_type_edit_requested.assert_not_called()
+
+    def test_runs_beside_a_pending_visibility_edit(self, states, mock_db):
+        states.begin(_USER_1, _Kind, conflict="x")
+
+        result, _, _ = self._request(states, mock_db, jobs_enabled=True, activity_ids=[_RIDE_1])
+
+        assert result.status == _Status.QUEUED
+
+    def test_a_pending_type_edit_is_refused(self, states, mock_db):
+        states.begin(_USER_1, _TypeKind, conflict="x")
+
+        with pytest.raises(core_exceptions.JobAlreadyRunningError):
+            self._request(states, mock_db, jobs_enabled=True, activity_ids=[_RIDE_1])
+
+
+class TestRunTypeEdit:
+    def _run(self, states, job_id, *, updated, error=None, will_retry=False):
+        crud = MagicMock()
+        if error:
+            crud.edit_user_activities_type.side_effect = error
+        else:
+            crud.edit_user_activities_type.return_value = updated
+        with (
+            patch(f"{_MODULE}.core_database.SessionLocal") as session_local,
+            patch(f"{_MODULE}.activity_crud", crud),
+            patch(f"{_MODULE}.activity_event_publishers") as publishers,
+        ):
+            job_service.run_type_edit(_type_payload(job_id), states, will_retry=will_retry)
+        return crud, publishers, session_local
+
+    def test_changes_the_listed_activities_and_publishes_each_update(self, states):
+        job = states.begin(_USER_1, _TypeKind, conflict="x")
+
+        crud, publishers, session_local = self._run(states, job.id, updated=[_RIDE_2])
+
+        assert crud.edit_user_activities_type.call_args.args[:3] == (_USER_1, [_RIDE_1, _RIDE_2], 5)
+        assert publishers.publish_activities_updated.call_args.args[0] == [_RIDE_2]
+        assert publishers.publish_activities_updated.call_args.kwargs["changed_fields"] == ["activity_type"]
+        session_local.return_value.__enter__.return_value.commit.assert_called_once()
+        assert states.get(_USER_1, _TypeKind).status == _Status.SUCCEEDED
+
+    def test_nothing_to_change_publishes_nothing(self, states):
+        job = states.begin(_USER_1, _TypeKind, conflict="x")
+
+        _, publishers, _ = self._run(states, job.id, updated=[])
+
+        publishers.publish_activities_updated.assert_not_called()
+        assert states.get(_USER_1, _TypeKind).status == _Status.SUCCEEDED
+
+    def test_a_failure_nothing_retries_fails_the_edit(self, states):
+        job = states.begin(_USER_1, _TypeKind, conflict="x")
+
+        self._run(states, job.id, updated=[], error=RuntimeError("db down"))
+
+        assert states.get(_USER_1, _TypeKind).status == _Status.FAILED
+
+    def test_a_dead_lettered_type_edit_is_failed_and_its_claim_freed(self, states):
+        job = states.begin(_USER_1, _TypeKind, conflict="x")
+
+        job_service.close_dead_lettered_type_edit(_type_payload(job.id), states)
+
+        assert states.get(_USER_1, _TypeKind).status == _Status.FAILED
+        states.begin(_USER_1, _TypeKind, conflict="x")
