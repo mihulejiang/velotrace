@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import {
   Activity as ActivityIcon,
   ArrowDown,
@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Infinity as InfinityIcon,
+  Clapperboard,
 } from '@lucide/vue'
 import type { LucideIcon } from '@lucide/vue'
 
@@ -401,6 +402,18 @@ function refetchList(): void {
       class="glass sticky top-16 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3 py-2"
     >
       <h1 class="text-item-title font-semibold">{{ t('summary.title') }}</h1>
+      <Button
+        v-if="viewType === 'year'"
+        as-child
+        variant="ghost"
+        size="sm"
+        class="order-last h-8 rounded-full"
+      >
+        <RouterLink :to="{ name: 'recap-film', query: { year: String(year) } }">
+          <Clapperboard class="size-4" aria-hidden="true" />
+          {{ t('film.recap.open') }}
+        </RouterLink>
+      </Button>
       <Segmented
         v-model="viewType"
         :options="viewTypeOptions"

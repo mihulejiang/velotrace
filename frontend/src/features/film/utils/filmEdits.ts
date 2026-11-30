@@ -17,6 +17,14 @@ export interface FilmEdits {
   /** Music start offset in seconds and volume (0–1); the file itself is not kept. */
   musicOffsetS: number
   musicVolume: number
+  /** Seconds added to every camera time; the clip files themselves are not kept. */
+  clipOffsetS: number
+  /** Clip ids the user chose, or `null` to let the film pick. */
+  clipPicks: string[] | null
+  /** Excerpt in-point per clip id, in seconds. */
+  clipIn: Record<string, number>
+  /** Whether the clips' own sound is in the soundtrack. */
+  clipAudio: boolean
 }
 
 export const DEFAULT_FILM_EDITS: FilmEdits = {
@@ -32,11 +40,17 @@ export const DEFAULT_FILM_EDITS: FilmEdits = {
   shifts: {},
   musicOffsetS: 0,
   musicVolume: 0.8,
+  clipOffsetS: 0,
+  clipPicks: null,
+  clipIn: {},
+  clipAudio: true,
 }
 
 const STORAGE_PREFIX = 'velotrace.film.v1.'
 /** Highlight cards may move this far from where the ride reaches them. */
 export const SHIFT_RANGE_S: readonly [number, number] = [-4, 4]
+/** How far the camera clock may be corrected, in seconds. */
+export const CLIP_OFFSET_RANGE_S: readonly [number, number] = [-3600, 3600]
 
 function clamp(x: number, [lo, hi]: readonly [number, number]): number {
   return Math.min(hi, Math.max(lo, x))
@@ -92,6 +106,15 @@ export function parseFilmEdits(raw: string | null): FilmEdits {
       (v) => typeof v === 'number' && v >= 0 && v <= 1,
       d.musicVolume,
     ),
+    clipOffsetS:
+      typeof data.clipOffsetS === 'number' && Number.isFinite(data.clipOffsetS)
+        ? clamp(data.clipOffsetS, CLIP_OFFSET_RANGE_S)
+        : d.clipOffsetS,
+    clipPicks: Array.isArray(data.clipPicks)
+      ? data.clipPicks.filter((v) => typeof v === 'string')
+      : null,
+    clipIn: numberRecord(data.clipIn, [0, 24 * 3600]),
+    clipAudio: pick(data.clipAudio, (v) => typeof v === 'boolean', d.clipAudio),
   }
 }
 

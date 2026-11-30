@@ -2,8 +2,8 @@
 export type FilmTemplateId = 'documentary' | 'beat' | 'climb'
 
 export interface FilmStyle {
-  /** How long a photo or the summit holds the ride, in seconds. */
-  holdS: { photo: number; summit: number }
+  /** How long a photo, a video clip or the summit holds the ride, in seconds. */
+  holdS: { photo: number; summit: number; clip: number }
   /** How long a highlight card stays up while the ride carries on. */
   cardS: number
   /** How long a place-name card stays up. */
@@ -31,7 +31,7 @@ export const FILM_TEMPLATE_IDS: readonly FilmTemplateId[] = ['documentary', 'bea
 export const FILM_TEMPLATES: Record<FilmTemplateId, FilmStyle> = {
   // Calm and complete: long holds, every moment explained.
   documentary: {
-    holdS: { photo: 3.2, summit: 2.4 },
+    holdS: { photo: 3.2, summit: 2.4, clip: 3.5 },
     cardS: 2.6,
     placeS: 2.6,
     climbWeight: 1.6,
@@ -45,7 +45,7 @@ export const FILM_TEMPLATES: Record<FilmTemplateId, FilmStyle> = {
   },
   // Short and punchy: brief holds and cards, tighter camera, cuts land on the beat.
   beat: {
-    holdS: { photo: 1.6, summit: 1.3 },
+    holdS: { photo: 1.6, summit: 1.3, clip: 2 },
     cardS: 1.6,
     placeS: 1.8,
     climbWeight: 1.3,
@@ -59,7 +59,7 @@ export const FILM_TEMPLATES: Record<FilmTemplateId, FilmStyle> = {
   },
   // The climbs are the story: they take most of the film, filmed from the side.
   climb: {
-    holdS: { photo: 2.4, summit: 3.4 },
+    holdS: { photo: 2.4, summit: 3.4, clip: 3 },
     cardS: 2.8,
     placeS: 2.4,
     climbWeight: 3,

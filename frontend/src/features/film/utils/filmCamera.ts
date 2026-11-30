@@ -138,6 +138,9 @@ export function buildFilmFrames(
     if (seg.kind === 'ride' && climbs.some((c) => d >= c.startM && d <= c.startM + c.lengthM)) {
       bearing += style.climbBearingOffset
       pitch = CLIMB_PITCH
+    } else if (seg.kind === 'clip') {
+      // The map is a small inset beside the video: come in close on the rider.
+      zoom += 0.8
     } else if (seg.kind === 'hold') {
       const f = (times[i]! - seg.t0) / (seg.t1 - seg.t0)
       const kind = events.find((e) => e.id === seg.eventId)?.kind

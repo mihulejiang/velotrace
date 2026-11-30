@@ -34,7 +34,8 @@
       "summit": "坡顶",
       "maxSpeed": "最高速度",
       "maxPower": "最大功率",
-      "maxHr": "最高心率"
+      "maxHr": "最高心率",
+      "clip": "实拍片段"
     }
   },
   "export": {
@@ -139,5 +140,47 @@
     "bpm": "{n} BPM",
     "hint": "从本机选择音频文件，只在本机分析和混音，不会上传。请使用你有权使用的音乐。",
     "error": "无法读取这个音频文件。"
+  },
+  "clips": {
+    "label": "实拍片段",
+    "pick": "添加视频",
+    "reading": "正在读取…",
+    "remove": "移除全部片段",
+    "summary": "已用 {used} / 共 {total} 段",
+    "offset": "相机时钟校正",
+    "offsetUnit": "秒（相机时间偏慢填正数）",
+    "audio": "保留片段原声（音乐自动压低）",
+    "inPoint": "片段起点",
+    "hint": "从本机选择这次骑行拍的视频，按录制时间放到路线上，只在本机播放，不会上传。位置对不上时，可以校正相机时钟。",
+    "status": {
+      "outside": "不在本次骑行时间内",
+      "noTime": "没有录制时间",
+      "undecodable": "当前浏览器无法解码"
+    }
+  },
+  "recap": {
+    "open": "年度回顾影片",
+    "title": "年度回顾影片",
+    "pageSubtitle": "把一年的骑行按时间顺序画到地图上，配合累计数据和片尾总结。",
+    "back": "返回统计",
+    "subtitle": "年度骑行回顾",
+    "introLine": "{n} 次骑行 · {distance}",
+    "rides": "次数",
+    "distance": "距离",
+    "gain": "爬升",
+    "time": "时间",
+    "hours": "小时",
+    "activeDays": "骑行天数",
+    "average": "平均每次",
+    "longest": "最长一次：{name} · {value}",
+    "climb": "爬升最多：{name} · {value}",
+    "days": "{n} 个骑行日 · {month}最活跃",
+    "year": "年份",
+    "previousYear": "上一年",
+    "nextYear": "下一年",
+    "count": "共 {n} 次带路线的骑行",
+    "truncated": "超出加载上限，部分骑行未包含",
+    "empty": "{year} 年没有带路线的骑行。",
+    "position": "影片进度"
   }
 }

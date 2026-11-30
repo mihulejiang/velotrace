@@ -15,6 +15,7 @@ import {
   Play,
   RotateCcw,
   Shuffle,
+  Video,
   X,
   Zap,
 } from '@lucide/vue'
@@ -59,11 +60,13 @@ import { formatZonedDateTime } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
 import FilmTimeline from '../components/FilmTimeline.vue'
+import { useFilmClips } from '../composables/useFilmClips'
 import { useFilmMusic } from '../composables/useFilmMusic'
 import { useRoutePlaces } from '../composables/useRoutePlaces'
 import { buildFilmFrames, type FilmCamera, type FilmFrame } from '../utils/filmCamera'
 import { hookSuggestions, titleSuggestions, type CopySuggestion } from '../utils/filmCopy'
 import { clampHold, loadFilmEdits, saveFilmEdits, type FilmEdits } from '../utils/filmEdits'
+import { distanceAtRideTime } from '../utils/filmClips'
 import { buildFilmPlaces, distinctPlaces, placeAtDistance } from '../utils/filmPlaces'
 import { FILM_TEMPLATE_IDS, FILM_TEMPLATES, HOLD_RANGE_S } from '../utils/filmStyle'
 import {
@@ -239,7 +242,63 @@ function toggleEvent(id: string): void {
   edits.value.excluded = list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
 }
 const selectedEvents = computed(() => events.value.filter((e) => !excluded.value.has(e.id)))
-const eventsById = computed(() => new Map(events.value.map((e) => [e.id, e])))
+
+// --- Action-camera clips (picked from this device, never uploaded) ---
+const clipEdits = computed(() => ({
+  offsetS: edits.value.clipOffsetS,
+  picks: edits.value.clipPicks,
+  inPoints: edits.value.clipIn,
+  audio: edits.value.clipAudio,
+}))
+/** How many clips fit by default: the hold budget left after the summit, at the style's length. */
+const clipDefaultCount = computed(() => {
+  const st = style.value
+  const introOutro = durationS.value <= 15 ? 4.5 : 6.2
+  const summit = selectedEvents.value.some((e) => e.kind === 'summit') ? st.holdS.summit : 0
+  const budget = durationS.value * (1 - st.minRideShare) - introOutro - summit
+  return Math.max(0, Math.floor(budget / st.holdS.clip))
+})
+const clips = useFilmClips({
+  track,
+  rideStartMs: computed(() => rideStart.value),
+  timezone: computed(() => activity.value?.timezone ?? null),
+  edits: clipEdits,
+  lengthS: computed(() => style.value.holdS.clip),
+  defaultCount: clipDefaultCount,
+  lengthOverrides: computed(() => edits.value.holds),
+  frameSize: size,
+})
+const clipInput = ref<HTMLInputElement | null>(null)
+async function onClipFiles(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  if (!input.files?.length) return
+  pause()
+  await clips.add(input.files)
+  input.value = ''
+}
+function toggleClip(id: string): void {
+  const current = edits.value.clipPicks ?? [...clips.chosenIds.value]
+  edits.value.clipPicks = current.includes(id) ? current.filter((x) => x !== id) : [...current, id]
+}
+function clipClock(startMs: number | null): string {
+  if (startMs === null) return '–'
+  try {
+    return new Intl.DateTimeFormat(locale.value, {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+      timeZone: activity.value?.timezone ?? undefined,
+    }).format(new Date(startMs))
+  } catch {
+    return '–'
+  }
+}
+/** Everything the film can feature: detected moments the user kept, and the chosen clips. */
+const filmEvents = computed(() => [...selectedEvents.value, ...clips.events.value])
+const eventsById = computed(
+  () => new Map([...events.value, ...clips.events.value].map((e) => [e.id, e])),
+)
 
 // --- Places along the route (reverse-geocoded on the server, owner only) ---
 const routePlaces = useRoutePlaces(activityId, () => isOwner.value && edits.value.showPlaces)
@@ -252,6 +311,7 @@ const music = useFilmMusic(
   computed(() => durationS.value),
   computed(() => edits.value.musicOffsetS),
   computed(() => edits.value.musicVolume),
+  clips.sounds,
 )
 const musicInput = ref<HTMLInputElement | null>(null)
 async function onMusicFile(event: Event): Promise<void> {
@@ -265,7 +325,7 @@ async function onMusicFile(event: Event): Promise<void> {
 
 const script = computed<FilmScript | null>(() =>
   canShowRoute.value
-    ? buildFilmScript(track.value, selectedEvents.value, {
+    ? buildFilmScript(track.value, filmEvents.value, {
         durationS: durationS.value,
         fps: FPS,
         style: style.value,
@@ -273,9 +333,17 @@ const script = computed<FilmScript | null>(() =>
         cardShifts: edits.value.shifts,
         beats: music.beats.value,
         places: filmPlaces.value,
+        rideDistanceAt: (timeS) => distanceAtRideTime(track.value, timeS),
       })
     : null,
 )
+
+// The clips' own sound follows where the script puts them (debounced while dragging).
+let soundTimer: ReturnType<typeof setTimeout> | null = null
+watch([script, () => edits.value.clipAudio], () => {
+  if (soundTimer) clearTimeout(soundTimer)
+  soundTimer = setTimeout(() => void clips.updateSounds(script.value, clips.events.value), 400)
+})
 
 // --- Timeline selection and edits ---
 const selectedId = ref<string | null>(null)
@@ -284,7 +352,9 @@ const selectedEvent = computed(() =>
 )
 const selectedHold = computed(() => {
   const id = selectedId.value
-  const seg = script.value?.segments.find((x) => x.kind === 'hold' && x.eventId === id)
+  const seg = script.value?.segments.find(
+    (x) => (x.kind === 'hold' || x.kind === 'clip') && x.eventId === id,
+  )
   return seg ? seg.t1 - seg.t0 : null
 })
 const selectedPlace = computed(
@@ -310,6 +380,22 @@ function resetEdits(): void {
   edits.value.holds = {}
   edits.value.shifts = {}
   edits.value.excluded = []
+  edits.value.clipPicks = null
+  edits.value.clipIn = {}
+}
+/** In-point range of the selected clip, and its current in-point. */
+const selectedClip = computed(() => {
+  const e = selectedEvent.value
+  const source = e?.clip ? clips.sources.value.find((x) => x.id === e.clip!.clipId) : undefined
+  if (!e?.clip || !source || selectedHold.value === null) return null
+  return {
+    id: source.id,
+    inS: e.clip.inS,
+    maxIn: Math.max(0, source.durationS - selectedHold.value),
+  }
+})
+function setClipIn(id: string, seconds: number): void {
+  edits.value.clipIn = { ...edits.value.clipIn, [id]: Math.round(seconds * 10) / 10 }
 }
 function seekTo(t: number): void {
   currentT.value = Math.min(script.value?.durationS ?? 0, Math.max(0, t))
@@ -320,6 +406,7 @@ const usedIds = computed(() => new Set(script.value?.usedEventIds ?? []))
 
 const EVENT_ICONS: Record<FilmEventKind, unknown> = {
   photo: Camera,
+  clip: Video,
   climb: Mountain,
   summit: MountainSnow,
   maxSpeed: Gauge,
@@ -476,7 +563,7 @@ const colorStops = computed(() =>
 
 const frames = computed<FilmFrame[]>(() =>
   script.value && overview.value
-    ? buildFilmFrames(script.value, track.value, selectedEvents.value, {
+    ? buildFilmFrames(script.value, track.value, filmEvents.value, {
         overview: overview.value,
         portrait: aspect.value === 'portrait',
         style: style.value,
@@ -535,8 +622,26 @@ function dashboardAlpha(t: number): number {
   return Math.min(fadeIn, fadeOut)
 }
 
+/** The clip playing at film time `t`, with its excerpt time and fade, or `null`. */
+function clipAt(t: number): { id: string; clipT: number; alpha: number } | null {
+  const seg = script.value?.segments.find((x) => x.kind === 'clip' && t >= x.t0 && t < x.t1)
+  if (!seg || seg.kind !== 'clip') return null
+  const e = eventsById.value.get(seg.eventId)
+  if (!e?.clip) return null
+  const fade = 0.3
+  return {
+    id: e.clip.clipId,
+    clipT: e.clip.inS + (t - seg.t0),
+    alpha: Math.max(0, Math.min(1, (t - seg.t0) / fade, (seg.t1 - t) / fade)),
+  }
+}
+
 /** Applies frame `index` to the map and draws its overlay onto `ctx`. */
-function drawOverlay(index: number, ctx: CanvasRenderingContext2D): void {
+function drawOverlay(
+  index: number,
+  ctx: CanvasRenderingContext2D,
+  clipFrame: { frame: CanvasImageSource; size: { width: number; height: number } } | null = null,
+): void {
   const frame = frames.value[index]
   const s = script.value
   const c = content.value
@@ -549,6 +654,7 @@ function drawOverlay(index: number, ctx: CanvasRenderingContext2D): void {
       const p = e.photo ? filmMap!.project(e.photo.lng, e.photo.lat) : null
       return p ? [p] : []
     })
+  const clip = clipAt(frame.t)
   drawFilmHud(ctx, size.value.width, size.value.height, c, {
     t: frame.t,
     sample,
@@ -557,6 +663,14 @@ function drawOverlay(index: number, ctx: CanvasRenderingContext2D): void {
     cards: activeCards(s, frame.t),
     cursor: alpha > 0 ? filmMap.project(sample.lng, sample.lat) : null,
     pins,
+    clip: clip
+      ? {
+          frame: clipFrame?.frame ?? null,
+          frameSize: clipFrame?.size ?? null,
+          map: filmMap.canvas,
+          alpha: clip.alpha,
+        }
+      : null,
   })
 }
 
@@ -568,7 +682,15 @@ function renderPreview(): void {
   const ctx = overlay.value?.getContext('2d')
   if (!ctx) return
   ctx.clearRect(0, 0, size.value.width, size.value.height)
-  drawOverlay(index, ctx)
+  drawOverlay(index, ctx, previewClipFrame(frame.t))
+}
+
+/** The clip frame for the preview at film time `t` (decoded at half size, redrawn when ready). */
+function previewClipFrame(
+  t: number,
+): { frame: CanvasImageSource; size: { width: number; height: number } } | null {
+  const clip = clipAt(t)
+  return clip ? clips.previewFrame(clip.id, clip.clipT, renderPreview) : null
 }
 
 watch([frames, content], renderPreview)
@@ -644,7 +766,9 @@ async function startExport(): Promise<void> {
         map.setFrame(frame.camera, frame.distanceM)
         const complete = await map.waitForTiles()
         if (map.canvas) ctx.drawImage(map.canvas, 0, 0, width, height)
-        drawOverlay(index, ctx)
+        const clip = clipAt(frame.t)
+        const clipCanvas = clip ? await clips.exportFrames(clip.id)?.frameAt(clip.clipT) : null
+        drawOverlay(index, ctx, clipCanvas ? { frame: clipCanvas, size: { width, height } } : null)
         return complete
       },
     })
@@ -876,7 +1000,25 @@ const chip = (active: boolean) =>
                 <span class="w-10 tabular-nums">{{ selectedHold.toFixed(1) }} s</span>
               </label>
             </template>
-            <template v-else-if="selectedEvent">
+            <template v-if="selectedClip">
+              <label class="flex flex-1 items-center gap-2">
+                {{ t('film.clips.inPoint') }}
+                <input
+                  type="range"
+                  class="flex-1 accent-primary"
+                  min="0"
+                  :max="selectedClip.maxIn"
+                  step="0.1"
+                  :value="selectedClip.inS"
+                  :disabled="exporting"
+                  @input="
+                    setClipIn(selectedClip.id, Number(($event.target as HTMLInputElement).value))
+                  "
+                />
+                <span class="w-12 tabular-nums">{{ selectedClip.inS.toFixed(1) }} s</span>
+              </label>
+            </template>
+            <template v-else-if="selectedEvent && selectedHold === null">
               <label class="flex flex-1 items-center gap-2">
                 {{ t('film.timeline.shift') }}
                 <input
@@ -1053,6 +1195,100 @@ const chip = (active: boolean) =>
                   : t('film.places.none')
             }}
           </p>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <Label>{{ t('film.clips.label') }}</Label>
+          <div class="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              :disabled="exporting || clips.loading.value"
+              @click="clipInput?.click()"
+            >
+              <Video class="size-4" />
+              {{ clips.loading.value ? t('film.clips.reading') : t('film.clips.pick') }}
+            </Button>
+            <span
+              v-if="clips.sources.value.length > 0"
+              class="flex-1 text-xs text-muted-foreground"
+            >
+              {{
+                t('film.clips.summary', {
+                  used: clips.chosen.value.length,
+                  total: clips.sources.value.length,
+                })
+              }}
+            </span>
+            <Button
+              v-if="clips.sources.value.length > 0"
+              variant="ghost"
+              size="icon"
+              :aria-label="t('film.clips.remove')"
+              :disabled="exporting"
+              @click="clips.clear()"
+            >
+              <X class="size-4" />
+            </Button>
+          </div>
+          <template v-if="clips.sources.value.length > 0">
+            <label class="flex items-center gap-2 text-xs">
+              {{ t('film.clips.offset') }}
+              <input
+                v-model.number="edits.clipOffsetS"
+                type="number"
+                class="w-20 rounded-input border border-border bg-transparent px-2 py-1 tabular-nums"
+                step="1"
+                :disabled="exporting"
+              />
+              <span class="text-muted-foreground">{{ t('film.clips.offsetUnit') }}</span>
+            </label>
+            <Switch v-model="edits.clipAudio" :disabled="exporting">{{
+              t('film.clips.audio')
+            }}</Switch>
+            <ul class="flex max-h-56 flex-col gap-1 overflow-y-auto">
+              <li v-for="c in clips.aligned.value" :key="c.source.id">
+                <label
+                  class="flex items-center gap-2 rounded-input border border-border px-2 py-1 text-xs"
+                  :class="c.status === 'ok' ? 'cursor-pointer' : 'opacity-50'"
+                >
+                  <input
+                    type="checkbox"
+                    class="accent-primary"
+                    :checked="clips.chosenIds.value.has(c.source.id)"
+                    :disabled="exporting || c.status !== 'ok'"
+                    @change="toggleClip(c.source.id)"
+                  />
+                  <span class="tabular-nums">{{ clipClock(c.source.startMs) }}</span>
+                  <span class="flex-1 truncate text-muted-foreground">{{ c.source.name }}</span>
+                  <span class="tabular-nums text-muted-foreground"
+                    >{{ c.source.durationS.toFixed(0) }} s</span
+                  >
+                  <span v-if="c.status !== 'ok'" class="text-amber-600 dark:text-amber-400">{{
+                    t(`film.clips.status.${c.status}`)
+                  }}</span>
+                  <span
+                    v-else-if="
+                      clips.chosenIds.value.has(c.source.id) &&
+                      script &&
+                      !usedIds.has(`clip-${c.source.id}`)
+                    "
+                    class="text-amber-600 dark:text-amber-400"
+                    >{{ t('film.events.notUsed') }}</span
+                  >
+                </label>
+              </li>
+            </ul>
+          </template>
+          <p class="text-hint">{{ t('film.clips.hint') }}</p>
+          <input
+            ref="clipInput"
+            type="file"
+            accept="video/*"
+            multiple
+            class="hidden"
+            @change="onClipFiles"
+          />
         </div>
 
         <div class="flex flex-col gap-2">

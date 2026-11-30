@@ -1,16 +1,30 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
 
-import { detectBeats, filmBeats, mixFilmAudio, toMono, type BeatGrid } from '../utils/filmAudio'
+import {
+  detectBeats,
+  filmBeats,
+  mixSoundtrack,
+  toMono,
+  type BeatGrid,
+  type ClipSound,
+} from '../utils/filmAudio'
 
 /**
- * The film's music: a file the user picks (decoded locally, never uploaded), its beat grid, the
- * soundtrack mixed to the film's length, and playback in step with the preview.
+ * The film's sound: a music file the user picks (decoded locally, never uploaded), its beat grid,
+ * and the soundtrack (music plus the clips' own sound) mixed to the film's length and played in step
+ * with the preview.
  *
  * @param durationS - Film length.
- * @param offsetS - Where in the track the film starts.
- * @param volume - 0–1.
+ * @param offsetS - Where in the music the film starts.
+ * @param volume - Music volume, 0–1.
+ * @param clipSounds - The clips' own sound on the film's clock.
  */
-export function useFilmMusic(durationS: Ref<number>, offsetS: Ref<number>, volume: Ref<number>) {
+export function useFilmMusic(
+  durationS: Ref<number>,
+  offsetS: Ref<number>,
+  volume: Ref<number>,
+  clipSounds: Ref<readonly ClipSound[]> = ref([]),
+) {
   const fileName = ref<string | null>(null)
   const decoding = ref(false)
   const error = ref(false)
@@ -51,24 +65,21 @@ export function useFilmMusic(durationS: Ref<number>, offsetS: Ref<number>, volum
     stop()
     source.value = null
     grid.value = null
-    mixed.value = null
     fileName.value = null
   }
 
   watch(
-    [source, durationS, offsetS, volume],
+    [source, durationS, offsetS, volume, clipSounds],
     async () => {
       const token = ++mixToken
       const buffer = source.value
-      if (!buffer) {
-        mixed.value = null
-        return
-      }
-      const result = await mixFilmAudio(buffer, {
-        offsetS: offsetS.value,
-        durationS: durationS.value,
-        volume: volume.value,
-      })
+      const result = await mixSoundtrack(
+        buffer
+          ? { buffer, offsetS: offsetS.value, durationS: durationS.value, volume: volume.value }
+          : null,
+        clipSounds.value,
+        durationS.value,
+      )
       if (token === mixToken) mixed.value = result
     },
     { immediate: true },

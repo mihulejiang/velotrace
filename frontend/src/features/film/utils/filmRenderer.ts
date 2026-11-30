@@ -27,6 +27,73 @@ export interface FilmMapOptions {
   colorStops: readonly ColorStop[]
 }
 
+export interface FilmBaseMapOptions {
+  width: number
+  height: number
+  basemap: BasemapId
+  exaggeration: number
+  tileUrl?: string
+  bounds: [[number, number], [number, number]] | null
+}
+
+/**
+ * Creates a film map: 3D terrain on the chosen basemap, a drawing buffer exactly the export frame
+ * (container sized at half in CSS pixels, drawn at {@link FILM_PIXEL_RATIO}), no tile fade-in, no
+ * interaction, and a preserved buffer so frames can be copied. Resolves once the style has loaded.
+ */
+export async function createFilmBaseMap(
+  container: HTMLElement,
+  options: FilmBaseMapOptions,
+): Promise<{ map: MapLibreMap; lib: typeof import('maplibre-gl') }> {
+  const lib = await loadMapLibre()
+  const { width, height, basemap, exaggeration, tileUrl, bounds } = options
+  container.style.width = `${width / FILM_PIXEL_RATIO}px`
+  container.style.height = `${height / FILM_PIXEL_RATIO}px`
+  const style = buildMapLibreStyle(basemap, true, exaggeration, tileUrl)
+  // Tiles must appear at full opacity in the frame they load in, not fade in over later frames.
+  for (const layer of style.layers) {
+    if (layer.type === 'raster') layer.paint = { ...layer.paint, 'raster-fade-duration': 0 }
+  }
+  const map = new lib.Map({
+    container,
+    style,
+    bounds: bounds ?? undefined,
+    interactive: false,
+    attributionControl: false,
+    pixelRatio: FILM_PIXEL_RATIO,
+    fadeDuration: 0,
+    maxPitch: 80,
+    canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true },
+  })
+  await new Promise<void>((resolve, reject) => {
+    map.once('load', () => resolve())
+    map.once('error', (e) => (map.loaded() ? undefined : reject(e.error)))
+  })
+  return { map, lib }
+}
+
+/**
+ * Renders the map's current frame now and waits until every tile it needs has loaded and been
+ * drawn.
+ *
+ * @returns `false` when tiles were still missing after the timeout.
+ */
+export async function waitForMapTiles(map: MapLibreMap): Promise<boolean> {
+  map.redraw()
+  if (map.loaded()) return true
+  return new Promise<boolean>((resolve) => {
+    const onIdle = () => {
+      clearTimeout(timer)
+      resolve(true)
+    }
+    const timer = setTimeout(() => {
+      map.off('idle', onIdle)
+      resolve(false)
+    }, TILE_TIMEOUT_MS)
+    map.once('idle', onIdle)
+  })
+}
+
 /**
  * The film's map: a MapLibre map whose drawing buffer is exactly the export frame, so the preview
  * shows what the export encodes. The container is sized in CSS pixels at half the frame and drawn
@@ -50,37 +117,19 @@ export class FilmMap {
 
   /** Creates the map with the route layers and resolves once the style and first tiles are in. */
   async init(points: readonly AlignedTrackPoint[]): Promise<void> {
-    const maplibregl = await loadMapLibre()
-    this.lib = maplibregl
     const { width, height, basemap, exaggeration, tileUrl } = this.options
-    this.container.style.width = `${width / FILM_PIXEL_RATIO}px`
-    this.container.style.height = `${height / FILM_PIXEL_RATIO}px`
     this.totalM = points[points.length - 1]?.distanceM ?? 0
-
-    const style = buildMapLibreStyle(basemap, true, exaggeration, tileUrl)
-    // Tiles must appear at full opacity in the frame they load in, not fade in over later frames.
-    for (const layer of style.layers) {
-      if (layer.type === 'raster') layer.paint = { ...layer.paint, 'raster-fade-duration': 0 }
-    }
     const coords = points.map((p) => [p.lng, p.lat] as [number, number])
-    const bounds = coordinateBounds(coords)
-
-    const map = new maplibregl.Map({
-      container: this.container,
-      style,
-      bounds: bounds ?? undefined,
-      interactive: false,
-      attributionControl: false,
-      pixelRatio: FILM_PIXEL_RATIO,
-      fadeDuration: 0,
-      maxPitch: 80,
-      canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true },
+    const { map, lib } = await createFilmBaseMap(this.container, {
+      width,
+      height,
+      basemap,
+      exaggeration,
+      tileUrl,
+      bounds: coordinateBounds(coords),
     })
     this.map = map
-    await new Promise<void>((resolve, reject) => {
-      map.once('load', () => resolve())
-      map.once('error', (e) => (map.loaded() ? undefined : reject(e.error)))
-    })
+    this.lib = lib
 
     const line: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
       type: 'FeatureCollection',
@@ -178,21 +227,7 @@ export class FilmMap {
    * @returns `false` when tiles were still missing after the timeout.
    */
   async waitForTiles(): Promise<boolean> {
-    const map = this.map
-    if (!map) return false
-    map.redraw()
-    if (map.loaded()) return true
-    return new Promise<boolean>((resolve) => {
-      const onIdle = () => {
-        clearTimeout(timer)
-        resolve(true)
-      }
-      const timer = setTimeout(() => {
-        map.off('idle', onIdle)
-        resolve(false)
-      }, TILE_TIMEOUT_MS)
-      map.once('idle', onIdle)
-    })
+    return this.map ? waitForMapTiles(this.map) : false
   }
 
   get canvas(): HTMLCanvasElement | null {

@@ -14,7 +14,8 @@ export interface FilmPhoto {
   takenAt: string | null
 }
 
-export type FilmEventKind = 'photo' | 'climb' | 'summit' | 'maxSpeed' | 'maxPower' | 'maxHr'
+export type FilmEventKind =
+  'photo' | 'clip' | 'climb' | 'summit' | 'maxSpeed' | 'maxPower' | 'maxHr'
 
 /** A moment worth showing: where it happens on the route, and what to say about it. */
 export interface FilmEvent {
@@ -27,6 +28,8 @@ export interface FilmEvent {
   /** Climbs only: where the climb starts and its length, gain and average gradient. */
   climb?: { startM: number; lengthM: number; gainM: number; avgGradePct: number }
   photo?: FilmPhoto
+  /** Clips only: which file, where the excerpt starts in it, and the ride time there. */
+  clip?: { clipId: string; inS: number; rideTimeS: number }
 }
 
 /**

@@ -40,12 +40,14 @@ const ticks = computed(() => {
 })
 
 const holdSegments = computed(() =>
-  props.script.segments.flatMap((s) => (s.kind === 'hold' ? [s] : [])),
+  props.script.segments.flatMap((s) => (s.kind === 'hold' || s.kind === 'clip' ? [s] : [])),
 )
-const otherSegments = computed(() => props.script.segments.filter((s) => s.kind !== 'hold'))
+const otherSegments = computed(() =>
+  props.script.segments.filter((s) => s.kind !== 'hold' && s.kind !== 'clip'),
+)
 const cardBlocks = computed(() =>
   props.script.cards.filter(
-    (c) => !['intro', 'outro', 'photo', 'summit', 'place'].includes(c.kind),
+    (c) => !['intro', 'outro', 'photo', 'summit', 'clip', 'place'].includes(c.kind),
   ),
 )
 const placeBlocks = computed(() => props.script.cards.filter((c) => c.kind === 'place'))
@@ -124,10 +126,11 @@ function onUp(): void {
   drag = null
 }
 
-function selectHold(id: string, t0: number): void {
+/** Selects a pause or clip and shows it fully faded in (1 s in, or its middle if shorter). */
+function selectHold(id: string, t0: number, t1: number): void {
   if (props.disabled) return
   emit('select', id)
-  emit('seek', t0 + 0.05)
+  emit('seek', t0 + Math.min(1, (t1 - t0) / 2))
 }
 </script>
 
@@ -164,11 +167,14 @@ function selectHold(id: string, t0: number): void {
       <div
         v-for="seg in holdSegments"
         :key="seg.eventId"
-        class="absolute inset-y-0 flex items-center overflow-hidden rounded-sm border bg-amber-500/85 px-1 text-[10px] font-medium text-black"
-        :class="selectedId === seg.eventId ? 'border-foreground' : 'border-transparent'"
+        class="absolute inset-y-0 flex items-center overflow-hidden rounded-sm border px-1 text-[10px] font-medium"
+        :class="[
+          seg.kind === 'clip' ? 'bg-violet-500/85 text-white' : 'bg-amber-500/85 text-black',
+          selectedId === seg.eventId ? 'border-foreground' : 'border-transparent',
+        ]"
         :style="{ left: pct(seg.t0), width: pct(seg.t1 - seg.t0) }"
         :title="t('film.timeline.holdHint')"
-        @pointerdown.stop="selectHold(seg.eventId, seg.t0)"
+        @pointerdown.stop="selectHold(seg.eventId, seg.t0, seg.t1)"
       >
         <span class="truncate">{{ label(seg.eventId) }}</span>
         <span

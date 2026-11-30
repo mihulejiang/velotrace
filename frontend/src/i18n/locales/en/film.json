@@ -34,7 +34,8 @@
       "summit": "Summit",
       "maxSpeed": "Top speed",
       "maxPower": "Max power",
-      "maxHr": "Max heart rate"
+      "maxHr": "Max heart rate",
+      "clip": "Video clip"
     }
   },
   "export": {
@@ -139,5 +140,47 @@
     "bpm": "{n} BPM",
     "hint": "Pick an audio file from this device; it is analysed and mixed here and never uploaded. Use music you have the rights to.",
     "error": "This audio file could not be read."
+  },
+  "clips": {
+    "label": "Action-camera clips",
+    "pick": "Add videos",
+    "reading": "Reading…",
+    "remove": "Remove all clips",
+    "summary": "{used} of {total} in the film",
+    "offset": "Camera clock",
+    "offsetUnit": "s (positive if the camera clock was behind)",
+    "audio": "Keep the clips' own sound (music ducks under it)",
+    "inPoint": "Start in clip",
+    "hint": "Pick the videos you shot on this ride from this device. They are placed on the route by their recording time and played here, never uploaded. If they land in the wrong place, correct the camera clock.",
+    "status": {
+      "outside": "Not during this ride",
+      "noTime": "No recording time",
+      "undecodable": "This browser cannot decode it"
+    }
+  },
+  "recap": {
+    "open": "Year in a film",
+    "title": "Year recap film",
+    "pageSubtitle": "Every ride of the year drawn onto the map in order, with running totals and a closing summary.",
+    "back": "Back to stats",
+    "subtitle": "Year on the bike",
+    "introLine": "{n} rides · {distance}",
+    "rides": "Rides",
+    "distance": "Distance",
+    "gain": "Climbing",
+    "time": "Time",
+    "hours": "h",
+    "activeDays": "Riding days",
+    "average": "Per ride",
+    "longest": "Longest: {name} · {value}",
+    "climb": "Most climbing: {name} · {value}",
+    "days": "{n} riding days · busiest in {month}",
+    "year": "Year",
+    "previousYear": "Previous year",
+    "nextYear": "Next year",
+    "count": "{n} rides with a route",
+    "truncated": "more rides matched than were loaded",
+    "empty": "No rides with a route in {year}.",
+    "position": "Film position"
   }
 }

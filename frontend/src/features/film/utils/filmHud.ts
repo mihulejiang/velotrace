@@ -58,6 +58,80 @@ export interface FilmHudState {
   cursor: { x: number; y: number } | null
   /** Photo locations on the frame. */
   pins: { x: number; y: number }[]
+  /** A video clip playing: its frame, the map to show as an inset, and how far it has faded in. */
+  clip?: {
+    frame: CanvasImageSource | null
+    frameSize: { width: number; height: number } | null
+    map: CanvasImageSource | null
+    alpha: number
+  } | null
+}
+
+/** Draws `img` (of the given size) to cover the whole frame, cropping the overflow. */
+export function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  img: CanvasImageSource,
+  size: { width: number; height: number },
+  W: number,
+  H: number,
+): void {
+  const scale = Math.max(W / size.width, H / size.height)
+  const w = size.width * scale
+  const h = size.height * scale
+  ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h)
+}
+
+/** The map inset's rectangle while a clip plays. */
+export function clipInsetRect(
+  W: number,
+  H: number,
+): { x: number; y: number; w: number; h: number } {
+  const u = Math.min(W, H) / 1080
+  const pad = 48 * u
+  const w = (H > W ? 0.44 : 0.28) * W
+  const h = (w * H) / W
+  return { x: W - pad - w, y: pad + 110 * u, w, h }
+}
+
+function drawClipLayer(
+  ctx: CanvasRenderingContext2D,
+  content: FilmHudContent,
+  clip: NonNullable<FilmHudState['clip']>,
+  W: number,
+  H: number,
+  u: number,
+): void {
+  if (clip.alpha <= 0) return
+  ctx.save()
+  ctx.globalAlpha = clip.alpha
+  if (clip.frame && clip.frameSize) drawCoverImage(ctx, clip.frame, clip.frameSize, W, H)
+  else {
+    ctx.fillStyle = '#000'
+    ctx.fillRect(0, 0, W, H)
+  }
+  if (clip.map) {
+    const r = clipInsetRect(W, H)
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'
+    ctx.shadowBlur = 24 * u
+    roundRect(ctx, r.x - 4 * u, r.y - 4 * u, r.w + 8 * u, r.h + 8 * u, 20 * u)
+    ctx.fillStyle = 'rgba(255,255,255,0.9)'
+    ctx.fill()
+    ctx.shadowBlur = 0
+    ctx.save()
+    roundRect(ctx, r.x, r.y, r.w, r.h, 16 * u)
+    ctx.clip()
+    ctx.drawImage(clip.map, r.x, r.y, r.w, r.h)
+    ctx.restore()
+    // The follow camera keeps the rider at the centre of the map.
+    ctx.beginPath()
+    ctx.arc(r.x + r.w / 2, r.y + r.h / 2, 8 * u, 0, Math.PI * 2)
+    ctx.fillStyle = content.accent
+    ctx.fill()
+    ctx.lineWidth = 3 * u
+    ctx.strokeStyle = '#ffffff'
+    ctx.stroke()
+  }
+  ctx.restore()
 }
 
 interface Formatted {
@@ -652,7 +726,8 @@ export function drawFilmHud(
 ): void {
   const u = Math.min(width, height) / 1080
   const pad = 48 * u
-  drawMarkers(ctx, content, state, u)
+  if (state.clip) drawClipLayer(ctx, content, state.clip, width, height, u)
+  if (!state.clip || state.clip.alpha < 0.5) drawMarkers(ctx, content, state, u)
   if (content.showDashboard && state.dashboardAlpha > 0) {
     drawTopBar(ctx, content, state, width, u, pad)
     drawDashboard(ctx, content, state, width, height, u, pad)
@@ -666,6 +741,7 @@ export function drawFilmHud(
     else {
       const event = content.events.get(card.id)
       if (!event) continue
+      if (event.kind === 'clip') continue
       if (event.kind === 'photo')
         drawPhotoCard(ctx, content, event, width, height, u, alpha, localT, card.t1 - card.t0)
       else drawHighlightCard(ctx, content, event, width, height, u, alpha, localT)

@@ -13,6 +13,8 @@ export type FilmSegment =
   | { kind: 'intro'; t0: number; t1: number }
   | { kind: 'ride'; t0: number; t1: number; c0: number; c1: number }
   | { kind: 'hold'; t0: number; t1: number; distanceM: number; eventId: string }
+  /** A video clip: the ride moves on in real time from `d0` to `d1` while the clip plays. */
+  | { kind: 'clip'; t0: number; t1: number; d0: number; d1: number; eventId: string }
   | { kind: 'outro'; t0: number; t1: number }
 
 export type FilmCardKind = FilmEventKind | 'intro' | 'outro' | 'place'
@@ -58,6 +60,15 @@ export interface FilmScriptOptions {
   /** Music beat times on the film's clock; cuts and card starts move onto them. */
   beats?: readonly number[]
   places?: readonly FilmPlace[]
+  /** Distance along the route at a ride time, for how far the ride moves during a clip. */
+  rideDistanceAt?: (rideTimeS: number) => number
+}
+
+/** Which moments keep their hold when the film is too short for all: lower goes first. */
+const HOLD_PRIORITY: Partial<Record<FilmEventKind, number>> = {
+  summit: 0,
+  clip: 1,
+  photo: 2,
 }
 
 /** A highlight card cut short by a hold still needs this long to be read. */
@@ -75,6 +86,7 @@ const MIN_SEGMENT_S: Record<FilmSegment['kind'], number> = {
   intro: 1,
   ride: 0.4,
   hold: 0.8,
+  clip: 0.8,
   outro: 1.5,
 }
 
@@ -87,7 +99,7 @@ function holdLength(
   style: FilmStyle,
   overrides?: Readonly<Record<string, number>>,
 ): number | null {
-  if (e.kind !== 'photo' && e.kind !== 'summit') return null
+  if (e.kind !== 'photo' && e.kind !== 'summit' && e.kind !== 'clip') return null
   return overrides?.[e.id] ?? style.holdS[e.kind]
 }
 
@@ -212,7 +224,7 @@ export function buildFilmScript(
   events: readonly FilmEvent[],
   options: FilmScriptOptions,
 ): FilmScript {
-  const { durationS, fps, holdOverrides, cardShifts, beats } = options
+  const { durationS, fps, holdOverrides, cardShifts, beats, rideDistanceAt } = options
   const style = options.style ?? FILM_TEMPLATES.documentary
   const totalM = routeLength(points)
   const { intro, outro } = introOutro(durationS)
@@ -222,7 +234,11 @@ export function buildFilmScript(
   const holdBudget = durationS * (1 - style.minRideShare) - intro - outro
   const holdCandidates = events
     .filter((e) => holdLength(e, style, holdOverrides) !== null)
-    .sort((a, b) => (a.kind === b.kind ? a.distanceM - b.distanceM : a.kind === 'summit' ? -1 : 1))
+    .sort((a, b) =>
+      a.kind === b.kind
+        ? a.distanceM - b.distanceM
+        : (HOLD_PRIORITY[a.kind] ?? 9) - (HOLD_PRIORITY[b.kind] ?? 9),
+    )
   const holds: FilmEvent[] = []
   let holdTotal = 0
   for (const e of holdCandidates) {
@@ -241,7 +257,16 @@ export function buildFilmScript(
   const segments: FilmSegment[] = [{ kind: 'intro', t0: 0, t1: intro }]
   let t = intro
   let c = 0
+  let reachedM = 0
+  const placed: FilmEvent[] = []
   for (const h of holds) {
+    // A moment the ride has already passed (inside the previous clip) cannot be shown in order.
+    if (h.distanceM < reachedM - 1e-6) continue
+    const len = holdLength(h, style, holdOverrides)!
+    const d1 =
+      h.kind === 'clip' && h.clip && rideDistanceAt
+        ? Math.max(h.distanceM, rideDistanceAt(h.clip.rideTimeS + len))
+        : h.distanceM
     const ch = interp(distances, cost, h.distanceM)
     if (ch > c) {
       const t1 = t + (ch - c) * secondsPerCost
@@ -249,9 +274,15 @@ export function buildFilmScript(
       t = t1
       c = ch
     }
-    const len = holdLength(h, style, holdOverrides)!
-    segments.push({ kind: 'hold', t0: t, t1: t + len, distanceM: h.distanceM, eventId: h.id })
+    if (h.kind === 'clip') {
+      segments.push({ kind: 'clip', t0: t, t1: t + len, d0: h.distanceM, d1, eventId: h.id })
+      c = Math.max(c, interp(distances, cost, d1))
+    } else {
+      segments.push({ kind: 'hold', t0: t, t1: t + len, distanceM: h.distanceM, eventId: h.id })
+    }
     t += len
+    reachedM = d1
+    placed.push(h)
   }
   if (totalCost > c) {
     segments.push({ kind: 'ride', t0: t, t1: durationS - outro, c0: c, c1: totalCost })
@@ -268,15 +299,15 @@ export function buildFilmScript(
     totalM,
     segments,
     cards: [],
-    usedEventIds: holds.map((h) => h.id),
+    usedEventIds: placed.map((h) => h.id),
     distances,
     cost,
   }
 
   const cards: FilmCard[] = [{ id: 'intro', kind: 'intro', t0: 0.2, t1: introEnd + 0.6 }]
   for (const seg of segments) {
-    if (seg.kind === 'hold') {
-      const e = holds.find((h) => h.id === seg.eventId)!
+    if (seg.kind === 'hold' || seg.kind === 'clip') {
+      const e = placed.find((h) => h.id === seg.eventId)!
       cards.push({ id: e.id, kind: e.kind, t0: seg.t0, t1: seg.t1 })
     }
   }
@@ -284,7 +315,7 @@ export function buildFilmScript(
   // waits for it to end, and one running into a hold is cut short there (or waits when that would
   // leave it too short to read).
   const blocked = segments
-    .filter((s) => s.kind === 'hold')
+    .filter((s) => s.kind === 'hold' || s.kind === 'clip')
     .map((s) => ({ t0: s.t0 - CARD_GAP_S, t1: s.t1 + CARD_GAP_S }))
   let lastHighlightEnd = introEnd
   const highlights = events
@@ -359,6 +390,10 @@ export function distanceAt(script: FilmScript, t: number): number {
       return script.totalM
     case 'hold':
       return seg.distanceM
+    case 'clip': {
+      const f = seg.t1 > seg.t0 ? (t - seg.t0) / (seg.t1 - seg.t0) : 0
+      return seg.d0 + (seg.d1 - seg.d0) * Math.min(1, Math.max(0, f))
+    }
     case 'ride': {
       const f = seg.t1 > seg.t0 ? (t - seg.t0) / (seg.t1 - seg.t0) : 1
       const c = seg.c0 + (seg.c1 - seg.c0) * Math.min(1, Math.max(0, f))
@@ -377,6 +412,11 @@ export function timeAtDistance(script: FilmScript, distanceM: number): number {
         : seg.t0
     }
     if (seg.kind === 'hold' && Math.abs(seg.distanceM - distanceM) < 1e-6) return seg.t0
+    if (seg.kind === 'clip' && distanceM >= seg.d0 && distanceM <= seg.d1) {
+      return seg.d1 > seg.d0
+        ? seg.t0 + ((distanceM - seg.d0) / (seg.d1 - seg.d0)) * (seg.t1 - seg.t0)
+        : seg.t0
+    }
   }
   return c <= 0 ? (script.segments[0]?.t1 ?? 0) : script.durationS
 }

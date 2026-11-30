@@ -124,29 +124,70 @@ export interface MusicMix {
   volume: number
 }
 
+/** A clip's own sound, placed on the film's clock. */
+export interface ClipSound {
+  t0: number
+  buffer: AudioBuffer
+}
+
 export const FILM_AUDIO_RATE = 48_000
+/** Music drops to this share of its volume while a clip's own sound plays. */
+export const DUCK_LEVEL = 0.3
+const DUCK_RAMP_S = 0.25
+const CLIP_FADE_S = 0.15
 
 /**
- * Renders the film's soundtrack: the track from `offsetS`, looped if shorter than the film,
- * faded in over 0.5 s and out over the last 2 s, at 48 kHz stereo.
+ * Renders the film's soundtrack at 48 kHz stereo, exactly as long as the film: the music from
+ * `offsetS` (looped if shorter than the film, faded in over 0.5 s and out over the last 2 s) with
+ * each clip's own sound laid on top at its place, the music ducking under it.
  *
- * @param buffer - The decoded music.
- * @param mix - Start offset, film length and volume.
- * @returns The soundtrack, exactly as long as the film.
+ * @param music - The decoded music and how to play it, or `null` for clip sound only.
+ * @param clips - Clip sounds on the film's clock.
+ * @param durationS - Film length.
+ * @returns The soundtrack, or `null` when there is nothing to play.
  */
-export async function mixFilmAudio(buffer: AudioBuffer, mix: MusicMix): Promise<AudioBuffer> {
-  const length = Math.ceil(mix.durationS * FILM_AUDIO_RATE)
+export async function mixSoundtrack(
+  music: (MusicMix & { buffer: AudioBuffer }) | null,
+  clips: readonly ClipSound[],
+  durationS: number,
+): Promise<AudioBuffer | null> {
+  if (!music && clips.length === 0) return null
+  const length = Math.ceil(durationS * FILM_AUDIO_RATE)
   const ctx = new OfflineAudioContext(2, length, FILM_AUDIO_RATE)
-  const source = ctx.createBufferSource()
-  source.buffer = buffer
-  source.loop = true
-  const gain = ctx.createGain()
-  const fadeOut = Math.min(2, mix.durationS / 4)
-  gain.gain.setValueAtTime(0, 0)
-  gain.gain.linearRampToValueAtTime(mix.volume, 0.5)
-  gain.gain.setValueAtTime(mix.volume, Math.max(0.5, mix.durationS - fadeOut))
-  gain.gain.linearRampToValueAtTime(0, mix.durationS)
-  source.connect(gain).connect(ctx.destination)
-  source.start(0, Math.min(Math.max(0, mix.offsetS), Math.max(0, buffer.duration - 0.01)))
+  if (music) {
+    const source = ctx.createBufferSource()
+    source.buffer = music.buffer
+    source.loop = true
+    const fade = ctx.createGain()
+    const fadeOut = Math.min(2, durationS / 4)
+    fade.gain.setValueAtTime(0, 0)
+    fade.gain.linearRampToValueAtTime(music.volume, 0.5)
+    fade.gain.setValueAtTime(music.volume, Math.max(0.5, durationS - fadeOut))
+    fade.gain.linearRampToValueAtTime(0, durationS)
+    const duck = ctx.createGain()
+    duck.gain.setValueAtTime(1, 0)
+    for (const clip of [...clips].sort((a, b) => a.t0 - b.t0)) {
+      const end = clip.t0 + clip.buffer.duration
+      duck.gain.setValueAtTime(1, Math.max(0, clip.t0 - DUCK_RAMP_S))
+      duck.gain.linearRampToValueAtTime(DUCK_LEVEL, clip.t0)
+      duck.gain.setValueAtTime(DUCK_LEVEL, end)
+      duck.gain.linearRampToValueAtTime(1, end + DUCK_RAMP_S)
+    }
+    source.connect(fade).connect(duck).connect(ctx.destination)
+    source.start(0, Math.min(Math.max(0, music.offsetS), Math.max(0, music.buffer.duration - 0.01)))
+  }
+  for (const clip of clips) {
+    if (clip.t0 >= durationS) continue
+    const source = ctx.createBufferSource()
+    source.buffer = clip.buffer
+    const gain = ctx.createGain()
+    const end = clip.t0 + clip.buffer.duration
+    gain.gain.setValueAtTime(0, clip.t0)
+    gain.gain.linearRampToValueAtTime(1, clip.t0 + CLIP_FADE_S)
+    gain.gain.setValueAtTime(1, Math.max(clip.t0 + CLIP_FADE_S, end - CLIP_FADE_S))
+    gain.gain.linearRampToValueAtTime(0, end)
+    source.connect(gain).connect(ctx.destination)
+    source.start(clip.t0)
+  }
   return ctx.startRendering()
 }

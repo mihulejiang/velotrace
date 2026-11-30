@@ -146,6 +146,12 @@ const router = createRouter({
       meta: { requiresAuth: false, cardless: true },
     },
     {
+      path: '/film/recap',
+      name: 'recap-film',
+      component: () => import('@/features/film/views/RecapFilmView.vue'),
+      meta: { requiresAuth: true, cardless: true },
+    },
+    {
       path: '/activity/:id/film',
       name: 'activity-film',
       component: () => import('@/features/film/views/FilmStudioView.vue'),
