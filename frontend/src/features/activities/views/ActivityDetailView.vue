@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { ArrowLeft, ImageDown } from '@lucide/vue'
+import { ArrowLeft, Clapperboard, ImageDown } from '@lucide/vue'
 
 import type { ActivityOwner } from '@/features/activities/types'
 
@@ -367,12 +367,20 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
               :visibility="metricVisibility"
             />
           </div>
-          <Button as-child variant="outline" size="sm" class="self-start">
-            <RouterLink :to="{ name: 'activity-poster', params: { id: activity.id } }">
-              <ImageDown class="size-4" />
-              {{ t('poster.open') }}
-            </RouterLink>
-          </Button>
+          <div class="flex flex-wrap gap-2">
+            <Button as-child variant="outline" size="sm">
+              <RouterLink :to="{ name: 'activity-poster', params: { id: activity.id } }">
+                <ImageDown class="size-4" />
+                {{ t('poster.open') }}
+              </RouterLink>
+            </Button>
+            <Button v-if="showMap" as-child variant="outline" size="sm">
+              <RouterLink :to="{ name: 'activity-film', params: { id: activity.id } }">
+                <Clapperboard class="size-4" />
+                {{ t('film.open') }}
+              </RouterLink>
+            </Button>
+          </div>
         </Card>
 
         <ActivityPrivacyAlerts :activity="activity" :current-user-id="currentUserId" />

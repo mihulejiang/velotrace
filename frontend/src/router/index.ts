@@ -146,6 +146,12 @@ const router = createRouter({
       meta: { requiresAuth: false, cardless: true },
     },
     {
+      path: '/activity/:id/film',
+      name: 'activity-film',
+      component: () => import('@/features/film/views/FilmStudioView.vue'),
+      meta: { requiresAuth: false, cardless: true },
+    },
+    {
       path: '/health',
       component: () => import('@/features/health/views/HealthView.vue'),
       // Cardless: the health shell supplies its own sidebar + content surfaces.

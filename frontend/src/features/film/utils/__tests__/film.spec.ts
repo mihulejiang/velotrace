@@ -1,0 +1,356 @@
+import { describe, expect, it } from 'vitest'
+
+import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
+
+import {
+  bearingDelta,
+  buildFilmFrames,
+  gaussianSmooth,
+  lerpCamera,
+  unwrapBearings,
+  type FilmCamera,
+} from '../filmCamera'
+import {
+  buildFilmSummary,
+  buildIntroLine,
+  downsampleProfile,
+  filmChannels,
+  rideStartMs,
+} from '../filmContent'
+import { detectClimbs, detectFilmEvents, type FilmPhoto } from '../filmEvents'
+import { progressGradient, routeColorStops } from '../filmLayers'
+import { activeCards, buildFilmScript, distanceAt, segmentAt, timeAtDistance } from '../filmScript'
+import { indexAtDistance, prepareFilmTrack, sampleAtDistance } from '../filmTrack'
+
+/**
+ * A synthetic 10 km ride heading north, one sample every 20 m: flat to 3 km at 100 m, a 10 %
+ * climb to 400 m at 6 km, a descent to 200 m at 8 km with a speed spike, then flat.
+ */
+function syntheticRide(): AlignedTrackPoint[] {
+  const points: AlignedTrackPoint[] = []
+  let timeS = 0
+  for (let i = 0; i <= 500; i += 1) {
+    const d = i * 20
+    let ele = 100
+    let speed = 25
+    if (d > 3000 && d <= 6000) {
+      ele = 100 + (d - 3000) * 0.1
+      speed = 12
+    } else if (d > 6000 && d <= 8000) {
+      ele = 400 - (d - 6000) * 0.1
+      speed = d === 7000 ? 62 : 48
+    } else if (d > 8000) {
+      ele = 200
+    }
+    if (i > 0) timeS += 20 / (speed / 3.6)
+    const grade = d > 3000 && d <= 6000 ? 10 : d > 6000 && d <= 8000 ? -10 : 0
+    points.push({
+      index: i,
+      lat: 40 + d / 111_320,
+      lng: 116,
+      distanceM: d,
+      elevationM: ele,
+      gradePct: grade,
+      speedKmh: speed,
+      hr: 120 + (d > 3000 && d <= 6000 ? 40 : 0),
+      power: null,
+      cadence: 85,
+      bearing: 0,
+      timeS,
+    })
+  }
+  return points
+}
+
+const RIDE = prepareFilmTrack(syntheticRide(), 0)
+const START_MS = Date.UTC(2026, 10, 28, 1, 0, 0)
+
+function photoAt(id: string, d: number): FilmPhoto {
+  return {
+    id,
+    lat: 40 + d / 111_320,
+    lng: 116.0001,
+    url: `/p/${id}`,
+    thumbUrl: `/t/${id}`,
+    takenAt: null,
+  }
+}
+
+describe('filmTrack', () => {
+  it('drops samples that do not move forward and smooths the HUD channels', () => {
+    const base = syntheticRide().slice(0, 5)
+    const withDup = [...base.slice(0, 3), { ...base[2]!, speedKmh: 99 }, ...base.slice(3)]
+    const prepared = prepareFilmTrack(withDup, 1)
+    expect(prepared.map((p) => p.distanceM)).toEqual([0, 20, 40, 60, 80])
+    const spiky = prepareFilmTrack(
+      base.map((p, i) => ({ ...p, speedKmh: i === 2 ? 55 : 25 })),
+      1,
+    )
+    expect(spiky[2]!.speedKmh).toBeCloseTo(35)
+    expect(base[2]!.speedKmh).toBe(25)
+  })
+
+  it('interpolates position and telemetry between samples', () => {
+    const s = sampleAtDistance(RIDE, 3010)
+    expect(s.distanceM).toBeCloseTo(3010)
+    expect(s.elevationM).toBeCloseTo(101)
+    expect(indexAtDistance(RIDE, 3010)).toBe(150)
+    expect(sampleAtDistance(RIDE, -5).distanceM).toBe(0)
+    expect(sampleAtDistance(RIDE, 1e9).distanceM).toBe(10_000)
+  })
+})
+
+describe('filmEvents', () => {
+  it('finds the climb from its foot to its top', () => {
+    const climbs = detectClimbs(RIDE)
+    expect(climbs).toHaveLength(1)
+    const c = climbs[0]!
+    expect(RIDE[c.startIdx]!.distanceM).toBe(3000)
+    expect(RIDE[c.topIdx]!.distanceM).toBe(6000)
+    expect(c.gainM).toBeCloseTo(300)
+    expect(c.avgGradePct).toBeCloseTo(10)
+  })
+
+  it('ignores small bumps', () => {
+    const bumpy = RIDE.map((p) => ({
+      ...p,
+      elevationM: 100 + (p.index % 50 < 25 ? p.index % 25 : 25 - (p.index % 25)),
+    }))
+    expect(detectClimbs(bumpy)).toHaveLength(0)
+  })
+
+  it('detects photos, the climb, the summit and the top speed', () => {
+    const events = detectFilmEvents(RIDE, [photoAt('a', 2000)], START_MS)
+    const kinds = events.map((e) => e.kind)
+    expect(kinds).toEqual(['photo', 'maxHr', 'climb', 'summit', 'maxSpeed'])
+    expect(events.find((e) => e.kind === 'photo')!.distanceM).toBe(2000)
+    expect(events.find((e) => e.kind === 'summit')!.value).toBe(400)
+    expect(events.find((e) => e.kind === 'maxSpeed')).toMatchObject({ distanceM: 7000, value: 62 })
+    expect(events.some((e) => e.kind === 'maxPower')).toBe(false)
+  })
+
+  it('places a photo by capture time when the timed position is near it', () => {
+    // An out-and-back ride passes the same spot twice; the capture time picks the return leg.
+    const out = RIDE.slice(0, 101)
+    const back = out
+      .slice(0, -1)
+      .reverse()
+      .map((p, i) => ({
+        ...p,
+        distanceM: 2000 + (i + 1) * 20,
+        timeS: out[100]!.timeS! + (i + 1) * 3,
+      }))
+    const loop = [...out, ...back]
+    const atReturn = loop.find((p) => p.distanceM === 3000)!
+    const photo: FilmPhoto = {
+      ...photoAt('b', 1000),
+      takenAt: new Date(START_MS + atReturn.timeS! * 1000).toISOString(),
+    }
+    const placed = (p: FilmPhoto) =>
+      detectFilmEvents(loop, [p], START_MS).find((e) => e.kind === 'photo')!.distanceM
+    expect(placed(photo)).toBe(3000)
+    expect(placed({ ...photo, takenAt: null })).toBe(1000)
+  })
+})
+
+describe('filmScript', () => {
+  const events = detectFilmEvents(RIDE, [photoAt('a', 2000)], START_MS)
+  const script = buildFilmScript(RIDE, events, { durationS: 30, fps: 30 })
+
+  it('cuts the whole film into back-to-back segments', () => {
+    expect(script.segments[0]!.kind).toBe('intro')
+    expect(script.segments[script.segments.length - 1]!.kind).toBe('outro')
+    expect(script.segments[0]!.t0).toBe(0)
+    expect(script.segments[script.segments.length - 1]!.t1).toBe(30)
+    for (let i = 1; i < script.segments.length; i += 1) {
+      expect(script.segments[i]!.t0).toBeCloseTo(script.segments[i - 1]!.t1, 6)
+    }
+    expect(script.frameCount).toBe(900)
+  })
+
+  it('holds on the photo and the summit where they happen', () => {
+    const holds = script.segments.filter((s) => s.kind === 'hold')
+    expect(holds.map((h) => (h.kind === 'hold' ? h.distanceM : 0))).toEqual([2000, 6000])
+    expect(holds[0]!.t1 - holds[0]!.t0).toBeCloseTo(3.2)
+    const hold = holds[0]!
+    expect(distanceAt(script, (hold.t0 + hold.t1) / 2)).toBeCloseTo(2000)
+  })
+
+  it('moves forward only, from the start to the finish', () => {
+    let prev = -1
+    for (let t = 0; t <= 30; t += 0.05) {
+      const d = distanceAt(script, t)
+      expect(d).toBeGreaterThanOrEqual(prev - 1e-6)
+      prev = d
+    }
+    expect(distanceAt(script, 0)).toBe(0)
+    expect(distanceAt(script, 29.9)).toBe(10_000)
+  })
+
+  it('plays climbs slower than the flat', () => {
+    const flat = timeAtDistance(script, 1200) - timeAtDistance(script, 200)
+    const climb = timeAtDistance(script, 5000) - timeAtDistance(script, 4000)
+    expect(climb).toBeGreaterThan(flat * 1.3)
+  })
+
+  it('maps distance back to the time it is reached', () => {
+    for (const d of [500, 4321, 7000, 9500]) {
+      expect(distanceAt(script, timeAtDistance(script, d))).toBeCloseTo(d, 3)
+    }
+  })
+
+  it('keeps highlight cards apart and inside the ride', () => {
+    const highlights = script.cards.filter(
+      (c) => !['intro', 'outro', 'photo', 'summit'].includes(c.kind),
+    )
+    expect(highlights.map((c) => c.kind)).toEqual(['maxHr', 'climb', 'maxSpeed'])
+    for (let i = 1; i < highlights.length; i += 1) {
+      expect(highlights[i]!.t0).toBeGreaterThanOrEqual(highlights[i - 1]!.t1)
+    }
+    const outro = script.segments[script.segments.length - 1]!
+    expect(highlights.every((c) => c.t1 <= outro.t0)).toBe(true)
+    const holds = script.segments.filter((x) => x.kind === 'hold')
+    for (const c of highlights) {
+      expect(holds.some((h) => h.t0 < c.t1 && h.t1 > c.t0)).toBe(false)
+      expect(c.t1 - c.t0).toBeGreaterThanOrEqual(1.4)
+    }
+    expect(new Set(script.usedEventIds)).toEqual(new Set(events.map((e) => e.id)))
+  })
+
+  it('leaves out holds that would squeeze the ride', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      id: `photo-${i}`,
+      kind: 'photo' as const,
+      distanceM: 500 + i * 700,
+      value: null,
+    }))
+    const s = buildFilmScript(RIDE, many, { durationS: 15, fps: 30 })
+    const rideS = s.segments.filter((x) => x.kind === 'ride').reduce((a, x) => a + x.t1 - x.t0, 0)
+    expect(rideS).toBeGreaterThanOrEqual(15 * 0.45 - 1e-6)
+    expect(s.usedEventIds.length).toBeLessThan(12)
+    expect(segmentAt(s, 100).kind).toBe('outro')
+  })
+
+  it('fades cards in and out', () => {
+    const intro = activeCards(script, 0.2 + 0.35 / 2).find((c) => c.card.kind === 'intro')!
+    expect(intro.alpha).toBeCloseTo(0.5)
+    expect(activeCards(script, 30).find((c) => c.card.kind === 'outro')!.alpha).toBe(1)
+  })
+})
+
+describe('filmCamera', () => {
+  it('works on the shorter arc', () => {
+    expect(bearingDelta(350, 10)).toBe(20)
+    expect(bearingDelta(10, 350)).toBe(-20)
+    expect(unwrapBearings([350, 10, 30])).toEqual([350, 370, 390])
+    const a: FilmCamera = { center: [0, 0], zoom: 10, bearing: 350, pitch: 0 }
+    const b: FilmCamera = { center: [2, 2], zoom: 14, bearing: 10, pitch: 60 }
+    expect(lerpCamera(a, b, 0.5)).toEqual({ center: [1, 1], zoom: 12, bearing: 0, pitch: 30 })
+  })
+
+  it('smooths without shifting a constant', () => {
+    for (const v of gaussianSmooth([5, 5, 5, 5], 2)) expect(v).toBeCloseTo(5, 9)
+    const step = gaussianSmooth([0, 0, 0, 10, 10, 10], 1)
+    expect(step[2]!).toBeGreaterThan(0)
+    expect(step[3]!).toBeLessThan(10)
+  })
+
+  it('starts on the overview, ends on it, and follows the rider in between', () => {
+    const events = detectFilmEvents(RIDE, [], START_MS)
+    const script = buildFilmScript(RIDE, events, { durationS: 15, fps: 30 })
+    const overview: FilmCamera = { center: [116, 40.045], zoom: 11, bearing: -15, pitch: 45 }
+    const frames = buildFilmFrames(script, RIDE, events, { overview, portrait: false })
+    expect(frames).toHaveLength(450)
+    expect(frames[0]!.camera).toEqual({ ...overview, bearing: 345 })
+    const mid = frames[200]!
+    const rider = sampleAtDistance(RIDE, mid.distanceM)
+    expect(mid.camera.center[0]).toBeCloseTo(rider.lng, 6)
+    expect(mid.camera.center[1]).toBeCloseTo(rider.lat, 6)
+    // Heading north: the camera looks roughly north (bearing near 0 or 360), climbs swing it aside.
+    const flatFrame = frames.find((f) => f.distanceM > 1000 && f.distanceM < 2000)!
+    expect(Math.abs(bearingDelta(0, flatFrame.camera.bearing))).toBeLessThan(5)
+    const last = frames[frames.length - 1]!.camera
+    expect(last.zoom).toBeCloseTo(11)
+    expect(buildFilmFrames(script, RIDE, events, { overview, portrait: false })).toEqual(frames)
+  })
+})
+
+describe('filmLayers', () => {
+  it('colours runs from the start with increasing positions', () => {
+    const stops = routeColorStops(RIDE, 'grade', '#1d9e75')
+    expect(stops[0]!.p).toBe(0)
+    for (let i = 1; i < stops.length; i += 1) {
+      expect(stops[i]!.p).toBeGreaterThan(stops[i - 1]!.p)
+      expect(stops[i]!.color).not.toBe(stops[i - 1]!.color)
+    }
+    expect(stops.length).toBeGreaterThanOrEqual(3)
+  })
+
+  const CLEAR = 'rgba(0,0,0,0)'
+  const split = (progress: number) => {
+    const expr = progressGradient(routeColorStops(RIDE, 'grade', '#1d9e75'), progress) as unknown[]
+    return {
+      positions: expr.slice(3).filter((_, i) => i % 2 === 0) as number[],
+      colors: expr.slice(3).filter((_, i) => i % 2 === 1) as string[],
+    }
+  }
+
+  it.each([0, 0.31, 0.6, 1])('keeps gradient stops strictly increasing at %s', (progress) => {
+    const { positions } = split(progress)
+    for (let i = 1; i < positions.length; i += 1) {
+      expect(positions[i]!).toBeGreaterThan(positions[i - 1]!)
+    }
+    expect(positions[positions.length - 1]).toBeLessThanOrEqual(1)
+  })
+
+  it('paints only the ridden share', () => {
+    expect(new Set(split(0).colors)).toEqual(new Set([CLEAR]))
+    expect(split(1).colors).not.toContain(CLEAR)
+    const mid = split(0.31)
+    expect(mid.positions[mid.colors.indexOf(CLEAR)]).toBeCloseTo(0.31, 4)
+  })
+})
+
+describe('filmContent', () => {
+  const fmt = {
+    units: 'metric' as const,
+    unit: (k: string) => k,
+    label: (k: string) => k,
+  }
+  const activity = {
+    distance: 45_600,
+    totalTimerTime: 5400,
+    elevationGain: 820,
+    averageSpeed: 7,
+    maxSpeed: 15,
+    averagePower: null,
+    averageHr: 142,
+  }
+  const all = { pace: true, speed: true, hr: true, power: true, cadence: true, elevation: true }
+
+  it('lists the summary the viewer may see', () => {
+    expect(buildFilmSummary(activity, all, fmt).map((i) => i.label)).toEqual([
+      'summary.distance',
+      'summary.movingTime',
+      'summary.elevationGain',
+      'summary.avgSpeed',
+      'summary.maxSpeed',
+      'summary.avgHr',
+    ])
+    const hidden = buildFilmSummary(
+      activity,
+      { ...all, speed: false, hr: false, elevation: false },
+      fmt,
+    )
+    expect(hidden.map((i) => i.label)).toEqual(['summary.distance', 'summary.movingTime'])
+    expect(buildIntroLine(activity, all, fmt)).toBe('45.6 km · ↑ 820 m · 1:30:00')
+  })
+
+  it('reads the start time as UTC without a zone and detects channels', () => {
+    expect(rideStartMs('2026-11-28T01:00:00')).toBe(START_MS)
+    expect(rideStartMs('2026-11-28T09:00:00+08:00')).toBe(START_MS)
+    expect(rideStartMs(null)).toBeNull()
+    expect(filmChannels(RIDE)).toEqual(['distance', 'elevation', 'grade', 'hr', 'cadence'])
+    expect(downsampleProfile(RIDE, 100)!.d.length).toBeLessThanOrEqual(101)
+  })
+})

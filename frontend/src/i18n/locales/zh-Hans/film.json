@@ -1,0 +1,74 @@
+{
+  "title": "骑行影片",
+  "subtitle": "把这次骑行做成短片：沿路线的 3D 飞越，配实时数据、途中照片和高光时刻。",
+  "open": "生成骑行影片",
+  "back": "返回活动",
+  "loading": "正在加载地图…",
+  "mapError": "地图加载失败。",
+  "notFound": "该活动无法生成影片。",
+  "noRoute": "该活动没有可用于影片的路线。",
+  "play": "播放",
+  "pause": "暂停",
+  "restart": "回到开头",
+  "timeline": "影片进度",
+  "timelineHint": "灰色：片头和片尾。绿色：骑行，按距离推进（爬坡和高光处放慢，停车不占时长）。琥珀色：在照片和坡顶停留。白色：字卡。",
+  "aspect": {
+    "label": "画幅",
+    "landscape": "16:9 横屏",
+    "portrait": "9:16 竖屏"
+  },
+  "duration": "时长",
+  "seconds": "{n} 秒",
+  "basemap": "底图",
+  "color": "路线着色",
+  "titleLabel": "标题",
+  "dashboard": "显示数据仪表盘",
+  "events": {
+    "label": "高光时刻",
+    "hint": "根据本次骑行自动识别，取消勾选即可不放进影片。",
+    "empty": "本次骑行没有识别到高光时刻。",
+    "notUsed": "时长不够",
+    "noPhotos": "这次骑行还没有途中照片。可以在足迹页导入带位置的照片。",
+    "kind": {
+      "photo": "照片",
+      "climb": "爬坡",
+      "summit": "坡顶",
+      "maxSpeed": "最高速度",
+      "maxPower": "最大功率",
+      "maxHr": "最高心率"
+    }
+  },
+  "export": {
+    "start": "导出 MP4",
+    "running": "正在导出 {percent}%",
+    "cancel": "取消",
+    "done": "影片已保存。",
+    "failed": "导出失败，请重试或换一种底图。",
+    "unsupported": "当前浏览器不支持视频编码，请使用最新版 Chrome 或 Edge。",
+    "keepVisible": "导出期间请保持此标签页在前台；每一帧都会等地图加载完成后再写入。",
+    "incomplete": "有 {n} 帧在地图瓦片加载完成前就写入了。"
+  },
+  "hud": {
+    "speed": "速度",
+    "distance": "距离",
+    "elevation": "海拔",
+    "grade": "坡度",
+    "hr": "心率",
+    "power": "功率",
+    "cadence": "踏频",
+    "climb": "爬坡",
+    "summit": "坡顶",
+    "maxSpeed": "最高速度",
+    "maxPower": "最大功率",
+    "maxHr": "最高心率",
+    "summary": {
+      "distance": "距离",
+      "movingTime": "运动时间",
+      "elevationGain": "累计爬升",
+      "avgSpeed": "平均速度",
+      "maxSpeed": "最高速度",
+      "avgPower": "平均功率",
+      "avgHr": "平均心率"
+    }
+  }
+}

@@ -19,6 +19,7 @@ import enSummary from './locales/en/summary.json'
 import enHealth from './locales/en/health.json'
 import enUnits from './locales/en/units.json'
 import enPoster from './locales/en/poster.json'
+import enFilm from './locales/en/film.json'
 
 /**
  * English message set, assembled from one file per feature namespace. The
@@ -44,6 +45,7 @@ const en = {
   health: enHealth,
   units: enUnits,
   poster: enPoster,
+  film: enFilm,
 }
 
 /**

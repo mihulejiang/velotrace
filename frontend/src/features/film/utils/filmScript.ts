@@ -1,0 +1,298 @@
+import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
+
+import type { FilmEvent, FilmEventKind } from './filmEvents'
+import { routeLength } from './filmTrack'
+
+/**
+ * The edit decision list of a ride film. The film is cut into segments on one timeline:
+ * an intro over the whole route, the ride itself (with its pace remapped), holds that pause
+ * the ride on a photo or the summit, and an outro. Cards are overlays shown over a time range.
+ */
+export type FilmSegment =
+  | { kind: 'intro'; t0: number; t1: number }
+  | { kind: 'ride'; t0: number; t1: number; c0: number; c1: number }
+  | { kind: 'hold'; t0: number; t1: number; distanceM: number; eventId: string }
+  | { kind: 'outro'; t0: number; t1: number }
+
+export type FilmCardKind = FilmEventKind | 'intro' | 'outro'
+
+export interface FilmCard {
+  /** The event shown, or `intro` / `outro`. */
+  id: string
+  kind: FilmCardKind
+  t0: number
+  t1: number
+}
+
+export interface FilmScript {
+  durationS: number
+  fps: number
+  frameCount: number
+  totalM: number
+  segments: FilmSegment[]
+  cards: FilmCard[]
+  /** Ids of the requested events that made it into the film (the rest did not fit). */
+  usedEventIds: string[]
+  /** Track distances and the cumulative pacing cost at each, for remapping time to distance. */
+  distances: Float64Array
+  cost: Float64Array
+}
+
+export interface FilmScriptOptions {
+  durationS: number
+  fps: number
+}
+
+/** How long a photo or the summit holds the ride, in seconds. */
+const HOLD_S: Partial<Record<FilmEventKind, number>> = { photo: 3.2, summit: 2.4 }
+/** How long a highlight card stays up while the ride carries on. */
+const CARD_S = 2.6
+/** A highlight card cut short by a hold still needs this long to be read. */
+const MIN_CARD_S = 1.4
+/** Gap between consecutive cards. */
+const CARD_GAP_S = 0.15
+/** The ride itself keeps at least this share of the film, whatever the holds ask for. */
+const MIN_RIDE_SHARE = 0.45
+/** Pace weights: climbs play slower, and the ride slows down approaching a moment. */
+const CLIMB_GRADE_PCT = 4
+const CLIMB_WEIGHT = 1.6
+const EVENT_WEIGHT = 1.8
+
+function introOutro(durationS: number): { intro: number; outro: number } {
+  return durationS <= 15 ? { intro: 2, outro: 2.5 } : { intro: 2.6, outro: 3.6 }
+}
+
+/**
+ * Cumulative pacing cost along the track. A metre costs 1 by default, more on climbs and near
+ * events, so when cost is spread evenly over film time those stretches play slower. Distance
+ * (not ride time) drives the film, so stops take no film time at all.
+ *
+ * @param points - Prepared track.
+ * @param events - Events the film slows down for.
+ * @returns Cost at each track point, starting at 0.
+ */
+export function pacingCost(
+  points: readonly AlignedTrackPoint[],
+  events: readonly FilmEvent[],
+): Float64Array {
+  const total = routeLength(points)
+  const window = Math.min(600, Math.max(150, total * 0.02))
+  const weights = points.map((p) => {
+    let w = (p.gradePct ?? 0) >= CLIMB_GRADE_PCT ? CLIMB_WEIGHT : 1
+    for (const e of events) {
+      const near = 1 - Math.abs(p.distanceM - e.distanceM) / window
+      if (near > 0) w = Math.max(w, 1 + EVENT_WEIGHT * near)
+    }
+    return w
+  })
+  // Smooth the weights so the pace never changes abruptly between neighbouring samples.
+  const smoothed = weights.map((_, i) => {
+    let sum = 0
+    let n = 0
+    for (let j = Math.max(0, i - 5); j <= Math.min(weights.length - 1, i + 5); j += 1) {
+      sum += weights[j]!
+      n += 1
+    }
+    return sum / n
+  })
+  const cost = new Float64Array(points.length)
+  for (let i = 1; i < points.length; i += 1) {
+    const len = points[i]!.distanceM - points[i - 1]!.distanceM
+    cost[i] = cost[i - 1]! + len * ((smoothed[i]! + smoothed[i - 1]!) / 2)
+  }
+  return cost
+}
+
+function searchSorted(values: Float64Array, x: number): number {
+  let lo = 0
+  let hi = values.length - 1
+  if (hi <= 0 || x <= values[0]!) return 0
+  if (x >= values[hi]!) return hi
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (values[mid]! <= x) lo = mid
+    else hi = mid
+  }
+  return lo
+}
+
+/** Linear lookup of `ys` at `x` on the increasing `xs`. */
+function interp(xs: Float64Array, ys: Float64Array, x: number): number {
+  const i = searchSorted(xs, x)
+  const j = Math.min(xs.length - 1, i + 1)
+  const span = xs[j]! - xs[i]!
+  const f = span > 0 ? Math.min(1, Math.max(0, (x - xs[i]!) / span)) : 0
+  return ys[i]! + (ys[j]! - ys[i]!) * f
+}
+
+/**
+ * Builds the film's script from the route and the moments to feature.
+ *
+ * Holds are kept in priority order (summit, then photos along the route) while the ride keeps at
+ * least {@link MIN_RIDE_SHARE} of the film; highlight cards that would overlap the previous one
+ * are pushed back, and dropped when they no longer fit before the outro.
+ *
+ * @param points - Prepared track with strictly increasing distance, at least two points.
+ * @param events - Events to feature, in any order.
+ * @param options - Film length and frame rate.
+ * @returns The script.
+ */
+export function buildFilmScript(
+  points: readonly AlignedTrackPoint[],
+  events: readonly FilmEvent[],
+  options: FilmScriptOptions,
+): FilmScript {
+  const { durationS, fps } = options
+  const totalM = routeLength(points)
+  const { intro, outro } = introOutro(durationS)
+  const distances = Float64Array.from(points.map((p) => p.distanceM))
+
+  // Holds, by priority, within the budget the ride leaves.
+  const holdBudget = durationS * (1 - MIN_RIDE_SHARE) - intro - outro
+  const holdCandidates = events
+    .filter((e) => HOLD_S[e.kind] !== undefined)
+    .sort((a, b) => (a.kind === b.kind ? a.distanceM - b.distanceM : a.kind === 'summit' ? -1 : 1))
+  const holds: FilmEvent[] = []
+  let holdTotal = 0
+  for (const e of holdCandidates) {
+    const len = HOLD_S[e.kind]!
+    if (holdTotal + len > holdBudget) continue
+    holds.push(e)
+    holdTotal += len
+  }
+  holds.sort((a, b) => a.distanceM - b.distanceM)
+
+  const cost = pacingCost(points, events)
+  const totalCost = cost[cost.length - 1]!
+  const rideS = durationS - intro - outro - holdTotal
+  const secondsPerCost = totalCost > 0 ? rideS / totalCost : 0
+
+  const segments: FilmSegment[] = [{ kind: 'intro', t0: 0, t1: intro }]
+  let t = intro
+  let c = 0
+  for (const h of holds) {
+    const ch = interp(distances, cost, h.distanceM)
+    if (ch > c) {
+      const t1 = t + (ch - c) * secondsPerCost
+      segments.push({ kind: 'ride', t0: t, t1, c0: c, c1: ch })
+      t = t1
+      c = ch
+    }
+    const len = HOLD_S[h.kind]!
+    segments.push({ kind: 'hold', t0: t, t1: t + len, distanceM: h.distanceM, eventId: h.id })
+    t += len
+  }
+  if (totalCost > c) {
+    segments.push({ kind: 'ride', t0: t, t1: durationS - outro, c0: c, c1: totalCost })
+  }
+  segments.push({ kind: 'outro', t0: durationS - outro, t1: durationS })
+
+  const script: FilmScript = {
+    durationS,
+    fps,
+    frameCount: Math.round(durationS * fps),
+    totalM,
+    segments,
+    cards: [],
+    usedEventIds: holds.map((h) => h.id),
+    distances,
+    cost,
+  }
+
+  const cards: FilmCard[] = [{ id: 'intro', kind: 'intro', t0: 0.2, t1: intro + 0.6 }]
+  for (const seg of segments) {
+    if (seg.kind === 'hold') {
+      const e = holds.find((h) => h.id === seg.eventId)!
+      cards.push({ id: e.id, kind: e.kind, t0: seg.t0, t1: seg.t1 })
+    }
+  }
+  // Highlight cards stay clear of each other and of the holds' cards: one starting inside a hold
+  // waits for it to end, and one running into a hold is cut short there (or waits when that would
+  // leave it too short to read).
+  const blocked = segments
+    .filter((s) => s.kind === 'hold')
+    .map((s) => ({ t0: s.t0 - CARD_GAP_S, t1: s.t1 + CARD_GAP_S }))
+  let lastHighlightEnd = intro
+  const rideEnd = durationS - outro
+  for (const e of [...events].sort((a, b) => a.distanceM - b.distanceM)) {
+    if (HOLD_S[e.kind] !== undefined) continue
+    let start = Math.max(timeAtDistance(script, e.distanceM) - 0.4, lastHighlightEnd + CARD_GAP_S)
+    let end = start + CARD_S
+    for (const b of blocked) {
+      if (b.t1 <= start || b.t0 >= end) continue
+      if (b.t0 - start >= MIN_CARD_S) {
+        end = b.t0
+      } else {
+        start = b.t1
+        end = start + CARD_S
+      }
+    }
+    if (end > rideEnd || blocked.some((b) => b.t0 < end && b.t1 > start)) continue
+    cards.push({ id: e.id, kind: e.kind, t0: start, t1: end })
+    lastHighlightEnd = end
+    script.usedEventIds.push(e.id)
+  }
+  cards.push({ id: 'outro', kind: 'outro', t0: durationS - outro + 0.7, t1: durationS })
+  script.cards = cards.sort((a, b) => a.t0 - b.t0)
+  return script
+}
+
+/** The segment playing at film time `t` (clamped to the film). */
+export function segmentAt(script: FilmScript, t: number): FilmSegment {
+  const clamped = Math.min(script.durationS, Math.max(0, t))
+  return (
+    script.segments.find((s) => clamped >= s.t0 && clamped < s.t1) ??
+    script.segments[script.segments.length - 1]!
+  )
+}
+
+/**
+ * Distance along the route shown at film time `t`: 0 through the intro, the remapped ride
+ * position during ride segments, frozen during holds, and the finish through the outro.
+ */
+export function distanceAt(script: FilmScript, t: number): number {
+  const seg = segmentAt(script, t)
+  switch (seg.kind) {
+    case 'intro':
+      return 0
+    case 'outro':
+      return script.totalM
+    case 'hold':
+      return seg.distanceM
+    case 'ride': {
+      const f = seg.t1 > seg.t0 ? (t - seg.t0) / (seg.t1 - seg.t0) : 1
+      const c = seg.c0 + (seg.c1 - seg.c0) * Math.min(1, Math.max(0, f))
+      return interp(script.cost, script.distances, c)
+    }
+  }
+}
+
+/** The first film time at which the ride reaches `distanceM`. */
+export function timeAtDistance(script: FilmScript, distanceM: number): number {
+  const c = interp(script.distances, script.cost, distanceM)
+  for (const seg of script.segments) {
+    if (seg.kind === 'ride' && c >= seg.c0 && c <= seg.c1) {
+      return seg.c1 > seg.c0
+        ? seg.t0 + ((c - seg.c0) / (seg.c1 - seg.c0)) * (seg.t1 - seg.t0)
+        : seg.t0
+    }
+    if (seg.kind === 'hold' && Math.abs(seg.distanceM - distanceM) < 1e-6) return seg.t0
+  }
+  return c <= 0 ? (script.segments[0]?.t1 ?? 0) : script.durationS
+}
+
+/** Cards visible at film time `t`, each with a 0–1 fade and its own elapsed time. */
+export function activeCards(
+  script: FilmScript,
+  t: number,
+  fadeS = 0.35,
+): { card: FilmCard; alpha: number; localT: number }[] {
+  return script.cards
+    .filter((card) => t >= card.t0 && t <= card.t1)
+    .map((card) => {
+      const fadeIn = Math.min(1, (t - card.t0) / fadeS)
+      // The outro card stays to the last frame.
+      const fadeOut = card.kind === 'outro' ? 1 : Math.min(1, (card.t1 - t) / fadeS)
+      return { card, alpha: Math.max(0, Math.min(fadeIn, fadeOut)), localT: t - card.t0 }
+    })
+}

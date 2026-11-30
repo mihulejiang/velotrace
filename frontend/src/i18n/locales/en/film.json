@@ -1,0 +1,74 @@
+{
+  "title": "Ride film",
+  "subtitle": "Turn this ride into a short film: a 3D flight along the route with live data, your photos and the ride's best moments.",
+  "open": "Make ride film",
+  "back": "Back to activity",
+  "loading": "Loading map…",
+  "mapError": "The map could not be loaded.",
+  "notFound": "This activity cannot be made into a film.",
+  "noRoute": "This activity has no route to film.",
+  "play": "Play",
+  "pause": "Pause",
+  "restart": "Back to start",
+  "timeline": "Film position",
+  "timelineHint": "Grey: intro and outro. Green: the ride, paced by distance (climbs and moments play slower, stops are skipped). Amber: pauses on photos and the summit. White: cards.",
+  "aspect": {
+    "label": "Format",
+    "landscape": "16:9 landscape",
+    "portrait": "9:16 vertical"
+  },
+  "duration": "Length",
+  "seconds": "{n} s",
+  "basemap": "Map",
+  "color": "Route colour",
+  "titleLabel": "Title",
+  "dashboard": "Show data dashboard",
+  "events": {
+    "label": "Moments",
+    "hint": "Detected from the ride. Untick a moment to leave it out.",
+    "empty": "No moments were found on this ride.",
+    "notUsed": "Doesn't fit",
+    "noPhotos": "No photos taken during this ride. Import geotagged photos on the heatmap to add them.",
+    "kind": {
+      "photo": "Photo",
+      "climb": "Climb",
+      "summit": "Summit",
+      "maxSpeed": "Top speed",
+      "maxPower": "Max power",
+      "maxHr": "Max heart rate"
+    }
+  },
+  "export": {
+    "start": "Export MP4",
+    "running": "Exporting {percent}%",
+    "cancel": "Cancel",
+    "done": "Film saved.",
+    "failed": "Export failed. Try again, or pick another map.",
+    "unsupported": "This browser cannot encode video. Use a current Chrome or Edge.",
+    "keepVisible": "Keep this tab in front while exporting; it renders every frame once its map has loaded.",
+    "incomplete": "{n} frames were saved before all their map tiles had loaded."
+  },
+  "hud": {
+    "speed": "Speed",
+    "distance": "Distance",
+    "elevation": "Elevation",
+    "grade": "Grade",
+    "hr": "Heart rate",
+    "power": "Power",
+    "cadence": "Cadence",
+    "climb": "CLIMB",
+    "summit": "SUMMIT",
+    "maxSpeed": "TOP SPEED",
+    "maxPower": "MAX POWER",
+    "maxHr": "MAX HEART RATE",
+    "summary": {
+      "distance": "Distance",
+      "movingTime": "Moving time",
+      "elevationGain": "Climbing",
+      "avgSpeed": "Avg speed",
+      "maxSpeed": "Top speed",
+      "avgPower": "Avg power",
+      "avgHr": "Avg heart rate"
+    }
+  }
+}
