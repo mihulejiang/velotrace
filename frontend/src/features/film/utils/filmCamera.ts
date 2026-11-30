@@ -3,6 +3,7 @@ import { computeBearing } from '@/features/activities/utils/map3d'
 
 import type { FilmEvent } from './filmEvents'
 import { distanceAt, segmentAt, type FilmScript } from './filmScript'
+import { FILM_TEMPLATES, type FilmStyle } from './filmStyle'
 import { sampleAtDistance } from './filmTrack'
 
 export interface FilmCamera {
@@ -17,6 +18,8 @@ export interface FilmCameraOptions {
   overview: FilmCamera
   /** Narrow (9:16) frames zoom out a little to keep the road ahead in view. */
   portrait: boolean
+  /** Template camera tuning (smoothing, zoom, climb and summit angles). */
+  style?: FilmStyle
 }
 
 /** One rendered frame: where the rider is and where the camera looks from. */
@@ -28,12 +31,6 @@ export interface FilmFrame {
 
 const FOLLOW_PITCH = 60
 const CLIMB_PITCH = 66
-/** Climbs are filmed from the side, so the slope reads against the terrain. */
-const CLIMB_BEARING_OFFSET = 55
-/** The summit hold orbits this far around the top. */
-const SUMMIT_ORBIT_DEG = 80
-/** Camera smoothing, as a Gaussian sigma in seconds. */
-const SMOOTH_SIGMA_S = 0.6
 
 export function easeInOutCubic(x: number): number {
   const t = Math.min(1, Math.max(0, x))
@@ -114,6 +111,7 @@ export function buildFilmFrames(
   const dist = times.map((t) => distanceAt(script, t))
   const half = Math.max(1, Math.round(fps / 2))
   const climbs = events.flatMap((e) => (e.climb ? [e.climb] : []))
+  const style = options.style ?? FILM_TEMPLATES.documentary
 
   const rawBearing: number[] = []
   const rawZoom: number[] = []
@@ -132,18 +130,19 @@ export function buildFilmFrames(
     let bearing = computeBearing(from.lng, from.lat, to.lng, to.lat)
     let zoom =
       Math.min(15.4, Math.max(12.3, 15.4 - 0.7 * Math.log2(Math.max(1, metresPerSecond / 120)))) -
-      (options.portrait ? 0.25 : 0)
+      (options.portrait ? 0.25 : 0) +
+      style.zoomBias
     let pitch = FOLLOW_PITCH
 
     const seg = segmentAt(script, times[i]!)
     if (seg.kind === 'ride' && climbs.some((c) => d >= c.startM && d <= c.startM + c.lengthM)) {
-      bearing += CLIMB_BEARING_OFFSET
+      bearing += style.climbBearingOffset
       pitch = CLIMB_PITCH
     } else if (seg.kind === 'hold') {
       const f = (times[i]! - seg.t0) / (seg.t1 - seg.t0)
       const kind = events.find((e) => e.id === seg.eventId)?.kind
       if (kind === 'summit') {
-        bearing += SUMMIT_ORBIT_DEG * easeInOutCubic(f)
+        bearing += style.summitOrbitDeg * easeInOutCubic(f)
         zoom -= 0.3
       } else {
         zoom += 0.3 * easeInOutCubic(f)
@@ -156,7 +155,7 @@ export function buildFilmFrames(
 
   // During holds the raw bearing is frozen, so the look-ahead jitter is gone; still smooth all of
   // it so the transitions in and out of climbs and holds glide.
-  const sigma = SMOOTH_SIGMA_S * fps
+  const sigma = style.smoothSigmaS * fps
   const bearings = gaussianSmooth(unwrapBearings(rawBearing), sigma)
   const zooms = gaussianSmooth(rawZoom, sigma)
   const pitches = gaussianSmooth(rawPitch, sigma)

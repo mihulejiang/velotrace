@@ -22,6 +22,10 @@ export interface FilmHudContent {
   subtitle: string
   /** One-line stats under the intro title, e.g. `45.6 km · ↑ 820 m · 2:31`. */
   introLine: string
+  /** Short line above the intro title (may be empty). */
+  hook: string
+  /** The place the route is in at a distance, for the top bar, or `null`. */
+  placeAt: (distanceM: number) => string | null
   units: FilmUnits
   unit: (key: FilmUnitKey) => string
   label: (key: string) => string
@@ -228,7 +232,13 @@ function drawTopBar(
   ctx.fillText(content.title, pad, pad + 34 * u, W * 0.62)
   ctx.globalAlpha *= 0.78
   ctx.font = font(content, 23 * u, 500)
-  ctx.fillText(content.subtitle, pad, pad + 70 * u, W * 0.62)
+  const place = content.placeAt(state.sample.distanceM)
+  ctx.fillText(
+    place ? `${content.subtitle} · ${place}` : content.subtitle,
+    pad,
+    pad + 70 * u,
+    W * 0.62,
+  )
   ctx.globalAlpha /= 0.78
   const clock = content.clockAt(state.sample.timeS)
   ctx.textAlign = 'right'
@@ -344,6 +354,12 @@ function drawIntroCard(
   ctx.fillStyle = '#ffffff'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'alphabetic'
+  if (content.hook) {
+    ctx.font = font(content, 30 * u, 700)
+    ctx.fillStyle = content.accent
+    ctx.fillText(content.hook, W / 2, H * 0.44 - 92 * u + rise, W * 0.86)
+    ctx.fillStyle = '#ffffff'
+  }
   ctx.font = font(content, 76 * u, 800)
   ctx.fillText(content.title, W / 2, H * 0.44 + rise, W * 0.86)
   ctx.globalAlpha = alpha * 0.82
@@ -496,6 +512,37 @@ function drawPhotoCard(
   ctx.restore()
 }
 
+function drawPlaceCard(
+  ctx: CanvasRenderingContext2D,
+  content: FilmHudContent,
+  label: string,
+  W: number,
+  H: number,
+  u: number,
+  alpha: number,
+  localT: number,
+): void {
+  const pad = 48 * u
+  const slide = (1 - Math.min(1, localT / 0.4)) * 30 * u
+  // Above the dashboard on the left; the dashboard is about a quarter of the frame tall.
+  const y = H > W ? H * 0.68 : H * 0.6
+  ctx.save()
+  ctx.globalAlpha = alpha
+  ctx.font = font(content, 34 * u, 700)
+  const w = Math.min(W - pad * 2, ctx.measureText(label).width + 56 * u)
+  roundRect(ctx, pad - slide, y, w, 64 * u, 14 * u)
+  ctx.fillStyle = 'rgba(9,13,22,0.66)'
+  ctx.fill()
+  ctx.fillStyle = content.accent
+  roundRect(ctx, pad - slide, y, 8 * u, 64 * u, 4 * u)
+  ctx.fill()
+  ctx.fillStyle = '#ffffff'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillText(label, pad - slide + 28 * u, y + 44 * u, w - 40 * u)
+  ctx.restore()
+}
+
 function drawOutroCard(
   ctx: CanvasRenderingContext2D,
   content: FilmHudContent,
@@ -614,6 +661,8 @@ export function drawFilmHud(
     if (alpha <= 0) continue
     if (card.kind === 'intro') drawIntroCard(ctx, content, width, height, u, alpha, localT)
     else if (card.kind === 'outro') drawOutroCard(ctx, content, width, height, u, alpha, localT)
+    else if (card.kind === 'place')
+      drawPlaceCard(ctx, content, card.label ?? '', width, height, u, alpha, localT)
     else {
       const event = content.events.get(card.id)
       if (!event) continue

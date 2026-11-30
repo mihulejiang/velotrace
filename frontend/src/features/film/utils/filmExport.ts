@@ -1,5 +1,7 @@
 import {
+  AudioBufferSource,
   BufferTarget,
+  canEncodeAudio,
   CanvasSource,
   canEncodeVideo,
   Mp4OutputFormat,
@@ -29,6 +31,8 @@ export interface FilmExportOptions {
   drawFrame: (index: number, ctx: CanvasRenderingContext2D) => Promise<boolean>
   onProgress?: (done: number, total: number) => void
   signal?: AbortSignal
+  /** Soundtrack, exactly as long as the film, or `null` for a silent film. */
+  audio?: AudioBuffer | null
 }
 
 export interface FilmExportResult {
@@ -47,7 +51,7 @@ export interface FilmExportResult {
  * @throws FilmExportError `unsupported` without an H.264 encoder, `aborted` when cancelled.
  */
 export async function exportFilm(options: FilmExportOptions): Promise<FilmExportResult> {
-  const { width, height, fps, frameCount, drawFrame, onProgress, signal } = options
+  const { width, height, fps, frameCount, drawFrame, onProgress, signal, audio } = options
   if (typeof VideoEncoder === 'undefined' || !(await canEncodeVideo('avc', { width, height }))) {
     throw new FilmExportError('unsupported')
   }
@@ -67,10 +71,26 @@ export async function exportFilm(options: FilmExportOptions): Promise<FilmExport
     keyFrameInterval: 2,
   })
   output.addVideoTrack(source, { frameRate: fps })
+  let audioSource: AudioBufferSource | null = null
+  if (audio) {
+    const audioOptions = { numberOfChannels: audio.numberOfChannels, sampleRate: audio.sampleRate }
+    const codec = (await canEncodeAudio('aac', audioOptions))
+      ? 'aac'
+      : (await canEncodeAudio('opus', audioOptions))
+        ? 'opus'
+        : null
+    if (!codec) throw new FilmExportError('unsupported')
+    audioSource = new AudioBufferSource({ codec, quality: QUALITY_HIGH })
+    output.addAudioTrack(audioSource)
+  }
   await output.start()
 
   let incompleteFrames = 0
   try {
+    if (audioSource && audio) {
+      await audioSource.add(audio)
+      audioSource.close()
+    }
     for (let i = 0; i < frameCount; i += 1) {
       if (signal?.aborted) throw new FilmExportError('aborted')
       ctx.clearRect(0, 0, width, height)

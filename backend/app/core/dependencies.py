@@ -110,3 +110,20 @@ def get_mail() -> platform_providers.MailProvider:
 
 #: The active platform's outbound-mail provider, injected into a route or dependency.
 Mail = Annotated[platform_providers.MailProvider, Depends(get_mail)]
+
+
+def get_geocoding() -> platform_providers.GeocodingProvider:
+    """
+    Return the active platform's reverse-geocoding provider.
+
+    Routers declare it with ``Depends`` so the provider reaches services as an
+    argument and a test can override it without patching the runtime.
+
+    Returns:
+        The geocoding provider.
+    """
+    return platform_runtime.get_active_platform().geocoding
+
+
+#: The active platform's reverse-geocoding provider, injected into a route or dependency.
+Geocoding = Annotated[platform_providers.GeocodingProvider, Depends(get_geocoding)]

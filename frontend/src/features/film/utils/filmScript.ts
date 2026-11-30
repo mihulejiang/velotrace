@@ -1,6 +1,7 @@
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 import type { FilmEvent, FilmEventKind } from './filmEvents'
+import { FILM_TEMPLATES, type FilmStyle } from './filmStyle'
 import { routeLength } from './filmTrack'
 
 /**
@@ -14,14 +15,16 @@ export type FilmSegment =
   | { kind: 'hold'; t0: number; t1: number; distanceM: number; eventId: string }
   | { kind: 'outro'; t0: number; t1: number }
 
-export type FilmCardKind = FilmEventKind | 'intro' | 'outro'
+export type FilmCardKind = FilmEventKind | 'intro' | 'outro' | 'place'
 
 export interface FilmCard {
-  /** The event shown, or `intro` / `outro`. */
+  /** The event shown, `intro` / `outro`, or `place-<n>`. */
   id: string
   kind: FilmCardKind
   t0: number
   t1: number
+  /** Text of a place card. */
+  label?: string
 }
 
 export interface FilmScript {
@@ -38,28 +41,90 @@ export interface FilmScript {
   cost: Float64Array
 }
 
+/** A place the route enters, shown as a lower-third card. */
+export interface FilmPlace {
+  distanceM: number
+  label: string
+}
+
 export interface FilmScriptOptions {
   durationS: number
   fps: number
+  style?: FilmStyle
+  /** Per-event hold length in seconds, replacing the style's. */
+  holdOverrides?: Readonly<Record<string, number>>
+  /** Per-event shift of a highlight card's start, in seconds. */
+  cardShifts?: Readonly<Record<string, number>>
+  /** Music beat times on the film's clock; cuts and card starts move onto them. */
+  beats?: readonly number[]
+  places?: readonly FilmPlace[]
 }
 
-/** How long a photo or the summit holds the ride, in seconds. */
-const HOLD_S: Partial<Record<FilmEventKind, number>> = { photo: 3.2, summit: 2.4 }
-/** How long a highlight card stays up while the ride carries on. */
-const CARD_S = 2.6
 /** A highlight card cut short by a hold still needs this long to be read. */
 const MIN_CARD_S = 1.4
 /** Gap between consecutive cards. */
 const CARD_GAP_S = 0.15
-/** The ride itself keeps at least this share of the film, whatever the holds ask for. */
-const MIN_RIDE_SHARE = 0.45
-/** Pace weights: climbs play slower, and the ride slows down approaching a moment. */
+/**
+ * A highlight card shown later than this after its moment is dropped: by then the ride has moved
+ * on (a climb card would show on the descent).
+ */
+const MAX_CARD_DELAY_S = 1.5
 const CLIMB_GRADE_PCT = 4
-const CLIMB_WEIGHT = 1.6
-const EVENT_WEIGHT = 1.8
+/** Shortest a segment may become when its cuts move onto beats. */
+const MIN_SEGMENT_S: Record<FilmSegment['kind'], number> = {
+  intro: 1,
+  ride: 0.4,
+  hold: 0.8,
+  outro: 1.5,
+}
 
 function introOutro(durationS: number): { intro: number; outro: number } {
   return durationS <= 15 ? { intro: 2, outro: 2.5 } : { intro: 2.6, outro: 3.6 }
+}
+
+function holdLength(
+  e: FilmEvent,
+  style: FilmStyle,
+  overrides?: Readonly<Record<string, number>>,
+): number | null {
+  if (e.kind !== 'photo' && e.kind !== 'summit') return null
+  return overrides?.[e.id] ?? style.holdS[e.kind]
+}
+
+/** The beat nearest to `t` within `tolerance`, or `null`. */
+export function nearestBeat(
+  beats: readonly number[] | undefined,
+  t: number,
+  tolerance: number,
+): number | null {
+  if (!beats || beats.length === 0 || tolerance <= 0) return null
+  let best: number | null = null
+  for (const b of beats) {
+    if (Math.abs(b - t) <= tolerance && (best === null || Math.abs(b - t) < Math.abs(best - t)))
+      best = b
+  }
+  return best
+}
+
+/**
+ * Moves each cut between segments onto the nearest beat within `tolerance`, lengthening one
+ * neighbour and shortening the other, so the film's length is unchanged. A cut stays put when
+ * moving it would make either neighbour shorter than its minimum.
+ */
+export function snapCutsToBeats(
+  segments: FilmSegment[],
+  beats: readonly number[] | undefined,
+  tolerance: number,
+): void {
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const a = segments[i]!
+    const b = segments[i + 1]!
+    const beat = nearestBeat(beats, a.t1, tolerance)
+    if (beat === null) continue
+    if (beat - a.t0 < MIN_SEGMENT_S[a.kind] || b.t1 - beat < MIN_SEGMENT_S[b.kind]) continue
+    a.t1 = beat
+    b.t0 = beat
+  }
 }
 
 /**
@@ -69,19 +134,21 @@ function introOutro(durationS: number): { intro: number; outro: number } {
  *
  * @param points - Prepared track.
  * @param events - Events the film slows down for.
+ * @param style - Pace weights.
  * @returns Cost at each track point, starting at 0.
  */
 export function pacingCost(
   points: readonly AlignedTrackPoint[],
   events: readonly FilmEvent[],
+  style: FilmStyle = FILM_TEMPLATES.documentary,
 ): Float64Array {
   const total = routeLength(points)
   const window = Math.min(600, Math.max(150, total * 0.02))
   const weights = points.map((p) => {
-    let w = (p.gradePct ?? 0) >= CLIMB_GRADE_PCT ? CLIMB_WEIGHT : 1
+    let w = (p.gradePct ?? 0) >= CLIMB_GRADE_PCT ? style.climbWeight : 1
     for (const e of events) {
       const near = 1 - Math.abs(p.distanceM - e.distanceM) / window
-      if (near > 0) w = Math.max(w, 1 + EVENT_WEIGHT * near)
+      if (near > 0) w = Math.max(w, 1 + style.eventWeight * near)
     }
     return w
   })
@@ -129,12 +196,15 @@ function interp(xs: Float64Array, ys: Float64Array, x: number): number {
  * Builds the film's script from the route and the moments to feature.
  *
  * Holds are kept in priority order (summit, then photos along the route) while the ride keeps at
- * least {@link MIN_RIDE_SHARE} of the film; highlight cards that would overlap the previous one
- * are pushed back, and dropped when they no longer fit before the outro.
+ * least the style's minimum share of the film. With music, the cuts between segments move onto
+ * nearby beats. Highlight cards start where the ride reaches their moment (shifted by the user,
+ * and onto a beat) and stay clear of each other and of the holds, finishing before a hold when they
+ * would run into it; one that would show more than 1.5 s after its moment, or not fit before the
+ * outro, is dropped. Place cards appear where the route enters a new place.
  *
  * @param points - Prepared track with strictly increasing distance, at least two points.
  * @param events - Events to feature, in any order.
- * @param options - Film length and frame rate.
+ * @param options - Film length, frame rate, style and the user's edits.
  * @returns The script.
  */
 export function buildFilmScript(
@@ -142,27 +212,28 @@ export function buildFilmScript(
   events: readonly FilmEvent[],
   options: FilmScriptOptions,
 ): FilmScript {
-  const { durationS, fps } = options
+  const { durationS, fps, holdOverrides, cardShifts, beats } = options
+  const style = options.style ?? FILM_TEMPLATES.documentary
   const totalM = routeLength(points)
   const { intro, outro } = introOutro(durationS)
   const distances = Float64Array.from(points.map((p) => p.distanceM))
 
   // Holds, by priority, within the budget the ride leaves.
-  const holdBudget = durationS * (1 - MIN_RIDE_SHARE) - intro - outro
+  const holdBudget = durationS * (1 - style.minRideShare) - intro - outro
   const holdCandidates = events
-    .filter((e) => HOLD_S[e.kind] !== undefined)
+    .filter((e) => holdLength(e, style, holdOverrides) !== null)
     .sort((a, b) => (a.kind === b.kind ? a.distanceM - b.distanceM : a.kind === 'summit' ? -1 : 1))
   const holds: FilmEvent[] = []
   let holdTotal = 0
   for (const e of holdCandidates) {
-    const len = HOLD_S[e.kind]!
+    const len = holdLength(e, style, holdOverrides)!
     if (holdTotal + len > holdBudget) continue
     holds.push(e)
     holdTotal += len
   }
   holds.sort((a, b) => a.distanceM - b.distanceM)
 
-  const cost = pacingCost(points, events)
+  const cost = pacingCost(points, events, style)
   const totalCost = cost[cost.length - 1]!
   const rideS = durationS - intro - outro - holdTotal
   const secondsPerCost = totalCost > 0 ? rideS / totalCost : 0
@@ -178,7 +249,7 @@ export function buildFilmScript(
       t = t1
       c = ch
     }
-    const len = HOLD_S[h.kind]!
+    const len = holdLength(h, style, holdOverrides)!
     segments.push({ kind: 'hold', t0: t, t1: t + len, distanceM: h.distanceM, eventId: h.id })
     t += len
   }
@@ -186,6 +257,9 @@ export function buildFilmScript(
     segments.push({ kind: 'ride', t0: t, t1: durationS - outro, c0: c, c1: totalCost })
   }
   segments.push({ kind: 'outro', t0: durationS - outro, t1: durationS })
+  snapCutsToBeats(segments, beats, style.beatSnapS)
+  const introEnd = segments[0]!.t1
+  const outroStart = segments[segments.length - 1]!.t0
 
   const script: FilmScript = {
     durationS,
@@ -199,7 +273,7 @@ export function buildFilmScript(
     cost,
   }
 
-  const cards: FilmCard[] = [{ id: 'intro', kind: 'intro', t0: 0.2, t1: intro + 0.6 }]
+  const cards: FilmCard[] = [{ id: 'intro', kind: 'intro', t0: 0.2, t1: introEnd + 0.6 }]
   for (const seg of segments) {
     if (seg.kind === 'hold') {
       const e = holds.find((h) => h.id === seg.eventId)!
@@ -212,27 +286,53 @@ export function buildFilmScript(
   const blocked = segments
     .filter((s) => s.kind === 'hold')
     .map((s) => ({ t0: s.t0 - CARD_GAP_S, t1: s.t1 + CARD_GAP_S }))
-  let lastHighlightEnd = intro
-  const rideEnd = durationS - outro
-  for (const e of [...events].sort((a, b) => a.distanceM - b.distanceM)) {
-    if (HOLD_S[e.kind] !== undefined) continue
-    let start = Math.max(timeAtDistance(script, e.distanceM) - 0.4, lastHighlightEnd + CARD_GAP_S)
-    let end = start + CARD_S
+  let lastHighlightEnd = introEnd
+  const highlights = events
+    .filter((e) => holdLength(e, style, holdOverrides) === null)
+    .map((e) => {
+      const wanted = timeAtDistance(script, e.distanceM) - 0.4 + (cardShifts?.[e.id] ?? 0)
+      return { e, wanted: nearestBeat(beats, wanted, style.beatSnapS) ?? wanted }
+    })
+    .sort((a, b) => a.wanted - b.wanted)
+  for (const { e, wanted } of highlights) {
+    const earliest = lastHighlightEnd + CARD_GAP_S
+    let start = Math.max(wanted, earliest)
+    let end = start + style.cardS
     for (const b of blocked) {
       if (b.t1 <= start || b.t0 >= end) continue
+      const before = b.t0 - style.cardS
       if (b.t0 - start >= MIN_CARD_S) {
+        end = b.t0
+      } else if (before >= earliest && before >= introEnd) {
+        // Finish just before the hold rather than after it, while the moment is still on screen.
+        start = before
         end = b.t0
       } else {
         start = b.t1
-        end = start + CARD_S
+        end = start + style.cardS
       }
     }
-    if (end > rideEnd || blocked.some((b) => b.t0 < end && b.t1 > start)) continue
+    if (start - wanted > MAX_CARD_DELAY_S) continue
+    if (end > outroStart || blocked.some((b) => b.t0 < end && b.t1 > start)) continue
     cards.push({ id: e.id, kind: e.kind, t0: start, t1: end })
     lastHighlightEnd = end
     script.usedEventIds.push(e.id)
   }
-  cards.push({ id: 'outro', kind: 'outro', t0: durationS - outro + 0.7, t1: durationS })
+
+  // Place cards sit in their own corner, so they keep clear of each other and of the photos and
+  // summit shown during holds, not of highlight cards.
+  let lastPlaceEnd = introEnd
+  ;(options.places ?? []).forEach((place, i) => {
+    const at = timeAtDistance(script, place.distanceM)
+    let start = Math.max(nearestBeat(beats, at, style.beatSnapS) ?? at, lastPlaceEnd + CARD_GAP_S)
+    for (const b of blocked) if (b.t0 < start + style.placeS && b.t1 > start) start = b.t1
+    const end = start + style.placeS
+    if (end > outroStart || blocked.some((b) => b.t0 < end && b.t1 > start)) return
+    cards.push({ id: `place-${i}`, kind: 'place', t0: start, t1: end, label: place.label })
+    lastPlaceEnd = end
+  })
+
+  cards.push({ id: 'outro', kind: 'outro', t0: outroStart + 0.7, t1: durationS })
   script.cards = cards.sort((a, b) => a.t0 - b.t0)
   return script
 }

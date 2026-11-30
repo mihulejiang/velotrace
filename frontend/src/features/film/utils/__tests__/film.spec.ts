@@ -129,6 +129,15 @@ describe('filmEvents', () => {
     expect(events.some((e) => e.kind === 'maxPower')).toBe(false)
   })
 
+  it('shows the recorded maxima on peak cards, placed where the track peaks', () => {
+    const events = detectFilmEvents(RIDE, [], START_MS, { maxSpeedKmh: 58.3, maxHr: null })
+    expect(events.find((e) => e.kind === 'maxSpeed')).toMatchObject({
+      distanceM: 7000,
+      value: 58.3,
+    })
+    expect(events.find((e) => e.kind === 'maxHr')!.value).toBe(160)
+  })
+
   it('places a photo by capture time when the timed position is near it', () => {
     // An out-and-back ride passes the same spot twice; the capture time picks the return leg.
     const out = RIDE.slice(0, 101)

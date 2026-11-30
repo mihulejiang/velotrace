@@ -10,6 +10,7 @@ import modules.activities.activity.footprint_photo_public_router as footprint_ph
 import modules.activities.activity.footprint_photo_router as footprint_photo_router
 import modules.activities.activity.heatmap_router as activity_heatmap_router
 import modules.activities.activity.public_router as activity_public_router
+import modules.activities.activity.route_place_router as route_place_router
 import modules.activities.activity.router as activity_router
 import modules.activities.activity.summary_router as activity_summary_router
 import modules.activities.activity.user_router as activity_user_router
@@ -202,6 +203,12 @@ router.include_router(
     footprint_photo_router.router,
     prefix=core_config.ROOT_PATH + "/activities/heatmap/photos",
     tags=["footprint_photos"],
+    dependencies=[Depends(auth_dependencies.authenticate)],
+)
+router.include_router(
+    route_place_router.router,
+    prefix=core_config.ROOT_PATH + "/activities",
+    tags=["activities"],
     dependencies=[Depends(auth_dependencies.authenticate)],
 )
 router.include_router(

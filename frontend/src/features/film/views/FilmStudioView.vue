@@ -10,9 +10,11 @@ import {
   HeartPulse,
   Mountain,
   MountainSnow,
+  Music,
   Pause,
   Play,
   RotateCcw,
+  Shuffle,
   X,
   Zap,
 } from '@lucide/vue'
@@ -42,6 +44,7 @@ import { withVisibleMetrics } from '@/features/activities/utils/trackSegment'
 import {
   availableColorModes,
   buildAlignedTrack,
+  computeGradeSummary,
   type TrackColorMode,
 } from '@/features/activities/utils/trackTelemetry'
 import {
@@ -51,10 +54,18 @@ import {
 } from '@/features/activities/utils/map3d'
 import { useFootprintPhotosQuery } from '@/features/heatmap/composables/useHeatmapQuery'
 import { themeColor } from '@/lib/themeColor'
+import { formatHmsDuration } from '@/features/activities/utils/format'
 import { formatZonedDateTime } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
+import FilmTimeline from '../components/FilmTimeline.vue'
+import { useFilmMusic } from '../composables/useFilmMusic'
+import { useRoutePlaces } from '../composables/useRoutePlaces'
 import { buildFilmFrames, type FilmCamera, type FilmFrame } from '../utils/filmCamera'
+import { hookSuggestions, titleSuggestions, type CopySuggestion } from '../utils/filmCopy'
+import { clampHold, loadFilmEdits, saveFilmEdits, type FilmEdits } from '../utils/filmEdits'
+import { buildFilmPlaces, distinctPlaces, placeAtDistance } from '../utils/filmPlaces'
+import { FILM_TEMPLATE_IDS, FILM_TEMPLATES, HOLD_RANGE_S } from '../utils/filmStyle'
 import {
   buildFilmSummary,
   buildIntroLine,
@@ -72,6 +83,8 @@ import { exportFilm, FilmExportError } from '../utils/filmExport'
 import {
   drawFilmHud,
   formatFilmDistance,
+  formatFilmElevation,
+  formatFilmSpeed,
   type FilmHudContent,
   type FilmUnitKey,
 } from '../utils/filmHud'
@@ -79,8 +92,6 @@ import { routeColorStops } from '../utils/filmLayers'
 import { FILM_PIXEL_RATIO, FilmMap } from '../utils/filmRenderer'
 import { activeCards, buildFilmScript, type FilmScript } from '../utils/filmScript'
 import { prepareFilmTrack, sampleAtDistance } from '../utils/filmTrack'
-
-type Aspect = 'landscape' | 'portrait'
 
 const FPS = 30
 const DURATIONS = [15, 30, 60] as const
@@ -159,17 +170,36 @@ const photos = computed<FilmPhoto[]>(() =>
     })),
 )
 
-// --- Options ---
-const aspect = ref<Aspect>('landscape')
-const durationS = ref<(typeof DURATIONS)[number]>(30)
+// --- Options and the user's edits (kept per activity in this browser) ---
+const edits = ref<FilmEdits>(loadFilmEdits(''))
+watch(
+  activityId,
+  (id) => {
+    if (id) edits.value = loadFilmEdits(id)
+  },
+  { immediate: true },
+)
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+watch(
+  edits,
+  (value) => {
+    const id = activityId.value
+    if (!id) return
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => saveFilmEdits(id, value), 300)
+  },
+  { deep: true },
+)
+const aspect = computed(() => edits.value.aspect)
+const durationS = computed(() => edits.value.durationS)
+const showDashboard = computed(() => edits.value.showDashboard)
+const style = computed(() => FILM_TEMPLATES[edits.value.template])
 const basemap = ref<BasemapId>('satellite')
 const colorMode = ref<TrackColorMode>('grade')
-const showDashboard = ref(true)
-const title = ref('')
 watch(
   activity,
   (a) => {
-    if (a && !title.value) title.value = a.name
+    if (a && !edits.value.title) edits.value.title = a.name
   },
   { immediate: true },
 )
@@ -192,21 +222,100 @@ function pickColor(mode: TrackColorMode): void {
 // --- Moments ---
 const rideStart = computed(() => rideStartMs(activity.value?.startTime ?? null))
 const events = computed<FilmEvent[]>(() =>
-  canShowRoute.value ? detectFilmEvents(rawTrack.value, photos.value, rideStart.value) : [],
+  canShowRoute.value && activity.value && visibility.value
+    ? detectFilmEvents(rawTrack.value, photos.value, rideStart.value, {
+        maxSpeedKmh:
+          visibility.value.speed && activity.value.maxSpeed !== null
+            ? activity.value.maxSpeed * 3.6
+            : null,
+        maxPower: visibility.value.power ? activity.value.maxPower : null,
+        maxHr: visibility.value.hr ? activity.value.maxHr : null,
+      })
+    : [],
 )
-const excluded = ref<Set<string>>(new Set())
+const excluded = computed(() => new Set(edits.value.excluded))
 function toggleEvent(id: string): void {
-  const next = new Set(excluded.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  excluded.value = next
+  const list = edits.value.excluded
+  edits.value.excluded = list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
 }
 const selectedEvents = computed(() => events.value.filter((e) => !excluded.value.has(e.id)))
+const eventsById = computed(() => new Map(events.value.map((e) => [e.id, e])))
+
+// --- Places along the route (reverse-geocoded on the server, owner only) ---
+const routePlaces = useRoutePlaces(activityId, () => isOwner.value && edits.value.showPlaces)
+const filmPlaces = computed(() =>
+  edits.value.showPlaces ? buildFilmPlaces(routePlaces.places.value) : [],
+)
+
+// --- Music ---
+const music = useFilmMusic(
+  computed(() => durationS.value),
+  computed(() => edits.value.musicOffsetS),
+  computed(() => edits.value.musicVolume),
+)
+const musicInput = ref<HTMLInputElement | null>(null)
+async function onMusicFile(event: Event): Promise<void> {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file) return
+  pause()
+  await music.load(file)
+  if (music.error.value) toasts.error(t('film.music.error'))
+  ;(event.target as HTMLInputElement).value = ''
+}
+
 const script = computed<FilmScript | null>(() =>
   canShowRoute.value
-    ? buildFilmScript(track.value, selectedEvents.value, { durationS: durationS.value, fps: FPS })
+    ? buildFilmScript(track.value, selectedEvents.value, {
+        durationS: durationS.value,
+        fps: FPS,
+        style: style.value,
+        holdOverrides: edits.value.holds,
+        cardShifts: edits.value.shifts,
+        beats: music.beats.value,
+        places: filmPlaces.value,
+      })
     : null,
 )
+
+// --- Timeline selection and edits ---
+const selectedId = ref<string | null>(null)
+const selectedEvent = computed(() =>
+  selectedId.value ? (eventsById.value.get(selectedId.value) ?? null) : null,
+)
+const selectedHold = computed(() => {
+  const id = selectedId.value
+  const seg = script.value?.segments.find((x) => x.kind === 'hold' && x.eventId === id)
+  return seg ? seg.t1 - seg.t0 : null
+})
+const selectedPlace = computed(
+  () => script.value?.cards.find((c) => c.kind === 'place' && c.id === selectedId.value) ?? null,
+)
+function setHold(id: string, seconds: number): void {
+  edits.value.holds = { ...edits.value.holds, [id]: clampHold(seconds) }
+}
+function setShift(id: string, seconds: number): void {
+  edits.value.shifts = { ...edits.value.shifts, [id]: seconds }
+}
+function resetSelected(): void {
+  const id = selectedId.value
+  if (!id) return
+  const holds = { ...edits.value.holds }
+  const shifts = { ...edits.value.shifts }
+  delete holds[id]
+  delete shifts[id]
+  edits.value.holds = holds
+  edits.value.shifts = shifts
+}
+function resetEdits(): void {
+  edits.value.holds = {}
+  edits.value.shifts = {}
+  edits.value.excluded = []
+}
+function seekTo(t: number): void {
+  currentT.value = Math.min(script.value?.durationS ?? 0, Math.max(0, t))
+  if (playing.value) music.playFrom(currentT.value)
+  renderPreview()
+}
 const usedIds = computed(() => new Set(script.value?.usedEventIds ?? []))
 
 const EVENT_ICONS: Record<FilmEventKind, unknown> = {
@@ -220,6 +329,63 @@ const EVENT_ICONS: Record<FilmEventKind, unknown> = {
 function eventPosition(e: FilmEvent): string {
   const d = formatFilmDistance(e.distanceM, hudFormatting.value, 1)
   return `${d.value} ${d.unit}`
+}
+
+// --- Title and opening line, written by rules from the ride (nothing leaves the browser) ---
+function translateCopy(s: CopySuggestion): string {
+  const params = Object.fromEntries(
+    Object.entries(s.params).map(([k, v]) => [
+      k,
+      typeof v === 'string' && v.startsWith('film.copy.') ? t(v) : v,
+    ]),
+  )
+  return t(s.key, params)
+}
+const copyFacts = computed(() => {
+  const a = activity.value
+  const vis = visibility.value
+  if (!a || !vis) return null
+  const fmt = hudFormatting.value
+  const dist = formatFilmDistance(a.distance, fmt, 1)
+  const gain =
+    vis.elevation && a.elevationGain !== null ? formatFilmElevation(a.elevationGain, fmt) : null
+  const summit = events.value.find((e) => e.kind === 'summit')
+  const startParts = clockFormatter.value?.formatToParts(new Date(rideStart.value ?? 0))
+  const hour =
+    startParts && rideStart.value !== null
+      ? Number(startParts.find((p) => p.type === 'hour')?.value)
+      : NaN
+  const month = a.startTime ? Number(a.startTime.slice(5, 7)) : NaN
+  const places = routePlaces.places.value
+  return {
+    distance: `${dist.value} ${dist.unit}`,
+    gain: gain ? `${gain.value} ${gain.unit}` : null,
+    gainM: vis.elevation ? a.elevationGain : null,
+    maxGradePct: vis.elevation ? (computeGradeSummary(track.value)?.maxGradePct ?? null) : null,
+    maxSpeed:
+      vis.speed && a.maxSpeed !== null
+        ? (({ value, unit }) => `${value} ${unit}`)(formatFilmSpeed(a.maxSpeed * 3.6, fmt))
+        : null,
+    duration: a.totalTimerTime ? formatHmsDuration(a.totalTimerTime) : null,
+    place: placeAtDistance(places, 0) ?? a.town ?? a.city ?? null,
+    summitPlace: summit ? placeAtDistance(places, summit.distanceM) : null,
+    placeCount: distinctPlaces(places).length,
+    photoCount: photos.value.length,
+    startHour: Number.isFinite(hour) ? hour % 24 : null,
+    month: Number.isFinite(month) ? month : null,
+    southern: (track.value[0]?.lat ?? 1) < 0,
+  }
+})
+const titleOptions = computed(() =>
+  copyFacts.value ? titleSuggestions(copyFacts.value).map(translateCopy) : [],
+)
+const hookOptions = computed(() =>
+  copyFacts.value ? hookSuggestions(copyFacts.value).map(translateCopy) : [],
+)
+function nextOption(options: string[], current: string): string {
+  if (options.length === 0) return current
+  const i = options.indexOf(current)
+  return options[(i + 1) % options.length]!
 }
 
 // --- HUD content ---
@@ -268,7 +434,9 @@ const content = computed<FilmHudContent | null>(() => {
     formatZonedDateTime(a.startTime, a.timezone, locale.value, { dateStyle: 'long' }) || ''
   const fmt = hudFormatting.value
   return {
-    title: title.value.trim() || a.name,
+    title: edits.value.title.trim() || a.name,
+    hook: edits.value.hook.trim(),
+    placeAt: (d) => (edits.value.showPlaces ? placeAtDistance(routePlaces.places.value, d) : null),
     subtitle: [date, a.city ?? a.town].filter(Boolean).join(' · '),
     introLine: buildIntroLine(a, vis, fmt),
     ...fmt,
@@ -311,6 +479,7 @@ const frames = computed<FilmFrame[]>(() =>
     ? buildFilmFrames(script.value, track.value, selectedEvents.value, {
         overview: overview.value,
         portrait: aspect.value === 'portrait',
+        style: style.value,
       })
     : [],
 )
@@ -413,6 +582,7 @@ function tick(ts: number): void {
   if (currentT.value >= end) {
     currentT.value = end
     playing.value = false
+    music.stop()
   }
   renderPreview()
   if (playing.value) rafId = requestAnimationFrame(tick)
@@ -423,11 +593,13 @@ function play(): void {
   if (currentT.value >= (script.value?.durationS ?? 0) - 0.05) currentT.value = 0
   playing.value = true
   lastTs = 0
+  music.playFrom(currentT.value)
   rafId = requestAnimationFrame(tick)
 }
 
 function pause(): void {
   playing.value = false
+  music.stop()
   if (rafId !== null) cancelAnimationFrame(rafId)
   rafId = null
 }
@@ -435,11 +607,6 @@ function pause(): void {
 function restart(): void {
   pause()
   currentT.value = 0
-  renderPreview()
-}
-
-function seek(event: Event): void {
-  currentT.value = Number((event.target as HTMLInputElement).value)
   renderPreview()
 }
 
@@ -470,6 +637,7 @@ async function startExport(): Promise<void> {
       fps: FPS,
       frameCount: frames.value.length,
       signal: exportAbort.signal,
+      audio: music.mixed.value,
       onProgress: (done, total) => (exportProgress.value = done / total),
       drawFrame: async (index, ctx) => {
         const frame = frames.value[index]!
@@ -545,13 +713,6 @@ const chip = (active: boolean) =>
   active
     ? 'border-transparent bg-primary text-primary-foreground'
     : 'border-border bg-card text-muted-foreground hover:text-foreground'
-
-const SEGMENT_COLORS: Record<string, string> = {
-  intro: 'bg-muted-foreground/40',
-  ride: 'bg-primary/70',
-  hold: 'bg-amber-500/80',
-  outro: 'bg-muted-foreground/40',
-}
 </script>
 
 <template>
@@ -657,45 +818,100 @@ const SEGMENT_COLORS: Record<string, string> = {
             >
               <RotateCcw class="size-4" />
             </Button>
-            <input
-              type="range"
-              class="flex-1 accent-primary"
-              min="0"
-              :max="script?.durationS ?? 0"
-              step="0.033"
-              :value="currentT"
-              :disabled="!mapReady || exporting"
-              :aria-label="t('film.timeline')"
-              @input="seek"
-            />
-            <span class="w-20 text-right text-xs tabular-nums text-muted-foreground">
+            <span class="text-xs tabular-nums text-muted-foreground">
               {{ currentT.toFixed(1) }} / {{ script?.durationS ?? 0 }} s
             </span>
+            <span
+              v-if="music.grid.value && music.grid.value.bpm > 0"
+              class="text-xs text-muted-foreground"
+            >
+              · {{ t('film.music.bpm', { n: Math.round(music.grid.value.bpm) }) }}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="ml-auto"
+              :disabled="exporting"
+              @click="resetEdits"
+              >{{ t('film.timeline.resetAll') }}</Button
+            >
           </div>
-          <div v-if="script" class="relative h-3 overflow-hidden rounded-full bg-muted">
-            <div
-              v-for="(seg, i) in script.segments"
-              :key="i"
-              class="absolute inset-y-0"
-              :class="SEGMENT_COLORS[seg.kind]"
-              :style="{
-                left: `${(seg.t0 / script.durationS) * 100}%`,
-                width: `${((seg.t1 - seg.t0) / script.durationS) * 100}%`,
-              }"
-            />
-            <div
-              v-for="card in script.cards.filter((c) => c.kind !== 'intro' && c.kind !== 'outro')"
-              :key="card.id"
-              class="absolute top-0 h-1 bg-white/90"
-              :style="{
-                left: `${(card.t0 / script.durationS) * 100}%`,
-                width: `${((card.t1 - card.t0) / script.durationS) * 100}%`,
-              }"
-            />
-            <div
-              class="absolute inset-y-0 w-0.5 bg-foreground"
-              :style="{ left: `${(currentT / script.durationS) * 100}%` }"
-            />
+          <FilmTimeline
+            v-if="script"
+            :script="script"
+            :current-t="currentT"
+            :selected-id="selectedId"
+            :events="eventsById"
+            :shifts="edits.shifts"
+            :beats="music.beats.value"
+            :disabled="!mapReady || exporting"
+            @seek="seekTo"
+            @select="selectedId = $event"
+            @resize-hold="setHold"
+            @shift-card="setShift"
+          />
+          <!-- Inspector for the selected block -->
+          <div
+            v-if="selectedEvent || selectedPlace"
+            class="flex flex-wrap items-center gap-3 rounded-input border border-border px-3 py-2 text-xs"
+          >
+            <span class="font-medium">{{
+              selectedPlace ? selectedPlace.label : t(`film.events.kind.${selectedEvent!.kind}`)
+            }}</span>
+            <template v-if="selectedEvent && selectedHold !== null">
+              <label class="flex flex-1 items-center gap-2">
+                {{ t('film.timeline.holdLength') }}
+                <input
+                  type="range"
+                  class="flex-1 accent-primary"
+                  :min="HOLD_RANGE_S[0]"
+                  :max="HOLD_RANGE_S[1]"
+                  step="0.1"
+                  :value="selectedHold"
+                  :disabled="exporting"
+                  @input="
+                    setHold(selectedEvent.id, Number(($event.target as HTMLInputElement).value))
+                  "
+                />
+                <span class="w-10 tabular-nums">{{ selectedHold.toFixed(1) }} s</span>
+              </label>
+            </template>
+            <template v-else-if="selectedEvent">
+              <label class="flex flex-1 items-center gap-2">
+                {{ t('film.timeline.shift') }}
+                <input
+                  type="range"
+                  class="flex-1 accent-primary"
+                  min="-4"
+                  max="4"
+                  step="0.1"
+                  :value="edits.shifts[selectedEvent.id] ?? 0"
+                  :disabled="exporting"
+                  @input="
+                    setShift(selectedEvent.id, Number(($event.target as HTMLInputElement).value))
+                  "
+                />
+                <span class="w-12 tabular-nums"
+                  >{{ (edits.shifts[selectedEvent.id] ?? 0).toFixed(1) }} s</span
+                >
+              </label>
+            </template>
+            <Button
+              v-if="selectedEvent"
+              variant="ghost"
+              size="sm"
+              :disabled="exporting"
+              @click="resetSelected"
+              >{{ t('film.timeline.reset') }}</Button
+            >
+            <Button
+              variant="ghost"
+              size="icon"
+              :aria-label="t('film.timeline.close')"
+              @click="selectedId = null"
+            >
+              <X class="size-4" />
+            </Button>
           </div>
           <p class="text-hint">{{ t('film.timelineHint') }}</p>
         </Card>
@@ -703,6 +919,24 @@ const SEGMENT_COLORS: Record<string, string> = {
 
       <!-- Controls -->
       <Card class="flex flex-col gap-4">
+        <div class="flex flex-col gap-2">
+          <Label>{{ t('film.template.label') }}</Label>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="id in FILM_TEMPLATE_IDS"
+              :key="id"
+              type="button"
+              class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+              :class="chip(edits.template === id)"
+              :disabled="exporting"
+              @click="edits.template = id"
+            >
+              {{ t(`film.template.${id}`) }}
+            </button>
+          </div>
+          <p class="text-hint">{{ t(`film.template.${edits.template}Hint`) }}</p>
+        </div>
+
         <div class="flex flex-col gap-2">
           <Label>{{ t('film.aspect.label') }}</Label>
           <div class="flex flex-wrap gap-1.5">
@@ -713,7 +947,7 @@ const SEGMENT_COLORS: Record<string, string> = {
               class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
               :class="chip(aspect === a)"
               :disabled="exporting"
-              @click="aspect = a"
+              @click="edits.aspect = a"
             >
               {{ t(`film.aspect.${a}`) }}
             </button>
@@ -730,7 +964,7 @@ const SEGMENT_COLORS: Record<string, string> = {
               class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
               :class="chip(durationS === d)"
               :disabled="exporting"
-              @click="durationS = d"
+              @click="edits.durationS = d"
             >
               {{ t('film.seconds', { n: d }) }}
             </button>
@@ -772,9 +1006,123 @@ const SEGMENT_COLORS: Record<string, string> = {
         </div>
 
         <div class="flex flex-col gap-2">
-          <Label for="film-title">{{ t('film.titleLabel') }}</Label>
-          <Input id="film-title" v-model="title" :disabled="exporting" />
-          <Switch v-model="showDashboard" :disabled="exporting">{{ t('film.dashboard') }}</Switch>
+          <div class="flex items-center justify-between">
+            <Label for="film-title">{{ t('film.titleLabel') }}</Label>
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="exporting || titleOptions.length === 0"
+              @click="edits.title = nextOption(titleOptions, edits.title)"
+            >
+              <Shuffle class="size-3.5" />
+              {{ t('film.copy.next') }}
+            </Button>
+          </div>
+          <Input id="film-title" v-model="edits.title" :disabled="exporting" />
+          <div class="flex items-center justify-between">
+            <Label for="film-hook">{{ t('film.hookLabel') }}</Label>
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="exporting || hookOptions.length === 0"
+              @click="edits.hook = nextOption(hookOptions, edits.hook)"
+            >
+              <Shuffle class="size-3.5" />
+              {{ t('film.copy.next') }}
+            </Button>
+          </div>
+          <Input
+            id="film-hook"
+            v-model="edits.hook"
+            :placeholder="hookOptions[0] ?? ''"
+            :disabled="exporting"
+          />
+          <p class="text-hint">{{ t('film.copy.hint') }}</p>
+          <Switch v-model="edits.showDashboard" :disabled="exporting">{{
+            t('film.dashboard')
+          }}</Switch>
+          <Switch v-if="isOwner" v-model="edits.showPlaces" :disabled="exporting">{{
+            t('film.places.toggle')
+          }}</Switch>
+          <p v-if="isOwner && edits.showPlaces" class="text-hint">
+            {{
+              routePlaces.pending.value
+                ? t('film.places.loading')
+                : filmPlaces.length > 0
+                  ? t('film.places.found', { n: filmPlaces.length })
+                  : t('film.places.none')
+            }}
+          </p>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <Label>{{ t('film.music.label') }}</Label>
+          <div class="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              :disabled="exporting || music.decoding.value"
+              @click="musicInput?.click()"
+            >
+              <Music class="size-4" />
+              {{
+                music.decoding.value
+                  ? t('film.music.decoding')
+                  : music.fileName.value
+                    ? t('film.music.change')
+                    : t('film.music.pick')
+              }}
+            </Button>
+            <span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{{
+              music.fileName.value
+            }}</span>
+            <Button
+              v-if="music.fileName.value"
+              variant="ghost"
+              size="icon"
+              :aria-label="t('film.music.remove')"
+              :disabled="exporting"
+              @click="music.clear()"
+            >
+              <X class="size-4" />
+            </Button>
+          </div>
+          <template v-if="music.fileName.value">
+            <label class="flex items-center gap-2 text-xs">
+              {{ t('film.music.offset') }}
+              <input
+                v-model.number="edits.musicOffsetS"
+                type="range"
+                class="flex-1 accent-primary"
+                min="0"
+                :max="Math.max(0, Math.floor(music.trackDurationS.value - 1))"
+                step="0.5"
+                :disabled="exporting"
+              />
+              <span class="w-12 tabular-nums">{{ edits.musicOffsetS.toFixed(1) }} s</span>
+            </label>
+            <label class="flex items-center gap-2 text-xs">
+              {{ t('film.music.volume') }}
+              <input
+                v-model.number="edits.musicVolume"
+                type="range"
+                class="flex-1 accent-primary"
+                min="0"
+                max="1"
+                step="0.05"
+                :disabled="exporting"
+              />
+              <span class="w-12 tabular-nums">{{ Math.round(edits.musicVolume * 100) }}%</span>
+            </label>
+          </template>
+          <p class="text-hint">{{ t('film.music.hint') }}</p>
+          <input
+            ref="musicInput"
+            type="file"
+            accept="audio/*"
+            class="hidden"
+            @change="onMusicFile"
+          />
         </div>
 
         <div class="flex flex-col gap-2">

@@ -9,6 +9,7 @@ from sqlalchemy import (
     DECIMAL,
     JSON,
     BigInteger,
+    Boolean,
     DateTime,
     Float,
     ForeignKey,
@@ -456,4 +457,43 @@ class FootprintPhoto(Base):
         server_default=func.now(),
         nullable=False,
         comment="When the photo was imported",
+    )
+
+
+class ActivityRoutePlace(Base):
+    """A place name along an activity's route, for the ride film's place cards.
+
+    Points are sampled at fixed distances along the route and reverse-geocoded once. A
+    final answer (a place, or nothing there) is kept; a lookup the rate limit or the
+    upstream held back is kept with ``next_lookup_at`` so it is asked again later.
+    """
+
+    __tablename__ = "activity_route_places"
+    __table_args__ = (Index("uq_activity_route_places_activity_distance", "activity_id", "distance_m", unique=True),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    activity_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("activities.id", ondelete="CASCADE"),
+        nullable=False,
+        comment="Activity whose route the point lies on",
+    )
+    distance_m: Mapped[int] = mapped_column(Integer, nullable=False, comment="Distance from the start in metres")
+    latitude: Mapped[float] = mapped_column(Float, nullable=False, comment="Latitude in degrees (WGS-84)")
+    longitude: Mapped[float] = mapped_column(Float, nullable=False, comment="Longitude in degrees (WGS-84)")
+    locality: Mapped[str | None] = mapped_column(String(length=256), nullable=True, comment="City, town or village")
+    sublocality: Mapped[str | None] = mapped_column(
+        String(length=256), nullable=True, comment="District, suburb or neighbourhood"
+    )
+    region: Mapped[str | None] = mapped_column(String(length=256), nullable=True, comment="State or province")
+    resolved: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, comment="Whether the lookup got a final answer"
+    )
+    next_lookup_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, comment="When to ask again after a held-back lookup"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        comment="When the point was first looked up",
     )

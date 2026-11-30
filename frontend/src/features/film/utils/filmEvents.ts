@@ -29,6 +29,16 @@ export interface FilmEvent {
   photo?: FilmPhoto
 }
 
+/**
+ * The activity's own recorded maxima. When given, a peak card shows this value (so it matches the
+ * activity summary and the film's outro) and the track only says where the peak happened.
+ */
+export interface PeakMaxima {
+  maxSpeedKmh?: number | null
+  maxPower?: number | null
+  maxHr?: number | null
+}
+
 /** Climbs smaller than these are not worth a card. */
 const MIN_CLIMB_GAIN_M = 40
 const MIN_CLIMB_LENGTH_M = 400
@@ -170,17 +180,20 @@ export function photoDistance(
 /**
  * Detects the film's candidate moments: photos, the two biggest climbs, the summit, and the top
  * speed, power and heart rate. Peaks in the first and last 2 % of the route are ignored, since
- * they are usually GPS settling or stopping at the door.
+ * they are usually GPS settling or stopping at the door. A peak's value is the activity's recorded
+ * maximum when one is given; otherwise the track's.
  *
  * @param points - Prepared track with strictly increasing distance.
  * @param photos - Photos taken during the ride.
  * @param rideStartMs - Epoch ms of the first track sample, for matching photos by time.
+ * @param maxima - The activity's recorded maxima, shown on the peak cards.
  * @returns Events sorted by distance.
  */
 export function detectFilmEvents(
   points: readonly AlignedTrackPoint[],
   photos: readonly FilmPhoto[],
   rideStartMs: number | null,
+  maxima: PeakMaxima = {},
 ): FilmEvent[] {
   if (points.length < 2) return []
   const total = routeLength(points)
@@ -248,7 +261,13 @@ export function detectFilmEvents(
   for (const [kind, pick] of peaks) {
     const idx = argMax(points, pick, from, to)
     if (idx === null) continue
-    const value = pick(points[idx]!)
+    const recorded =
+      kind === 'maxSpeed'
+        ? maxima.maxSpeedKmh
+        : kind === 'maxPower'
+          ? maxima.maxPower
+          : maxima.maxHr
+    const value = recorded ?? pick(points[idx]!)
     if (value === null || value <= 0) continue
     events.push({ id: `${kind}-${idx}`, kind, distanceM: points[idx]!.distanceM, value })
   }

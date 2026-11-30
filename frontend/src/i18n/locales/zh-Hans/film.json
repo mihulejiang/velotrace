@@ -10,8 +10,7 @@
   "play": "播放",
   "pause": "暂停",
   "restart": "回到开头",
-  "timeline": "影片进度",
-  "timelineHint": "灰色：片头和片尾。绿色：骑行，按距离推进（爬坡和高光处放慢，停车不占时长）。琥珀色：在照片和坡顶停留。白色：字卡。",
+  "timelineHint": "灰色：片头和片尾。绿色：骑行，按距离推进。琥珀色：在照片和坡顶停留，拖右边缘可调长短。蓝色：高光字卡，可左右拖动。青色：地名。细线：音乐节拍，剪辑点会吸附到节拍上。",
   "aspect": {
     "label": "画幅",
     "landscape": "16:9 横屏",
@@ -70,5 +69,75 @@
       "avgPower": "平均功率",
       "avgHr": "平均心率"
     }
+  },
+  "timeline": {
+    "holdHint": "在这里停留。拖动右边缘调整时长。",
+    "cardHint": "左右拖动，让字卡提前或推后出现。",
+    "holdLength": "停留",
+    "shift": "移动",
+    "reset": "恢复",
+    "resetAll": "重置编辑",
+    "close": "关闭"
+  },
+  "template": {
+    "label": "风格",
+    "documentary": "纪录片",
+    "beat": "卡点快剪",
+    "climb": "爬坡专题",
+    "documentaryHint": "节奏舒缓，照片和坡顶停留较久，每个高光都有字卡说明。",
+    "beatHint": "停留和字卡更短，镜头更近，剪辑点对齐音乐节拍。",
+    "climbHint": "爬坡占大部分时长并侧拍，坡顶长时间环绕。"
+  },
+  "hookLabel": "开场语",
+  "copy": {
+    "next": "换一条",
+    "hint": "建议文案根据本次骑行的数据和地名在本机生成，可以随意修改。",
+    "title": {
+      "summit": "登顶{place}，爬升 {gain}",
+      "season": "{season}·{place}",
+      "dayPart": "{part}骑行 · {place}",
+      "climb": "爬升 {gain}",
+      "place": "{place} {distance}",
+      "distance": "{distance} 骑行"
+    },
+    "hook": {
+      "steep": "最陡 {grade}% · 爬升 {gain}",
+      "photos": "{n} 张照片记录这一路",
+      "places": "途经 {n} 个地方",
+      "speed": "最高时速 {speed}",
+      "time": "{part}出发，{duration} 完成"
+    },
+    "season": {
+      "spring": "春",
+      "summer": "夏",
+      "autumn": "秋",
+      "winter": "冬"
+    },
+    "dayPart": {
+      "dawn": "清晨",
+      "morning": "上午",
+      "noon": "正午",
+      "afternoon": "午后",
+      "evening": "傍晚",
+      "night": "夜间"
+    }
+  },
+  "places": {
+    "toggle": "显示沿途地名",
+    "loading": "正在查询沿途地名…",
+    "found": "{n} 张地名字卡",
+    "none": "没有查到地名（地理编码服务可能未开启或无法访问）。"
+  },
+  "music": {
+    "label": "配乐",
+    "pick": "选择音乐",
+    "change": "更换音乐",
+    "decoding": "正在分析…",
+    "remove": "移除音乐",
+    "offset": "起始位置",
+    "volume": "音量",
+    "bpm": "{n} BPM",
+    "hint": "从本机选择音频文件，只在本机分析和混音，不会上传。请使用你有权使用的音乐。",
+    "error": "无法读取这个音频文件。"
   }
 }

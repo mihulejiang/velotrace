@@ -10,8 +10,7 @@
   "play": "Play",
   "pause": "Pause",
   "restart": "Back to start",
-  "timeline": "Film position",
-  "timelineHint": "Grey: intro and outro. Green: the ride, paced by distance (climbs and moments play slower, stops are skipped). Amber: pauses on photos and the summit. White: cards.",
+  "timelineHint": "Grey: intro and outro. Green: the ride, paced by distance. Amber: pauses on photos and the summit — drag their right edge to lengthen. Blue: highlight cards — drag to move. Teal: places. Thin lines: music beats; cuts snap to them.",
   "aspect": {
     "label": "Format",
     "landscape": "16:9 landscape",
@@ -70,5 +69,75 @@
       "avgPower": "Avg power",
       "avgHr": "Avg heart rate"
     }
+  },
+  "timeline": {
+    "holdHint": "Pause on this moment. Drag the right edge to change its length.",
+    "cardHint": "Drag to move the card earlier or later.",
+    "holdLength": "Pause",
+    "shift": "Move",
+    "reset": "Reset",
+    "resetAll": "Reset edits",
+    "close": "Close"
+  },
+  "template": {
+    "label": "Style",
+    "documentary": "Documentary",
+    "beat": "Beat cut",
+    "climb": "Climb story",
+    "documentaryHint": "Calm pace, long pauses on photos and the summit, every moment explained.",
+    "beatHint": "Short pauses and cards, closer camera, cuts land on the music's beats.",
+    "climbHint": "The climbs take most of the film, filmed from the side; long orbit at the summit."
+  },
+  "hookLabel": "Opening line",
+  "copy": {
+    "next": "Another",
+    "hint": "Suggestions are written from this ride's numbers and places on your device; edit them freely.",
+    "title": {
+      "summit": "Up to {place}, {gain} of climbing",
+      "season": "{season} ride · {place}",
+      "dayPart": "{part} ride · {place}",
+      "climb": "{gain} of climbing",
+      "place": "{distance} around {place}",
+      "distance": "{distance} ride"
+    },
+    "hook": {
+      "steep": "Up to {grade}% steep · {gain} of climbing",
+      "photos": "{n} photos along the way",
+      "places": "Through {n} places",
+      "speed": "Top speed {speed}",
+      "time": "Out in the {part}, done in {duration}"
+    },
+    "season": {
+      "spring": "Spring",
+      "summer": "Summer",
+      "autumn": "Autumn",
+      "winter": "Winter"
+    },
+    "dayPart": {
+      "dawn": "dawn",
+      "morning": "morning",
+      "noon": "midday",
+      "afternoon": "afternoon",
+      "evening": "evening",
+      "night": "night"
+    }
+  },
+  "places": {
+    "toggle": "Place names along the route",
+    "loading": "Looking up place names…",
+    "found": "{n} place cards",
+    "none": "No place names found (the geocoding service may be off or unreachable)."
+  },
+  "music": {
+    "label": "Music",
+    "pick": "Choose music",
+    "change": "Change music",
+    "decoding": "Analysing…",
+    "remove": "Remove music",
+    "offset": "Start at",
+    "volume": "Volume",
+    "bpm": "{n} BPM",
+    "hint": "Pick an audio file from this device; it is analysed and mixed here and never uploaded. Use music you have the rights to.",
+    "error": "This audio file could not be read."
   }
 }
