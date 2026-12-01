@@ -1,7 +1,7 @@
 {
-  "title": "Share image",
+  "title": "Ride poster",
   "subtitle": "Put the ride's route and stats on a map or your own photo, then save it as an image.",
-  "open": "Create share image",
+  "open": "Create ride poster",
   "back": "Back to activity",
   "save": "Save image",
   "saving": "Saving…",
@@ -105,8 +105,8 @@
     "location": "Location"
   },
   "shareSet": {
-    "open": "Share set",
-    "title": "Share set",
+    "open": "Poster set",
+    "title": "Poster set",
     "subtitle": "Four 3:4 images for a social post: cover, route, data and charts.",
     "titleLabel": "Title",
     "localOnly": "Drawn on this device; nothing is uploaded.",
