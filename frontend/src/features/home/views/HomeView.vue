@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Activity as ActivityIcon, Plus, RefreshCw } from '@lucide/vue'
+import { Activity as ActivityIcon, ListFilter, Plus, RefreshCw } from '@lucide/vue'
+import { RouterLink } from 'vue-router'
 
 import HomeYearCard from '@/features/home/components/HomeYearCard.vue'
 import HomeMonthDivider from '@/features/home/components/HomeMonthDivider.vue'
@@ -167,6 +168,13 @@ const headerSummary = computed(() => {
         <p class="mt-1 text-hint tabular-nums">{{ headerSummary }}</p>
       </div>
       <div class="flex items-center gap-2">
+        <!-- The full ride list (search, filters, sorting, bulk type fixes) now lives behind this, not the navbar. -->
+        <Button as-child variant="outline" class="rounded-full">
+          <RouterLink :to="{ name: 'activities' }">
+            <ListFilter class="size-4" aria-hidden="true" />
+            {{ t('home.header.manage') }}
+          </RouterLink>
+        </Button>
         <Button
           v-if="canRefresh"
           variant="outline"

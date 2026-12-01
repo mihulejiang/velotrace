@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Calendar, Flame, House, List, Menu, type LucideIcon } from '@lucide/vue'
+import { Calendar, Flame, Gauge, House, Menu, type LucideIcon } from '@lucide/vue'
 
 import { useAuthStore } from '@/features/auth/stores/auth'
 
@@ -17,13 +17,13 @@ const auth = useAuthStore()
 
 /**
  * Destinations of the mobile bottom bar: the ride-centred pages plus Menu,
- * which reaches gear, health and settings.
+ * which reaches the ride list, gear, health and settings.
  */
 const links = computed<BottomNavLink[]>(() => [
   { name: 'home', label: t('nav.home'), icon: House },
-  { name: 'activities', label: t('nav.activities'), icon: List },
   { name: 'heatmap', label: t('nav.heatmap'), icon: Flame },
   { name: 'summary', label: t('nav.summary'), icon: Calendar },
+  { name: 'training', label: t('nav.training'), icon: Gauge },
   { name: 'menu', label: t('nav.menu'), icon: Menu },
 ])
 </script>
@@ -31,7 +31,7 @@ const links = computed<BottomNavLink[]>(() => [
 <template>
   <!--
     Mobile primary navigation: a sticky bar pinned to the bottom on small
-    screens (Home, Rides, Heatmap, Summary, Menu), hidden from `lg` up where
+    screens (Home, Heatmap, Summary, Training, Menu), hidden from `lg` up where
     the top navbar takes over. Authenticated only.
   -->
   <nav

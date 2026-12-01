@@ -94,6 +94,7 @@
   },
   "header": {
     "title": "骑行动态",
-    "summary": "{month} · {rides} 次 · {distance} {unit}"
+    "summary": "{month} · {rides} 次 · {distance} {unit}",
+    "manage": "筛选与管理"
   }
 }

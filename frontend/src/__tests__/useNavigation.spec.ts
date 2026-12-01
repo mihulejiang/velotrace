@@ -17,7 +17,6 @@ describe('useNavigation', () => {
     mocks.auth.isAuthenticated = true
     const { primaryLinks } = useNavigation()
     expect(primaryLinks.value.map((link) => link.name)).toEqual([
-      'activities',
       'heatmap',
       'summary',
       'training',
