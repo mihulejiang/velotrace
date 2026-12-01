@@ -15,8 +15,9 @@ import type {
 
 import { Card } from '@/components/ui/card'
 import { presentActivityType } from '@/features/activities/utils/activityType'
-import { monthNameLabel, weekdayLabel } from '@/features/summary/utils/period'
+import { bucketLabel as periodBucketLabel } from '@/features/summary/utils/period'
 import { accumulateValues, buildYearCumulativeSeries } from '@/features/summary/utils/yearCalendar'
+import { visibleBuckets } from '@/features/summary/utils/dashboard'
 import { DEFAULT_CHART_PALETTE, installChartTheme } from '@/lib/chartTheme'
 import { themeColor } from '@/lib/themeColor'
 
@@ -91,16 +92,9 @@ const TREND_OPTIONS: ReadonlyArray<{ key: TrendMetric; labelKey: string; color: 
 ]
 
 function bucketLabel(bucket: number): string {
-  switch (props.viewType) {
-    case 'week':
-      return weekdayLabel(bucket, locale.value)
-    case 'month':
-      return t('summary.breakdown.weekNumber', { number: bucket })
-    case 'year':
-      return monthNameLabel(bucket, locale.value)
-    case 'lifetime':
-      return String(bucket)
-  }
+  return periodBucketLabel(props.viewType, bucket, locale.value, (number) =>
+    t('summary.breakdown.weekNumber', { number }),
+  )
 }
 
 function metricUnit(metric: TrendMetric): string {
@@ -212,10 +206,12 @@ function renderTrend(): void {
   const unit = metricUnit(trendMetric.value)
   const useCumulative = props.viewType !== 'year' && trendCumulative.value
   // Lifetime breakdown arrives newest-first from the backend; accumulate chronologically.
-  const orderedRows =
+  const sortedRows =
     useCumulative && props.viewType === 'lifetime'
       ? [...props.rows].sort((a, b) => a.bucket - b.bucket)
       : props.rows
+  // Only the ridden stretch (as in the distance trend above), not empty months either side.
+  const orderedRows = visibleBuckets(sortedRows).map((i) => sortedRows[i]!)
   const labels = orderedRows.map((r) => bucketLabel(r.bucket))
   const rawValues = orderedRows.map((r) => pickRowMetric(r, trendMetric.value))
   const values = useCumulative ? accumulateValues(rawValues) : rawValues
@@ -613,7 +609,8 @@ onBeforeUnmount(() => {
       :class="showYtdCumulative && ytdSeries.length > 0 ? 'lg:col-span-2' : ''"
     >
       <h2 class="text-item-title">{{ t('summary.charts.byTypeTitle') }}</h2>
-      <div class="relative h-60 w-full min-w-0">
+      <!-- Sized to its rows: a few types should not stretch into a tall, mostly empty plot. -->
+      <div class="relative w-full min-w-0" :style="{ height: `${typeRows.length * 40 + 36}px` }">
         <canvas ref="typeCanvas" />
       </div>
     </Card>

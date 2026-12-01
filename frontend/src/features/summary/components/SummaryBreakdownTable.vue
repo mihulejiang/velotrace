@@ -7,7 +7,7 @@ import type { SummaryBreakdownRow, SummaryViewType } from '@/features/summary/ty
 
 import { Card } from '@/components/ui/card'
 import { useUnitFormat } from '@/composables/useUnitFormat'
-import { monthNameLabel, weekdayLabel } from '@/features/summary/utils/period'
+import { bucketLabel } from '@/features/summary/utils/period'
 import {
   formatSummaryCalories,
   formatSummaryDistance,
@@ -38,16 +38,9 @@ function summaryDuration(seconds: number): string {
 
 /** Resolves the period-column label for a row's bucket, per view type. */
 function periodLabel(bucket: number): string {
-  switch (props.viewType) {
-    case 'week':
-      return weekdayLabel(bucket, locale.value)
-    case 'month':
-      return t('summary.breakdown.weekNumber', { number: bucket })
-    case 'year':
-      return monthNameLabel(bucket, locale.value)
-    case 'lifetime':
-      return bucket.toString()
-  }
+  return bucketLabel(props.viewType, bucket, locale.value, (number) =>
+    t('summary.breakdown.weekNumber', { number }),
+  )
 }
 </script>
 

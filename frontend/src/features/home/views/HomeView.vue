@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Activity as ActivityIcon, Plus, RefreshCw } from '@lucide/vue'
 
+import HomeYearCard from '@/features/home/components/HomeYearCard.vue'
 import UserDistanceStats from '@/features/home/components/UserDistanceStats.vue'
 import UserGoalResults from '@/features/home/components/UserGoalResults.vue'
 import HomeActivityCard from '@/features/home/components/HomeActivityCard.vue'
@@ -159,6 +160,7 @@ function onRefresh(): void {
           :units="units"
           :is-loading="weekStats.isLoading.value || monthStats.isLoading.value"
         />
+        <HomeYearCard :units="units" />
         <UserGoalResults
           v-if="showGoals"
           :goals="goalResults.data.value ?? []"

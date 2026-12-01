@@ -86,5 +86,75 @@
     "next": "{days} more days of ≥ {next} {unit} to reach {next}",
     "axis": "Days with at least n ridden (dashed: days = n)",
     "chartLabel": "Eddington number {n} {unit}: days with at least n ridden"
+  },
+  "dash": {
+    "tile": {
+      "distance": "Distance",
+      "rides": "Rides",
+      "duration": "Time",
+      "elevation": "Elevation",
+      "speed": "Avg speed"
+    },
+    "code": {
+      "distance": "Total",
+      "rides": "Count",
+      "duration": "Moving",
+      "elevation": "Climb",
+      "speed": "Pace"
+    },
+    "note": {
+      "distance": "{marathons} marathons · {avg} {unit} per ride",
+      "rides": "A ride every {days} days",
+      "duration": "{minutes} min per ride",
+      "everest": "About {n} Everests climbed",
+      "elevation": "{avg} {unit} per ride",
+      "speed": "Fastest ride averaged {speed} {unit}"
+    },
+    "timesUnit": "rides",
+    "trend": {
+      "title": "Distance trend",
+      "subtitle": "{range} · peak {peak} {unit} · average {avg} {unit}",
+      "legendPast": "Past",
+      "legendFocus": "Selected",
+      "legendAvg": "Average",
+      "peak": "the peak, {share}% of the total",
+      "low": "the low, {n} rides",
+      "focus": "{change} on the one before",
+      "focusNoPrev": "selected"
+    },
+    "focus": {
+      "yearMonth": "{month} {year}",
+      "change": "Change",
+      "sentence": "{trend} on {prev}'s {prevDist} {unit}; {share}% of the total",
+      "shareOnly": "{share}% of the total",
+      "doubled": "More than double",
+      "up": "Up",
+      "down": "Down",
+      "flat": "About level",
+      "fromZero": "Up from nothing",
+      "cell": {
+        "duration": "Moving time",
+        "rides": "Rides",
+        "elevation": "Elevation",
+        "speed": "Avg speed"
+      }
+    },
+    "rides": {
+      "title": "Rides · {n}",
+      "total": "By distance · {dist} {unit} in all"
+    },
+    "bests": {
+      "title": "Bests",
+      "code": "Best of period",
+      "longest": "Longest ride",
+      "fastest": "Fastest average",
+      "climbiest": "Most climbing",
+      "longestTime": "Longest time"
+    },
+    "clock": {
+      "title": "Start times",
+      "count": "{n} rides · 24 h",
+      "window": "Rides start between"
+    }
   }
 }

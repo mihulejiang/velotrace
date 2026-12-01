@@ -33,7 +33,10 @@ import {
 import SummaryAnalyticsCharts from '@/features/summary/components/SummaryAnalyticsCharts.vue'
 import SummaryBreakdownTable from '@/features/summary/components/SummaryBreakdownTable.vue'
 import SummaryEddingtonCard from '@/features/summary/components/SummaryEddingtonCard.vue'
-import SummaryTotals from '@/features/summary/components/SummaryTotals.vue'
+import SummaryFocusPanel from '@/features/summary/components/SummaryFocusPanel.vue'
+import SummaryHero from '@/features/summary/components/SummaryHero.vue'
+import SummaryRideHighlights from '@/features/summary/components/SummaryRideHighlights.vue'
+import SummaryTrendPanel from '@/features/summary/components/SummaryTrendPanel.vue'
 import SummaryTypeBreakdownTable from '@/features/summary/components/SummaryTypeBreakdownTable.vue'
 import SummaryYearCalendar from '@/features/summary/components/SummaryYearCalendar.vue'
 import { Button } from '@/components/ui/button'
@@ -78,6 +81,8 @@ import {
   weekStart,
   yearRange,
 } from '@/features/summary/utils/period'
+import { defaultFocusIndex, elapsedDays } from '@/features/summary/utils/dashboard'
+import { todayIsoDate } from '@/utils/datetime'
 
 const { t, locale } = useI18n()
 const { data: currentUser } = useCurrentUser()
@@ -365,6 +370,21 @@ const perfQuery = useUserActivitiesQuery(
   'asc',
 )
 const perfActivities = computed(() => perfQuery.data.value?.records ?? [])
+
+/** Days the period has run so far, for "a ride every N days". */
+const periodDays = computed(() =>
+  elapsedDays(activityRange.value.startDate, activityRange.value.endDate, todayIsoDate()),
+)
+
+// The trend chart's highlighted bucket: the latest one ridden, until the user picks another.
+const focusIndex = ref(-1)
+watch(
+  () => summary.value?.breakdown,
+  (rows) => {
+    focusIndex.value = rows ? defaultFocusIndex(rows) : -1
+  },
+  { immediate: true },
+)
 const totalCount = computed(() => listQuery.data.value?.total ?? 0)
 const { totalPages: listTotalPages, reset: resetPage } = useListPagination(
   page,
@@ -502,8 +522,8 @@ function refetchList(): void {
     </Card>
 
     <div v-else-if="isSummaryPending" class="flex flex-col gap-3" aria-busy="true">
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-        <Card v-for="n in 6" :key="n" class="flex flex-col gap-2">
+      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.55fr_repeat(4,minmax(0,1fr))]">
+        <Card v-for="n in 5" :key="n" class="flex min-h-[150px] flex-col gap-2">
           <Skeleton class="h-3 w-16" />
           <Skeleton class="h-7 w-24" />
           <Skeleton class="h-7 w-full" />
@@ -516,11 +536,39 @@ function refetchList(): void {
     </div>
 
     <template v-else-if="summary">
-      <SummaryTotals
+      <SummaryHero
         :totals="summary.totals"
         :previous="previousTotals"
         :rows="summary.breakdown"
         :view-type="viewType"
+        :units="units"
+        :activities="perfActivities"
+        :elapsed-days="periodDays"
+      />
+      <!-- A trend needs at least two ridden buckets (a lifetime of one year is a single bar). -->
+      <div
+        v-if="summary.breakdown.filter((r) => r.totalDistance > 0).length >= 2"
+        class="grid gap-3 lg:grid-cols-3"
+      >
+        <SummaryTrendPanel
+          v-model:focus="focusIndex"
+          class="lg:col-span-2"
+          :rows="summary.breakdown"
+          :view-type="viewType"
+          :units="units"
+        />
+        <SummaryFocusPanel
+          :rows="summary.breakdown"
+          :focus="focusIndex"
+          :view-type="viewType"
+          :units="units"
+          :year="year"
+          :total-distance="summary.totals.totalDistance"
+        />
+      </div>
+      <SummaryRideHighlights
+        v-if="perfActivities.length > 0"
+        :activities="perfActivities"
         :units="units"
       />
       <!-- All-time view: the Eddington number is a lifetime score. -->

@@ -79,5 +79,10 @@
       "title": "No goals set",
       "description": "Set goals in settings to track your progress here."
     }
+  },
+  "year": {
+    "title": "{year} so far",
+    "note": "{rides} rides · {hours} h · {marathons} marathons",
+    "chartLabel": "Distance per month this year"
   }
 }

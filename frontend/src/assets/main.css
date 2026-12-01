@@ -53,7 +53,7 @@
     system-ui, sans-serif;
 
   /* Radii */
-  --radius-card: 12px;
+  --radius-card: 16px;
   --radius-badge: 20px;
   --radius-input: 8px;
 
@@ -151,6 +151,26 @@
 }
 
 /*
+ * Dashboard number scale: one hero figure per view, then KPI figures; the unit
+ * sits beside the number, small and muted, and the eyebrow labels a block.
+ */
+@utility text-hero {
+  @apply text-[52px] leading-none font-semibold tracking-[-0.035em] tabular-nums;
+}
+
+@utility text-kpi {
+  @apply text-[34px] leading-none font-semibold tracking-[-0.03em] tabular-nums;
+}
+
+@utility text-unit {
+  @apply text-[12px] font-medium tracking-normal text-muted-foreground;
+}
+
+@utility text-eyebrow {
+  @apply text-[11px] font-medium tracking-[0.14em] text-muted-foreground uppercase;
+}
+
+/*
  * shadcn-vue semantic layer, wired to the Endurain palette so primitives
  * added under src/components/ui/ render with the brand colors out of the box.
  */
@@ -186,6 +206,21 @@
   --card-highlight: inset 0 1px 0 0 rgb(255 255 255 / 0.6);
 
   /*
+   * Page backdrop and frosted card surface: a faint brand-tinted light falls on
+   * the page from the top left, and cards are translucent panes over it with a
+   * soft top-to-bottom sheen, a hairline rim and a grain shared by the page.
+   */
+  --page-glow: rgb(29 158 117 / 0.1);
+  --page-glow-2: rgb(255 255 255 / 0.7);
+  --surface-bg: rgb(255 255 255 / 0.72);
+  --surface-sheen: rgb(255 255 255 / 0.75);
+  --surface-sheen-end: rgb(255 255 255 / 0.2);
+  --surface-border: rgb(0 0 0 / 0.06);
+  --surface-border-hover: rgb(0 0 0 / 0.12);
+  --surface-shadow: 0 1px 2px rgb(40 40 30 / 0.04), 0 12px 32px -18px rgb(40 40 30 / 0.22);
+  --grain-opacity: 0.025;
+
+  /*
    * Frosted glass for layers floating over moving content (map, scrolled page).
    * Sized for WCAG AA (4.5:1) on the worst backdrop, pure black or white: text,
    * muted text and accent text on glass use the glass-specific shades below.
@@ -202,7 +237,7 @@
 
 .dark {
   /* Warm dark grays, the same hue family as the light-mode neutrals. */
-  --background: #141413;
+  --background: #111311;
   --foreground: #f1efe8;
   --card: #1c1c1a;
   --card-foreground: #f1efe8;
@@ -227,6 +262,15 @@
   --input: rgba(255, 255, 255, 0.13);
   --ring: #5dcaa5;
   --card-highlight: inset 0 1px 0 0 rgb(255 255 255 / 0.04);
+  --page-glow: rgb(93 202 165 / 0.075);
+  --page-glow-2: rgb(255 255 255 / 0.025);
+  --surface-bg: rgb(30 32 30 / 0.62);
+  --surface-sheen: rgb(255 255 255 / 0.055);
+  --surface-sheen-end: rgb(255 255 255 / 0.012);
+  --surface-border: rgb(255 255 255 / 0.075);
+  --surface-border-hover: rgb(255 255 255 / 0.14);
+  --surface-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.06), 0 18px 40px -24px rgb(0 0 0 / 0.8);
+  --grain-opacity: 0.045;
   --glass-bg: rgb(28 28 26 / 0.78);
   --glass-muted: #d0cec6;
   --glass-primary: #5dcaa5;
@@ -294,9 +338,25 @@
 
   body {
     @apply bg-background text-foreground font-sans antialiased;
+    /* A faint brand light from the top left and a lift at the top right, fixed behind the page. */
+    background-image:
+      radial-gradient(1100px 620px at 12% -8%, var(--page-glow), transparent 65%),
+      radial-gradient(900px 520px at 100% 0%, var(--page-glow-2), transparent 60%);
+    background-attachment: fixed;
     /* Inter open digits (ss01) keep 3/6/9 distinct at small sizes. */
     font-feature-settings: 'ss01' 1;
     text-rendering: optimizeLegibility;
+  }
+
+  /* Fine grain over the whole page: what makes the panes read as frosted rather than flat. */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: var(--grain-opacity);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
   ::selection {
@@ -326,6 +386,18 @@
     -webkit-appearance: none;
     appearance: none;
   }
+}
+
+/*
+ * Frosted card surface: a translucent pane with a top-to-bottom sheen, a
+ * hairline rim and a soft drop, over the page's glow and grain. No backdrop blur
+ * (the page behind is static), so it costs nothing to use on every card.
+ */
+@utility surface {
+  background-color: var(--surface-bg);
+  background-image: linear-gradient(180deg, var(--surface-sheen), var(--surface-sheen-end) 70%);
+  border: 1px solid var(--surface-border);
+  box-shadow: var(--surface-shadow);
 }
 
 /*
@@ -384,4 +456,16 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+
+/* Dashboard panels rise into place on load, one after another (delay set inline). */
+@keyframes dash-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.dash-rise {
+  animation: dash-rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }

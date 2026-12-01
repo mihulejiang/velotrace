@@ -67,6 +67,42 @@ const fmt1 = (value: number) =>
   new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }).format(value)
 const fmt0 = (value: number) =>
   new Intl.NumberFormat(locale.value, { maximumFractionDigits: 0 }).format(value)
+
+/** The four headline figures, each in the colour of its series in the chart. */
+const kpis = computed(() => [
+  {
+    key: 'fitness',
+    label: t('training.load.fitness'),
+    value: fmt0(today.value?.fitness ?? 0),
+    note: null as string | null,
+    swatch: 'h-0.5 w-3 bg-info',
+    valueClass: 'text-info',
+  },
+  {
+    key: 'fatigue',
+    label: t('training.load.fatigue'),
+    value: fmt0(today.value?.fatigue ?? 0),
+    note: null,
+    swatch: 'h-0.5 w-3 bg-hr',
+    valueClass: 'text-hr',
+  },
+  {
+    key: 'form',
+    label: t('training.load.form'),
+    value: fmt0(today.value?.form ?? 0),
+    note: zone.value ? t(`training.load.zone.${zone.value}`) : null,
+    swatch: 'h-0.5 w-3 bg-brand',
+    valueClass: zone.value ? zoneClass[zone.value] : '',
+  },
+  {
+    key: 'week',
+    label: t('training.load.week'),
+    value: fmt0(weekLoad.value),
+    note: null,
+    swatch: 'size-2 rounded-sm bg-effort/45',
+    valueClass: 'text-effort',
+  },
+])
 </script>
 
 <template>
@@ -93,29 +129,22 @@ const fmt0 = (value: number) =>
     </div>
 
     <template v-else-if="data && geometry">
-      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div>
-          <p class="text-caption">{{ t('training.load.fitness') }}</p>
-          <p class="text-2xl font-semibold tabular-nums text-info">
-            {{ fmt0(today?.fitness ?? 0) }}
+      <div
+        class="grid grid-cols-2 overflow-hidden rounded-xl border border-(--surface-border) bg-foreground/[0.02] sm:grid-cols-4"
+      >
+        <div
+          v-for="(kpi, i) in kpis"
+          :key="kpi.key"
+          class="flex flex-col gap-2 px-4 py-3.5"
+          :class="i > 0 && 'sm:border-s sm:border-(--surface-border)'"
+        >
+          <p class="flex items-center gap-1.5 text-eyebrow">
+            <span class="shrink-0" :class="kpi.swatch" aria-hidden="true" />{{ kpi.label }}
           </p>
-        </div>
-        <div>
-          <p class="text-caption">{{ t('training.load.fatigue') }}</p>
-          <p class="text-2xl font-semibold tabular-nums text-hr">{{ fmt0(today?.fatigue ?? 0) }}</p>
-        </div>
-        <div>
-          <p class="text-caption">{{ t('training.load.form') }}</p>
-          <p class="text-2xl font-semibold tabular-nums" :class="zone ? zoneClass[zone] : ''">
-            {{ fmt0(today?.form ?? 0) }}
-            <span v-if="zone" class="text-meta font-medium">{{
-              t(`training.load.zone.${zone}`)
-            }}</span>
+          <p class="flex items-baseline gap-2">
+            <span class="text-kpi" :class="kpi.valueClass">{{ kpi.value }}</span>
+            <span v-if="kpi.note" class="text-unit">{{ kpi.note }}</span>
           </p>
-        </div>
-        <div>
-          <p class="text-caption">{{ t('training.load.week') }}</p>
-          <p class="text-2xl font-semibold tabular-nums text-effort">{{ fmt0(weekLoad) }}</p>
         </div>
       </div>
 

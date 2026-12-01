@@ -12,20 +12,17 @@ export { default as Card } from './Card.vue'
  * - `default` — the standard content card (`p-3`).
  * - `lg` — prominent surfaces such as auth screens (`p-5 sm:p-6`).
  */
-export const cardVariants = cva(
-  'rounded-card border border-border bg-card shadow-(--card-highlight)',
-  {
-    variants: {
-      padding: {
-        none: '',
-        sm: 'p-2.5',
-        default: 'p-3',
-        lg: 'p-5 sm:p-6',
-      },
-    },
-    defaultVariants: {
-      padding: 'default',
+export const cardVariants = cva('surface rounded-card', {
+  variants: {
+    padding: {
+      none: '',
+      sm: 'p-2.5',
+      default: 'p-3',
+      lg: 'p-5 sm:p-6',
     },
   },
-)
+  defaultVariants: {
+    padding: 'default',
+  },
+})
 export type CardVariants = VariantProps<typeof cardVariants>

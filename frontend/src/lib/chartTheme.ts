@@ -32,6 +32,20 @@ export function applyChartTheme(): void {
   Chart.defaults.color = read('--muted-foreground') || Chart.defaults.color
   Chart.defaults.borderColor = read('--border') || Chart.defaults.borderColor
   Chart.defaults.font.family = read('--font-sans') || Chart.defaults.font.family
+  Chart.defaults.font.size = 11
+
+  // Quiet axes: faint horizontal guides only, no axis lines, soft rounded bars.
+  const border = read('--border')
+  Chart.defaults.scale.grid.color = border || Chart.defaults.scale.grid.color
+  // Shared by every cartesian axis at runtime, though the typings only expose it per scale type.
+  const scaleBorder = (Chart.defaults.scale as unknown as { border?: { display: boolean } }).border
+  if (scaleBorder) scaleBorder.display = false
+  Chart.defaults.scale.ticks.padding = 6
+  Chart.defaults.elements.bar.borderRadius = 6
+  Chart.defaults.elements.bar.borderSkipped = 'start'
+  Chart.defaults.elements.line.borderWidth = 2
+  Chart.defaults.elements.point.radius = 0
+  Chart.defaults.elements.point.hoverRadius = 4
 
   // Tooltips match the app's floating surfaces (menus, popovers) instead of
   // Chart.js's default black box.

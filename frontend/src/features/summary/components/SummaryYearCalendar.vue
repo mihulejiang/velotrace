@@ -152,13 +152,14 @@ function togglePin(cell: CalendarCell): void {
     </div>
 
     <div class="overflow-x-auto pb-1">
-      <div class="inline-flex min-w-max flex-col gap-1">
+      <!-- Columns share the card's width, so the year fills the row instead of a corner of it. -->
+      <div class="flex min-w-[46rem] flex-col gap-1">
         <!-- Month labels aligned to the week column holding each month's 1st day. -->
         <div class="flex items-center gap-1.5">
           <span class="w-8 shrink-0" aria-hidden="true" />
           <div
-            class="grid gap-[2px] text-[10px] leading-none text-muted-foreground"
-            :style="{ gridTemplateColumns: `repeat(${grid.weeks.length}, 0.75rem)` }"
+            class="grid flex-1 gap-[3px] text-[10px] leading-none text-muted-foreground"
+            :style="{ gridTemplateColumns: `repeat(${grid.weeks.length}, minmax(0, 1fr))` }"
           >
             <span
               v-for="m in grid.monthLabels"
@@ -174,27 +175,27 @@ function togglePin(cell: CalendarCell): void {
         <!-- Weekday labels + 52–54 week columns -->
         <div class="flex gap-1.5">
           <div
-            class="grid w-8 shrink-0 grid-rows-7 gap-[2px] text-[10px] leading-3 text-muted-foreground"
+            class="grid w-8 shrink-0 grid-rows-7 gap-[3px] text-[10px] leading-3 text-muted-foreground"
           >
             <span
               v-for="(dayIdx, rowIdx) in grid.weekdayIndices"
               :key="dayIdx"
-              class="flex h-3 items-center justify-end pe-1"
+              class="flex items-center justify-end pe-1"
             >
               {{ rowIdx === 0 || rowIdx === 2 || rowIdx === 4 ? shortWeekday(dayIdx) : '' }}
             </span>
           </div>
 
           <div
-            class="grid gap-[2px]"
-            :style="{ gridTemplateColumns: `repeat(${grid.weeks.length}, 0.75rem)` }"
+            class="grid flex-1 gap-[3px]"
+            :style="{ gridTemplateColumns: `repeat(${grid.weeks.length}, minmax(0, 1fr))` }"
           >
-            <div v-for="(week, wIdx) in grid.weeks" :key="wIdx" class="grid grid-rows-7 gap-[2px]">
+            <div v-for="(week, wIdx) in grid.weeks" :key="wIdx" class="grid grid-rows-7 gap-[3px]">
               <template v-for="cell in week" :key="cell.iso">
                 <button
                   v-if="cell.inYear"
                   type="button"
-                  class="size-3 rounded-[2px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  class="aspect-square w-full rounded-[3px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   :class="[
                     levelClass(cell.level),
                     activeCell?.iso === cell.iso ? 'ring-1 ring-foreground' : '',
@@ -207,7 +208,7 @@ function togglePin(cell: CalendarCell): void {
                   @blur="hoveredIso = null"
                   @click="togglePin(cell)"
                 />
-                <span v-else class="size-3" aria-hidden="true" />
+                <span v-else class="aspect-square w-full" aria-hidden="true" />
               </template>
             </div>
           </div>

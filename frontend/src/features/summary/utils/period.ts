@@ -10,6 +10,8 @@
  * day of the week.
  */
 
+import type { SummaryViewType } from '@/features/summary/types'
+
 import {
   parseIsoDate,
   shiftWeeks,
@@ -132,10 +134,14 @@ export function monthLabel(iso: string, locale: string): string {
  * @param locale - BCP-47 locale tag.
  * @returns The localized weekday name (e.g. "Monday").
  */
-export function weekdayLabel(dayIndex: number, locale: string): string {
+export function weekdayLabel(
+  dayIndex: number,
+  locale: string,
+  width: 'long' | 'short' = 'long',
+): string {
   // 2024-01-01 is a Monday; add the index to land on the right weekday.
   const date = new Date(Date.UTC(2024, 0, 1 + dayIndex))
-  return new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(date)
+  return new Intl.DateTimeFormat(locale, { weekday: width, timeZone: 'UTC' }).format(date)
 }
 
 /**
@@ -145,7 +151,41 @@ export function weekdayLabel(dayIndex: number, locale: string): string {
  * @param locale - BCP-47 locale tag.
  * @returns The localized month name (e.g. "January").
  */
-export function monthNameLabel(monthNumber: number, locale: string): string {
+export function monthNameLabel(
+  monthNumber: number,
+  locale: string,
+  width: 'long' | 'short' = 'long',
+): string {
   const date = new Date(Date.UTC(2024, monthNumber - 1, 1))
-  return new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }).format(date)
+  return new Intl.DateTimeFormat(locale, { month: width, timeZone: 'UTC' }).format(date)
+}
+
+/**
+ * The label of a breakdown bucket: a weekday (week view), a week of the month
+ * (month view), a month (year view) or a year (lifetime view).
+ *
+ * @param viewType - The summary period granularity.
+ * @param bucket - The row's bucket (see `SummaryBreakdownRow`).
+ * @param locale - BCP-47 locale tag.
+ * @param weekLabel - Localized "week N" label, for the month view.
+ * @param width - Long or short weekday and month names.
+ * @returns The label.
+ */
+export function bucketLabel(
+  viewType: SummaryViewType,
+  bucket: number,
+  locale: string,
+  weekLabel: (n: number) => string,
+  width: 'long' | 'short' = 'long',
+): string {
+  switch (viewType) {
+    case 'week':
+      return weekdayLabel(bucket, locale, width)
+    case 'month':
+      return weekLabel(bucket)
+    case 'year':
+      return monthNameLabel(bucket, locale, width)
+    case 'lifetime':
+      return String(bucket)
+  }
 }
