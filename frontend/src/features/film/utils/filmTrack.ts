@@ -109,3 +109,16 @@ export function sampleAtDistance(
 export function routeLength(points: readonly AlignedTrackPoint[]): number {
   return points[points.length - 1]?.distanceM ?? 0
 }
+
+/** Fractional sample index at `distanceM` (between the samples around it), clamped to the track. */
+export function fractionalIndexAtDistance(
+  points: readonly AlignedTrackPoint[],
+  distanceM: number,
+): number {
+  const i = indexAtDistance(points, distanceM)
+  const a = points[i]
+  const b = points[i + 1]
+  if (!a || !b) return i
+  const span = b.distanceM - a.distanceM
+  return span > 0 ? i + Math.min(1, Math.max(0, (distanceM - a.distanceM) / span)) : i
+}

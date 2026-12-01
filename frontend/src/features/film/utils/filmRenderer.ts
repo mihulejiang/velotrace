@@ -191,11 +191,17 @@ export class FilmMap {
   setFrame(camera: FilmCamera, distanceM: number): void {
     const map = this.map
     if (!map) return
+    // Hold the camera at the smoothed route height rather than the terrain under the centre, which
+    // would lift and drop the whole view over every bump in the elevation model.
+    map.setCenterClampedToGround(camera.groundM === undefined)
     map.jumpTo({
       center: camera.center,
       zoom: camera.zoom,
       bearing: camera.bearing,
       pitch: camera.pitch,
+      ...(camera.groundM === undefined
+        ? {}
+        : { elevation: camera.groundM * this.options.exaggeration }),
     })
     const gradient = progressGradient(
       this.options.colorStops,

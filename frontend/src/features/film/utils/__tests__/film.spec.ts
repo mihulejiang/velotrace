@@ -5,6 +5,7 @@ import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemet
 import {
   bearingDelta,
   buildFilmFrames,
+  frameAtTime,
   gaussianSmooth,
   lerpCamera,
   unwrapBearings,
@@ -265,7 +266,11 @@ describe('filmCamera', () => {
     const overview: FilmCamera = { center: [116, 40.045], zoom: 11, bearing: -15, pitch: 45 }
     const frames = buildFilmFrames(script, RIDE, events, { overview, portrait: false })
     expect(frames).toHaveLength(450)
-    expect(frames[0]!.camera).toEqual({ ...overview, bearing: 345 })
+    // The overview hovers at the route's mean ground height (the ride is 100–400 m high).
+    const { groundM: overviewGround, ...first } = frames[0]!.camera
+    expect(first).toEqual({ ...overview, bearing: 345 })
+    expect(overviewGround).toBeGreaterThan(100)
+    expect(overviewGround).toBeLessThan(400)
     const mid = frames[200]!
     const rider = sampleAtDistance(RIDE, mid.distanceM)
     expect(mid.camera.center[0]).toBeCloseTo(rider.lng, 6)
@@ -276,6 +281,47 @@ describe('filmCamera', () => {
     const last = frames[frames.length - 1]!.camera
     expect(last.zoom).toBeCloseTo(11)
     expect(buildFilmFrames(script, RIDE, events, { overview, portrait: false })).toEqual(frames)
+  })
+
+  it('blends the frames around a time for the preview', () => {
+    const events = detectFilmEvents(RIDE, [], START_MS)
+    const script = buildFilmScript(RIDE, events, { durationS: 15, fps: 30 })
+    const overview: FilmCamera = { center: [116, 40.045], zoom: 11, bearing: -15, pitch: 45 }
+    const frames = buildFilmFrames(script, RIDE, events, { overview, portrait: false })
+    expect(frameAtTime(frames, 200 / 30, 30)).toEqual(frames[200])
+    const mid = frameAtTime(frames, 200.5 / 30, 30)
+    expect(mid.t).toBeCloseTo(200.5 / 30, 9)
+    expect(mid.distanceM).toBeCloseTo((frames[200]!.distanceM + frames[201]!.distanceM) / 2, 6)
+    expect(mid.camera.center[1]).toBeCloseTo(
+      (frames[200]!.camera.center[1] + frames[201]!.camera.center[1]) / 2,
+      9,
+    )
+    expect(frameAtTime(frames, 99, 30)).toEqual(frames[frames.length - 1])
+  })
+
+  it('holds a steady heading and a smooth centre on a road that wobbles from side to side', () => {
+    // The same ride, flat, with every sample pushed 8 m east or west in turn (GPS noise and small
+    // bends): the road still runs north.
+    const wobbly = prepareFilmTrack(
+      syntheticRide().map((p, i) => ({
+        ...p,
+        lng: p.lng + (i % 2 === 0 ? 8 : -8) / 111_320 / Math.cos((40 * Math.PI) / 180),
+        elevationM: 100,
+        gradePct: 0,
+      })),
+      0,
+    )
+    const script = buildFilmScript(wobbly, [], { durationS: 15, fps: 30 })
+    const overview: FilmCamera = { center: [116, 40.045], zoom: 11, bearing: -15, pitch: 45 }
+    const frames = buildFilmFrames(script, wobbly, [], { overview, portrait: false })
+    const ride = frames.filter((f) => f.distanceM > 500 && f.distanceM < 9500)
+    expect(ride.length).toBeGreaterThan(100)
+    for (const f of ride) expect(Math.abs(bearingDelta(0, f.camera.bearing))).toBeLessThan(0.5)
+    // Sideways, the camera moves less than 10 cm from one frame to the next.
+    for (let i = 1; i < ride.length; i += 1) {
+      const dx = (ride[i]!.camera.center[0] - ride[i - 1]!.camera.center[0]) * 111_320 * 0.766
+      expect(Math.abs(dx)).toBeLessThan(0.1)
+    }
   })
 })
 

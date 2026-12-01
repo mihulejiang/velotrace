@@ -1,16 +1,31 @@
+import {
+  bearingDelta,
+  buildCameraPath,
+  cameraAtDistance,
+  type CameraPathOptions,
+  gaussianSmooth,
+  pathDistanceAtIndex,
+  unwrapBearings,
+} from '@/features/activities/utils/cameraPath'
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
-import { computeBearing } from '@/features/activities/utils/map3d'
 
 import type { FilmEvent } from './filmEvents'
 import { distanceAt, segmentAt, type FilmScript } from './filmScript'
 import { FILM_TEMPLATES, type FilmStyle } from './filmStyle'
-import { sampleAtDistance } from './filmTrack'
+import { fractionalIndexAtDistance } from './filmTrack'
+
+export { bearingDelta, gaussianSmooth, unwrapBearings }
 
 export interface FilmCamera {
   center: [number, number]
   zoom: number
   bearing: number
   pitch: number
+  /**
+   * Ground elevation under the centre in metres, smoothed along the route; the renderer holds the
+   * camera at this height instead of the terrain's, so it glides over bumps. Absent without data.
+   */
+  groundM?: number
 }
 
 export interface FilmCameraOptions {
@@ -31,15 +46,33 @@ export interface FilmFrame {
 
 const FOLLOW_PITCH = 60
 const CLIMB_PITCH = 66
+/** Gaussian sigma, in seconds, of the rider's position along the route. */
+const POSITION_SMOOTH_S = 0.25
+/** Bends that turn the road by less than this do not turn the camera, in degrees. */
+const HEADING_DEADBAND_DEG = 15
+
+/**
+ * Camera path settings scaled to how fast the film covers the route, so the same bend looks the
+ * same in a 30 s film of a long ride and a 60 s film of a short one.
+ */
+function cameraPathOptions(totalM: number, script: FilmScript): CameraPathOptions {
+  const movingS = script.segments
+    .filter((s) => s.kind === 'ride' || s.kind === 'clip')
+    .reduce((sum, s) => sum + (s.t1 - s.t0), 0)
+  const pace = movingS > 0 ? totalM / movingS : 0
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+  return {
+    centerSigmaM: clamp(pace * 0.12, 20, 800),
+    headingWindowM: clamp(pace, 250, 4000),
+    deadbandDeg: HEADING_DEADBAND_DEG,
+    recenterM: Math.max(500, pace * 2.5),
+    headingSigmaM: clamp(pace * 0.5, 60, 2500),
+  }
+}
 
 export function easeInOutCubic(x: number): number {
   const t = Math.min(1, Math.max(0, x))
   return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
-}
-
-/** Shortest signed difference `b - a` between two bearings, in (-180, 180]. */
-export function bearingDelta(a: number, b: number): number {
-  return ((((b - a) % 360) + 540) % 360) - 180
 }
 
 /** Interpolates two cameras: centre, zoom and pitch linearly, bearing along the shorter arc. */
@@ -52,47 +85,23 @@ export function lerpCamera(a: FilmCamera, b: FilmCamera, f: number): FilmCamera 
     zoom: a.zoom + (b.zoom - a.zoom) * f,
     pitch: a.pitch + (b.pitch - a.pitch) * f,
     bearing: (a.bearing + bearingDelta(a.bearing, b.bearing) * f + 360) % 360,
+    groundM:
+      a.groundM !== undefined && b.groundM !== undefined
+        ? a.groundM + (b.groundM - a.groundM) * f
+        : (b.groundM ?? a.groundM),
   }
-}
-
-/** Unwraps bearings so consecutive values never jump by more than 180°. */
-export function unwrapBearings(values: readonly number[]): number[] {
-  const out: number[] = []
-  for (const v of values) {
-    const prev = out[out.length - 1]
-    out.push(prev === undefined ? v : prev + bearingDelta(prev, v))
-  }
-  return out
-}
-
-/** Gaussian smoothing with edge clamping. */
-export function gaussianSmooth(values: readonly number[], sigma: number): number[] {
-  if (sigma <= 0) return [...values]
-  const radius = Math.ceil(sigma * 3)
-  const kernel = Array.from({ length: radius * 2 + 1 }, (_, k) =>
-    Math.exp(-((k - radius) ** 2) / (2 * sigma * sigma)),
-  )
-  return values.map((_, i) => {
-    let sum = 0
-    let wsum = 0
-    for (let k = -radius; k <= radius; k += 1) {
-      const v = values[Math.min(values.length - 1, Math.max(0, i + k))]!
-      const w = kernel[k + radius]!
-      sum += v * w
-      wsum += w
-    }
-    return sum / wsum
-  })
 }
 
 /**
  * Computes every frame of the film up front, so preview and export show the same camera and the
  * export can render frames in any order.
  *
- * The ride camera follows the rider, looking toward a point ahead that is farther away the faster
- * the film moves, and zooms out as the pace rises. Climbs swing to a side view, the summit hold
- * orbits the top, and photo holds push in slightly. Bearing, zoom and pitch are smoothed over
- * time; the intro eases from the overview down to the start and the outro back out.
+ * The ride camera follows the rider along a smoothed camera path sized to the film's pace: the
+ * centre rides a smoothed copy of the route and the heading looks well ahead, ignoring small bends
+ * (see {@link buildCameraPath}). The rider's position eases into and out of holds instead of
+ * stopping dead, and the camera zooms out as the pace rises. Climbs swing to a side view, the
+ * summit hold orbits the top, and photo holds push in slightly. Bearing, zoom and pitch are smoothed
+ * over time; the intro eases from the overview down to the start and the outro back out.
  *
  * @param script - The film script.
  * @param points - Prepared track.
@@ -108,10 +117,17 @@ export function buildFilmFrames(
 ): FilmFrame[] {
   const { fps, frameCount, totalM } = script
   const times = Array.from({ length: frameCount }, (_, i) => i / fps)
-  const dist = times.map((t) => distanceAt(script, t))
+  // The position on the route eases in and out of holds rather than stopping within one frame.
+  const dist = gaussianSmooth(
+    times.map((t) => distanceAt(script, t)),
+    POSITION_SMOOTH_S * fps,
+  ).map((d) => Math.min(totalM, Math.max(0, d)))
   const half = Math.max(1, Math.round(fps / 2))
   const climbs = events.flatMap((e) => (e.climb ? [e.climb] : []))
   const style = options.style ?? FILM_TEMPLATES.documentary
+  const path = buildCameraPath(points, cameraPathOptions(totalM, script))
+  const camAt = (d: number) =>
+    cameraAtDistance(path, pathDistanceAtIndex(path, fractionalIndexAtDistance(points, d)))
 
   const rawBearing: number[] = []
   const rawZoom: number[] = []
@@ -122,12 +138,7 @@ export function buildFilmFrames(
     const b = dist[Math.min(frameCount - 1, i + half)]!
     const span = (Math.min(frameCount - 1, i + half) - Math.max(0, i - half)) / fps
     const metresPerSecond = span > 0 ? Math.abs(b - a) / span : 0
-    const lookAhead = Math.min(2500, Math.max(120, metresPerSecond * 1.2))
-    const here = sampleAtDistance(points, d)
-    const ahead = sampleAtDistance(points, Math.min(totalM, d + lookAhead))
-    const behind = sampleAtDistance(points, Math.max(0, d - lookAhead))
-    const [from, to] = ahead.distanceM - here.distanceM > 20 ? [here, ahead] : [behind, here]
-    let bearing = computeBearing(from.lng, from.lat, to.lng, to.lat)
+    let bearing = camAt(d).bearing
     let zoom =
       Math.min(15.4, Math.max(12.3, 15.4 - 0.7 * Math.log2(Math.max(1, metresPerSecond / 120)))) -
       (options.portrait ? 0.25 : 0) +
@@ -156,21 +167,26 @@ export function buildFilmFrames(
     rawPitch.push(pitch)
   }
 
-  // During holds the raw bearing is frozen, so the look-ahead jitter is gone; still smooth all of
-  // it so the transitions in and out of climbs and holds glide.
+  // The path heading is already steady; smooth over time as well so the turns into climbs and the
+  // summit orbit glide.
   const sigma = style.smoothSigmaS * fps
   const bearings = gaussianSmooth(unwrapBearings(rawBearing), sigma)
   const zooms = gaussianSmooth(rawZoom, sigma)
   const pitches = gaussianSmooth(rawPitch, sigma)
   const rideCam = (i: number): FilmCamera => {
-    const s = sampleAtDistance(points, dist[i]!)
+    const c = camAt(dist[i]!)
     return {
-      center: [s.lng, s.lat],
+      center: [c.lng, c.lat],
       zoom: zooms[i]!,
       pitch: pitches[i]!,
       bearing: ((bearings[i]! % 360) + 360) % 360,
+      ...(c.groundM === null ? {} : { groundM: c.groundM }),
     }
   }
+  // The overview hovers at the route's mean ground height, so the intro and outro glide too.
+  const overview: FilmCamera = path.ground
+    ? { ...options.overview, groundM: path.ground.reduce((a, b) => a + b, 0) / path.ground.length }
+    : options.overview
 
   const intro = script.segments.find((s) => s.kind === 'intro')
   const outro = script.segments.find((s) => s.kind === 'outro')
@@ -182,13 +198,36 @@ export function buildFilmFrames(
   return times.map((t, i) => {
     let camera: FilmCamera
     if (intro && t < intro.t1) {
-      camera = lerpCamera(options.overview, introCam, easeInOutCubic(t / intro.t1))
+      camera = lerpCamera(overview, introCam, easeInOutCubic(t / intro.t1))
     } else if (outro && t >= outro.t0) {
       const f = easeInOutCubic((t - outro.t0) / ((outro.t1 - outro.t0) * 0.75))
-      camera = lerpCamera(outroCam, options.overview, f)
+      camera = lerpCamera(outroCam, overview, f)
     } else {
       camera = rideCam(i)
     }
     return { t, distanceM: dist[i]!, camera }
   })
+}
+
+/**
+ * The frame at film time `t`, blended between the two computed frames around it, so a preview on a
+ * faster display moves every refresh instead of holding each frame.
+ *
+ * @param frames - Frames from {@link buildFilmFrames}, at least one.
+ * @param t - Film time in seconds.
+ * @param fps - Frame rate the frames were computed at.
+ * @returns A new frame at exactly `t` (clamped to the film).
+ */
+export function frameAtTime(frames: readonly FilmFrame[], t: number, fps: number): FilmFrame {
+  const last = frames.length - 1
+  const x = Math.min(last, Math.max(0, t * fps))
+  const i = Math.min(Math.max(0, last - 1), Math.floor(x))
+  const a = frames[i]!
+  const b = frames[Math.min(last, i + 1)]!
+  const f = last > 0 ? x - i : 0
+  return {
+    t: a.t + (b.t - a.t) * f,
+    distanceM: a.distanceM + (b.distanceM - a.distanceM) * f,
+    camera: lerpCamera(a.camera, b.camera, f),
+  }
 }

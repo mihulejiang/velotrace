@@ -64,7 +64,7 @@ import FilmTimeline from '../components/FilmTimeline.vue'
 import { useFilmClips } from '../composables/useFilmClips'
 import { useFilmMusic } from '../composables/useFilmMusic'
 import { useRoutePlaces } from '../composables/useRoutePlaces'
-import { buildFilmFrames, type FilmCamera, type FilmFrame } from '../utils/filmCamera'
+import { buildFilmFrames, frameAtTime, type FilmCamera, type FilmFrame } from '../utils/filmCamera'
 import { hookSuggestions, titleSuggestions, type CopySuggestion } from '../utils/filmCopy'
 import { clampHold, loadFilmEdits, saveFilmEdits, type FilmEdits } from '../utils/filmEdits'
 import { distanceAtRideTime } from '../utils/filmClips'
@@ -608,10 +608,6 @@ const playing = ref(false)
 let rafId: number | null = null
 let lastTs = 0
 
-function frameIndexAt(t: number): number {
-  return Math.min(frames.value.length - 1, Math.max(0, Math.floor(t * FPS)))
-}
-
 function dashboardAlpha(t: number): number {
   const s = script.value
   if (!s) return 0
@@ -636,16 +632,15 @@ function clipAt(t: number): { id: string; clipT: number; alpha: number } | null 
   }
 }
 
-/** Applies frame `index` to the map and draws its overlay onto `ctx`. */
+/** Draws the overlay of `frame` (already applied to the map) onto `ctx`. */
 function drawOverlay(
-  index: number,
+  frame: FilmFrame,
   ctx: CanvasRenderingContext2D,
   clipFrame: { frame: CanvasImageSource; size: { width: number; height: number } } | null = null,
 ): void {
-  const frame = frames.value[index]
   const s = script.value
   const c = content.value
-  if (!frame || !s || !c || !filmMap) return
+  if (!s || !c || !filmMap) return
   const sample = sampleAtDistance(track.value, frame.distanceM)
   const alpha = dashboardAlpha(frame.t)
   const pins = selectedEvents.value
@@ -676,13 +671,13 @@ function drawOverlay(
 
 function renderPreview(): void {
   if (!mapReady.value || !filmMap || frames.value.length === 0 || exporting.value) return
-  const index = frameIndexAt(currentT.value)
-  const frame = frames.value[index]!
+  // Between two export frames the preview blends them, so it moves at the display's own rate.
+  const frame = frameAtTime(frames.value, currentT.value, FPS)
   filmMap.setFrame(frame.camera, frame.distanceM)
   const ctx = overlay.value?.getContext('2d')
   if (!ctx) return
   ctx.clearRect(0, 0, size.value.width, size.value.height)
-  drawOverlay(index, ctx, previewClipFrame(frame.t))
+  drawOverlay(frame, ctx, previewClipFrame(frame.t))
 }
 
 /** The clip frame for the preview at film time `t` (decoded at half size, redrawn when ready). */
@@ -768,7 +763,7 @@ async function startExport(): Promise<void> {
         if (map.canvas) ctx.drawImage(map.canvas, 0, 0, width, height)
         const clip = clipAt(frame.t)
         const clipCanvas = clip ? await clips.exportFrames(clip.id)?.frameAt(clip.clipT) : null
-        drawOverlay(index, ctx, clipCanvas ? { frame: clipCanvas, size: { width, height } } : null)
+        drawOverlay(frame, ctx, clipCanvas ? { frame: clipCanvas, size: { width, height } } : null)
         return complete
       },
     })

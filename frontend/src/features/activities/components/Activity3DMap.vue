@@ -42,6 +42,13 @@ import {
   buildColoredTrackGeoJson,
 } from '@/features/activities/utils/trackTelemetry'
 import { nearestProjectedIndex } from '@/features/activities/utils/trackSegment'
+import {
+  bearingDelta,
+  buildCameraPath,
+  cameraAtDistance,
+  pathDistanceAtIndex,
+  type CameraPathOptions,
+} from '@/features/activities/utils/cameraPath'
 import { indexAtTime, PLAYBACK_SPEEDS, trailGradient } from '@/features/activities/utils/playback'
 
 type CameraMode = 'free' | 'follow' | 'fly'
@@ -96,6 +103,17 @@ let styleReady = false
 let rafId: number | null = null
 let lastFrameTs = 0
 let smoothedBearing = 0
+
+/** Fly-through camera path: smoothed route, and a heading that ignores small bends. */
+const CAMERA_PATH: CameraPathOptions = {
+  centerSigmaM: 25,
+  headingWindowM: 300,
+  deadbandDeg: 15,
+  recenterM: 800,
+  headingSigmaM: 150,
+}
+/** Time constant of the extra bearing easing during playback, in seconds. */
+const BEARING_EASE_S = 0.3
 /** Ride time (seconds since start) at the playback position. */
 let playClock = 0
 
@@ -119,6 +137,25 @@ const trackPoints = computed<AlignedTrackPoint[]>(() => {
     timeS: null,
   }))
 })
+
+const cameraPath = computed(() => buildCameraPath(trackPoints.value, CAMERA_PATH))
+
+/** Rider position at a fractional track index, interpolated between the samples around it. */
+function positionAt(progress: number): { lng: number; lat: number; distanceM: number } | null {
+  const pts = trackPoints.value
+  const last = pts.length - 1
+  if (last < 0) return null
+  const x = Math.min(last, Math.max(0, progress))
+  const k = Math.min(Math.max(0, last - 1), Math.floor(x))
+  const a = pts[k]!
+  const b = pts[Math.min(last, k + 1)]!
+  const f = last > 0 ? x - k : 0
+  return {
+    lng: a.lng + (b.lng - a.lng) * f,
+    lat: a.lat + (b.lat - a.lat) * f,
+    distanceM: a.distanceM + (b.distanceM - a.distanceM) * f,
+  }
+}
 
 const supportedColorModes = computed(() => availableColorModes(trackPoints.value))
 
@@ -258,10 +295,9 @@ function buildTrailGeoJson(): GeoJSON.FeatureCollection<GeoJSON.LineString> {
   }
 }
 
-/** GeoJSON for the cursor dot at track index `idx`. */
+/** GeoJSON for the cursor dot at a (fractional while playing) track index. */
 function buildCursorGeoJson(idx: number): GeoJSON.FeatureCollection<GeoJSON.Point> {
-  const pts = trackPoints.value
-  const active = pts[Math.min(pts.length - 1, Math.max(0, idx))]
+  const active = positionAt(idx)
   return {
     type: 'FeatureCollection',
     features: active
@@ -281,7 +317,7 @@ function currentTrailGradient() {
   const pts = trackPoints.value
   const total = pts[pts.length - 1]?.distanceM ?? 0
   const shown = isPlaying.value || playProgress.value > 0
-  const at = pts[Math.min(pts.length - 1, Math.max(0, Math.round(playProgress.value)))]
+  const at = positionAt(playProgress.value)
   const progress = shown && at && total > 0 ? at.distanceM / total : 0
   return trailGradient(progress, total, TRAIL_RGB)
 }
@@ -475,7 +511,7 @@ function syncPlaybackOverlay(): void {
   const cursorSource = map.getSource('playback-cursor') as GeoJSONSource | undefined
   cursorSource?.setData(
     showHud.value
-      ? buildCursorGeoJson(currentIndex.value)
+      ? buildCursorGeoJson(isPlaying.value ? playProgress.value : currentIndex.value)
       : { type: 'FeatureCollection', features: [] },
   )
   if (map.getLayer('route-line')) {
@@ -483,21 +519,36 @@ function syncPlaybackOverlay(): void {
   }
 }
 
-/** Smoothly moves the camera during playback according to `cameraMode`. */
-function updateCameraForPoint(pt: AlignedTrackPoint): void {
-  if (!map || cameraMode.value === 'free') return
-  if (cameraMode.value === 'follow') {
-    map.jumpTo({ center: [pt.lng, pt.lat] })
+/**
+ * Moves the camera during playback according to `cameraMode`, along the smoothed camera path at the
+ * fractional playback position, so it glides between samples and holds still through small bends.
+ */
+function updateCamera(progress: number, dtSec: number): void {
+  if (!map) return
+  if (cameraMode.value === 'free') {
+    map.setCenterClampedToGround(true)
     return
   }
-  // Smooth shortest-arc bearing interpolation for cinematic 3D fly-through.
-  const diff = ((((pt.bearing - smoothedBearing) % 360) + 540) % 360) - 180
-  smoothedBearing = (smoothedBearing + diff * 0.08 + 360) % 360
+  const path = cameraPath.value
+  const cam = cameraAtDistance(path, pathDistanceAtIndex(path, progress))
+  // In 3D, hold the camera at the smoothed route height instead of the terrain under the centre,
+  // which would lift and drop the view over every bump in the elevation model.
+  const elevation = is3D.value && cam.groundM !== null ? cam.groundM * exaggeration.value : null
+  map.setCenterClampedToGround(elevation === null)
+  const height = elevation === null ? {} : { elevation }
+  if (cameraMode.value === 'follow') {
+    map.jumpTo({ center: [cam.lng, cam.lat], ...height })
+    return
+  }
+  const ease = 1 - Math.exp(-dtSec / BEARING_EASE_S)
+  smoothedBearing =
+    (smoothedBearing + bearingDelta(smoothedBearing, cam.bearing) * ease + 360) % 360
   map.jumpTo({
-    center: [pt.lng, pt.lat],
+    center: [cam.lng, cam.lat],
     bearing: smoothedBearing,
     pitch: is3D.value ? 62 : 0,
     zoom: Math.max(map.getZoom(), 14.2),
+    ...height,
   })
 }
 
@@ -506,6 +557,8 @@ function stopLoop(): void {
     cancelAnimationFrame(rafId)
     rafId = null
   }
+  // Outside playback the map follows the terrain again, so panning by hand behaves as usual.
+  map?.setCenterClampedToGround(true)
 }
 
 function stepAnimation(ts: number): void {
@@ -536,10 +589,7 @@ function stepAnimation(ts: number): void {
   const idx = Math.round(next)
   emit('update:activeIndex', idx)
   syncPlaybackOverlay()
-  const pt = trackPoints.value[idx]
-  if (pt) {
-    updateCameraForPoint(pt)
-  }
+  updateCamera(next, dtSec)
   rafId = requestAnimationFrame(stepAnimation)
 }
 
@@ -556,15 +606,16 @@ function togglePlay(): void {
     playProgress.value = 0
   }
   playClock = clockAtIndex(playProgress.value)
-  const startPt = trackPoints.value[Math.round(playProgress.value)]
-  if (startPt) {
-    smoothedBearing = startPt.bearing
+  if (trackPoints.value.length > 0) {
+    const path = cameraPath.value
+    const start = cameraAtDistance(path, pathDistanceAtIndex(path, playProgress.value))
+    smoothedBearing = start.bearing
     if (cameraMode.value === 'fly' && map) {
       map.easeTo({
-        center: [startPt.lng, startPt.lat],
+        center: [start.lng, start.lat],
         zoom: Math.max(map.getZoom(), 14.2),
         pitch: is3D.value ? 62 : 0,
-        bearing: startPt.bearing,
+        bearing: start.bearing,
         duration: 450,
       })
     }
