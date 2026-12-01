@@ -7,6 +7,7 @@ distance is the sum of its rides.
 
 import uuid
 from collections.abc import Sequence
+from typing import Literal
 
 from sqlalchemy.orm import Session
 
@@ -31,7 +32,7 @@ def eddington(day_distances: Sequence[float]) -> int:
     return number
 
 
-def _score(day_meters: Sequence[float], unit: str) -> eddington_schema.EddingtonScore:
+def _score(day_meters: Sequence[float], unit: Literal["km", "mi"]) -> eddington_schema.EddingtonScore:
     distances = [m / _METERS[unit] for m in day_meters]
     number = eddington(distances)
     target = number + 1

@@ -550,6 +550,22 @@ def sniff_image_type(data: bytes) -> str | None:
     return None
 
 
+def image_dimensions(data: bytes) -> tuple[int | None, int | None]:
+    """Return the pixel width and height of image bytes, read from the header without decoding the pixels.
+
+    Args:
+        data: The image bytes.
+
+    Returns:
+        The width and height, or ``(None, None)`` when the bytes cannot be read as an image.
+    """
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            return image.width, image.height
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
+        return None, None
+
+
 #: Image formats :func:`strip_image_metadata` can rewrite, with the options each encoder is given.
 _REWRITABLE_IMAGE_FORMATS: dict[str, dict[str, int]] = {
     "JPEG": {"quality": 90},

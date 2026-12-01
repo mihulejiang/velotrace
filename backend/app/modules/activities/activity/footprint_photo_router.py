@@ -1,5 +1,6 @@
 """API routes for the user's geotagged footprint photos (owner-scoped)."""
 
+import functools
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Request, Response, Security, UploadFile, status
@@ -64,8 +65,8 @@ def import_footprint_photos(
     uploads = [
         footprint_photo_service.PhotoUpload(
             filename=file.filename,
-            read=lambda f=file: core_file_uploads.read_validated_upload_sync(
-                f, kind=core_file_uploads.UploadKind.IMAGE
+            read=functools.partial(
+                core_file_uploads.read_validated_upload_sync, file, kind=core_file_uploads.UploadKind.IMAGE
             ),
         )
         for file in files[: footprint_photo_constants.MAX_PHOTOS_PER_REQUEST + 1]

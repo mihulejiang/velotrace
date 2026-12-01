@@ -22,8 +22,7 @@ import core.logger as core_logger
 import modules.activities.activity.route_place_crud as route_place_crud
 import modules.activities.activity.route_place_schema as route_place_schema
 import modules.activities.activity.service as activity_service
-import modules.activities.activity_streams.constants as activity_streams_constants
-import modules.activities.activity_streams.integration_service as activity_streams_integration
+import modules.activities.contributor_registry as activities_contributor_registry
 
 logger = core_logger.get_logger(__name__)
 
@@ -116,10 +115,8 @@ def list_route_places(
     """
     if not activity_service.owns_activity(activity_id, user_id, db):
         raise core_exceptions.NotFoundError("Activity not found")
-    stream = activity_streams_integration.get_stream_for_derivation(
-        activity_id, activity_streams_constants.STREAM_TYPE_MAP, db
-    )
-    samples = sample_route(list(stream.stream_waypoints or [])) if stream is not None else []
+    waypoints = activities_contributor_registry.read_gps_waypoints([activity_id], db).get(activity_id, [])
+    samples = sample_route(waypoints)
     stored = {row.distance_m: row for row in route_place_crud.list_for_activity(activity_id, db)}
     db.commit()
 

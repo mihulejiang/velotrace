@@ -9,7 +9,6 @@ photo already imported — before the photo is stripped of any metadata left and
 stored with a map thumbnail, linked to that ride.
 """
 
-import io
 import json
 import uuid
 from collections.abc import Callable, Sequence
@@ -18,7 +17,6 @@ from datetime import date
 from pathlib import PurePosixPath
 
 import jasil.providers as platform_providers
-from PIL import Image
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
@@ -66,14 +64,6 @@ def _extension(filename: str | None) -> str:
     return ".jpg" if suffix == ".jpeg" else suffix
 
 
-def _dimensions(data: bytes) -> tuple[int | None, int | None]:
-    try:
-        with Image.open(io.BytesIO(data)) as image:
-            return image.width, image.height
-    except (OSError, ValueError):
-        return None, None
-
-
 def _failure_reason(err: core_exceptions.DomainError) -> str:
     if isinstance(err, core_exceptions.UnsupportedMediaTypeError):
         return "unsupported"
@@ -117,14 +107,12 @@ def import_photos(
 
     result = footprint_photo_schema.FootprintPhotoImportResult()
     for index, (upload, meta) in enumerate(zip(uploads, metas, strict=True)):
-        reason = None
         wall_clock = meta.wall_clock()
         if not meta.has_position():
-            reason = "no_location"
-        elif wall_clock is None:
-            reason = "no_time"
-        if reason is not None:
-            result.failed.append(footprint_photo_schema.FootprintPhotoFailure(index=index, reason=reason))
+            result.failed.append(footprint_photo_schema.FootprintPhotoFailure(index=index, reason="no_location"))
+            continue
+        if wall_clock is None:
+            result.failed.append(footprint_photo_schema.FootprintPhotoFailure(index=index, reason="no_time"))
             continue
         if (
             footprint_photo_crud.get_by_source_hash(user_id, meta.source_hash, db) is not None
@@ -159,7 +147,7 @@ def import_photos(
         storage.save(_AREA, photo_key, photo, content_type)
         storage.save(_AREA, thumb_key, thumb, content_type)
 
-        width, height = _dimensions(photo)
+        width, height = core_file_uploads.image_dimensions(photo)
         fields = dict(
             user_id=user_id,
             activity_id=match[0],

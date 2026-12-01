@@ -594,6 +594,9 @@ def configure_activity_contributors() -> None:
     activities_contributor_registry.mark_profile_installed()
     activities_contributor_registry.register_thumbnail_url_resolver(activity_thumbnail_integration.thumbnail_url)
     activities_contributor_registry.register_media_resolver(activity_media_integration.media_for_activities)
+    activities_contributor_registry.register_gps_waypoints_reader(
+        activity_streams_integration.get_gps_waypoints_for_activities
+    )
 
 
 def configure_gear_contributors() -> None:

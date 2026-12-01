@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import and_, delete, func, select
+from sqlalchemy import Select, and_, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -192,14 +192,30 @@ def find_covering_activity(
         )
         .order_by(activity.start_time.desc())
     ).all()
-    for row in rows:
-        instant = taken_local.replace(tzinfo=_activity_zone(row.timezone))
-        if row.start_time <= instant <= row.end_time:
-            return row.id, instant
+    for candidate in rows:
+        instant = taken_local.replace(tzinfo=_activity_zone(candidate.timezone))
+        if candidate.start_time <= instant <= candidate.end_time:
+            return candidate.id, instant
     return None
 
 
-def _row_select():
+# The photo columns and its ride's name, one type parameter per selected column (SQLAlchemy 2.1).
+_PhotoRowSelect = Select[
+    uuid.UUID,
+    float,
+    float,
+    datetime | None,
+    datetime | None,
+    uuid.UUID | None,
+    str | None,
+    str,
+    str,
+    int | None,
+    int | None,
+]
+
+
+def _row_select() -> _PhotoRowSelect:
     return select(
         Photo.id,
         Photo.latitude,

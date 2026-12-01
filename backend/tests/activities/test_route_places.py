@@ -50,9 +50,9 @@ def store(monkeypatch):
 
     monkeypatch.setattr(service.activity_service, "owns_activity", lambda a, u, db: u == USER)
     monkeypatch.setattr(
-        service.activity_streams_integration,
-        "get_stream_for_derivation",
-        lambda *_: SimpleNamespace(stream_waypoints=_north(12)),
+        service.activities_contributor_registry,
+        "read_gps_waypoints",
+        lambda ids, _db: {ids[0]: _north(12)},
     )
     monkeypatch.setattr(
         service.route_place_crud, "list_for_activity", lambda *_: sorted(rows.values(), key=lambda r: r.distance_m)

@@ -151,6 +151,21 @@ class ActivityMediaResolver(Protocol):
         """
 
 
+class GpsWaypointsReader(Protocol):
+    """Read the GPS waypoints of several activities at once."""
+
+    def __call__(self, activity_ids: list[uuid.UUID], db: Session) -> dict[uuid.UUID, list[dict[str, Any]]]:
+        """Return the unmasked GPS waypoints of the given activities in one query.
+
+        Args:
+            activity_ids: IDs of the activities, already scoped to the requester.
+            db: Database session.
+
+        Returns:
+            The waypoints keyed by activity ID; an activity without a GPS stream has no entry.
+        """
+
+
 @dataclass(frozen=True, slots=True)
 class ActivityIngestionContributor:
     """Package contribution for one parsed activity component."""

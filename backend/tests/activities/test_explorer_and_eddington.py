@@ -46,8 +46,8 @@ def test_build_explorer_scores_the_rides(monkeypatch) -> None:
 
     monkeypatch.setattr(explorer_service.activity_heatmap_crud, "list_heatmap_activities", lambda *a, **k: [Row()])
     monkeypatch.setattr(
-        explorer_service.activity_streams_integration,
-        "get_gps_waypoints_for_activities",
+        explorer_service.activities_contributor_registry,
+        "read_gps_waypoints",
         lambda ids, db: {ride: [{"lat": 39.90, "lon": 116.30}, {"lat": None, "lon": 1}, {"lat": 39.90, "lon": 116.52}]},
     )
     result = explorer_service.build_explorer(uuid.uuid4(), db=None)  # type: ignore[arg-type]

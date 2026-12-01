@@ -1,5 +1,6 @@
 """Unit tests for the activity heatmap service helpers."""
 
+import itertools
 import math
 
 import modules.activities.activity.heatmap_service as heatmap_service
@@ -26,7 +27,7 @@ def test_extract_simplified_points_spaces_points_evenly_by_distance() -> None:
     waypoints = [{"lat": 31.2, "lon": 121.4 + i * 0.000001} for i in range(50)]
     waypoints += [{"lat": 31.2, "lon": 121.4 + i * 0.001} for i in range(1, 6)]
     pts = heatmap_service._extract_simplified_points(waypoints, max_points=500)
-    gaps = [heatmap_service._haversine_m(a, b) for a, b in zip(pts, pts[1:], strict=False)]
+    gaps = [heatmap_service._haversine_m(a, b) for a, b in itertools.pairwise(pts)]
     assert min(gaps) > 20
     assert max(gaps) - min(gaps) < 2
 
@@ -57,8 +58,8 @@ def test_route_preview_simplifies_the_track_and_empties_a_track_without_gps(monk
     waypoints = [{"lat": 40.0 + i * 0.001, "lon": 116.0} for i in range(1000)]
     monkeypatch.setattr(heatmap_service.activity_heatmap_crud, "is_activity_owned_by", lambda *_: True)
     monkeypatch.setattr(
-        heatmap_service.activity_streams_integration,
-        "get_gps_waypoints_for_activities",
+        heatmap_service.activities_contributor_registry,
+        "read_gps_waypoints",
         lambda ids, _db: {ride: waypoints} if ids == [ride] else {},
     )
 
@@ -92,8 +93,8 @@ def test_build_heatmap_returns_every_recorded_point_by_default(monkeypatch) -> N
     )
     monkeypatch.setattr(heatmap_service.activity_heatmap_crud, "list_heatmap_activities", lambda *_a, **_k: [row])
     monkeypatch.setattr(
-        heatmap_service.activity_streams_integration,
-        "get_gps_waypoints_for_activities",
+        heatmap_service.activities_contributor_registry,
+        "read_gps_waypoints",
         lambda ids, _db: {ride: waypoints},
     )
 

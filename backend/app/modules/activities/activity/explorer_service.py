@@ -24,7 +24,7 @@ import core.logger as core_logger
 import modules.activities.activity.constants as activity_constants
 import modules.activities.activity.explorer_schema as explorer_schema
 import modules.activities.activity.heatmap_crud as activity_heatmap_crud
-import modules.activities.activity_streams.integration_service as activity_streams_integration
+import modules.activities.contributor_registry as activities_contributor_registry
 
 logger = core_logger.get_logger(__name__)
 
@@ -131,7 +131,7 @@ def build_explorer(
     rides = 0
     for offset in range(0, len(rows), _CHUNK):
         ids = [row.id for row in rows[offset : offset + _CHUNK]]
-        gps = activity_streams_integration.get_gps_waypoints_for_activities(ids, db)
+        gps = activities_contributor_registry.read_gps_waypoints(ids, db)
         for activity_id in ids:
             waypoints = gps.get(activity_id) or []
             points = [

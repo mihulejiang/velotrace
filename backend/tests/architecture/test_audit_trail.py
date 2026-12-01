@@ -131,6 +131,8 @@ _AUDITED_WRITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("auth/account_security/sessions_router.py", "delete_profile_session"): ("auth.session.revoke",),
     ("auth/account_security/sessions_router.py", "revoke_profile_sessions"): ("auth.session.revoke",),
     ("auth/authentication/public_router.py", "login_for_access_token"): ("auth.lockout.apply", "auth.session.login"),
+    # Single-user local mode: signs in through the same finish_login, which records the session login.
+    ("auth/authentication/public_router.py", "local_sign_in"): ("auth.session.login",),
     ("auth/authentication/public_router.py", "logout"): ("auth.session.logout",),
     ("auth/authentication/public_router.py", "refresh_token"): ("auth.session.refresh", "auth.session.refresh_reuse"),
     ("auth/authentication/public_router.py", "verify_mfa_and_login"): (

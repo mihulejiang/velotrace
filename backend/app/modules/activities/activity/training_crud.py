@@ -3,9 +3,10 @@
 import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import Row, Select, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.sql.elements import ColumnElement
 
 import modules.activities.activity.constants as activity_constants
@@ -15,10 +16,12 @@ import modules.activities.activity.query as activity_query
 
 _Activity = activity_models.Activity
 
-_TrainingRow = tuple[uuid.UUID, str | None, date, Decimal, int, int | None, int | None, int | None]
+# SQLAlchemy 2.1 types a statement and its rows by their column types, one parameter per column.
+_TrainingSelect = Select[uuid.UUID, str | None, date, Decimal, int, int | None, int | None, int | None]
+_TrainingRow = Row[uuid.UUID, str | None, date, Decimal, int, int | None, int | None, int | None]
 
 
-def _training_select(user_id: uuid.UUID) -> Select[_TrainingRow]:
+def _training_select(user_id: uuid.UUID) -> _TrainingSelect:
     """The training columns of a user's rides, with each ride's local start date."""
     local_date: ColumnElement[date] = func.date(activity_query.local_start_time_expression())
     return select(
@@ -36,7 +39,7 @@ def _training_select(user_id: uuid.UUID) -> Select[_TrainingRow]:
     )
 
 
-def _to_ref(row: Row[_TrainingRow]) -> activity_contracts.ActivityTrainingRef:
+def _to_ref(row: _TrainingRow) -> activity_contracts.ActivityTrainingRef:
     """Build the training reference of one selected row."""
     activity_id, name, local_date, timer, distance, elevation_gain, normalized_power, average_hr = row
     return activity_contracts.ActivityTrainingRef(
@@ -89,7 +92,7 @@ def get_record_refs(user_id: uuid.UUID, db: Session) -> dict[str, activity_contr
         The record ride per measure (``distance``, ``elevation_gain``, ``moving_time``); a measure no ride has a
         value for is absent.
     """
-    measures: dict[str, ColumnElement[object]] = {
+    measures: dict[str, InstrumentedAttribute[Any]] = {
         "distance": _Activity.distance,
         "elevation_gain": _Activity.elevation_gain,
         "moving_time": _Activity.total_timer_time,

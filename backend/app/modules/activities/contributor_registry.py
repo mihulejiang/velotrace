@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -15,6 +16,7 @@ _profile_global: dict[str, activities_contributors.ProfileGlobalContributor] = {
 _profile_installed = False
 _thumbnail_url_resolver: activities_contributors.ThumbnailUrlResolver | None = None
 _media_resolver: activities_contributors.ActivityMediaResolver | None = None
+_gps_waypoints_reader: activities_contributors.GpsWaypointsReader | None = None
 
 
 def register_activity_ingestion(contributor: activities_contributors.ActivityIngestionContributor) -> None:
@@ -207,9 +209,37 @@ def resolve_media(
     return _media_resolver(activity_ids, db)
 
 
+def register_gps_waypoints_reader(reader: activities_contributors.GpsWaypointsReader) -> None:
+    """Install the reader of several activities' GPS waypoints.
+
+    Args:
+        reader: Callable reading the waypoints of activity IDs.
+    """
+    global _gps_waypoints_reader
+    _gps_waypoints_reader = reader
+
+
+def read_gps_waypoints(activity_ids: list[uuid.UUID], db: Session) -> dict[uuid.UUID, list[dict[str, Any]]]:
+    """Return the GPS waypoints of several activities in one batch.
+
+    The seam that keeps the root ``activity`` package (heatmap, explorer squares and route places) from
+    importing ``activity_streams``, which itself depends on the root.
+
+    Args:
+        activity_ids: IDs of the activities, already scoped to the requester.
+        db: Database session.
+
+    Returns:
+        The waypoints keyed by activity ID, empty when there are no IDs or no installed streams subsystem.
+    """
+    if _gps_waypoints_reader is None or not activity_ids:
+        return {}
+    return _gps_waypoints_reader(activity_ids, db)
+
+
 def clear() -> None:
     """Remove every installed contributor."""
-    global _profile_installed, _thumbnail_url_resolver, _media_resolver
+    global _profile_installed, _thumbnail_url_resolver, _media_resolver, _gps_waypoints_reader
     _profile_installed = False
     _activity_ingestion.clear()
     _file_ingestion.clear()
@@ -217,3 +247,4 @@ def clear() -> None:
     _profile_global.clear()
     _thumbnail_url_resolver = None
     _media_resolver = None
+    _gps_waypoints_reader = None

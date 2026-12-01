@@ -1,5 +1,6 @@
 """Application-layer orchestration for activity heatmap tracks."""
 
+import itertools
 import math
 import uuid
 from datetime import date
@@ -11,7 +12,7 @@ import core.exceptions as core_exceptions
 import modules.activities.activity.constants as activity_constants
 import modules.activities.activity.heatmap_crud as activity_heatmap_crud
 import modules.activities.activity.heatmap_schema as activity_heatmap_schema
-import modules.activities.activity_streams.integration_service as activity_streams_integration
+import modules.activities.contributor_registry as activities_contributor_registry
 
 #: Closest spacing of points along a track when a caller asks for resampling, in metres.
 MIN_POINT_SPACING_M = 25.0
@@ -40,7 +41,7 @@ def _resample_by_distance(points: list[tuple[float, float]], max_points: int) ->
         Evenly spaced ``(lon, lat)`` points including both ends, rounded to 5 decimal places.
     """
     cumulative = [0.0]
-    for a, b in zip(points, points[1:], strict=False):
+    for a, b in itertools.pairwise(points):
         cumulative.append(cumulative[-1] + _haversine_m(a, b))
     total = cumulative[-1]
     if total <= 0 or max_points < 2:
@@ -144,7 +145,7 @@ def build_heatmap(
     if not rows:
         return activity_heatmap_schema.HeatmapResponse()
 
-    gps_by_activity = activity_streams_integration.get_gps_waypoints_for_activities(
+    gps_by_activity = activities_contributor_registry.read_gps_waypoints(
         [row.id for row in rows],
         db,
     )
@@ -223,6 +224,6 @@ def build_route_preview(
     """
     if not activity_heatmap_crud.is_activity_owned_by(activity_id, user_id, db):
         raise core_exceptions.NotFoundError("Activity not found")
-    waypoints = activity_streams_integration.get_gps_waypoints_for_activities([activity_id], db).get(activity_id)
+    waypoints = activities_contributor_registry.read_gps_waypoints([activity_id], db).get(activity_id)
     points = _extract_simplified_points(waypoints, ROUTE_PREVIEW_MAX_POINTS) if waypoints else []
     return activity_heatmap_schema.RoutePreviewResponse(id=activity_id, points=points if len(points) >= 2 else [])
