@@ -46,6 +46,21 @@ const bars = computed(() => {
 })
 
 const totals = computed(() => summary.value?.totals ?? null)
+
+/** The month with the most distance so far, or `null` before the first ride. */
+const best = computed(() => {
+  const rows = summary.value?.breakdown ?? []
+  const top = rows.reduce<(typeof rows)[number] | null>(
+    (acc, r) => (r.totalDistance > (acc?.totalDistance ?? 0) ? r : acc),
+    null,
+  )
+  return top
+    ? {
+        month: monthNameLabel(top.bucket, locale.value, 'short'),
+        dist: formatFixed(dist(top.totalDistance), 1),
+      }
+    : null
+})
 </script>
 
 <template>
@@ -83,26 +98,48 @@ const totals = computed(() => summary.value?.totals ?? null)
         </p>
       </div>
 
-      <div class="flex h-16 items-end gap-1" role="img" :aria-label="t('home.year.chartLabel')">
-        <span
-          v-for="bar in bars"
-          :key="bar.month"
-          class="flex h-full flex-1 items-end"
-          :title="bar.title"
-        >
+      <div class="flex flex-col gap-1.5">
+        <div class="flex h-16 items-end gap-1" role="img" :aria-label="t('home.year.chartLabel')">
           <span
-            class="w-full rounded-t-[3px] transition-[height] duration-700"
-            :class="
-              bar.pct === 0
-                ? 'h-0.5 bg-foreground/10'
-                : bar.current
-                  ? 'bg-linear-to-b from-primary to-primary/40'
-                  : 'bg-linear-to-b from-foreground/25 to-foreground/5'
-            "
-            :style="bar.pct > 0 ? { height: `${bar.pct}%` } : undefined"
-          />
-        </span>
+            v-for="bar in bars"
+            :key="bar.month"
+            class="flex h-full flex-1 items-end"
+            :title="bar.title"
+          >
+            <span
+              class="w-full rounded-t-[3px] transition-[height] duration-700"
+              :class="
+                bar.pct === 0
+                  ? 'h-0.5 bg-foreground/10'
+                  : bar.current
+                    ? 'bg-linear-to-b from-primary to-primary/40'
+                    : 'bg-linear-to-b from-foreground/25 to-foreground/5'
+              "
+              :style="bar.pct > 0 ? { height: `${bar.pct}%` } : undefined"
+            />
+          </span>
+        </div>
+        <!-- First, middle and current month under the bars; the rest would crowd a narrow card. -->
+        <div class="flex gap-1 text-[10px] text-muted-foreground tabular-nums">
+          <span
+            v-for="(bar, i) in bars"
+            :key="bar.month"
+            class="flex-1 text-center"
+            :class="bar.current && 'font-semibold text-primary'"
+          >
+            {{ i === 0 || bar.current || bar.month === 6 ? bar.month : '' }}
+          </span>
+        </div>
       </div>
+      <p
+        v-if="best"
+        class="flex items-center justify-between border-t border-(--surface-border) pt-3 text-hint"
+      >
+        <span>{{ t('home.year.bestMonth') }}</span>
+        <span class="font-semibold text-foreground tabular-nums"
+          >{{ best.month }} · {{ best.dist }} {{ unit }}</span
+        >
+      </p>
     </template>
   </Card>
 </template>

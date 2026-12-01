@@ -83,6 +83,12 @@
   "year": {
     "title": "{year} 年概览",
     "note": "{rides} 次骑行 · {hours} 小时 · 折合 {marathons} 个马拉松",
-    "chartLabel": "今年每月里程"
+    "chartLabel": "今年每月里程",
+    "bestMonth": "最佳月份"
+  },
+  "period": {
+    "lastWeek": "上周",
+    "lastMonth": "上月",
+    "ridesAndTime": "{rides} 次 · {hours} 小时"
   }
 }

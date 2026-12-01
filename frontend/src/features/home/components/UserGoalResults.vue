@@ -109,7 +109,7 @@ function barWidth(percentage: number): string {
 
 <template>
   <Card class="flex flex-col gap-3">
-    <h2 class="text-card-heading">{{ t('home.goals.title') }}</h2>
+    <h2 class="text-section-heading font-semibold">{{ t('home.goals.title') }}</h2>
 
     <!-- Loading -->
     <div v-if="isLoading" class="space-y-4" aria-busy="true">
@@ -139,14 +139,14 @@ function barWidth(percentage: number): string {
             class="size-4 shrink-0 text-muted-foreground"
             aria-hidden="true"
           />
-          <span class="min-w-0 flex-1 truncate text-item-title">{{ row.label }}</span>
-          <span class="text-caption">{{ percent(row.percentage) }}</span>
+          <span class="min-w-0 flex-1 truncate text-[13px] font-medium">{{ row.label }}</span>
+          <span class="text-[12px] font-semibold tabular-nums">{{ percent(row.percentage) }}</span>
         </div>
 
-        <div class="h-2 w-full overflow-hidden rounded-full bg-muted">
+        <div class="h-1.5 w-full overflow-hidden rounded-full bg-foreground/6">
           <div
             class="h-full rounded-full transition-all"
-            :class="row.reached ? 'bg-goal' : 'bg-brand'"
+            :class="row.reached ? 'bg-goal' : 'bg-linear-to-r from-primary/45 to-primary'"
             :style="{ width: barWidth(row.percentage) }"
           />
         </div>

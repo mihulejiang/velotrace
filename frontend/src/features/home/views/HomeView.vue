@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Activity as ActivityIcon, Plus, RefreshCw } from '@lucide/vue'
 
 import HomeYearCard from '@/features/home/components/HomeYearCard.vue'
-import UserDistanceStats from '@/features/home/components/UserDistanceStats.vue'
+import HomePeriodCard from '@/features/home/components/HomePeriodCard.vue'
 import UserGoalResults from '@/features/home/components/UserGoalResults.vue'
 import HomeActivityCard from '@/features/home/components/HomeActivityCard.vue'
 import HomeActivityCardSkeleton from '@/features/home/components/HomeActivityCardSkeleton.vue'
@@ -23,7 +23,6 @@ import {
   useUploadActivityFileMutation,
 } from '@/features/upload/composables/useUpload'
 import {
-  useActivityStatsQuery,
   useGoalResultsQuery,
   useRefreshActivitiesMutation,
   useUserActivitiesFeed,
@@ -42,8 +41,6 @@ const canRefresh = computed(
 )
 
 // --- Cycling stats (sidebar) ---
-const weekStats = useActivityStatsQuery(currentUserId, 'week')
-const monthStats = useActivityStatsQuery(currentUserId, 'month')
 
 // --- Goal results (sidebar, only once the viewer has set a goal) ---
 const goalResults = useGoalResultsQuery()
@@ -154,11 +151,9 @@ function onRefresh(): void {
       </Card>
 
       <div class="hidden flex-col gap-3 lg:flex">
-        <UserDistanceStats
-          :week-stats="weekStats.data.value"
-          :month-stats="monthStats.data.value"
+        <HomePeriodCard
           :units="units"
-          :is-loading="weekStats.isLoading.value || monthStats.isLoading.value"
+          :first-day-of-week="currentUser?.firstDayOfWeek ?? 'monday'"
         />
         <HomeYearCard :units="units" />
         <UserGoalResults

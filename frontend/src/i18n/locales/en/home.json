@@ -83,6 +83,12 @@
   "year": {
     "title": "{year} so far",
     "note": "{rides} rides · {hours} h · {marathons} marathons",
-    "chartLabel": "Distance per month this year"
+    "chartLabel": "Distance per month this year",
+    "bestMonth": "Best month"
+  },
+  "period": {
+    "lastWeek": "Last week",
+    "lastMonth": "Last month",
+    "ridesAndTime": "{rides} rides · {hours} h"
   }
 }
