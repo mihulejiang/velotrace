@@ -275,9 +275,12 @@ const ownerRoute = computed(() =>
             "
           >
             {{ stat.value }}
-            <span v-if="stat.unit" class="text-[11px] font-normal text-muted-foreground">{{
-              unitLabel(stat.unit)
-            }}</span>
+            <!-- Under the value on phones, where three columns leave no room for "km/h" beside it. -->
+            <span
+              v-if="stat.unit"
+              class="block text-[11px] leading-tight font-normal text-muted-foreground sm:inline"
+              >{{ unitLabel(stat.unit) }}</span
+            >
           </dd>
         </div>
       </dl>

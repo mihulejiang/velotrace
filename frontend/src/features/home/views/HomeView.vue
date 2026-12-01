@@ -20,7 +20,7 @@ import { useDisplayUnits } from '@/features/activities/composables/useActivityDe
 import { ACTIVITY_FILE_ACCEPT } from '@/features/upload/types'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { useActivitySummaryQuery } from '@/features/summary/composables/useSummary'
-import { currentMonth, monthStart } from '@/features/summary/utils/period'
+import { currentMonth, monthLabel, monthStart } from '@/features/summary/utils/period'
 import { rideLocalDay } from '@/utils/datetime'
 import { formatFixed } from '@/utils/formatNumber'
 import { kmToMiles } from '@/utils/units'
@@ -34,7 +34,7 @@ import {
   useUserActivitiesFeed,
 } from '@/features/home/composables/useHome'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { unitLabel } = useUnitFormat()
 const toasts = useToasts()
 
@@ -135,14 +135,20 @@ const monthStarts = computed(() => {
   return out
 })
 
-// This month at a glance, under the page title.
-const thisMonth = useActivitySummaryQuery('month', { date: monthStart(currentMonth()), type: null })
+// The newest month in the feed (this month before the first ride loads) at a glance under the title. It
+// stands in for that month's divider, so the first card and the sidebar start on the same line.
+const headerMonth = computed(() => monthStarts.value.get(0) ?? currentMonth())
+const headerMonthQuery = useActivitySummaryQuery('month', () => ({
+  date: monthStart(headerMonth.value),
+  type: null,
+}))
 const headerSummary = computed(() => {
-  const tot = thisMonth.data.value?.totals
+  const tot = headerMonthQuery.data.value?.totals
   if (!tot) return ''
   const imperial = units.value === 'imperial'
   const dist = imperial ? kmToMiles(tot.totalDistance / 1000) : tot.totalDistance / 1000
   return t('home.header.summary', {
+    month: monthLabel(`${headerMonth.value}-01`, locale.value),
     rides: tot.activityCount,
     distance: formatFixed(dist, 1),
     unit: unitLabel(imperial ? 'mi' : 'km'),
@@ -153,7 +159,7 @@ const headerSummary = computed(() => {
 <template>
   <div class="flex flex-col gap-3">
     <!-- Page header: what this page is, this month at a glance, and the actions. -->
-    <header class="flex flex-wrap items-end justify-between gap-3 px-1">
+    <header class="flex flex-wrap items-end justify-between gap-3">
       <div class="min-w-0">
         <h1 class="text-[22px] leading-tight font-semibold tracking-tight">
           {{ t('home.header.title') }}
@@ -191,11 +197,11 @@ const headerSummary = computed(() => {
     </header>
 
     <div class="grid grid-cols-1 gap-3 lg:grid-cols-12">
-      <!-- Sidebar: actions, cycling stats and goals. First on mobile, right on desktop. -->
+      <!-- Sidebar: cycling stats and goals, beside the feed on desktop (hidden on small screens). -->
       <aside
-        class="flex flex-col gap-3 lg:sticky lg:top-[4.25rem] lg:order-2 lg:col-span-4 lg:self-start 2xl:col-span-3"
+        class="hidden flex-col gap-3 lg:sticky lg:top-[4.25rem] lg:flex lg:order-2 lg:col-span-4 lg:self-start 2xl:col-span-3"
       >
-        <div class="hidden flex-col gap-3 lg:flex">
+        <div class="flex flex-col gap-3">
           <HomePeriodCard
             :units="units"
             :first-day-of-week="currentUser?.firstDayOfWeek ?? 'monday'"
@@ -251,7 +257,7 @@ const headerSummary = computed(() => {
 
           <template v-for="(activity, index) in activities" :key="activity.id">
             <HomeMonthDivider
-              v-if="monthStarts.has(index)"
+              v-if="index > 0 && monthStarts.has(index)"
               class="2xl:col-span-2"
               :month="monthStarts.get(index)!"
               :units="units"

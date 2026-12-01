@@ -94,6 +94,6 @@
   },
   "header": {
     "title": "骑行动态",
-    "summary": "本月 {rides} 次 · {distance} {unit}"
+    "summary": "{month} · {rides} 次 · {distance} {unit}"
   }
 }

@@ -94,6 +94,6 @@
   },
   "header": {
     "title": "Rides",
-    "summary": "This month: {rides} rides · {distance} {unit}"
+    "summary": "{month} · {rides} rides · {distance} {unit}"
   }
 }
