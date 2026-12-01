@@ -40,7 +40,8 @@
         "title": "Nothing here yet",
         "description": "Activities from people you follow will appear here."
       }
-    }
+    },
+    "monthSummary": "{rides} rides · {distance} {unit}"
   },
   "stats": {
     "title": "Cycling",
@@ -90,5 +91,9 @@
     "lastWeek": "Last week",
     "lastMonth": "Last month",
     "ridesAndTime": "{rides} rides · {hours} h"
+  },
+  "header": {
+    "title": "Rides",
+    "summary": "This month: {rides} rides · {distance} {unit}"
   }
 }

@@ -40,7 +40,8 @@
         "title": "暂无内容",
         "description": "您关注的人的活动将显示在这里。"
       }
-    }
+    },
+    "monthSummary": "{rides} 次 · {distance} {unit}"
   },
   "stats": {
     "title": "骑行",
@@ -90,5 +91,9 @@
     "lastWeek": "上周",
     "lastMonth": "上月",
     "ridesAndTime": "{rides} 次 · {hours} 小时"
+  },
+  "header": {
+    "title": "骑行动态",
+    "summary": "本月 {rides} 次 · {distance} {unit}"
   }
 }

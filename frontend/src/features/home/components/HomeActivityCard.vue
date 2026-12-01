@@ -19,11 +19,13 @@ import UserAvatar from '@/components/UserAvatar.vue'
 import ActivityActionsMenu from '@/features/activities/components/ActivityActionsMenu.vue'
 import ActivityGallery from '@/features/activities/components/ActivityGallery.vue'
 import ActivityRoutePreview from '@/features/activities/components/ActivityRoutePreview.vue'
-import ActivityMetricsGrid from '@/features/activities/components/ActivityMetricsGrid.vue'
 import { INTEGRATION_LOGOS } from '@/constants/integrationLogos'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useActivityOwnerQuery } from '@/features/activities/composables/useActivityDetail'
 import { formatZonedDateTime } from '@/utils/datetime'
+import { metricPillValueVariants } from '@/components/ui/metric-pill'
+import { useUnitFormat } from '@/composables/useUnitFormat'
+import { buildActivityMetrics } from '@/features/activities/utils/metrics'
 import {
   activityTypeIsVirtual,
   presentActivityType,
@@ -45,6 +47,7 @@ const props = defineProps<{
 }>()
 
 const { t, locale } = useI18n()
+const { unitLabel } = useUnitFormat()
 
 const { data: currentUser } = useCurrentUser()
 const ownerQuery = useActivityOwnerQuery(() => props.activity)
@@ -115,6 +118,21 @@ const garminUrl = computed(() =>
 
 const metricVisibility = computed(() => buildMetricVisibility(props.activity, props.currentUserId))
 
+/** The card leads with distance; three more figures sit under it, the rest are on the activity page. */
+const CARD_STATS = ['time', 'avgSpeed', 'elevationGain'] as const
+const metrics = computed(() => {
+  const tiles = buildActivityMetrics(props.activity, props.units, metricVisibility.value)
+  const distance = tiles.find((tile) => tile.key === 'distance') ?? null
+  const rest = tiles.filter((tile) => tile.key !== 'distance')
+  const picked = CARD_STATS.flatMap((key) => rest.filter((tile) => tile.key === key))
+  // A ride without one of the three (no elevation, say) fills the row from the remaining figures.
+  const stats = [...picked, ...rest.filter((tile) => !picked.includes(tile))].slice(0, 3)
+  return { distance, stats }
+})
+
+/** Every ride is a ride: only another kind of activity needs its type spelled out. */
+const showTypeBadge = computed(() => presentation.value.badge !== 'cycling')
+
 /** Whether the viewer may see this activity's map (owners always can). */
 const canSeeMap = computed(() => canViewField(props.activity, 'hideMap', props.currentUserId))
 
@@ -130,7 +148,7 @@ const ownerRoute = computed(() =>
   <Card
     :class="
       cn(
-        'relative isolate flex flex-col gap-2 overflow-hidden transition-colors hover:border-foreground/15',
+        'relative isolate flex flex-col gap-3 overflow-hidden transition-[translate,border-color] duration-300 hover:-translate-y-0.5 hover:border-(--surface-border-hover)',
         activity.isHidden && 'border-effort/60',
       )
     "
@@ -161,8 +179,22 @@ const ownerRoute = computed(() =>
               ><bdi>{{ owner ? owner.name : t('activities.athlete') }}</bdi></span
             >
           </p>
-          <div :class="cn('flex flex-wrap items-center gap-2', !isOwner && 'mt-1')">
-            <ActivityTypeBadge :type="presentation.badge" :icon="presentation.icon">
+          <p v-if="dateTimeLabel || locationLabel" class="text-hint tabular-nums">
+            <span v-if="dateTimeLabel">{{ dateTimeLabel }}</span>
+            <span v-if="dateTimeLabel && locationLabel"> · </span>
+            <span v-if="locationLabel">{{ locationLabel }}</span>
+          </p>
+          <div
+            v-if="
+              showTypeBadge || isVirtual || activity.visibility !== 'private' || activity.isHidden
+            "
+            :class="cn('mt-1.5 flex flex-wrap items-center gap-2')"
+          >
+            <ActivityTypeBadge
+              v-if="showTypeBadge"
+              :type="presentation.badge"
+              :icon="presentation.icon"
+            >
               {{ t(presentation.labelKey) }}
             </ActivityTypeBadge>
             <Badge v-if="isVirtual" variant="outline">{{ t('activities.virtual') }}</Badge>
@@ -174,11 +206,6 @@ const ownerRoute = computed(() =>
               t('activities.hidden')
             }}</Badge>
           </div>
-          <p v-if="dateTimeLabel || locationLabel" class="mt-1 text-caption">
-            <span v-if="dateTimeLabel">{{ dateTimeLabel }}</span>
-            <span v-if="dateTimeLabel && locationLabel"> · </span>
-            <span v-if="locationLabel">{{ locationLabel }}</span>
-          </p>
         </div>
       </div>
 
@@ -208,7 +235,10 @@ const ownerRoute = computed(() =>
     </div>
 
     <!-- Title -->
-    <RouterLink :to="activityRoute" class="text-card-heading hover:underline">
+    <RouterLink
+      :to="activityRoute"
+      class="-mt-1 max-w-[58%] truncate text-[17px] font-semibold tracking-tight hover:underline"
+    >
       {{ activity.name }}
     </RouterLink>
 
@@ -220,13 +250,38 @@ const ownerRoute = computed(() =>
       class="text-body"
     />
 
-    <!-- Metrics -->
-    <ActivityMetricsGrid
-      :activity="activity"
-      :units="units"
-      :visibility="metricVisibility"
-      class="pr-[30%]"
-    />
+    <!-- Distance leads; three figures under it, each keeping its own colour. -->
+    <div class="flex max-w-[58%] flex-col gap-3">
+      <p v-if="metrics.distance" class="flex items-baseline gap-1.5">
+        <span class="text-kpi text-primary">{{ metrics.distance.value }}</span>
+        <span v-if="metrics.distance.unit" class="text-unit">{{
+          unitLabel(metrics.distance.unit)
+        }}</span>
+      </p>
+      <dl
+        v-if="metrics.stats.length > 0"
+        class="grid grid-cols-3 border-t border-(--surface-border) pt-2.5"
+      >
+        <div
+          v-for="(stat, i) in metrics.stats"
+          :key="stat.key"
+          class="min-w-0"
+          :class="i > 0 && 'border-s border-(--surface-border) ps-3'"
+        >
+          <dt class="truncate text-[11px] text-muted-foreground">{{ t(stat.labelKey) }}</dt>
+          <dd
+            :class="
+              cn(metricPillValueVariants({ accent: stat.accent }), 'text-[17px] leading-snug')
+            "
+          >
+            {{ stat.value }}
+            <span v-if="stat.unit" class="text-[11px] font-normal text-muted-foreground">{{
+              unitLabel(stat.unit)
+            }}</span>
+          </dd>
+        </div>
+      </dl>
+    </div>
 
     <!-- Photos only: the route preview above replaces the static map thumbnail. -->
     <ActivityGallery

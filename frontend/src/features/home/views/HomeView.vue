@@ -4,12 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { Activity as ActivityIcon, Plus, RefreshCw } from '@lucide/vue'
 
 import HomeYearCard from '@/features/home/components/HomeYearCard.vue'
+import HomeMonthDivider from '@/features/home/components/HomeMonthDivider.vue'
 import HomePeriodCard from '@/features/home/components/HomePeriodCard.vue'
 import UserGoalResults from '@/features/home/components/UserGoalResults.vue'
 import HomeActivityCard from '@/features/home/components/HomeActivityCard.vue'
 import HomeActivityCardSkeleton from '@/features/home/components/HomeActivityCardSkeleton.vue'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
 import { cn } from '@/lib/utils'
@@ -18,6 +18,12 @@ import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useDisplayUnits } from '@/features/activities/composables/useActivityDetail'
 import { ACTIVITY_FILE_ACCEPT } from '@/features/upload/types'
+import { useUnitFormat } from '@/composables/useUnitFormat'
+import { useActivitySummaryQuery } from '@/features/summary/composables/useSummary'
+import { currentMonth, monthStart } from '@/features/summary/utils/period'
+import { rideLocalDay } from '@/utils/datetime'
+import { formatFixed } from '@/utils/formatNumber'
+import { kmToMiles } from '@/utils/units'
 import {
   uploadErrorMessage,
   useUploadActivityFileMutation,
@@ -29,6 +35,7 @@ import {
 } from '@/features/home/composables/useHome'
 
 const { t } = useI18n()
+const { unitLabel } = useUnitFormat()
 const toasts = useToasts()
 
 const { data: currentUser } = useCurrentUser()
@@ -114,22 +121,50 @@ function onRefresh(): void {
     onError: () => toasts.error(t('home.refresh.error')),
   })
 }
+
+/** Feed index → month (`YYYY-MM`) for each ride that opens a new month, so the feed reads by month. */
+const monthStarts = computed(() => {
+  const out = new Map<number, string>()
+  let last = ''
+  activities.value.forEach((activity, index) => {
+    const day = rideLocalDay(activity.startTime, activity.timezone)
+    const month = /^\d{4}-\d{2}/.test(day) ? day.slice(0, 7) : ''
+    if (month && month !== last) out.set(index, month)
+    last = month || last
+  })
+  return out
+})
+
+// This month at a glance, under the page title.
+const thisMonth = useActivitySummaryQuery('month', { date: monthStart(currentMonth()), type: null })
+const headerSummary = computed(() => {
+  const tot = thisMonth.data.value?.totals
+  if (!tot) return ''
+  const imperial = units.value === 'imperial'
+  const dist = imperial ? kmToMiles(tot.totalDistance / 1000) : tot.totalDistance / 1000
+  return t('home.header.summary', {
+    rides: tot.activityCount,
+    distance: formatFixed(dist, 1),
+    unit: unitLabel(imperial ? 'mi' : 'km'),
+  })
+})
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-3 lg:grid-cols-12">
-    <!-- Sidebar: actions, cycling stats and goals. First on mobile, right on desktop. -->
-    <aside
-      class="flex flex-col gap-3 lg:sticky lg:top-[4.25rem] lg:order-2 lg:col-span-4 lg:self-start 2xl:col-span-3"
-    >
-      <Card class="flex flex-col gap-2">
-        <Button :disabled="uploadMutation.isPending.value" @click="pickFile">
-          <Plus class="size-4" aria-hidden="true" />
-          {{ uploadMutation.isPending.value ? t('home.upload.uploading') : t('home.addActivity') }}
-        </Button>
+  <div class="flex flex-col gap-3">
+    <!-- Page header: what this page is, this month at a glance, and the actions. -->
+    <header class="flex flex-wrap items-end justify-between gap-3 px-1">
+      <div class="min-w-0">
+        <h1 class="text-[22px] leading-tight font-semibold tracking-tight">
+          {{ t('home.header.title') }}
+        </h1>
+        <p class="mt-1 text-hint tabular-nums">{{ headerSummary }}</p>
+      </div>
+      <div class="flex items-center gap-2">
         <Button
           v-if="canRefresh"
           variant="outline"
+          class="rounded-full"
           :disabled="refreshMutation.isPending.value"
           @click="onRefresh"
         >
@@ -141,6 +176,10 @@ function onRefresh(): void {
             refreshMutation.isPending.value ? t('home.refresh.refreshing') : t('home.refresh.label')
           }}
         </Button>
+        <Button class="rounded-full" :disabled="uploadMutation.isPending.value" @click="pickFile">
+          <Plus class="size-4" aria-hidden="true" />
+          {{ uploadMutation.isPending.value ? t('home.upload.uploading') : t('home.addActivity') }}
+        </Button>
         <input
           ref="fileInput"
           type="file"
@@ -148,77 +187,90 @@ function onRefresh(): void {
           :accept="acceptedFileTypes"
           @change="onFileChange"
         />
-      </Card>
-
-      <div class="hidden flex-col gap-3 lg:flex">
-        <HomePeriodCard
-          :units="units"
-          :first-day-of-week="currentUser?.firstDayOfWeek ?? 'monday'"
-        />
-        <HomeYearCard :units="units" />
-        <UserGoalResults
-          v-if="showGoals"
-          :goals="goalResults.data.value ?? []"
-          :units="units"
-          :is-loading="goalResults.isLoading.value"
-        />
       </div>
-    </aside>
+    </header>
 
-    <!-- Feed: one column, two side by side on wide screens so cards keep a sensible width. -->
-    <section
-      class="grid content-start gap-3 lg:order-1 lg:col-span-8 2xl:col-span-9 2xl:grid-cols-2"
-    >
-      <!-- Loading -->
-      <div v-if="isPending" class="grid gap-3 2xl:col-span-2 2xl:grid-cols-2" aria-busy="true">
-        <HomeActivityCardSkeleton v-for="n in 4" :key="n" />
-      </div>
-
-      <!-- Error -->
-      <ErrorState
-        v-else-if="isError"
-        class="2xl:col-span-2"
-        :title="t('home.feed.error.title')"
-        :description="t('home.feed.error.description')"
-        @retry="refetchFeed"
+    <div class="grid grid-cols-1 gap-3 lg:grid-cols-12">
+      <!-- Sidebar: actions, cycling stats and goals. First on mobile, right on desktop. -->
+      <aside
+        class="flex flex-col gap-3 lg:sticky lg:top-[4.25rem] lg:order-2 lg:col-span-4 lg:self-start 2xl:col-span-3"
       >
-        <template #action="{ retry }">
-          <Button variant="outline" @click="retry">{{ t('home.feed.error.retry') }}</Button>
-        </template>
-      </ErrorState>
-
-      <!-- Empty -->
-      <EmptyState
-        v-else-if="isEmpty && !showUploadPlaceholder"
-        class="2xl:col-span-2"
-        :title="t('home.feed.empty.mine.title')"
-        :description="t('home.feed.empty.mine.description')"
-      >
-        <template #icon>
-          <ActivityIcon class="size-8" aria-hidden="true" />
-        </template>
-      </EmptyState>
-
-      <!-- Feed -->
-      <template v-else>
-        <!-- Placeholder for an activity currently being uploaded. -->
-        <HomeActivityCardSkeleton v-if="showUploadPlaceholder" />
-
-        <HomeActivityCard
-          v-for="activity in activities"
-          :key="activity.id"
-          :activity="activity"
-          :units="units"
-          :current-user-id="currentUserId"
-        />
-
-        <!-- Infinite-scroll sentinel + accessible manual fallback. -->
-        <div v-if="hasNextPage" ref="sentinel" class="flex justify-center 2xl:col-span-2">
-          <Button variant="ghost" :disabled="isFetchingNextPage" @click="fetchNextPage">
-            {{ isFetchingNextPage ? t('home.feed.loading') : t('home.feed.loadMore') }}
-          </Button>
+        <div class="hidden flex-col gap-3 lg:flex">
+          <HomePeriodCard
+            :units="units"
+            :first-day-of-week="currentUser?.firstDayOfWeek ?? 'monday'"
+          />
+          <HomeYearCard :units="units" />
+          <UserGoalResults
+            v-if="showGoals"
+            :goals="goalResults.data.value ?? []"
+            :units="units"
+            :is-loading="goalResults.isLoading.value"
+          />
         </div>
-      </template>
-    </section>
+      </aside>
+
+      <!-- Feed: one column, two side by side on wide screens so cards keep a sensible width. -->
+      <section
+        class="grid content-start gap-3 lg:order-1 lg:col-span-8 2xl:col-span-9 2xl:grid-cols-2"
+      >
+        <!-- Loading -->
+        <div v-if="isPending" class="grid gap-3 2xl:col-span-2 2xl:grid-cols-2" aria-busy="true">
+          <HomeActivityCardSkeleton v-for="n in 4" :key="n" />
+        </div>
+
+        <!-- Error -->
+        <ErrorState
+          v-else-if="isError"
+          class="2xl:col-span-2"
+          :title="t('home.feed.error.title')"
+          :description="t('home.feed.error.description')"
+          @retry="refetchFeed"
+        >
+          <template #action="{ retry }">
+            <Button variant="outline" @click="retry">{{ t('home.feed.error.retry') }}</Button>
+          </template>
+        </ErrorState>
+
+        <!-- Empty -->
+        <EmptyState
+          v-else-if="isEmpty && !showUploadPlaceholder"
+          class="2xl:col-span-2"
+          :title="t('home.feed.empty.mine.title')"
+          :description="t('home.feed.empty.mine.description')"
+        >
+          <template #icon>
+            <ActivityIcon class="size-8" aria-hidden="true" />
+          </template>
+        </EmptyState>
+
+        <!-- Feed -->
+        <template v-else>
+          <!-- Placeholder for an activity currently being uploaded. -->
+          <HomeActivityCardSkeleton v-if="showUploadPlaceholder" />
+
+          <template v-for="(activity, index) in activities" :key="activity.id">
+            <HomeMonthDivider
+              v-if="monthStarts.has(index)"
+              class="2xl:col-span-2"
+              :month="monthStarts.get(index)!"
+              :units="units"
+            />
+            <HomeActivityCard
+              :activity="activity"
+              :units="units"
+              :current-user-id="currentUserId"
+            />
+          </template>
+
+          <!-- Infinite-scroll sentinel + accessible manual fallback. -->
+          <div v-if="hasNextPage" ref="sentinel" class="flex justify-center 2xl:col-span-2">
+            <Button variant="ghost" :disabled="isFetchingNextPage" @click="fetchNextPage">
+              {{ isFetchingNextPage ? t('home.feed.loading') : t('home.feed.loadMore') }}
+            </Button>
+          </div>
+        </template>
+      </section>
+    </div>
   </div>
 </template>
