@@ -96,8 +96,8 @@ import { FILM_PIXEL_RATIO, FilmMap } from '../utils/filmRenderer'
 import { activeCards, buildFilmScript, type FilmScript } from '../utils/filmScript'
 import { prepareFilmTrack, sampleAtDistance } from '../utils/filmTrack'
 
-const FPS = 30
 const DURATIONS = [15, 30, 60] as const
+const FRAME_RATES = [30, 60] as const
 const ACCENT = '#2dd4a7'
 
 const route = useRoute()
@@ -195,6 +195,7 @@ watch(
 )
 const aspect = computed(() => edits.value.aspect)
 const durationS = computed(() => edits.value.durationS)
+const fps = computed(() => edits.value.fps)
 const showDashboard = computed(() => edits.value.showDashboard)
 const style = computed(() => FILM_TEMPLATES[edits.value.template])
 const basemap = ref<BasemapId>('satellite')
@@ -327,7 +328,7 @@ const script = computed<FilmScript | null>(() =>
   canShowRoute.value
     ? buildFilmScript(track.value, filmEvents.value, {
         durationS: durationS.value,
-        fps: FPS,
+        fps: fps.value,
         style: style.value,
         holdOverrides: edits.value.holds,
         cardShifts: edits.value.shifts,
@@ -672,7 +673,7 @@ function drawOverlay(
 function renderPreview(): void {
   if (!mapReady.value || !filmMap || frames.value.length === 0 || exporting.value) return
   // Between two export frames the preview blends them, so it moves at the display's own rate.
-  const frame = frameAtTime(frames.value, currentT.value, FPS)
+  const frame = frameAtTime(frames.value, currentT.value, fps.value)
   filmMap.setFrame(frame.camera, frame.distanceM)
   const ctx = overlay.value?.getContext('2d')
   if (!ctx) return
@@ -751,7 +752,7 @@ async function startExport(): Promise<void> {
     const result = await exportFilm({
       width,
       height,
-      fps: FPS,
+      fps: fps.value,
       frameCount: frames.value.length,
       signal: exportAbort.signal,
       audio: music.mixed.value,
@@ -771,7 +772,7 @@ async function startExport(): Promise<void> {
     const link = document.createElement('a')
     const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
     link.href = url
-    link.download = `velotrace-${day}-${aspect.value}-${s.durationS}s.mp4`
+    link.download = `velotrace-${day}-${aspect.value}-${s.durationS}s${fps.value === 60 ? '-60fps' : ''}.mp4`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 5000)
     if (result.incompleteFrames > 0) {
@@ -1112,6 +1113,24 @@ const chip = (active: boolean) =>
               {{ t('film.seconds', { n: d }) }}
             </button>
           </div>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <Label>{{ t('film.fps.label') }}</Label>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="r in FRAME_RATES"
+              :key="r"
+              type="button"
+              class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+              :class="chip(fps === r)"
+              :disabled="exporting"
+              @click="edits.fps = r"
+            >
+              {{ t('film.fps.option', { n: r }) }}
+            </button>
+          </div>
+          <p class="text-hint">{{ t('film.fps.hint') }}</p>
         </div>
 
         <div class="flex flex-col gap-2">

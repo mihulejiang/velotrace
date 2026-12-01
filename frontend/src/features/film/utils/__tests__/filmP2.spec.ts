@@ -349,6 +349,13 @@ describe('stored edits', () => {
     expect(parseFilmEdits('not json')).toEqual(DEFAULT_FILM_EDITS)
     expect(parseFilmEdits(null)).toEqual(DEFAULT_FILM_EDITS)
   })
+
+  it('keeps a 30 or 60 fps frame rate and defaults to 30', () => {
+    expect(DEFAULT_FILM_EDITS.fps).toBe(30)
+    expect(parseFilmEdits(JSON.stringify({ fps: 60 })).fps).toBe(60)
+    expect(parseFilmEdits(JSON.stringify({ fps: 24 })).fps).toBe(30)
+    expect(parseFilmEdits(JSON.stringify({})).fps).toBe(30)
+  })
 })
 
 // Keep the type import used.

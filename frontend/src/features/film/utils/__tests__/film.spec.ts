@@ -408,3 +408,26 @@ describe('filmContent', () => {
     expect(downsampleProfile(RIDE, 100)!.d.length).toBeLessThanOrEqual(101)
   })
 })
+
+describe('film frame rate', () => {
+  it('lays out a 60 fps film with twice the frames and the same camera at the same moment', () => {
+    const events = detectFilmEvents(RIDE, [], START_MS)
+    const overview: FilmCamera = { center: [116, 40.045], zoom: 11, bearing: -15, pitch: 45 }
+    const at = (fps: number) => {
+      const script = buildFilmScript(RIDE, events, { durationS: 15, fps })
+      return {
+        script,
+        frames: buildFilmFrames(script, RIDE, events, { overview, portrait: false }),
+      }
+    }
+    const f30 = at(30)
+    const f60 = at(60)
+    expect(f60.script.frameCount).toBe(900)
+    expect(f60.frames).toHaveLength(900)
+    const a = f30.frames[200]!
+    const b = f60.frames[400]!
+    expect(b.t).toBeCloseTo(a.t, 9)
+    expect(b.distanceM).toBeCloseTo(a.distanceM, 0)
+    expect(Math.abs(bearingDelta(a.camera.bearing, b.camera.bearing))).toBeLessThan(1)
+  })
+})

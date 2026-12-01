@@ -17,6 +17,11 @@
     "portrait": "9:16 vertical"
   },
   "duration": "Length",
+  "fps": {
+    "label": "Frame rate",
+    "option": "{n} fps",
+    "hint": "60 fps moves more smoothly and takes about twice as long to export."
+  },
   "seconds": "{n} s",
   "basemap": "Map",
   "color": "Route colour",

@@ -5,6 +5,8 @@ export interface FilmEdits {
   template: FilmTemplateId
   aspect: 'landscape' | 'portrait'
   durationS: 15 | 30 | 60
+  /** Export frame rate: 60 is smoother and takes about twice as long to export. */
+  fps: 30 | 60
   title: string
   hook: string
   showDashboard: boolean
@@ -31,6 +33,7 @@ export const DEFAULT_FILM_EDITS: FilmEdits = {
   template: 'documentary',
   aspect: 'landscape',
   durationS: 30,
+  fps: 30,
   title: '',
   hook: '',
   showDashboard: true,
@@ -91,6 +94,7 @@ export function parseFilmEdits(raw: string | null): FilmEdits {
     ),
     aspect: pick(data.aspect, (v) => v === 'landscape' || v === 'portrait', d.aspect),
     durationS: pick(data.durationS, (v) => v === 15 || v === 30 || v === 60, d.durationS),
+    fps: pick(data.fps, (v) => v === 30 || v === 60, d.fps),
     title: pick(data.title, (v) => typeof v === 'string', d.title),
     hook: pick(data.hook, (v) => typeof v === 'string', d.hook),
     showDashboard: pick(data.showDashboard, (v) => typeof v === 'boolean', d.showDashboard),

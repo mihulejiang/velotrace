@@ -17,6 +17,11 @@
     "portrait": "9:16 竖屏"
   },
   "duration": "时长",
+  "fps": {
+    "label": "帧率",
+    "option": "{n} 帧",
+    "hint": "60 帧画面更流畅，导出耗时约为 30 帧的两倍。"
+  },
   "seconds": "{n} 秒",
   "basemap": "底图",
   "color": "路线着色",
