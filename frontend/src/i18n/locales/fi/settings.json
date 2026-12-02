@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Ei saa olla lyhyempi kuin joutenolon aikakatkaisu.",
       "accessNotBelowIdle": "Täytyy olla lyhyempi kuin joutenolon aikakatkaisu."
     },
-    "retention": {
-      "title": "Tietojen säilytys",
-      "readNotifications": "Poista luetut ilmoitukset, kun on kulunut (päivää)",
-      "readNotificationsHint": "0 säilyttää luetut ilmoitukset ikuisesti. Lukemattomia ilmoituksia ei koskaan poisteta."
-    },
     "signup": {
       "title": "Rekisteröityminen",
       "enabled": "Salli uusien käyttäjien rekisteröityminen",
@@ -1297,15 +1292,6 @@
         "wrong_account": "arkisto vietiin toiselta tililtä. Mitään ei tuotu.",
         "older_version": "arkisto vietiin Endurainin vanhemmalla versiolla. Mitään ei tuotu."
       }
-    },
-    "blockedUsers": {
-      "title": "Estetyt käyttäjät",
-      "subtitle": "Estetyt käyttäjät eivät voi pyytää lupaa seurata sinua. Käyttäjän estäminen poistaa myös kaikki teidän väliset seuraamiset.",
-      "empty": "Et ole estänyt ketään.",
-      "unblock": "Poista esto",
-      "unblockError": "Käyttäjän eston poistaminen epäonnistui. Yritä uudelleen.",
-      "loadError": "Estettyjen käyttäjien lataaminen epäonnistui.",
-      "retry": "Yritä uudelleen"
     },
     "tabs": {
       "label": "Profiilin osiot",

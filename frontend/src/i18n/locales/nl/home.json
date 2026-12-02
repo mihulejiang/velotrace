@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Feed-bereik",
     "myActivities": "Mijn activiteiten",
-    "following": "Gevolgde gebruikers",
     "loadMore": "Meer laden",
     "loading": "Laden…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Nog geen activiteiten",
         "description": "Voeg een activiteit toe of verbind een integratie om te beginnen."
-      },
-      "following": {
-        "title": "Hier is nog niets",
-        "description": "Activiteiten van mensen die je volgt verschijnen hier."
       }
     }
   },

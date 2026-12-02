@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Hírfolyam köre",
     "myActivities": "Saját tevékenységeim",
-    "following": "Követett",
     "loadMore": "Több betöltése",
     "loading": "Betöltés…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Még nincs tevékenység",
         "description": "Adj hozzá egy tevékenységet, vagy csatlakoztass egy integrációt a kezdéshez."
-      },
-      "following": {
-        "title": "Itt még nincs semmi",
-        "description": "Az általad követett emberek tevékenységei itt jelennek meg."
       }
     }
   },

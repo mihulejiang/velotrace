@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Ne sme biti kraći od isteka zbog neaktivnosti.",
       "accessNotBelowIdle": "Mora biti kraći od isteka zbog neaktivnosti."
     },
-    "retention": {
-      "title": "Čuvanje podataka",
-      "readNotifications": "Obriši pročitana obaveštenja nakon (dana)",
-      "readNotificationsHint": "0 zauvek zadržava pročitana obaveštenja. Nepročitana obaveštenja se nikada ne brišu."
-    },
     "signup": {
       "title": "Registracija",
       "enabled": "Dozvoli registracije novih korisnika",
@@ -1297,15 +1292,6 @@
         "wrong_account": "arhiva je izvezena sa drugog naloga. Ništa nije uvezeno.",
         "older_version": "arhivu je izvezla starija verzija Endurain-a. Ništa nije uvezeno."
       }
-    },
-    "blockedUsers": {
-      "title": "Blokirani korisnici",
-      "subtitle": "Blokirani korisnici ne mogu zatražiti da vas prate. Blokiranjem nekoga uklanja se i svako praćenje između vas.",
-      "empty": "Niste blokirali nikoga.",
-      "unblock": "Odblokiraj",
-      "unblockError": "Nije moguće odblokirati ovog korisnika. Pokušajte ponovo.",
-      "loadError": "Nije moguće učitati blokirane korisnike.",
-      "retry": "Pokušaj ponovo"
     },
     "tabs": {
       "label": "Odeljci profila",

@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Ei tohi olla lühem kui tegevusetuse ajalõpp.",
       "accessNotBelowIdle": "Peab olema lühem kui tegevusetuse ajalõpp."
     },
-    "retention": {
-      "title": "Andmete säilitamine",
-      "readNotifications": "Kustuta loetud teavitused pärast (päeva)",
-      "readNotificationsHint": "0 säilitab loetud teavitused igaveseks. Lugemata teavitusi ei kustutata kunagi."
-    },
     "signup": {
       "title": "Registreerimine",
       "enabled": "Luba uute kasutajate registreerumine",
@@ -1297,15 +1292,6 @@
         "wrong_account": "arhiiv eksporditi teisest kontost. Midagi ei imporditud.",
         "older_version": "arhiiv eksporditi Enduraini vanema versiooniga. Midagi ei imporditud."
       }
-    },
-    "blockedUsers": {
-      "title": "Blokeeritud kasutajad",
-      "subtitle": "Blokeeritud kasutajad ei saa sind jälgimiseks paluda. Kasutaja blokeerimine eemaldab ka kõik teie vahelised jälgimised.",
-      "empty": "Sa ei ole kedagi blokeerinud.",
-      "unblock": "Eemalda blokeering",
-      "unblockError": "Selle kasutaja blokeeringut ei õnnestunud eemaldada. Proovi uuesti.",
-      "loadError": "Sinu blokeeritud kasutajaid ei õnnestunud laadida.",
-      "retry": "Proovi uuesti"
     },
     "tabs": {
       "label": "Profiili jaotised",

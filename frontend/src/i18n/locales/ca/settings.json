@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "No pot ser inferior al temps d'inactivitat.",
       "accessNotBelowIdle": "Ha de ser inferior al temps d'inactivitat."
     },
-    "retention": {
-      "title": "Conservació de dades",
-      "readNotifications": "Elimina les notificacions llegides després de (dies)",
-      "readNotificationsHint": "0 conserva les notificacions llegides per sempre. Les notificacions no llegides mai s'eliminen."
-    },
     "signup": {
       "title": "Registre",
       "enabled": "Permet nous registres d'usuaris",
@@ -1297,15 +1292,6 @@
         "wrong_account": "l'arxiu s'ha exportat des d'un altre compte. No s'ha importat res.",
         "older_version": "l'arxiu s'ha exportat des d'una versió anterior d'Endurain. No s'ha importat res."
       }
-    },
-    "blockedUsers": {
-      "title": "Usuaris blocats",
-      "subtitle": "Els usuaris blocats no poden sol·licitar seguir-te. Bloquejar algú també elimina qualsevol seguiment entre vosaltres.",
-      "empty": "No has bloquejat ningú.",
-      "unblock": "Desbloqueja",
-      "unblockError": "No s'ha pogut desbloquejar aquest usuari. Torna-ho a intentar.",
-      "loadError": "No s'han pogut carregar els teus usuaris blocats.",
-      "retry": "Torna-ho a intentar"
     },
     "tabs": {
       "label": "Seccions del perfil",

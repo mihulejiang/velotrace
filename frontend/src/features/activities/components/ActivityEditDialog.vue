@@ -146,11 +146,17 @@ const activityTypeOptions = computed(() => {
   }))
 })
 
-const visibilityOptions: { value: ActivityVisibility; labelKey: string }[] = [
+/**
+ * Single-rider app: "followers" is not offered. It stays listed only for an activity that already
+ * carries it, so the select never shows a blank value.
+ */
+const visibilityOptions = computed<{ value: ActivityVisibility; labelKey: string }[]>(() => [
   { value: 'public', labelKey: 'activities.visibility.public' },
-  { value: 'followers', labelKey: 'activities.visibility.followers' },
+  ...(props.activity.visibility === 'followers'
+    ? [{ value: 'followers' as const, labelKey: 'activities.visibility.followers' }]
+    : []),
   { value: 'private', labelKey: 'activities.visibility.private' },
-]
+])
 
 /** The per-metric "hide from others" toggles, mirroring v1's edit modal. */
 const privacyFields = [

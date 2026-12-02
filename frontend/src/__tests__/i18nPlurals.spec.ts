@@ -10,8 +10,6 @@ afterEach(() => {
 
 describe('English plural forms', () => {
   it.each([
-    ['notifications.badge', 1, '1 unread notification'],
-    ['notifications.badge', 3, '3 unread notifications'],
     ['activities.list.resultCount', 1, '1 activity'],
     ['activities.list.resultCount', 12, '12 activities'],
     ['settings.goals.count', 1, 'There is a total of 1 goal:'],
@@ -21,7 +19,7 @@ describe('English plural forms', () => {
   })
 
   it('uses the plural form for zero', () => {
-    expect(t('notifications.badge', { count: 0 })).toBe('0 unread notifications')
+    expect(t('activities.list.resultCount', { count: 0 })).toBe('0 activities')
   })
 
   it('pluralizes backup codes on the total', () => {

@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Plūsmas tvērums",
     "myActivities": "Manas aktivitātes",
-    "following": "Sekoju",
     "loadMore": "Ielādēt vairāk",
     "loading": "Notiek ielāde…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Vēl nav aktivitāšu",
         "description": "Pievienojiet aktivitāti vai savienojiet integrāciju, lai sāktu."
-      },
-      "following": {
-        "title": "Šeit vēl nekā nav",
-        "description": "Šeit parādīsies to cilvēku aktivitātes, kuriem sekojat."
       }
     }
   },

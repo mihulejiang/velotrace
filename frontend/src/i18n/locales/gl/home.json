@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Ámbito do feed",
     "myActivities": "As miñas actividades",
-    "following": "A seguir",
     "loadMore": "Cargar máis",
     "loading": "Cargando…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Aínda non hai actividades",
         "description": "Engade unha actividade ou conecta unha integración para comezar."
-      },
-      "following": {
-        "title": "Nada aquí aínda",
-        "description": "As actividades das persoas que segues aparecerán aquí."
       }
     }
   },

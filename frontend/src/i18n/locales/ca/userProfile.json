@@ -15,14 +15,10 @@
     "oneYearAgo": "Fa un any"
   },
   "stats": {
-    "thisMonth": "Activitats aquest mes",
-    "following": "Seguint",
-    "followers": "Seguidors"
+    "thisMonth": "Activitats aquest mes"
   },
   "tabs": {
-    "activities": "Activitats",
-    "following": "Seguint",
-    "followers": "Seguidors"
+    "activities": "Activitats"
   },
   "activitiesError": {
     "title": "No s'han pogut carregar les activitats",
@@ -34,35 +30,16 @@
     "description": "S'ha produït un error. Torna-ho a intentar.",
     "retry": "Torna-ho a intentar"
   },
-  "follow": {
-    "follow": "Segueix",
-    "requested": "Sol·licitat",
-    "following": "Seguint",
-    "withdraw": "Retira la sol·licitud",
-    "unfollow": "Deixa de seguir",
-    "cancel": "Cancel·la",
-    "close": "Tanca",
-    "followError": "No s'ha pogut enviar la sol·licitud de seguiment.",
-    "unfollowError": "No s'ha pogut actualitzar la sol·licitud de seguiment.",
-    "confirmCancelTitle": "Retira la sol·licitud",
-    "confirmCancelBody": "Retirar la teva sol·licitud de seguiment a {name}?",
-    "confirmUnfollowTitle": "Deixa de seguir {name}",
-    "confirmUnfollowBody": "Deixar de seguir {name}? Podràs seguir-lo/la de nou més endavant."
-  },
   "list": {
     "accept": "Accepta",
     "decline": "Rebutja",
     "remove": "Elimina",
-    "unfollow": "Deixa de seguir",
     "cancel": "Cancel·la",
     "close": "Tanca",
     "accepted": "Acceptat",
     "pending": "Pendent",
     "acceptError": "No s'ha pogut acceptar la sol·licitud.",
     "removeError": "No s'ha pogut actualitzar aquest seguidor.",
-    "unfollowError": "No s'ha pogut deixar de seguir aquest usuari.",
-    "confirmUnfollowTitle": "Deixa de seguir {name}",
-    "confirmUnfollowBody": "Deixar de seguir {name}? Podràs seguir-lo/la de nou més endavant.",
     "confirmDeclineTitle": "Rebutja la sol·licitud",
     "confirmDeclineBody": "Rebutjar la sol·licitud de seguiment de {name}?",
     "confirmRemoveTitle": "Elimina el seguidor",
@@ -73,22 +50,6 @@
       "ownTitle": "Encara no hi ha activitats",
       "ownDescription": "Les teves activitats apareixeran aquí un cop les afegeixis o importis.",
       "otherTitle": "Sense activitats per mostrar"
-    },
-    "following": {
-      "ownTitle": "Encara no segueixes ningú.",
-      "otherTitle": "Encara no segueix ningú."
-    },
-    "followers": {
-      "ownTitle": "Encara no tens cap seguidor.",
-      "otherTitle": "Sense seguidors de moment."
     }
-  },
-  "block": {
-    "block": "Bloqueja",
-    "unblock": "Desbloqueja",
-    "confirmTitle": "Vols bloquejar {name}?",
-    "confirmBody": "{name} no podrà sol·licitar seguir-te i s'eliminarà qualsevol seguiment entre vosaltres. No se l'avisa.",
-    "blockError": "No s'ha pogut bloquejar aquest usuari. Torna-ho a intentar.",
-    "unblockError": "No s'ha pogut desbloquejar aquest usuari. Torna-ho a intentar."
   }
 }

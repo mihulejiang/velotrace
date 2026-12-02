@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Srauto apimtis",
     "myActivities": "Mano veiklos",
-    "following": "Sekami",
     "loadMore": "Įkelti daugiau",
     "loading": "Įkeliama…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Veiklų dar nėra",
         "description": "Pridėkite veiklą arba prijunkite integraciją, kad pradėtumėte."
-      },
-      "following": {
-        "title": "Kol kas čia tuščia",
-        "description": "Žmonių, kuriuos sekate, veiklos bus rodomos čia."
       }
     }
   },

@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Syötteen laajuus",
     "myActivities": "Omat aktiviteetit",
-    "following": "Seuratut",
     "loadMore": "Lataa lisää",
     "loading": "Ladataan…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Ei vielä aktiviteetteja",
         "description": "Lisää aktiviteetti tai yhdistä integraatio päästäksesi alkuun."
-      },
-      "following": {
-        "title": "Täällä ei ole vielä mitään",
-        "description": "Seuraamiesi henkilöiden aktiviteetit näkyvät täällä."
       }
     }
   },

@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Mag niet korter zijn dan de time-out bij inactiviteit.",
       "accessNotBelowIdle": "Moet korter zijn dan de time-out bij inactiviteit."
     },
-    "retention": {
-      "title": "Gegevensbewaring",
-      "readNotifications": "Gelezen meldingen verwijderen na (dagen)",
-      "readNotificationsHint": "Bij 0 blijven gelezen meldingen voor altijd bewaard. Ongelezen meldingen worden nooit verwijderd."
-    },
     "signup": {
       "title": "Registratie",
       "enabled": "Nieuwe gebruikersregistraties toestaan",
@@ -1297,15 +1292,6 @@
         "wrong_account": "het archief is geëxporteerd vanaf een ander account. Er is niets geïmporteerd.",
         "older_version": "het archief is geëxporteerd door een oudere Endurain-versie. Er is niets geïmporteerd."
       }
-    },
-    "blockedUsers": {
-      "title": "Geblokkeerde gebruikers",
-      "subtitle": "Geblokkeerde gebruikers kunnen je niet vragen om te volgen. Als je iemand blokkeert, wordt ook elke volgrelatie tussen jullie verwijderd.",
-      "empty": "Je hebt niemand geblokkeerd.",
-      "unblock": "Deblokkeren",
-      "unblockError": "Deze gebruiker kon niet worden gedeblokkeerd. Probeer het opnieuw.",
-      "loadError": "Je geblokkeerde gebruikers konden niet worden geladen.",
-      "retry": "Opnieuw proberen"
     },
     "tabs": {
       "label": "Profielsecties",

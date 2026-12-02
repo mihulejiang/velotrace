@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Nem lehet rövidebb az inaktivitási időkorlátnál.",
       "accessNotBelowIdle": "Rövidebbnek kell lennie az inaktivitási időkorlátnál."
     },
-    "retention": {
-      "title": "Adatmegőrzés",
-      "readNotifications": "Olvasott értesítések törlése ennyi nap után",
-      "readNotificationsHint": "A 0 az olvasott értesítéseket örökre megőrzi. Az olvasatlan értesítések soha nem törlődnek."
-    },
     "signup": {
       "title": "Regisztráció",
       "enabled": "Új felhasználói regisztrációk engedélyezése",
@@ -1297,15 +1292,6 @@
         "wrong_account": "az archívum egy másik fiókból lett exportálva. Semmi sem lett importálva.",
         "older_version": "az archívumot az Endurain egy régebbi verziója exportálta. Semmi sem lett importálva."
       }
-    },
-    "blockedUsers": {
-      "title": "Letiltott felhasználók",
-      "subtitle": "A letiltott felhasználók nem kérhetik, hogy követhessenek. Valaki letiltása a köztetek lévő követéseket is megszünteti.",
-      "empty": "Nem tiltottál le senkit.",
-      "unblock": "Letiltás feloldása",
-      "unblockError": "Nem sikerült feloldani a felhasználó letiltását. Próbáld újra.",
-      "loadError": "Nem sikerült betölteni a letiltott felhasználókat.",
-      "retry": "Próbáld újra"
     },
     "tabs": {
       "label": "Profil szakaszai",

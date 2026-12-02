@@ -7,7 +7,7 @@ import type { Schemas } from '@/types'
  *
  * Why this exists: query keys are how TanStack Query identifies, caches, and
  * invalidates server data. When keys are hand-written as ad-hoc string arrays
- * (`['notifications']`) scattered across composables and realtime handlers,
+ * (`['gears']`) scattered across composables and realtime handlers,
  * they silently drift — a typo or a shape change in one place stops matching
  * the other, and invalidations quietly stop working. Routing every key through
  * this factory keeps reads, writes, and invalidations referring to the exact
@@ -22,11 +22,10 @@ import type { Schemas } from '@/types'
  *   4. view          — consumes the composable; never calls `fetch`/`apiFetch`
  *      directly and never holds server data in Pinia.
  *
- * For writes, follow the mutation reference in `@/composables/useNotifications`
- * (`useMarkNotificationReadMutation`): optimistic `onMutate` + snapshot,
- * `onError` rollback, and `onSettled` invalidation of the domain's `all()` key.
+ * For writes, use `useInvalidatingMutation` (`@/composables/useInvalidatingMutation`):
+ * `onSettled` invalidation of the domain's `all()` key.
  *
- * Adding a domain: follow the `notifications` shape — `all()` is the broad
+ * Adding a domain: follow the `gears` shape — `all()` is the broad
  * prefix used for "invalidate everything in this domain"; `list(filters)` and
  * `detail(id)` narrow from it so partial invalidation (`all()`) cascades to
  * every list and detail query for that domain.
@@ -45,7 +44,7 @@ export const queryKeys = {
 
   /**
    * Health domain — the consolidated daily dashboard stats and the user's
-   * health targets. Same shape as {@link queryKeys.notifications}: `all()` is
+   * health targets. Same shape as {@link queryKeys.gears}: `all()` is
    * the broad prefix so a targets write can cascade to the dashboard.
    */
   health: {
@@ -121,35 +120,10 @@ export const queryKeys = {
     sleepItem: (id: string) => ['health', 'sleep', 'item', id] as const,
   },
 
-  /** Reference domain factory — copy this shape for activities, gears, etc. */
-  notifications: {
-    /** Broad prefix; invalidating this cascades to every notifications query. */
-    all: () => ['notifications'] as const,
-    lists: () => ['notifications', 'list'] as const,
-    /**
-     * @param filters - Serializable list filters (paging, type, etc.).
-     * @returns A list query key scoped to the given filters.
-     */
-    list: (filters: Record<string, unknown> = {}) => ['notifications', 'list', filters] as const,
-    /**
-     * Unread badge count. Deliberately outside the `list` prefix so the
-     * optimistic mark-read updater (which rewrites `lists()`) leaves it alone;
-     * the mutation's `onSettled` invalidates `all()`, refetching this for the
-     * server-authoritative count.
-     */
-    unreadCount: () => ['notifications', 'unread-count'] as const,
-    details: () => ['notifications', 'detail'] as const,
-    /**
-     * @param id - Notification identifier.
-     * @returns A detail query key for a single notification.
-     */
-    detail: (id: string) => ['notifications', 'detail', id] as const,
-  },
-
   /**
    * Activities domain. New activities are created via the file-upload reference
    * (`@/features/upload`); its mutation invalidates `all()` on settle so every
-   * activities list refetches. Same shape as {@link queryKeys.notifications} —
+   * activities list refetches. Same shape as {@link queryKeys.gears} —
    * extend with `details`/`detail` when the activities feature lands.
    */
   activities: {
@@ -259,8 +233,6 @@ export const queryKeys = {
      * @param pageSize - Records per page.
      * @returns A list query key for the followed-users feed.
      */
-    followersFeed: (userId: string, pageSize: number) =>
-      ['activities', 'list', { scope: 'followers-feed', userId, pageSize }] as const,
     /**
      * A user's per-sport aggregated stats for a timeframe (home dashboard).
      *
@@ -284,7 +256,7 @@ export const queryKeys = {
   },
 
   /**
-   * Gears domain. Same shape as {@link queryKeys.notifications}: `all()` is the
+   * Gears domain, the reference shape for other domains: `all()` is the
    * broad prefix for "invalidate every gears query", which the create/update/
    * delete mutations invalidate on settle so lists, the nickname search, and
    * detail views all refetch the server-authoritative state.
@@ -335,7 +307,7 @@ export const queryKeys = {
 
   /**
    * Users administration domain (admin settings zone). Same shape as
-   * {@link queryKeys.notifications}: `all()` is the broad prefix the create/
+   * {@link queryKeys.gears}: `all()` is the broad prefix the create/
    * update/delete mutations invalidate on settle so every list, the username
    * search, and detail views refetch the server-authoritative state.
    */
@@ -385,43 +357,6 @@ export const queryKeys = {
      * @returns A query key for a user's linked identity providers.
      */
     identityProviders: (userId: string) => ['users', 'identity-providers', userId] as const,
-  },
-
-  /**
-   * Social graph domain (follow relationships). Same shape as
-   * {@link queryKeys.notifications}: `all()` is the broad prefix the follow,
-   * unfollow, accept, and remove mutations invalidate on settle so every list,
-   * count, and relationship-state query refetches the server-authoritative
-   * state.
-   */
-  followers: {
-    /** Broad prefix; invalidating this cascades to every follow-graph query. */
-    all: () => ['followers'] as const,
-    /**
-     * The people who follow a user (the user's followers list).
-     *
-     * @param userId - The profile owner whose followers to key.
-     * @returns A query key for a user's followers list.
-     */
-    followersList: (userId: string) => ['followers', 'followers', userId] as const,
-    /**
-     * The people a user follows (the user's following list).
-     *
-     * @param userId - The profile owner whose following list to key.
-     * @returns A query key for a user's following list.
-     */
-    followingList: (userId: string) => ['followers', 'following', userId] as const,
-    /**
-     * The viewer → target follow relationship state, backing the follow button.
-     *
-     * @param viewerId - The authenticated viewer's id.
-     * @param targetId - The profile owner's id.
-     * @returns A query key for the viewer's relationship to the target.
-     */
-    state: (viewerId: string, targetId: string) =>
-      ['followers', 'state', viewerId, targetId] as const,
-    /** The users the viewer has blocked. */
-    blocked: () => ['followers', 'blocked'] as const,
   },
 
   /**

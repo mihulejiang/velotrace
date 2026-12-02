@@ -15,14 +15,10 @@
     "oneYearAgo": "För ett år sedan"
   },
   "stats": {
-    "thisMonth": "Aktiviteter den här månaden",
-    "following": "Följer",
-    "followers": "Följare"
+    "thisMonth": "Aktiviteter den här månaden"
   },
   "tabs": {
-    "activities": "Aktiviteter",
-    "following": "Följer",
-    "followers": "Följare"
+    "activities": "Aktiviteter"
   },
   "activitiesError": {
     "title": "Kunde inte ladda aktiviteter",
@@ -34,35 +30,16 @@
     "description": "Något gick fel. Försök igen.",
     "retry": "Försök igen"
   },
-  "follow": {
-    "follow": "Följ",
-    "requested": "Förfrågad",
-    "following": "Följer",
-    "withdraw": "Dra tillbaka förfrågan",
-    "unfollow": "Sluta följa",
-    "cancel": "Avbryt",
-    "close": "Stäng",
-    "followError": "Kunde inte skicka följarförfrågan.",
-    "unfollowError": "Kunde inte uppdatera följarförfrågan.",
-    "confirmCancelTitle": "Dra tillbaka förfrågan",
-    "confirmCancelBody": "Dra tillbaka din följarförfrågan till {name}?",
-    "confirmUnfollowTitle": "Sluta följa {name}",
-    "confirmUnfollowBody": "Sluta följa {name}? Du kan följa dem igen senare."
-  },
   "list": {
     "accept": "Acceptera",
     "decline": "Neka",
     "remove": "Ta bort",
-    "unfollow": "Sluta följa",
     "cancel": "Avbryt",
     "close": "Stäng",
     "accepted": "Accepterad",
     "pending": "Väntande",
     "acceptError": "Kunde inte acceptera förfrågan.",
     "removeError": "Kunde inte uppdatera den här följaren.",
-    "unfollowError": "Kunde inte sluta följa den här användaren.",
-    "confirmUnfollowTitle": "Sluta följa {name}",
-    "confirmUnfollowBody": "Sluta följa {name}? Du kan följa dem igen senare.",
     "confirmDeclineTitle": "Neka förfrågan",
     "confirmDeclineBody": "Neka följarförfrågan från {name}?",
     "confirmRemoveTitle": "Ta bort följare",
@@ -73,22 +50,6 @@
       "ownTitle": "Inga aktiviteter än",
       "ownDescription": "Dina aktiviteter visas här när du lägger till eller importerar dem.",
       "otherTitle": "Inga aktiviteter att visa"
-    },
-    "following": {
-      "ownTitle": "Du följer ingen ännu.",
-      "otherTitle": "Följer ingen ännu."
-    },
-    "followers": {
-      "ownTitle": "Du har inga följare ännu.",
-      "otherTitle": "Inga följare ännu."
     }
-  },
-  "block": {
-    "block": "Blockera",
-    "unblock": "Avblockera",
-    "confirmTitle": "Blockera {name}?",
-    "confirmBody": "{name} kan inte be om att få följa dig, och all följning mellan er tas bort. Personen får inget meddelande.",
-    "blockError": "Det gick inte att blockera användaren. Försök igen.",
-    "unblockError": "Det gick inte att avblockera användaren. Försök igen."
   }
 }

@@ -64,7 +64,7 @@ function seedFeedSlice(client: QueryClient, slice: ActivityFeedSlice): void {
 
 /**
  * The home dashboard's infinite feed of the viewer's own activities, read from the cursor feed with
- * `scope=mine` like {@link useFollowersActivitiesFeed}. Keyed on page size only so every page shares
+ * `scope=mine`. Keyed on page size only so every page shares
  * one cache entry, and gated on a valid user id and authentication so it never fires for a
  * logged-out viewer.
  *
@@ -146,41 +146,6 @@ export function useUserWeekActivitiesQuery(
     },
     enabled: computed(() => toValue(enabled) && isAuthenticated.value && id.value !== ''),
     staleTime: 5 * 60_000,
-  })
-}
-
-/**
- * The home dashboard's infinite feed of activities from the people the viewer
- * follows. Same shape as {@link useUserActivitiesFeed}. The owners' profiles arrive
- * with each slice and are seeded into the activity-owner cache the cards read.
- *
- * @param userId - Reactive id of the viewer.
- * @param pageSize - Records per page.
- * @param enabled - Reactive gate (e.g. "this feed tab is active") ANDed with the
- *   auth/id gate so an unselected feed never fetches.
- * @returns The TanStack infinite-query result for the followed-users feed.
- */
-export function useFollowersActivitiesFeed(
-  userId: MaybeRefOrGetter<string | null>,
-  pageSize: number = DEFAULT_FEED_PAGE_SIZE,
-  enabled: MaybeRefOrGetter<boolean> = true,
-) {
-  const client = useQueryClient()
-  const { isAuthenticated } = storeToRefs(useAuthStore())
-  const id = computed(() => resolveUserId(userId))
-
-  return useInfiniteQuery({
-    queryKey: computed(() => queryKeys.activities.followersFeed(id.value, pageSize)),
-    queryFn: async ({ pageParam, signal }) => {
-      const slice = await fetchFollowersActivities(pageParam, pageSize, 'following', signal)
-      seedFeedSlice(client, slice)
-      return slice
-    },
-    // Keyset, not offset: the server hands back the position of the last row it
-    // returned, so activities arriving mid-scroll cannot shift the window.
-    initialPageParam: null as string | null,
-    getNextPageParam: (lastSlice: ActivityFeedSlice) => lastSlice.nextCursor ?? undefined,
-    enabled: computed(() => toValue(enabled) && isAuthenticated.value && id.value !== ''),
   })
 }
 

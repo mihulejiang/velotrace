@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Rozsah kanálu",
     "myActivities": "Moje aktivity",
-    "following": "Sledovaní",
     "loadMore": "Načíst další",
     "loading": "Načítání…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Zatím žádné aktivity",
         "description": "Přidejte aktivitu nebo připojte integraci, abyste mohli začít."
-      },
-      "following": {
-        "title": "Zatím tu nic není",
-        "description": "Aktivity lidí, které sledujete, se zobrazí zde."
       }
     }
   },

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { LoaderCircle, ShieldCheck } from '@lucide/vue'
 
@@ -31,11 +31,22 @@ const bulkVisibilityMutation = useUpdateExistingActivitiesVisibilityMutation()
 const isBulkConfirmOpen = ref(false)
 const bulkVisibility = ref<ActivityVisibility>(props.privacy.defaultActivityVisibility)
 
+/** Single-rider app: "followers" is not offered for new choices. */
 const VISIBILITY_OPTIONS: { value: ActivityVisibility; labelKey: string }[] = [
   { value: 'public', labelKey: 'settings.profile.privacy.visibilityPublic' },
-  { value: 'followers', labelKey: 'settings.profile.privacy.visibilityFollowers' },
   { value: 'private', labelKey: 'settings.profile.privacy.visibilityPrivate' },
 ]
+
+/** The default-visibility choices; a saved "followers" default stays listed so it never shows blank. */
+const defaultVisibilityOptions = computed(() =>
+  props.privacy.defaultActivityVisibility === 'followers'
+    ? [
+        VISIBILITY_OPTIONS[0]!,
+        { value: 'followers' as const, labelKey: 'settings.profile.privacy.visibilityFollowers' },
+        VISIBILITY_OPTIONS[1]!,
+      ]
+    : VISIBILITY_OPTIONS,
+)
 
 /** The per-field hide toggles, in display order. */
 type HideKey = Exclude<
@@ -106,7 +117,11 @@ const { values, isSubmitting, handleSubmit } = useForm<PrivacySettings>({
     >
       <template #default="{ fieldId }">
         <Select :id="fieldId" v-model="values.defaultActivityVisibility" :disabled="isSubmitting">
-          <option v-for="option in VISIBILITY_OPTIONS" :key="option.value" :value="option.value">
+          <option
+            v-for="option in defaultVisibilityOptions"
+            :key="option.value"
+            :value="option.value"
+          >
             {{ t(option.labelKey) }}
           </option>
         </Select>

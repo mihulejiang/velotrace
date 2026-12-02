@@ -15,14 +15,10 @@
     "oneYearAgo": "Il y a un an"
   },
   "stats": {
-    "thisMonth": "Activités ce mois-ci",
-    "following": "Abonnements",
-    "followers": "Abonnés"
+    "thisMonth": "Activités ce mois-ci"
   },
   "tabs": {
-    "activities": "Activités",
-    "following": "Abonnements",
-    "followers": "Abonnés"
+    "activities": "Activités"
   },
   "activitiesError": {
     "title": "Impossible de charger les activités",
@@ -34,35 +30,16 @@
     "description": "Une erreur s'est produite. Veuillez réessayer.",
     "retry": "Réessayer"
   },
-  "follow": {
-    "follow": "Suivre",
-    "requested": "Demandé",
-    "following": "Abonné(e)",
-    "withdraw": "Retirer la demande",
-    "unfollow": "Se désabonner",
-    "cancel": "Annuler",
-    "close": "Fermer",
-    "followError": "Impossible d'envoyer la demande d'abonnement.",
-    "unfollowError": "Impossible de mettre à jour la demande d'abonnement.",
-    "confirmCancelTitle": "Retirer la demande",
-    "confirmCancelBody": "Retirer votre demande d'abonnement à {name} ?",
-    "confirmUnfollowTitle": "Se désabonner de {name}",
-    "confirmUnfollowBody": "Arrêter de suivre {name} ? Vous pourrez vous réabonner plus tard."
-  },
   "list": {
     "accept": "Accepter",
     "decline": "Refuser",
     "remove": "Supprimer",
-    "unfollow": "Se désabonner",
     "cancel": "Annuler",
     "close": "Fermer",
     "accepted": "Accepté",
     "pending": "En attente",
     "acceptError": "Impossible d'accepter la demande.",
     "removeError": "Impossible de mettre à jour cet abonné.",
-    "unfollowError": "Impossible de se désabonner de cet utilisateur.",
-    "confirmUnfollowTitle": "Se désabonner de {name}",
-    "confirmUnfollowBody": "Arrêter de suivre {name} ? Vous pourrez vous réabonner plus tard.",
     "confirmDeclineTitle": "Refuser la demande",
     "confirmDeclineBody": "Refuser la demande d'abonnement de {name} ?",
     "confirmRemoveTitle": "Supprimer l'abonné",
@@ -73,22 +50,6 @@
       "ownTitle": "Aucune activité pour l'instant",
       "ownDescription": "Vos activités apparaîtront ici une fois que vous les aurez ajoutées ou importées.",
       "otherTitle": "Aucune activité à afficher"
-    },
-    "following": {
-      "ownTitle": "Vous ne suivez personne pour l'instant.",
-      "otherTitle": "Ne suit personne pour l'instant."
-    },
-    "followers": {
-      "ownTitle": "Vous n'avez pas encore d'abonnés.",
-      "otherTitle": "Aucun abonné pour l'instant."
     }
-  },
-  "block": {
-    "block": "Bloquer",
-    "unblock": "Débloquer",
-    "confirmTitle": "Bloquer {name} ?",
-    "confirmBody": "{name} ne pourra plus demander à vous suivre et tout abonnement entre vous est supprimé. Cette personne n'en est pas informée.",
-    "blockError": "Impossible de bloquer cet utilisateur. Veuillez réessayer.",
-    "unblockError": "Impossible de débloquer cet utilisateur. Veuillez réessayer."
   }
 }

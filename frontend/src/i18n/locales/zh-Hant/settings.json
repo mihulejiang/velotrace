@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "不得短於閒置逾時。",
       "accessNotBelowIdle": "必須短於閒置逾時。"
     },
-    "retention": {
-      "title": "資料保留",
-      "readNotifications": "已讀通知保留天數",
-      "readNotificationsHint": "0 表示永久保留已讀通知。未讀通知永遠不會被刪除。"
-    },
     "signup": {
       "title": "註冊",
       "enabled": "允許新使用者註冊",
@@ -1297,15 +1292,6 @@
         "wrong_account": "此封存檔是從另一個帳號匯出的，未匯入任何內容。",
         "older_version": "此封存檔由較舊版本的 Endurain 匯出，未匯入任何內容。"
       }
-    },
-    "blockedUsers": {
-      "title": "已封鎖的使用者",
-      "subtitle": "已封鎖的使用者無法要求追蹤你。封鎖某人也會移除你們之間的所有追蹤關係。",
-      "empty": "你尚未封鎖任何人。",
-      "unblock": "解除封鎖",
-      "unblockError": "無法解除封鎖此使用者，請重試。",
-      "loadError": "無法載入已封鎖的使用者。",
-      "retry": "重試"
     },
     "tabs": {
       "label": "個人資料分區",

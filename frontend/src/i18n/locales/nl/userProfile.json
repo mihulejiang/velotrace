@@ -15,14 +15,10 @@
     "oneYearAgo": "Een jaar geleden"
   },
   "stats": {
-    "thisMonth": "Activiteiten deze maand",
-    "following": "Volgend",
-    "followers": "Volgers"
+    "thisMonth": "Activiteiten deze maand"
   },
   "tabs": {
-    "activities": "Activiteiten",
-    "following": "Volgend",
-    "followers": "Volgers"
+    "activities": "Activiteiten"
   },
   "activitiesError": {
     "title": "Activiteiten konden niet worden geladen",
@@ -34,35 +30,16 @@
     "description": "Er is iets misgegaan. Probeer het opnieuw.",
     "retry": "Opnieuw proberen"
   },
-  "follow": {
-    "follow": "Volgen",
-    "requested": "Aangevraagd",
-    "following": "Volgend",
-    "withdraw": "Verzoek intrekken",
-    "unfollow": "Ontvolgen",
-    "cancel": "Annuleren",
-    "close": "Sluiten",
-    "followError": "Volgverzoek kon niet worden verzonden.",
-    "unfollowError": "Volgverzoek kon niet worden bijgewerkt.",
-    "confirmCancelTitle": "Verzoek intrekken",
-    "confirmCancelBody": "Jouw volgverzoek aan {name} intrekken?",
-    "confirmUnfollowTitle": "{name} ontvolgen",
-    "confirmUnfollowBody": "{name} niet meer volgen? Je kunt ze later opnieuw volgen."
-  },
   "list": {
     "accept": "Accepteren",
     "decline": "Weigeren",
     "remove": "Verwijderen",
-    "unfollow": "Ontvolgen",
     "cancel": "Annuleren",
     "close": "Sluiten",
     "accepted": "Geaccepteerd",
     "pending": "In behandeling",
     "acceptError": "Het verzoek kon niet worden geaccepteerd.",
     "removeError": "Deze volger kon niet worden bijgewerkt.",
-    "unfollowError": "Deze gebruiker kon niet worden ontvolgd.",
-    "confirmUnfollowTitle": "{name} ontvolgen",
-    "confirmUnfollowBody": "{name} niet meer volgen? Je kunt ze later opnieuw volgen.",
     "confirmDeclineTitle": "Verzoek weigeren",
     "confirmDeclineBody": "Het volgverzoek van {name} weigeren?",
     "confirmRemoveTitle": "Volger verwijderen",
@@ -73,22 +50,6 @@
       "ownTitle": "Nog geen activiteiten",
       "ownDescription": "Je activiteiten verschijnen hier zodra je ze toevoegt of importeert.",
       "otherTitle": "Geen activiteiten om te tonen"
-    },
-    "following": {
-      "ownTitle": "Je volgt nog niemand.",
-      "otherTitle": "Volgt nog niemand."
-    },
-    "followers": {
-      "ownTitle": "Je hebt nog geen volgers.",
-      "otherTitle": "Nog geen volgers."
     }
-  },
-  "block": {
-    "block": "Blokkeren",
-    "unblock": "Deblokkeren",
-    "confirmTitle": "{name} blokkeren?",
-    "confirmBody": "{name} kan je niet meer vragen om te volgen en elke volgrelatie tussen jullie wordt verwijderd. Diegene krijgt hier geen melding van.",
-    "blockError": "Deze gebruiker kon niet worden geblokkeerd. Probeer het opnieuw.",
-    "unblockError": "Deze gebruiker kon niet worden gedeblokkeerd. Probeer het opnieuw."
   }
 }

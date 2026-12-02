@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Må ikke være kortere end timeout ved inaktivitet.",
       "accessNotBelowIdle": "Skal være kortere end timeout ved inaktivitet."
     },
-    "retention": {
-      "title": "Dataopbevaring",
-      "readNotifications": "Slet læste notifikationer efter (dage)",
-      "readNotificationsHint": "0 beholder læste notifikationer for evigt. Ulæste notifikationer slettes aldrig."
-    },
     "signup": {
       "title": "Registrering",
       "enabled": "Tillad nye brugertilmeldinger",
@@ -1297,15 +1292,6 @@
         "wrong_account": "arkivet blev eksporteret fra en anden konto. Intet blev importeret.",
         "older_version": "arkivet blev eksporteret fra en ældre version af Endurain. Intet blev importeret."
       }
-    },
-    "blockedUsers": {
-      "title": "Blokerede brugere",
-      "subtitle": "Blokerede brugere kan ikke anmode om at følge dig. Når du blokerer nogen, fjernes også enhver følgning mellem jer.",
-      "empty": "Du har ikke blokeret nogen.",
-      "unblock": "Fjern blokering",
-      "unblockError": "Kunne ikke fjerne blokeringen af denne bruger. Prøv igen.",
-      "loadError": "Kunne ikke indlæse dine blokerede brugere.",
-      "retry": "Prøv igen"
     },
     "tabs": {
       "label": "Profilsektioner",

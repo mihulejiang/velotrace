@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Obseg vira",
     "myActivities": "Moje aktivnosti",
-    "following": "Sledim",
     "loadMore": "Naloži več",
     "loading": "Nalaganje…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Še ni aktivnosti",
         "description": "Dodaj aktivnost ali poveži integracijo, da začneš."
-      },
-      "following": {
-        "title": "Tukaj ni ničesar",
-        "description": "Tukaj se bodo prikazale aktivnosti ljudi, ki jim slediš."
       }
     }
   },

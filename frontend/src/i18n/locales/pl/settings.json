@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Nie może być krótszy niż limit czasu bezczynności.",
       "accessNotBelowIdle": "Musi być krótszy niż limit czasu bezczynności."
     },
-    "retention": {
-      "title": "Przechowywanie danych",
-      "readNotifications": "Usuwaj przeczytane powiadomienia po (dniach)",
-      "readNotificationsHint": "0 oznacza, że przeczytane powiadomienia są przechowywane bez końca. Nieprzeczytane powiadomienia nigdy nie są usuwane."
-    },
     "signup": {
       "title": "Rejestracja",
       "enabled": "Zezwalaj na rejestrację nowych użytkowników",
@@ -1297,15 +1292,6 @@
         "wrong_account": "archiwum zostało wyeksportowane z innego konta. Nic nie zaimportowano.",
         "older_version": "archiwum zostało wyeksportowane przez starszą wersję Endurain. Nic nie zaimportowano."
       }
-    },
-    "blockedUsers": {
-      "title": "Zablokowani użytkownicy",
-      "subtitle": "Zablokowani użytkownicy nie mogą prosić o obserwowanie Cię. Zablokowanie kogoś usuwa też wszelkie obserwowanie między wami.",
-      "empty": "Nie zablokowano nikogo.",
-      "unblock": "Odblokuj",
-      "unblockError": "Nie udało się odblokować tego użytkownika. Spróbuj ponownie.",
-      "loadError": "Nie udało się wczytać zablokowanych użytkowników.",
-      "retry": "Spróbuj ponownie"
     },
     "tabs": {
       "label": "Sekcje profilu",

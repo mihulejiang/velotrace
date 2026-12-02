@@ -409,11 +409,6 @@
       "absoluteBelowIdle": "Must not be shorter than the idle timeout.",
       "accessNotBelowIdle": "Must be shorter than the idle timeout."
     },
-    "retention": {
-      "title": "Data retention",
-      "readNotifications": "Delete read notifications after (days)",
-      "readNotificationsHint": "0 keeps read notifications forever. Unread notifications are never deleted."
-    },
     "signup": {
       "title": "Registration",
       "enabled": "Allow new user sign-ups",
@@ -1298,15 +1293,6 @@
         "wrong_account": "the archive was exported from a different account. Nothing was imported.",
         "older_version": "the archive was exported by an older VeloTrace version. Nothing was imported."
       }
-    },
-    "blockedUsers": {
-      "title": "Blocked users",
-      "subtitle": "Blocked users can't ask to follow you. Blocking someone also removes any follow between you.",
-      "empty": "You haven't blocked anyone.",
-      "unblock": "Unblock",
-      "unblockError": "Couldn't unblock this user. Please try again.",
-      "loadError": "Couldn't load your blocked users.",
-      "retry": "Try again"
     },
     "tabs": {
       "label": "Profile sections",

@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Får inte vara kortare än tidsgränsen för inaktivitet.",
       "accessNotBelowIdle": "Måste vara kortare än tidsgränsen för inaktivitet."
     },
-    "retention": {
-      "title": "Lagring av data",
-      "readNotifications": "Ta bort lästa aviseringar efter (dagar)",
-      "readNotificationsHint": "0 sparar lästa aviseringar för alltid. Olästa aviseringar tas aldrig bort."
-    },
     "signup": {
       "title": "Registrering",
       "enabled": "Tillåt nya användarregistreringar",
@@ -1297,15 +1292,6 @@
         "wrong_account": "arkivet exporterades från ett annat konto. Inget importerades.",
         "older_version": "arkivet exporterades av en äldre Endurain-version. Inget importerades."
       }
-    },
-    "blockedUsers": {
-      "title": "Blockerade användare",
-      "subtitle": "Blockerade användare kan inte be om att få följa dig. När du blockerar någon tas också all följning mellan er bort.",
-      "empty": "Du har inte blockerat någon.",
-      "unblock": "Avblockera",
-      "unblockError": "Det gick inte att avblockera användaren. Försök igen.",
-      "loadError": "Det gick inte att läsa in dina blockerade användare.",
-      "retry": "Försök igen"
     },
     "tabs": {
       "label": "Profilavsnitt",

@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Voo ulatus",
     "myActivities": "Minu tegevused",
-    "following": "Jälgitavad",
     "loadMore": "Laadi veel",
     "loading": "Laadimine…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Veel pole ühtegi tegevust",
         "description": "Alustamiseks lisa tegevus või ühenda mõni integratsioon."
-      },
-      "following": {
-        "title": "Siin pole veel midagi",
-        "description": "Sinu jälgitavate inimeste tegevused ilmuvad siia."
       }
     }
   },

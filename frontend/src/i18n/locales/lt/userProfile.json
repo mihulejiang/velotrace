@@ -15,14 +15,10 @@
     "oneYearAgo": "Prieš metus"
   },
   "stats": {
-    "thisMonth": "Veiklos šį mėnesį",
-    "following": "Sekami",
-    "followers": "Sekėjai"
+    "thisMonth": "Veiklos šį mėnesį"
   },
   "tabs": {
-    "activities": "Veiklos",
-    "following": "Sekami",
-    "followers": "Sekėjai"
+    "activities": "Veiklos"
   },
   "activitiesError": {
     "title": "Nepavyko įkelti veiklų",
@@ -34,35 +30,16 @@
     "description": "Kažkas nepavyko. Bandykite dar kartą.",
     "retry": "Bandyti dar kartą"
   },
-  "follow": {
-    "follow": "Sekti",
-    "requested": "Paprašyta",
-    "following": "Sekama",
-    "withdraw": "Atšaukti užklausą",
-    "unfollow": "Nustoti sekti",
-    "cancel": "Atšaukti",
-    "close": "Uždaryti",
-    "followError": "Nepavyko išsiųsti sekimo užklausos.",
-    "unfollowError": "Nepavyko atnaujinti sekimo užklausos.",
-    "confirmCancelTitle": "Atšaukti užklausą",
-    "confirmCancelBody": "Atšaukti savo sekimo užklausą naudotojui {name}?",
-    "confirmUnfollowTitle": "Nustoti sekti {name}",
-    "confirmUnfollowBody": "Nustoti sekti {name}? Vėliau galėsite vėl pradėti sekti."
-  },
   "list": {
     "accept": "Priimti",
     "decline": "Atmesti",
     "remove": "Pašalinti",
-    "unfollow": "Nustoti sekti",
     "cancel": "Atšaukti",
     "close": "Uždaryti",
     "accepted": "Priimta",
     "pending": "Laukiama",
     "acceptError": "Nepavyko priimti užklausos.",
     "removeError": "Nepavyko atnaujinti šio sekėjo.",
-    "unfollowError": "Nepavyko nustoti sekti šio naudotojo.",
-    "confirmUnfollowTitle": "Nustoti sekti {name}",
-    "confirmUnfollowBody": "Nustoti sekti {name}? Vėliau galėsite vėl pradėti sekti.",
     "confirmDeclineTitle": "Atmesti užklausą",
     "confirmDeclineBody": "Atmesti sekimo užklausą iš {name}?",
     "confirmRemoveTitle": "Pašalinti sekėją",
@@ -73,22 +50,6 @@
       "ownTitle": "Veiklų dar nėra",
       "ownDescription": "Jūsų veiklos bus rodomos čia, kai jas pridėsite ar importuosite.",
       "otherTitle": "Nėra rodytinų veiklų"
-    },
-    "following": {
-      "ownTitle": "Jūs dar nieko nesekate.",
-      "otherTitle": "Kol kas nieko neseka."
-    },
-    "followers": {
-      "ownTitle": "Jūs dar neturite sekėjų.",
-      "otherTitle": "Sekėjų dar nėra."
     }
-  },
-  "block": {
-    "block": "Blokuoti",
-    "unblock": "Atblokuoti",
-    "confirmTitle": "Užblokuoti {name}?",
-    "confirmBody": "{name} nebegalės prašyti tavęs sekti, o bet koks jūsų tarpusavio sekimas bus pašalintas. Naudotojas apie tai nebus informuotas.",
-    "blockError": "Nepavyko užblokuoti šio naudotojo. Bandyk dar kartą.",
-    "unblockError": "Nepavyko atblokuoti šio naudotojo. Bandyk dar kartą."
   }
 }

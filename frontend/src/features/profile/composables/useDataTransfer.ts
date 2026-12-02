@@ -73,7 +73,7 @@ export function useDownloadProfileExportMutation() {
 
 /**
  * Refreshes every domain an import can change: profile, activities, gear,
- * notifications and the current-user shell. The import's own state is left alone,
+ * and the current-user shell. The import's own state is left alone,
  * so refreshing the profile cannot restart the polling that triggered it.
  *
  * @param client - The active query client.
@@ -83,7 +83,6 @@ function invalidateImportedData(client: ReturnType<typeof useQueryClient>): void
   void client.invalidateQueries({ queryKey: queryKeys.profile.defaultGear() })
   void client.invalidateQueries({ queryKey: queryKeys.gears.all() })
   void invalidateActivityData(client)
-  void client.invalidateQueries({ queryKey: queryKeys.notifications.all() })
   void client.invalidateQueries({ queryKey: queryKeys.currentUser() })
 }
 

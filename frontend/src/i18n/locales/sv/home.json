@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Flödesomfång",
     "myActivities": "Mina aktiviteter",
-    "following": "Följer",
     "loadMore": "Ladda fler",
     "loading": "Laddar…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Inga aktiviteter än",
         "description": "Lägg till en aktivitet eller anslut en integration för att komma igång."
-      },
-      "following": {
-        "title": "Inget här än",
-        "description": "Aktiviteter från personer du följer visas här."
       }
     }
   },

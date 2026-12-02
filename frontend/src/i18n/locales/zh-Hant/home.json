@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "動態範圍",
     "myActivities": "我的活動",
-    "following": "追蹤中",
     "loadMore": "載入更多",
     "loading": "載入中…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "尚無活動",
         "description": "新增活動或連結整合服務以開始使用。"
-      },
-      "following": {
-        "title": "這裡還沒有內容",
-        "description": "您追蹤的人的活動將顯示在這裡。"
       }
     }
   },

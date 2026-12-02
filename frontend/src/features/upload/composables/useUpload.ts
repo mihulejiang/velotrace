@@ -23,10 +23,7 @@ import { followJob, JobTimeoutError } from '@/services/jobStatus'
 import { queryKeys } from '@/services/queryKeys'
 
 /** Key prefixes of the home feeds, which an upload updates by hand. */
-const HOME_FEED_KEYS = [
-  ['activities', 'list', { scope: 'user-feed' }],
-  ['activities', 'list', { scope: 'followers-feed' }],
-] as const
+const HOME_FEED_KEYS = [['activities', 'list', { scope: 'user-feed' }]] as const
 
 /** How long to wait between upload-job status polls. */
 const POLL_INTERVAL_MS = 1500
@@ -332,8 +329,7 @@ export function useUploadActivityFileMutation() {
         return
       }
       // Pin the new activities to the top of the viewer's own feed ("user-feed"
-      // scope). The followers feed never contains the viewer's own uploads. The
-      // pin outlives the cache write: the feed query floats pinned activities
+      // scope). The pin outlives the cache write: the feed query floats pinned activities
       // above whatever a refetch returns (see `floatPinnedActivities`).
       pinActivities(created)
       queryClient.setQueriesData<InfiniteData<ActivityFeedSlice>>(

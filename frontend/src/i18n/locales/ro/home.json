@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Domeniul fluxului",
     "myActivities": "Activitățile mele",
-    "following": "Urmăriți",
     "loadMore": "Încarcă mai multe",
     "loading": "Se încarcă…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Încă nicio activitate",
         "description": "Adaugă o activitate sau conectează o integrare pentru a începe."
-      },
-      "following": {
-        "title": "Încă nimic aici",
-        "description": "Activitățile persoanelor pe care le urmărești vor apărea aici."
       }
     }
   },

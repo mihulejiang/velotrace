@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Non pode ser inferior ao tempo límite de inactividade.",
       "accessNotBelowIdle": "Debe ser inferior ao tempo límite de inactividade."
     },
-    "retention": {
-      "title": "Retención de datos",
-      "readNotifications": "Eliminar notificacións lidas despois de (días)",
-      "readNotificationsHint": "0 mantén as notificacións lidas para sempre. As notificacións non lidas nunca se eliminan."
-    },
     "signup": {
       "title": "Rexistro",
       "enabled": "Permitir novos rexistros de usuarios",
@@ -1297,15 +1292,6 @@
         "wrong_account": "o arquivo exportouse desde outra conta. Non se importou nada.",
         "older_version": "o arquivo exportouse cunha versión anterior de Endurain. Non se importou nada."
       }
-    },
-    "blockedUsers": {
-      "title": "Usuarios bloqueados",
-      "subtitle": "Os usuarios bloqueados non poden solicitar seguirte. Bloquear a alguén tamén elimina calquera seguimento entre vós.",
-      "empty": "Non bloqueaches a ninguén.",
-      "unblock": "Desbloquear",
-      "unblockError": "Non se puido desbloquear este usuario. Téntao de novo.",
-      "loadError": "Non se puideron cargar os teus usuarios bloqueados.",
-      "retry": "Tentar de novo"
     },
     "tabs": {
       "label": "Seccións do perfil",

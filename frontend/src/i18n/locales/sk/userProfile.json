@@ -15,14 +15,10 @@
     "oneYearAgo": "Pred rokom"
   },
   "stats": {
-    "thisMonth": "Aktivity tento mesiac",
-    "following": "Sledované",
-    "followers": "Sledovatelia"
+    "thisMonth": "Aktivity tento mesiac"
   },
   "tabs": {
-    "activities": "Aktivity",
-    "following": "Sledované",
-    "followers": "Sledovatelia"
+    "activities": "Aktivity"
   },
   "activitiesError": {
     "title": "Aktivity sa nepodarilo načítať",
@@ -34,35 +30,16 @@
     "description": "Niečo sa pokazilo. Skúste to znova.",
     "retry": "Skúsiť znova"
   },
-  "follow": {
-    "follow": "Sledovať",
-    "requested": "Požiadané",
-    "following": "Sledované",
-    "withdraw": "Stiahnuť žiadosť",
-    "unfollow": "Prestať sledovať",
-    "cancel": "Zrušiť",
-    "close": "Zavrieť",
-    "followError": "Žiadosť o sledovanie sa nepodarilo odoslať.",
-    "unfollowError": "Žiadosť o sledovanie sa nepodarilo aktualizovať.",
-    "confirmCancelTitle": "Stiahnuť žiadosť",
-    "confirmCancelBody": "Stiahnuť žiadosť o sledovanie používateľa {name}?",
-    "confirmUnfollowTitle": "Prestať sledovať {name}",
-    "confirmUnfollowBody": "Prestať sledovať {name}? Môžete ich znova sledovať neskôr."
-  },
   "list": {
     "accept": "Prijať",
     "decline": "Odmietnuť",
     "remove": "Odstrániť",
-    "unfollow": "Prestať sledovať",
     "cancel": "Zrušiť",
     "close": "Zavrieť",
     "accepted": "Prijaté",
     "pending": "Čaká",
     "acceptError": "Žiadosť sa nepodarilo prijať.",
     "removeError": "Tohto sledovateľa sa nepodarilo aktualizovať.",
-    "unfollowError": "Tohto používateľa sa nepodarilo prestať sledovať.",
-    "confirmUnfollowTitle": "Prestať sledovať {name}",
-    "confirmUnfollowBody": "Prestať sledovať {name}? Môžete ich znova sledovať neskôr.",
     "confirmDeclineTitle": "Odmietnuť žiadosť",
     "confirmDeclineBody": "Odmietnuť žiadosť o sledovanie od {name}?",
     "confirmRemoveTitle": "Odstrániť sledovateľa",
@@ -73,22 +50,6 @@
       "ownTitle": "Zatiaľ žiadne aktivity",
       "ownDescription": "Vaše aktivity sa tu zobrazia po ich pridaní alebo importovaní.",
       "otherTitle": "Žiadne aktivity na zobrazenie"
-    },
-    "following": {
-      "ownTitle": "Zatiaľ nikoho nesledujete.",
-      "otherTitle": "Zatiaľ nikoho nesleduje."
-    },
-    "followers": {
-      "ownTitle": "Zatiaľ nemáte žiadnych sledovateľov.",
-      "otherTitle": "Zatiaľ žiadni sledovatelia."
     }
-  },
-  "block": {
-    "block": "Blokovať",
-    "unblock": "Odblokovať",
-    "confirmTitle": "Zablokovať používateľa {name}?",
-    "confirmBody": "Používateľ {name} vás nebude môcť požiadať o sledovanie a všetko sledovanie medzi vami sa zruší. Nebude o tom informovaný.",
-    "blockError": "Tohto používateľa sa nepodarilo zablokovať. Skúste to znova.",
-    "unblockError": "Tohto používateľa sa nepodarilo odblokovať. Skúste to znova."
   }
 }

@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Àmbit del fil",
     "myActivities": "Les meves activitats",
-    "following": "Seguint",
     "loadMore": "Carrega més",
     "loading": "Carregant…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Encara no hi ha activitats",
         "description": "Afegeix una activitat o connecta una integració per començar."
-      },
-      "following": {
-        "title": "Res aquí de moment",
-        "description": "Les activitats de les persones que segueixes apareixeran aquí."
       }
     }
   },

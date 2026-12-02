@@ -15,14 +15,10 @@
     "oneYearAgo": "Egy évvel ezelőtt"
   },
   "stats": {
-    "thisMonth": "Tevékenységek ebben a hónapban",
-    "following": "Követett",
-    "followers": "Követők"
+    "thisMonth": "Tevékenységek ebben a hónapban"
   },
   "tabs": {
-    "activities": "Tevékenységek",
-    "following": "Követett",
-    "followers": "Követők"
+    "activities": "Tevékenységek"
   },
   "activitiesError": {
     "title": "Nem sikerült betölteni a tevékenységeket",
@@ -34,35 +30,16 @@
     "description": "Valami hiba történt. Kérjük, próbáld újra.",
     "retry": "Próbáld újra"
   },
-  "follow": {
-    "follow": "Követés",
-    "requested": "Kérelmezve",
-    "following": "Követed",
-    "withdraw": "Kérelem visszavonása",
-    "unfollow": "Követés megszüntetése",
-    "cancel": "Mégse",
-    "close": "Bezárás",
-    "followError": "Nem sikerült elküldeni a követési kérelmet.",
-    "unfollowError": "Nem sikerült frissíteni a követési kérelmet.",
-    "confirmCancelTitle": "Kérelem visszavonása",
-    "confirmCancelBody": "Visszavonod a(z) {name} felé küldött követési kérelmedet?",
-    "confirmUnfollowTitle": "{name} követésének megszüntetése",
-    "confirmUnfollowBody": "Megszünteted {name} követését? Később újra követheted."
-  },
   "list": {
     "accept": "Elfogadás",
     "decline": "Elutasítás",
     "remove": "Eltávolítás",
-    "unfollow": "Követés megszüntetése",
     "cancel": "Mégse",
     "close": "Bezárás",
     "accepted": "Elfogadva",
     "pending": "Függőben",
     "acceptError": "Nem sikerült elfogadni a kérelmet.",
     "removeError": "Nem sikerült frissíteni ezt a követőt.",
-    "unfollowError": "Nem sikerült megszüntetni ennek a felhasználónak a követését.",
-    "confirmUnfollowTitle": "{name} követésének megszüntetése",
-    "confirmUnfollowBody": "Megszünteted {name} követését? Később újra követheted.",
     "confirmDeclineTitle": "Kérelem elutasítása",
     "confirmDeclineBody": "Elutasítod {name} követési kérelmét?",
     "confirmRemoveTitle": "Követő eltávolítása",
@@ -73,22 +50,6 @@
       "ownTitle": "Még nincs tevékenység",
       "ownDescription": "A tevékenységeid itt jelennek meg, miután hozzáadod vagy importálod őket.",
       "otherTitle": "Nincs megjeleníthető tevékenység"
-    },
-    "following": {
-      "ownTitle": "Még nem követsz senkit.",
-      "otherTitle": "Még nem követ senkit."
-    },
-    "followers": {
-      "ownTitle": "Még nincsenek követőid.",
-      "otherTitle": "Még nincsenek követők."
     }
-  },
-  "block": {
-    "block": "Letiltás",
-    "unblock": "Letiltás feloldása",
-    "confirmTitle": "Letiltod {name} felhasználót?",
-    "confirmBody": "{name} nem kérheti többé, hogy követhessen, és a köztetek lévő követések megszűnnek. Erről nem kap értesítést.",
-    "blockError": "Nem sikerült letiltani a felhasználót. Próbáld újra.",
-    "unblockError": "Nem sikerült feloldani a felhasználó letiltását. Próbáld újra."
   }
 }

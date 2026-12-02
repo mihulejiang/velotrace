@@ -15,14 +15,10 @@
     "oneYearAgo": "One year ago"
   },
   "stats": {
-    "thisMonth": "Activities this month",
-    "following": "Following",
-    "followers": "Followers"
+    "thisMonth": "Activities this month"
   },
   "tabs": {
-    "activities": "Activities",
-    "following": "Following",
-    "followers": "Followers"
+    "activities": "Activities"
   },
   "activitiesError": {
     "title": "Couldn't load activities",
@@ -34,35 +30,16 @@
     "description": "Something went wrong. Please try again.",
     "retry": "Try again"
   },
-  "follow": {
-    "follow": "Follow",
-    "requested": "Requested",
-    "following": "Following",
-    "withdraw": "Withdraw request",
-    "unfollow": "Unfollow",
-    "cancel": "Cancel",
-    "close": "Close",
-    "followError": "Couldn't send the follow request.",
-    "unfollowError": "Couldn't update the follow request.",
-    "confirmCancelTitle": "Withdraw request",
-    "confirmCancelBody": "Withdraw your follow request to {name}?",
-    "confirmUnfollowTitle": "Unfollow {name}",
-    "confirmUnfollowBody": "Stop following {name}? You can follow them again later."
-  },
   "list": {
     "accept": "Accept",
     "decline": "Decline",
     "remove": "Remove",
-    "unfollow": "Unfollow",
     "cancel": "Cancel",
     "close": "Close",
     "accepted": "Accepted",
     "pending": "Pending",
     "acceptError": "Couldn't accept the request.",
     "removeError": "Couldn't update this follower.",
-    "unfollowError": "Couldn't unfollow this user.",
-    "confirmUnfollowTitle": "Unfollow {name}",
-    "confirmUnfollowBody": "Stop following {name}? You can follow them again later.",
     "confirmDeclineTitle": "Decline request",
     "confirmDeclineBody": "Decline the follow request from {name}?",
     "confirmRemoveTitle": "Remove follower",
@@ -73,22 +50,6 @@
       "ownTitle": "No activities yet",
       "ownDescription": "Your activities will appear here once you add or import them.",
       "otherTitle": "No activities to show"
-    },
-    "following": {
-      "ownTitle": "You aren't following anyone yet.",
-      "otherTitle": "Not following anyone yet."
-    },
-    "followers": {
-      "ownTitle": "You don't have any followers yet.",
-      "otherTitle": "No followers yet."
     }
-  },
-  "block": {
-    "block": "Block",
-    "unblock": "Unblock",
-    "confirmTitle": "Block {name}?",
-    "confirmBody": "{name} won't be able to ask to follow you, and any follow between you is removed. They aren't told.",
-    "blockError": "Couldn't block this user. Please try again.",
-    "unblockError": "Couldn't unblock this user. Please try again."
   }
 }

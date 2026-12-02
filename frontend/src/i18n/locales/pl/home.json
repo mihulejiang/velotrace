@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Zakres kanału",
     "myActivities": "Moje aktywności",
-    "following": "Obserwowani",
     "loadMore": "Wczytaj więcej",
     "loading": "Ładowanie…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Brak aktywności",
         "description": "Dodaj aktywność lub połącz integrację, aby zacząć."
-      },
-      "following": {
-        "title": "Jeszcze nic tu nie ma",
-        "description": "Aktywności osób, które obserwujesz, pojawią się tutaj."
       }
     }
   },

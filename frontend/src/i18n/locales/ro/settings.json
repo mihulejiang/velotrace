@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Nu poate fi mai scurtă decât expirarea la inactivitate.",
       "accessNotBelowIdle": "Trebuie să fie mai scurtă decât expirarea la inactivitate."
     },
-    "retention": {
-      "title": "Păstrarea datelor",
-      "readNotifications": "Șterge notificările citite după (zile)",
-      "readNotificationsHint": "0 păstrează notificările citite pentru totdeauna. Notificările necitite nu sunt șterse niciodată."
-    },
     "signup": {
       "title": "Înregistrare",
       "enabled": "Permite înscrierea de noi utilizatori",
@@ -1297,15 +1292,6 @@
         "wrong_account": "arhiva a fost exportată dintr-un alt cont. Nu s-a importat nimic.",
         "older_version": "arhiva a fost exportată de o versiune mai veche de Endurain. Nu s-a importat nimic."
       }
-    },
-    "blockedUsers": {
-      "title": "Utilizatori blocați",
-      "subtitle": "Utilizatorii blocați nu pot cere să te urmărească. Blocarea cuiva elimină și orice urmărire dintre voi.",
-      "empty": "Nu ai blocat pe nimeni.",
-      "unblock": "Deblochează",
-      "unblockError": "Nu s-a putut debloca acest utilizator. Încearcă din nou.",
-      "loadError": "Nu s-au putut încărca utilizatorii blocați.",
-      "retry": "Încearcă din nou"
     },
     "tabs": {
       "label": "Secțiunile profilului",

@@ -15,14 +15,10 @@
     "oneYearAgo": "Hace un año"
   },
   "stats": {
-    "thisMonth": "Actividades este mes",
-    "following": "Siguiendo",
-    "followers": "Seguidores"
+    "thisMonth": "Actividades este mes"
   },
   "tabs": {
-    "activities": "Actividades",
-    "following": "Siguiendo",
-    "followers": "Seguidores"
+    "activities": "Actividades"
   },
   "activitiesError": {
     "title": "No se pudieron cargar las actividades",
@@ -34,35 +30,16 @@
     "description": "Algo salió mal. Inténtalo de nuevo.",
     "retry": "Intentar de nuevo"
   },
-  "follow": {
-    "follow": "Seguir",
-    "requested": "Solicitado",
-    "following": "Siguiendo",
-    "withdraw": "Retirar solicitud",
-    "unfollow": "Dejar de seguir",
-    "cancel": "Cancelar",
-    "close": "Cerrar",
-    "followError": "No se pudo enviar la solicitud de seguimiento.",
-    "unfollowError": "No se pudo actualizar la solicitud de seguimiento.",
-    "confirmCancelTitle": "Retirar solicitud",
-    "confirmCancelBody": "¿Retirar tu solicitud de seguimiento a {name}?",
-    "confirmUnfollowTitle": "Dejar de seguir a {name}",
-    "confirmUnfollowBody": "¿Dejar de seguir a {name}? Puedes volver a seguirlo más tarde."
-  },
   "list": {
     "accept": "Aceptar",
     "decline": "Rechazar",
     "remove": "Eliminar",
-    "unfollow": "Dejar de seguir",
     "cancel": "Cancelar",
     "close": "Cerrar",
     "accepted": "Aceptado",
     "pending": "Pendiente",
     "acceptError": "No se pudo aceptar la solicitud.",
     "removeError": "No se pudo actualizar este seguidor.",
-    "unfollowError": "No se pudo dejar de seguir a este usuario.",
-    "confirmUnfollowTitle": "Dejar de seguir a {name}",
-    "confirmUnfollowBody": "¿Dejar de seguir a {name}? Puedes volver a seguirlo más tarde.",
     "confirmDeclineTitle": "Rechazar solicitud",
     "confirmDeclineBody": "¿Rechazar la solicitud de seguimiento de {name}?",
     "confirmRemoveTitle": "Eliminar seguidor",
@@ -73,22 +50,6 @@
       "ownTitle": "Todavía no hay actividades",
       "ownDescription": "Tus actividades aparecerán aquí una vez que las añadas o importes.",
       "otherTitle": "No hay actividades que mostrar"
-    },
-    "following": {
-      "ownTitle": "Todavía no sigues a nadie.",
-      "otherTitle": "Todavía no sigue a nadie."
-    },
-    "followers": {
-      "ownTitle": "Todavía no tienes seguidores.",
-      "otherTitle": "Todavía no tiene seguidores."
     }
-  },
-  "block": {
-    "block": "Bloquear",
-    "unblock": "Desbloquear",
-    "confirmTitle": "¿Bloquear a {name}?",
-    "confirmBody": "{name} no podrá solicitar seguirte y se eliminará cualquier seguimiento entre vosotros. No se le avisa.",
-    "blockError": "No se pudo bloquear a este usuario. Inténtalo de nuevo.",
-    "unblockError": "No se pudo desbloquear a este usuario. Inténtalo de nuevo."
   }
 }

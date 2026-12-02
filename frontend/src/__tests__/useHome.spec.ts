@@ -12,10 +12,7 @@ import {
   useActivityMediaQuery,
   useActivityOwnerQuery,
 } from '@/features/activities/composables/useActivityDetail'
-import {
-  useFollowersActivitiesFeed,
-  useUserActivitiesFeed,
-} from '@/features/home/composables/useHome'
+import { useUserActivitiesFeed } from '@/features/home/composables/useHome'
 
 import { makeActivity, activityUuid, userUuid } from './fixtures/activity'
 
@@ -81,12 +78,12 @@ function mountWith(queryClient: QueryClient, setup: () => void): void {
   )
 }
 
-describe('useFollowersActivitiesFeed', () => {
+describe('feed owner seeding', () => {
   it('seeds each owner on the slice, so the cards read them without a request', async () => {
     vi.mocked(fetchFollowersActivities).mockResolvedValue(slice)
     const queryClient = new QueryClient()
     mountWith(queryClient, () => {
-      useFollowersActivitiesFeed(userUuid(1))
+      useUserActivitiesFeed(userUuid(1))
     })
     await flushPromises()
 
@@ -102,7 +99,7 @@ describe('useFollowersActivitiesFeed', () => {
     vi.mocked(fetchFollowersActivities).mockResolvedValue(slice)
     const queryClient = new QueryClient()
     mountWith(queryClient, () => {
-      useFollowersActivitiesFeed(userUuid(1))
+      useUserActivitiesFeed(userUuid(1))
     })
     await flushPromises()
     wrapper?.unmount()
@@ -122,9 +119,9 @@ describe('useFollowersActivitiesFeed', () => {
     vi.mocked(fetchFollowersActivities)
       .mockResolvedValueOnce({ ...slice, nextCursor: 'next' })
       .mockResolvedValueOnce(slice)
-    let feed: ReturnType<typeof useFollowersActivitiesFeed> | undefined
+    let feed: ReturnType<typeof useUserActivitiesFeed> | undefined
     mountWith(new QueryClient(), () => {
-      feed = useFollowersActivitiesFeed(userUuid(1))
+      feed = useUserActivitiesFeed(userUuid(1))
     })
     await flushPromises()
 
@@ -208,19 +205,5 @@ describe('embedded activity media', () => {
     expect(galleries[0]?.data.value).toEqual([photo])
     expect(galleries[1]?.data.value).toEqual([])
     expect(fetchActivityMedia).not.toHaveBeenCalled()
-  })
-
-  it('seeds the media of the following feed too', async () => {
-    vi.mocked(fetchFollowersActivities).mockResolvedValue({
-      ...slice,
-      items: [makeActivity({ id: activityUuid(1), userId: userUuid(7), media: [photo] })],
-    })
-    const queryClient = new QueryClient()
-    mountWith(queryClient, () => {
-      useFollowersActivitiesFeed(userUuid(1))
-    })
-    await flushPromises()
-
-    expect(queryClient.getQueryData(queryKeys.activities.media(activityUuid(1)))).toEqual([photo])
   })
 })

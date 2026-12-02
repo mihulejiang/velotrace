@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Feed-omfang",
     "myActivities": "Mine aktiviteter",
-    "following": "Følger",
     "loadMore": "Indlæs mere",
     "loading": "Indlæser…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Ingen aktiviteter endnu",
         "description": "Tilføj en aktivitet eller forbind en integration for at komme i gang."
-      },
-      "following": {
-        "title": "Intet her endnu",
-        "description": "Aktiviteter fra folk, du følger, vises her."
       }
     }
   },

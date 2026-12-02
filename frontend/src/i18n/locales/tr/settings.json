@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Boşta kalma zaman aşımından kısa olamaz.",
       "accessNotBelowIdle": "Boşta kalma zaman aşımından kısa olmalıdır."
     },
-    "retention": {
-      "title": "Veri saklama",
-      "readNotifications": "Okunmuş bildirimleri şu süre sonra sil (gün)",
-      "readNotificationsHint": "0 değeri okunmuş bildirimleri süresiz saklar. Okunmamış bildirimler hiçbir zaman silinmez."
-    },
     "signup": {
       "title": "Kayıt",
       "enabled": "Yeni kullanıcı kayıtlarına izin ver",
@@ -1297,15 +1292,6 @@
         "wrong_account": "arşiv farklı bir hesaptan dışa aktarılmış. Hiçbir şey içe aktarılmadı.",
         "older_version": "arşiv Endurain'in eski bir sürümüyle dışa aktarılmış. Hiçbir şey içe aktarılmadı."
       }
-    },
-    "blockedUsers": {
-      "title": "Engellenen kullanıcılar",
-      "subtitle": "Engellenen kullanıcılar seni takip etme isteği gönderemez. Birini engellemek, aranızdaki tüm takip ilişkilerini de kaldırır.",
-      "empty": "Kimseyi engellemedin.",
-      "unblock": "Engeli kaldır",
-      "unblockError": "Bu kullanıcının engeli kaldırılamadı. Lütfen tekrar dene.",
-      "loadError": "Engellenen kullanıcılar yüklenemedi.",
-      "retry": "Tekrar dene"
     },
     "tabs": {
       "label": "Profil bölümleri",

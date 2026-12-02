@@ -23,7 +23,6 @@
   "feed": {
     "scopeLabel": "Akış kapsamı",
     "myActivities": "Etkinliklerim",
-    "following": "Takip edilenler",
     "loadMore": "Daha fazla yükle",
     "loading": "Yükleniyor…",
     "error": {
@@ -35,10 +34,6 @@
       "mine": {
         "title": "Henüz etkinlik yok",
         "description": "Başlamak için bir etkinlik ekleyin veya bir entegrasyon bağlayın."
-      },
-      "following": {
-        "title": "Henüz burada bir şey yok",
-        "description": "Takip ettiğiniz kişilerin etkinlikleri burada görünecek."
       }
     }
   },

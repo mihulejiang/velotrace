@@ -15,14 +15,10 @@
     "oneYearAgo": "For et år siden"
   },
   "stats": {
-    "thisMonth": "Aktiviteter denne måned",
-    "following": "Følger",
-    "followers": "Følgere"
+    "thisMonth": "Aktiviteter denne måned"
   },
   "tabs": {
-    "activities": "Aktiviteter",
-    "following": "Følger",
-    "followers": "Følgere"
+    "activities": "Aktiviteter"
   },
   "activitiesError": {
     "title": "Kunne ikke indlæse aktiviteter",
@@ -34,35 +30,16 @@
     "description": "Noget gik galt. Prøv venligst igen.",
     "retry": "Prøv igen"
   },
-  "follow": {
-    "follow": "Følg",
-    "requested": "Anmodet",
-    "following": "Følger",
-    "withdraw": "Træk anmodning tilbage",
-    "unfollow": "Stop med at følge",
-    "cancel": "Annullér",
-    "close": "Luk",
-    "followError": "Kunne ikke sende følgeanmodningen.",
-    "unfollowError": "Kunne ikke opdatere følgeanmodningen.",
-    "confirmCancelTitle": "Træk anmodning tilbage",
-    "confirmCancelBody": "Træk din følgeanmodning til {name} tilbage?",
-    "confirmUnfollowTitle": "Stop med at følge {name}",
-    "confirmUnfollowBody": "Stop med at følge {name}? Du kan følge dem igen senere."
-  },
   "list": {
     "accept": "Acceptér",
     "decline": "Afvis",
     "remove": "Fjern",
-    "unfollow": "Stop med at følge",
     "cancel": "Annullér",
     "close": "Luk",
     "accepted": "Accepteret",
     "pending": "Afventer",
     "acceptError": "Kunne ikke acceptere anmodningen.",
     "removeError": "Kunne ikke opdatere denne følger.",
-    "unfollowError": "Kunne ikke stoppe med at følge denne bruger.",
-    "confirmUnfollowTitle": "Stop med at følge {name}",
-    "confirmUnfollowBody": "Stop med at følge {name}? Du kan følge dem igen senere.",
     "confirmDeclineTitle": "Afvis anmodning",
     "confirmDeclineBody": "Afvis følgeanmodningen fra {name}?",
     "confirmRemoveTitle": "Fjern følger",
@@ -73,22 +50,6 @@
       "ownTitle": "Ingen aktiviteter endnu",
       "ownDescription": "Dine aktiviteter vises her, når du tilføjer eller importerer dem.",
       "otherTitle": "Ingen aktiviteter at vise"
-    },
-    "following": {
-      "ownTitle": "Du følger ikke nogen endnu.",
-      "otherTitle": "Følger ikke nogen endnu."
-    },
-    "followers": {
-      "ownTitle": "Du har ingen følgere endnu.",
-      "otherTitle": "Ingen følgere endnu."
     }
-  },
-  "block": {
-    "block": "Bloker",
-    "unblock": "Fjern blokering",
-    "confirmTitle": "Vil du blokere {name}?",
-    "confirmBody": "{name} kan ikke anmode om at følge dig, og enhver følgning mellem jer fjernes. Vedkommende får ikke besked.",
-    "blockError": "Kunne ikke blokere denne bruger. Prøv igen.",
-    "unblockError": "Kunne ikke fjerne blokeringen af denne bruger. Prøv igen."
   }
 }

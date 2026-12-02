@@ -157,25 +157,22 @@ describe('useRealtime', () => {
     const socket = latestSocket()
     socket.open()
 
-    const unsubscribe = realtime.on('NEW_ACTIVITY_NOTIFICATION', handler)
+    const unsubscribe = realtime.on('HEALTH_CHANGED', handler)
     socket.onmessage?.({
       data: JSON.stringify({
-        message: 'NEW_ACTIVITY_NOTIFICATION',
-        notification_id: '00000000-0000-4000-8000-000000000091',
+        message: 'HEALTH_CHANGED',
       }),
     })
 
     expect(handler).toHaveBeenCalledWith({
-      message: 'NEW_ACTIVITY_NOTIFICATION',
-      notification_id: '00000000-0000-4000-8000-000000000091',
+      message: 'HEALTH_CHANGED',
     })
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['notifications'] })
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['health'] })
 
     unsubscribe()
     socket.onmessage?.({
       data: JSON.stringify({
-        message: 'NEW_ACTIVITY_NOTIFICATION',
-        notification_id: '00000000-0000-4000-8000-000000000092',
+        message: 'HEALTH_CHANGED',
       }),
     })
     expect(handler).toHaveBeenCalledTimes(1)
@@ -215,22 +212,19 @@ describe('useRealtime', () => {
       'ACCOUNT_SECURITY_CHANGED_NOTIFICATION',
       'NEW_DEVICE_SIGN_IN_NOTIFICATION',
       'ADMIN_USER_PROMOTED_NOTIFICATION',
-    ])('refetches notifications for a %s hint', async (message) => {
+    ])('refetches nothing for a %s hint (notifications have no client view)', async (message) => {
       const socket = await openSocket()
-      // Opening the socket refetches notifications on its own; only the hint's refetch counts here.
       invalidateQueries.mockClear()
 
       send(socket, message)
 
-      expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['notifications'] })
+      expect(invalidateQueries).not.toHaveBeenCalled()
     })
 
-    it('refetches only notifications on the first open, and everything a hint may have changed on a re-open', async () => {
+    it('refetches nothing on the first open, and everything a hint may have changed on a re-open', async () => {
       vi.useFakeTimers()
       const first = await openSocket()
-      expect(invalidateQueries.mock.calls.map(([filter]) => (filter as Filter).queryKey)).toEqual([
-        ['notifications'],
-      ])
+      expect(invalidateQueries).not.toHaveBeenCalled()
 
       invalidateQueries.mockClear()
       first.readyState = MockWebSocket.CLOSED
@@ -241,13 +235,7 @@ describe('useRealtime', () => {
       await vi.advanceTimersByTimeAsync(1_000)
 
       const domains = invalidateQueries.mock.calls.map(([filter]) => (filter as Filter).queryKey)
-      expect(domains).toEqual([
-        ['notifications'],
-        ['gears'],
-        ['health'],
-        ['activities'],
-        ['goals', 'results'],
-      ])
+      expect(domains).toEqual([['gears'], ['health'], ['activities'], ['goals', 'results']])
       expect(keptAlone(invalidationsOf('gears')[0], [['gears', 'component-types']])).toEqual([
         ['gears', 'component-types'],
       ])
@@ -560,24 +548,6 @@ describe('useRealtime', () => {
     await flushPromises()
 
     expect(apiFetch).toHaveBeenCalledTimes(2)
-  })
-
-  it('refetches notifications after both the initial connection and reconnect', async () => {
-    vi.useFakeTimers()
-    const realtime = useRealtime()
-    realtime.connect()
-    await flushPromises()
-    const first = latestSocket()
-    first.open()
-    expect(invalidateQueries).toHaveBeenCalledTimes(1)
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['notifications'] })
-
-    first.onclose?.({ code: 1006 })
-    vi.advanceTimersByTime(2_000)
-    await flushPromises()
-    latestSocket().open()
-
-    expect(invalidateQueries).toHaveBeenNthCalledWith(2, { queryKey: ['notifications'] })
   })
 
   it('does not reconnect after an intentional disconnect', async () => {

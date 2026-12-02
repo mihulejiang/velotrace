@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Nesmí být kratší než časový limit nečinnosti.",
       "accessNotBelowIdle": "Musí být kratší než časový limit nečinnosti."
     },
-    "retention": {
-      "title": "Uchovávání dat",
-      "readNotifications": "Smazat přečtená oznámení po (dnech)",
-      "readNotificationsHint": "0 uchovává přečtená oznámení navždy. Nepřečtená oznámení se nikdy nemažou."
-    },
     "signup": {
       "title": "Registrace",
       "enabled": "Povolit registrace nových uživatelů",
@@ -1297,15 +1292,6 @@
         "wrong_account": "archiv byl exportován z jiného účtu. Nic nebylo importováno.",
         "older_version": "archiv byl exportován starší verzí Endurain. Nic nebylo importováno."
       }
-    },
-    "blockedUsers": {
-      "title": "Blokovaní uživatelé",
-      "subtitle": "Blokovaní uživatelé vás nemohou požádat o sledování. Zablokováním někoho se také zruší veškeré sledování mezi vámi.",
-      "empty": "Nikoho jste nezablokovali.",
-      "unblock": "Odblokovat",
-      "unblockError": "Tohoto uživatele se nepodařilo odblokovat. Zkuste to prosím znovu.",
-      "loadError": "Blokované uživatele se nepodařilo načíst.",
-      "retry": "Zkusit znovu"
     },
     "tabs": {
       "label": "Sekce profilu",

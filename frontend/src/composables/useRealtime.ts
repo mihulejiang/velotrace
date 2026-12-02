@@ -74,8 +74,6 @@ interface Invalidation {
   coalesceMs?: number
 }
 
-const NOTIFICATIONS: Invalidation = { queryKey: queryKeys.notifications.all() }
-
 /**
  * A stored activity changes the lists, feeds, stats and summaries. A bulk import announces one
  * activity at a time, so the refetch is coalesced instead of restarting for every one.
@@ -105,19 +103,8 @@ const HEALTH: Invalidation = { queryKey: queryKeys.health.all() }
  * queries; invalidating a key with no active query is a harmless no-op.
  */
 const EVENT_QUERY_INVALIDATIONS: Record<string, ReadonlyArray<Invalidation>> = {
-  NEW_ACTIVITY_NOTIFICATION: [NOTIFICATIONS, ACTIVITIES, GOAL_RESULTS],
-  NEW_DUPLICATE_ACTIVITY_START_TIME_NOTIFICATION: [NOTIFICATIONS, ACTIVITIES, GOAL_RESULTS],
-  NEW_FOLLOWER_REQUEST_NOTIFICATION: [NOTIFICATIONS],
-  NEW_FOLLOWER_REQUEST_REMOVED_NOTIFICATION: [NOTIFICATIONS],
-  NEW_FOLLOWER_REQUEST_ACCEPTED_NOTIFICATION: [NOTIFICATIONS],
-  ADMIN_NEW_SIGN_UP_APPROVAL_REQUEST_NOTIFICATION: [NOTIFICATIONS],
-  ADMIN_USER_PROMOTED_NOTIFICATION: [NOTIFICATIONS],
-  GARMIN_TOKEN_EXPIRED_NOTIFICATION: [NOTIFICATIONS],
-  STRAVA_TOKEN_EXPIRED_NOTIFICATION: [NOTIFICATIONS],
-  STRAVA_DATA_DELETED_NOTIFICATION: [NOTIFICATIONS],
-  IDP_LINKED_NOTIFICATION: [NOTIFICATIONS],
-  ACCOUNT_SECURITY_CHANGED_NOTIFICATION: [NOTIFICATIONS],
-  NEW_DEVICE_SIGN_IN_NOTIFICATION: [NOTIFICATIONS],
+  NEW_ACTIVITY_NOTIFICATION: [ACTIVITIES, GOAL_RESULTS],
+  NEW_DUPLICATE_ACTIVITY_START_TIME_NOTIFICATION: [ACTIVITIES, GOAL_RESULTS],
   GEARS_CHANGED: [GEARS],
   HEALTH_CHANGED: [HEALTH],
 }
@@ -286,8 +273,7 @@ async function openSocket(): Promise<void> {
     reconnectAttempts = 0
     status.value = 'open'
     evicted = false
-    // Hints sent before the first connection or while it was down are not replayed.
-    void queryClient.invalidateQueries({ queryKey: queryKeys.notifications.all() })
+    // Hints sent while the connection was down are not replayed.
     if (hasOpened) {
       for (const invalidation of RECONNECT_INVALIDATIONS) {
         invalidate(invalidation)

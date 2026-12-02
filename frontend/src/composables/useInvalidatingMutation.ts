@@ -66,9 +66,6 @@ export interface InvalidatingMutationOptions<TData, TVariables> {
  * invalidates the chosen domain key so every affected list, search, and detail
  * query refetches the server-authoritative state.
  *
- * Use the optimistic reference in `@/features/notifications/composables`
- * instead when the result is knowable client-side and instant feedback matters.
- *
  * @typeParam TData - The mutation's resolved value.
  * @typeParam TVariables - The mutation's input variables.
  * @param options - Mutation key, the write function, and the invalidation key.

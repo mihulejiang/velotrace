@@ -406,11 +406,6 @@
       "absoluteBelowIdle": "Kan ikke være kortere enn tidsavbruddet ved inaktivitet.",
       "accessNotBelowIdle": "Må være kortere enn tidsavbruddet ved inaktivitet."
     },
-    "retention": {
-      "title": "Datalagring",
-      "readNotifications": "Slett leste varsler etter (dager)",
-      "readNotificationsHint": "0 beholder leste varsler for alltid. Uleste varsler slettes aldri."
-    },
     "signup": {
       "title": "Registrering",
       "enabled": "Tillat nye brukerregistreringer",
@@ -1297,15 +1292,6 @@
         "wrong_account": "arkivet ble eksportert fra en annen konto. Ingenting ble importert.",
         "older_version": "arkivet ble eksportert av en eldre Endurain-versjon. Ingenting ble importert."
       }
-    },
-    "blockedUsers": {
-      "title": "Blokkerte brukere",
-      "subtitle": "Blokkerte brukere kan ikke be om å følge deg. Når du blokkerer noen, fjernes også all følging mellom dere.",
-      "empty": "Du har ikke blokkert noen.",
-      "unblock": "Opphev blokkering",
-      "unblockError": "Kunne ikke oppheve blokkeringen av denne brukeren. Prøv igjen.",
-      "loadError": "Kunne ikke laste inn de blokkerte brukerne dine.",
-      "retry": "Prøv igjen"
     },
     "tabs": {
       "label": "Profilseksjoner",

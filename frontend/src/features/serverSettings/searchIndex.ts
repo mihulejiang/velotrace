@@ -30,11 +30,6 @@ export interface SettingsSearchResult {
 /** Section cards: the title key of each, shared by the section entry and its fields. */
 const SECTIONS = {
   general: { id: 'section-general', tab: 'general', labelKey: 'settings.server.general.title' },
-  retention: {
-    id: 'section-retention',
-    tab: 'general',
-    labelKey: 'settings.server.retention.title',
-  },
   photo: { id: 'section-photo', tab: 'general', labelKey: 'settings.server.photo.title' },
   sso: { id: 'section-sso', tab: 'access', labelKey: 'settings.server.sso.title' },
   signup: { id: 'section-signup', tab: 'access', labelKey: 'settings.server.signup.title' },
@@ -78,13 +73,6 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   field('general', 'general-units', 'settings.server.general.units'),
   field('general', 'general-currency', 'settings.server.general.currency'),
   field('general', 'general-num-records', 'settings.server.general.numRecords'),
-  SECTIONS.retention,
-  field(
-    'retention',
-    'retention-read-notifications',
-    'settings.server.retention.readNotifications',
-    ['READ_NOTIFICATION_RETENTION_DAYS'],
-  ),
   SECTIONS.photo,
 
   SECTIONS.sso,
