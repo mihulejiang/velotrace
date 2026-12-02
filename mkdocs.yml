@@ -127,6 +127,7 @@ nav:
     - Changes from v0.20 to v0.21: integrate/changes-v0.20-to-v0.21.md
     - Public endpoints: integrate/public-endpoints.md
     - Health data and activity streams: integrate/health-and-streams.md
+    - Ride package (outside editing tools): integrate/ride-package.md
     - Data conventions: integrate/data-conventions.md
     - Background operations: integrate/background-operations.md
     - Keeping a local copy in sync: integrate/sync.md

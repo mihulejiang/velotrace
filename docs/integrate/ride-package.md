@@ -1,0 +1,59 @@
+# Ride package (outside editing tools)
+
+`GET /api/v1/activities/{activity_id}/ride-package` hands one ride, with its streams merged into a single track, to a tool the rider runs outside VeloTrace, such as the VeloCut vlog editor. The format is versioned so the two can be released and hosted separately.
+
+## Access
+
+- **Owner only.** Another user's activity answers `404`, whatever its visibility.
+- **Scope** `activities:read`. A tool authenticates with an API key the rider creates for it, sent as `X-API-Key` (see [API keys](api-keys.md)); the key stays on the tool's server and never reaches a browser.
+- Rate-limited like the other stream reads.
+
+## Response
+
+```json
+{
+  "format": "velotrace.ride-package",
+  "format_version": 1,
+  "web_url": "https://velotrace.example/activity/3f2a…",
+  "activity": {
+    "id": "3f2a…",
+    "name": "流溪河骑行",
+    "activity_type": "ride",
+    "start_time": "2026-11-28T03:15:38Z",
+    "end_time": "2026-11-28T06:00:00Z",
+    "timezone": "Asia/Shanghai",
+    "distance_m": 86400,
+    "elevation_gain_m": 512,
+    "elapsed_time_s": 9862.0,
+    "moving_time_s": 8800.0,
+    "average_speed_mps": 9.8,
+    "average_hr_bpm": 138,
+    "average_power_w": null
+  },
+  "points": [
+    {
+      "time": "2026-11-28T03:15:38Z",
+      "lat": 23.5,
+      "lon": 113.6,
+      "elevation_m": 41.2,
+      "speed_mps": 8.4,
+      "heart_rate_bpm": 131,
+      "power_w": null,
+      "cadence_rpm": null
+    }
+  ]
+}
+```
+
+- `points` are oldest first, one per moment at which any stream has a sample. A field is `null` where that stream has no sample at that moment; the package does not interpolate.
+- Times are UTC. A Strava stream timed in seconds from the start is placed using the activity's `start_time`.
+- `web_url` is built from `ENDURAIN_HOST`, so a tool can link back to the ride.
+
+## Compatibility
+
+- `format_version` changes only when a field is removed or changes meaning. New fields may appear in the same version; a consumer ignores fields it does not know.
+- A consumer checks `format` and `format_version` and refuses a package it does not understand.
+
+## Linking from VeloTrace to the tool
+
+When the server starts with `VELOCUT_URL` set (for example `http://127.0.0.1:8765`), the owner's activity page shows **Edit a vlog in VeloCut**, opening `VELOCUT_URL/?velotrace_activity=<activity id>`. Without it the entry is hidden. `VITE_VELOCUT_URL` is the build-time fallback.

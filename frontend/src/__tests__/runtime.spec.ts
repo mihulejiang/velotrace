@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { getApiBaseUrl, getBackendAssetUrl } from '@/services/runtime'
+import {
+  getApiBaseUrl,
+  getBackendAssetUrl,
+  getVelocutActivityUrl,
+  getVelocutUrl,
+} from '@/services/runtime'
 
 describe('runtime backend configuration', () => {
   beforeEach(() => {
@@ -29,5 +34,30 @@ describe('runtime backend configuration', () => {
     expect(getBackendAssetUrl('https://cdn.test/activity_media/5_a.jpg?sig=x')).toBe(
       'https://cdn.test/activity_media/5_a.jpg?sig=x',
     )
+  })
+})
+
+describe('runtime VeloCut configuration', () => {
+  beforeEach(() => {
+    window.env = undefined
+  })
+
+  it('has no VeloCut link when VELOCUT_URL is unset', () => {
+    expect(getVelocutUrl()).toBeNull()
+    expect(getVelocutActivityUrl('a1')).toBeNull()
+  })
+
+  it('links an activity to VeloCut from env.js', () => {
+    window.env = { VELOCUT_URL: 'http://127.0.0.1:8765/' }
+
+    expect(getVelocutActivityUrl('3f2a/x')).toBe(
+      'http://127.0.0.1:8765/?velotrace_activity=3f2a%2Fx',
+    )
+  })
+
+  it('ignores a VELOCUT_URL that is not an http(s) URL', () => {
+    window.env = { VELOCUT_URL: 'javascript:alert(1)' }
+
+    expect(getVelocutUrl()).toBeNull()
   })
 })

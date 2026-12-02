@@ -690,6 +690,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/activities/{activity_id}/ride-package": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Ride Package
+         * @description Return the caller's ride with its streams merged into one track, for an outside editing tool.
+         *
+         *     Owner only: another user's activity is not found, whatever its visibility. Each point carries
+         *     every stream's value at that moment; a stream with no sample there leaves its field out.
+         */
+        get: operations["read_ride_package"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/activities/{activity_id}/laps": {
         parameters: {
             query?: never;
@@ -12574,6 +12597,176 @@ export interface components {
          */
         RequireMfa: "off" | "administrators" | "everyone";
         /**
+         * RidePackage
+         * @description A ride's summary and merged track, in a versioned format an outside tool can rely on.
+         *
+         *     Attributes:
+         *         format: Always ``velotrace.ride-package``.
+         *         format_version: The format version.
+         *         web_url: Where the ride opens in VeloTrace.
+         *         activity: The ride.
+         *         points: The merged track, oldest first.
+         */
+        RidePackage: {
+            /**
+             * Format
+             * @default velotrace.ride-package
+             * @constant
+             */
+            format: "velotrace.ride-package";
+            /**
+             * Format Version
+             * @description Format version
+             * @default 1
+             * @constant
+             */
+            format_version: 1;
+            /**
+             * Web Url
+             * @description Where the ride opens in VeloTrace
+             */
+            web_url: string;
+            activity: components["schemas"]["RidePackageActivity"];
+            /** Points */
+            points: components["schemas"]["RidePackagePoint"][];
+        };
+        /**
+         * RidePackageActivity
+         * @description The ride a package describes.
+         *
+         *     Attributes:
+         *         id: The activity identifier.
+         *         name: The activity name.
+         *         activity_type: The activity type.
+         *         start_time: When the ride started, in UTC.
+         *         end_time: When the ride ended, in UTC.
+         *         timezone: The IANA time zone the ride was recorded in.
+         *         distance_m: Total distance.
+         *         elevation_gain_m: Total elevation gain.
+         *         elapsed_time_s: Wall-clock duration.
+         *         moving_time_s: Active timer duration.
+         *         average_speed_mps: Average speed.
+         *         average_hr_bpm: Average heart rate.
+         *         average_power_w: Average power.
+         */
+        RidePackageActivity: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /** Name */
+            name: string;
+            activity_type: components["schemas"]["ActivityType"];
+            /**
+             * Start Time
+             * @description When the ride started, in UTC
+             */
+            start_time?: string | null;
+            /**
+             * End Time
+             * @description When the ride ended, in UTC
+             */
+            end_time?: string | null;
+            /**
+             * Timezone
+             * @description IANA time zone the ride was recorded in
+             */
+            timezone?: string | null;
+            /**
+             * Distance M
+             * @description Total distance in meters
+             */
+            distance_m: number;
+            /**
+             * Elevation Gain M
+             * @description Total elevation gain in meters
+             */
+            elevation_gain_m?: number | null;
+            /**
+             * Elapsed Time S
+             * @description Wall-clock duration in seconds
+             */
+            elapsed_time_s?: number | null;
+            /**
+             * Moving Time S
+             * @description Active timer duration in seconds
+             */
+            moving_time_s?: number | null;
+            /**
+             * Average Speed Mps
+             * @description Average speed in meters per second
+             */
+            average_speed_mps?: number | null;
+            /**
+             * Average Hr Bpm
+             * @description Average heart rate in beats per minute
+             */
+            average_hr_bpm?: number | null;
+            /**
+             * Average Power W
+             * @description Average power in watts
+             */
+            average_power_w?: number | null;
+        };
+        /**
+         * RidePackagePoint
+         * @description One sample of the merged track: every stream's value at one moment, absent where a stream has none.
+         *
+         *     Attributes:
+         *         time: When the sample was taken, in UTC.
+         *         lat: Latitude.
+         *         lon: Longitude.
+         *         elevation_m: Elevation.
+         *         speed_mps: Speed.
+         *         heart_rate_bpm: Heart rate.
+         *         power_w: Power.
+         *         cadence_rpm: Cadence.
+         */
+        RidePackagePoint: {
+            /**
+             * Time
+             * Format: date-time
+             * @description When the sample was taken, in UTC
+             */
+            time: string;
+            /**
+             * Lat
+             * @description Latitude in decimal degrees (WGS 84)
+             */
+            lat?: number | null;
+            /**
+             * Lon
+             * @description Longitude in decimal degrees (WGS 84)
+             */
+            lon?: number | null;
+            /**
+             * Elevation M
+             * @description Elevation in meters
+             */
+            elevation_m?: number | null;
+            /**
+             * Speed Mps
+             * @description Speed in meters per second
+             */
+            speed_mps?: number | null;
+            /**
+             * Heart Rate Bpm
+             * @description Heart rate in beats per minute
+             */
+            heart_rate_bpm?: number | null;
+            /**
+             * Power W
+             * @description Power in watts
+             */
+            power_w?: number | null;
+            /**
+             * Cadence Rpm
+             * @description Cadence in revolutions per minute
+             */
+            cadence_rpm?: number | null;
+        };
+        /**
          * RideWindow
          * @description When one ride ran.
          *
@@ -19471,6 +19664,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivityPowerCurve"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The resource does not exist, or is concealed from the caller. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    read_ride_package: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                activity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RidePackage"];
                 };
             };
             /** @description The credential is missing, invalid or no longer valid. */

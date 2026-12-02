@@ -4,6 +4,8 @@
 interface ImportMetaEnv {
   /** Bootstrap origin for API calls (e.g. `/api/v1`). Defaults same-origin. */
   readonly VITE_API_URL?: string
+  /** Build-time fallback for the VeloCut (vlog editor) origin. */
+  readonly VITE_VELOCUT_URL?: string
 }
 
 interface ImportMeta {
@@ -14,6 +16,8 @@ interface Window {
   env?: {
     /** Runtime backend host injected by `/env.js`. */
     ENDURAIN_HOST?: string
+    /** Runtime VeloCut (vlog editor) origin injected by `/env.js`; the vlog entry is hidden without it. */
+    VELOCUT_URL?: string
   }
 }
 

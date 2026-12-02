@@ -148,8 +148,18 @@ if [ -n "$ENDURAIN_HOST" ]; then
     FRONTEND_FOLDER="$runtime_frontend"
     export FRONTEND_DIR="$FRONTEND_FOLDER"
 
-    echo "window.env = { ENDURAIN_HOST: \"$ENDURAIN_HOST\" };" > "$FRONTEND_FOLDER/env.js"
-    echo_info_log "Runtime env.js written with ENDURAIN_HOST=$ENDURAIN_HOST"
+    # Optional VeloCut (vlog editor) origin: the activity page links to it when set.
+    VELOCUT_ENV_JS=""
+    if [ -n "${VELOCUT_URL:-}" ]; then
+        case "$VELOCUT_URL" in
+            *[\"\\\<\>\ ]*) echo_error_log "VELOCUT_URL contains characters not allowed in a URL; ignored" ;;
+            http://*|https://*) VELOCUT_ENV_JS=", VELOCUT_URL: \"${VELOCUT_URL%/}\"" ;;
+            *) echo_error_log "VELOCUT_URL must start with http:// or https://; ignored" ;;
+        esac
+    fi
+
+    echo "window.env = { ENDURAIN_HOST: \"$ENDURAIN_HOST\"$VELOCUT_ENV_JS };" > "$FRONTEND_FOLDER/env.js"
+    echo_info_log "Runtime env.js written with ENDURAIN_HOST=$ENDURAIN_HOST${VELOCUT_ENV_JS:+ and VELOCUT_URL}"
 
     # Pin the SPA's fallback Content-Security-Policy connect-src to the exact
     # backend API/WebSocket origin derived from ENDURAIN_HOST, replacing the

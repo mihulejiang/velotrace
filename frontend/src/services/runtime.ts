@@ -21,6 +21,27 @@ export function getRuntimeBackendHost(): string | null {
 }
 
 /**
+ * Returns the VeloCut (vlog editor) origin, from `/env.js` first, then the build.
+ *
+ * @returns The origin without a trailing slash, or `null` when unset or not an http(s) URL.
+ */
+export function getVelocutUrl(): string | null {
+  const value = (window.env?.VELOCUT_URL || import.meta.env.VITE_VELOCUT_URL || '').trim()
+  return /^https?:\/\/[^\s"'<>]+$/i.test(value) ? trimTrailingSlash(value) : null
+}
+
+/**
+ * Builds the VeloCut link that starts a vlog episode from one activity.
+ *
+ * @param activityId - The activity to edit a vlog from.
+ * @returns The link, or `null` when VeloCut is not configured.
+ */
+export function getVelocutActivityUrl(activityId: string): string | null {
+  const base = getVelocutUrl()
+  return base ? `${base}/?velotrace_activity=${encodeURIComponent(activityId)}` : null
+}
+
+/**
  * Resolves the API base URL using runtime config first, then build-time fallback.
  *
  * @returns API base URL without a trailing slash.

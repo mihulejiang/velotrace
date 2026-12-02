@@ -106,6 +106,14 @@ docker compose up -d
 
 ---
 
+## 与 VeloCut 互通
+
+VeloCut 是独立仓库的骑行 vlog 剪辑工具。两边只通过 HTTP 通信，不共享代码，也不读对方的目录：
+
+- **VeloTrace → VeloCut**：服务端设置 `VELOCUT_URL`（如 `http://127.0.0.1:8765`）后，活动详情页对活动所有者显示"用这次骑行剪 vlog"，打开 `VELOCUT_URL/?velotrace_activity=<活动 ID>`；未设置时不显示。
+- **VeloCut → VeloTrace**：VeloCut 用活动所有者创建的 API Key（只需 `activities:read`）读取 `GET /api/v1/activities/{id}/ride-package`，得到活动摘要和合并后的轨迹点，成片可回链到活动页。
+- 契约与兼容规则见 [docs/integrate/ride-package.md](docs/integrate/ride-package.md)。
+
 ## 二次开发指南
 
 ### 主要新增 / 修改模块

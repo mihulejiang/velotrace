@@ -86,6 +86,10 @@ _NO_CROSS_MODULE_SURFACE: dict[str, str] = {
         "reconciles on a schedule (scheduled_jobs), both wired by app/module_registry.py, and serves the "
         "power curves itself. Nothing outside the package calls it."
     ),
+    "activity_ride_package": (
+        "Read-only and owner-only: it assembles one ride and its streams into the package an outside "
+        "editing tool reads, and serves it itself. Nothing outside the package calls it."
+    ),
     "activity_geocoding": (
         "Purely reactive: it geocodes on the activity.created event (subscribers) and "
         "reconciles on a schedule (scheduled_jobs), both wired by app/module_registry.py. "

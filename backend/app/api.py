@@ -23,6 +23,7 @@ import modules.activities.activity_media.public_router as activity_media_public_
 import modules.activities.activity_media.router as activity_media_router
 import modules.activities.activity_power_bests.curve_router as activity_power_curve_router
 import modules.activities.activity_power_bests.router as activity_power_bests_router
+import modules.activities.activity_ride_package.router as activity_ride_package_router
 import modules.activities.activity_sets.public_router as activity_sets_public_router
 import modules.activities.activity_sets.router as activity_sets_router
 import modules.activities.activity_streams.router as activity_streams_router
@@ -105,6 +106,7 @@ OPENAPI_TAGS = [
     {"name": "footprint_photos", "description": "Geotagged photos shown on the heatmap."},
     {"name": "activity_laps", "description": "Laps of an activity."},
     {"name": "activity_power_bests", "description": "Best average power over standard durations: power curves."},
+    {"name": "activity_ride_package", "description": "One ride's summary and merged track, for outside editing tools."},
     {"name": "activity_media", "description": "Photos and other media attached to an activity."},
     {"name": "activity_sets", "description": "Performed workout sets of an activity."},
     {"name": "activity_streams", "description": "Per-sample data of an activity: heart rate, power, cadence, pace."},
@@ -250,6 +252,14 @@ router.include_router(
     activity_power_bests_router.router,
     prefix=core_config.ROOT_PATH + "/activities/{activity_id}",
     tags=["activity_power_bests"],
+    dependencies=[
+        Depends(auth_dependencies.authenticate),
+    ],
+)
+router.include_router(
+    activity_ride_package_router.router,
+    prefix=core_config.ROOT_PATH + "/activities/{activity_id}",
+    tags=["activity_ride_package"],
     dependencies=[
         Depends(auth_dependencies.authenticate),
     ],

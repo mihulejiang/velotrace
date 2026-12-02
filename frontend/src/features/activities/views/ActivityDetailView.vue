@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { ArrowLeft, Clapperboard, ImageDown, LayoutGrid } from '@lucide/vue'
+import { ArrowLeft, Clapperboard, ImageDown, LayoutGrid, Scissors } from '@lucide/vue'
 
 import type { ActivityOwner } from '@/features/activities/types'
 
@@ -13,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
+import { getVelocutActivityUrl } from '@/services/runtime'
 import ActivityDetailHeader from '@/features/activities/components/ActivityDetailHeader.vue'
 import ActivityGallery from '@/features/activities/components/ActivityGallery.vue'
 import ActivityGearCard from '@/features/activities/components/ActivityGearCard.vue'
@@ -78,6 +79,11 @@ const currentUserId = computed(() => currentUser.value?.id ?? null)
 // gear card.
 const isOwner = computed(
   () => !!activity.value && isActivityOwner(activity.value, currentUserId.value),
+)
+
+/** VeloCut link for the owner's ride; VeloCut reads the ride with the owner's API key, so others get none. */
+const velocutUrl = computed(() =>
+  activity.value && isOwner.value ? getVelocutActivityUrl(activity.value.id) : null,
 )
 
 const ownerQuery = useActivityOwnerQuery(activity)
@@ -386,6 +392,12 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
                 <Clapperboard class="size-4" />
                 {{ t('film.open') }}
               </RouterLink>
+            </Button>
+            <Button v-if="velocutUrl" as-child variant="outline" size="sm">
+              <a :href="velocutUrl" target="_blank" rel="noopener">
+                <Scissors class="size-4" />
+                {{ t('activities.openInVelocut') }}
+              </a>
             </Button>
           </div>
         </Card>
