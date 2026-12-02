@@ -5,7 +5,7 @@
 ## Access
 
 - **Owner only.** Another user's activity answers `404`, whatever its visibility.
-- **Scope** `activities:read`. A tool authenticates with an API key the rider creates for it, sent as `X-API-Key` (see [API keys](api-keys.md)); the key stays on the tool's server and never reaches a browser.
+- **Scope** `activities:read`. On a single-user local server (`LOCAL_AUTO_SIGN_IN_USERNAME` set), a tool may take an access token from `POST /api/v1/auth/local-sign-in` and send it as `Authorization: Bearer`; it should reuse the token until it expires, since each sign-in opens a session. Otherwise it uses an API key the rider creates for it, sent as `X-API-Key` (see [API keys](api-keys.md)). Either credential stays on the tool's server and never reaches a browser.
 - Rate-limited like the other stream reads.
 
 ## Response
