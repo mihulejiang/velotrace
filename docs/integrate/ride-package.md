@@ -56,4 +56,4 @@
 
 ## Linking from VeloTrace to the tool
 
-When the server starts with `VELOCUT_URL` set (for example `http://127.0.0.1:8765`), the owner's activity page shows **Edit a vlog in VeloCut**, opening `VELOCUT_URL/?velotrace_activity=<activity id>`. Without it the entry is hidden. `VITE_VELOCUT_URL` is the build-time fallback.
+When the server starts with `VELOCUT_URL` set (for example `http://127.0.0.1:8765`), the owner's activity page shows **Edit a vlog in VeloCut**, opening `VELOCUT_URL/?velotrace_activity=<activity id>`. Without it the entry is hidden. `VITE_VELOCUT_URL` is the build-time fallback. The same setting lets the page call VeloCut's browser bridge; see [VeloCut highlight clips and browser bridge](velocut-bridge.md).

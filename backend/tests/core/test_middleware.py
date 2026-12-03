@@ -482,7 +482,10 @@ class TestSecurityHeadersMiddleware:
 
         client = TestClient(app)
 
-        with patch("core.middleware.core_config.settings.CSP_ADDITIONAL_CONNECT_SRC", []):
+        with (
+            patch("core.middleware.core_config.settings.CSP_ADDITIONAL_CONNECT_SRC", []),
+            patch("core.middleware.core_config.settings.VELOCUT_URL", None),
+        ):
             response = client.get("/html")
 
         csp = response.headers["Content-Security-Policy"]
@@ -510,6 +513,31 @@ class TestSecurityHeadersMiddleware:
 
         csp = response.headers["Content-Security-Policy"]
         assert "connect-src 'self' https://api.github.com https://auth.example.com https://proxy.example.com;" in csp
+
+    def test_connect_src_includes_velocut_origin_when_set(self):
+        from fastapi import FastAPI
+        from fastapi.responses import HTMLResponse
+        from fastapi.testclient import TestClient
+
+        from core.middleware import SecurityHeadersMiddleware
+
+        app = FastAPI()
+        app.add_middleware(SecurityHeadersMiddleware)
+
+        @app.get("/html")
+        async def html_endpoint():
+            return HTMLResponse("<html><body>Hello</body></html>")
+
+        client = TestClient(app)
+
+        with (
+            patch("core.middleware.core_config.settings.CSP_ADDITIONAL_CONNECT_SRC", ["https://auth.example.com"]),
+            patch("core.middleware.core_config.settings.VELOCUT_URL", "http://127.0.0.1:8765"),
+        ):
+            response = client.get("/html")
+
+        csp = response.headers["Content-Security-Policy"]
+        assert "connect-src 'self' https://api.github.com https://auth.example.com http://127.0.0.1:8765;" in csp
 
 
 class TestAllowedTileDomainsRefresh:

@@ -1,1 +1,32 @@
-{}
+{
+  "clips": {
+    "clear": "清除",
+    "notKept": "這些片段無法儲存在本瀏覽器（空間不足或無痕視窗）。離開本頁前仍可正常使用。"
+  },
+  "velocut": {
+    "import": "從 VeloCut 匯入精華",
+    "importTitle": "VeloCut 精華",
+    "importHint": "這次騎行的精華匯出，最新的在前。片段會下載到本瀏覽器。",
+    "importUnmatched": "沒有關聯這次騎行的匯出，以下顯示全部匯出。",
+    "noExports": "VeloCut 還沒有精華匯出。",
+    "exportMeta": "{n} 段 · {at}",
+    "downloading": "下載中 {percent}%",
+    "imported": "已從 VeloCut 匯入 {n} 段片段。",
+    "connecting": "正在連線 VeloCut…",
+    "close": "關閉",
+    "send": "傳送到 VeloCut",
+    "sendTitle": "傳送影片到 VeloCut",
+    "sendHint": "選擇接收 {file} 的劇集。",
+    "noEpisodes": "VeloCut 還沒有劇集。",
+    "thisRide": "本次騎行",
+    "hasFilm": "已有影片（將取代）",
+    "sending": "傳送中…",
+    "sent": "影片已傳送到 {episode}。",
+    "errors": {
+      "unreachable": "無法連線 {url} 上的 VeloCut，請確認它已啟動。",
+      "incompatible": "{url} 不是本頁面支援的 VeloCut 版本。",
+      "http": "VeloCut 拒絕了請求：{detail}",
+      "invalid": "VeloCut 回傳了無法辨識的內容。"
+    }
+  }
+}

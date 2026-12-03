@@ -1,0 +1,129 @@
+<script setup lang="ts">
+import { ref, shallowRef, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Spinner } from '@/components/ui/spinner'
+import { useToasts } from '@/composables/useToasts'
+
+import {
+  bridgeErrorMessage,
+  checkBridge,
+  listEpisodes,
+  sendFilm,
+  type VelocutEpisode,
+} from '../services/velocutBridge'
+
+/** Sends the exported film to the VeloCut episode the user picks. */
+const open = defineModel<boolean>('open', { required: true })
+
+const props = defineProps<{
+  /** VeloCut origin. */
+  base: string
+  /** The activity the film is of. */
+  activityId: string
+  /** The exported film and its file name. */
+  film: { blob: Blob; filename: string }
+}>()
+
+const { t } = useI18n()
+const toasts = useToasts()
+
+const loading = ref(false)
+const episodes = shallowRef<VelocutEpisode[]>([])
+const sending = ref<string | null>(null)
+
+function fail(error: unknown): void {
+  const { key, detail } = bridgeErrorMessage(error)
+  toasts.error(t(`film.velocut.errors.${key}`, { url: props.base, detail }))
+}
+
+async function load(): Promise<void> {
+  loading.value = true
+  episodes.value = []
+  try {
+    await checkBridge(props.base)
+    episodes.value = await listEpisodes(props.base, props.activityId)
+  } catch (error) {
+    fail(error)
+    open.value = false
+  } finally {
+    loading.value = false
+  }
+}
+
+async function send(episode: VelocutEpisode): Promise<void> {
+  sending.value = episode.name
+  try {
+    await sendFilm(props.base, episode.name, props.film.filename, props.film.blob)
+    toasts.success(t('film.velocut.sent', { episode: episode.title }))
+    open.value = false
+  } catch (error) {
+    fail(error)
+  } finally {
+    sending.value = null
+  }
+}
+
+watch(open, (value) => {
+  if (value) void load()
+})
+</script>
+
+<template>
+  <Dialog v-model:open="open">
+    <DialogContent class="max-w-md" :close-label="t('film.velocut.close')">
+      <DialogHeader>
+        <DialogTitle>{{ t('film.velocut.sendTitle') }}</DialogTitle>
+        <DialogDescription>{{
+          t('film.velocut.sendHint', { file: film.filename })
+        }}</DialogDescription>
+      </DialogHeader>
+      <div v-if="loading" class="flex items-center gap-2 text-xs text-muted-foreground">
+        <Spinner size="sm" />
+        {{ t('film.velocut.connecting') }}
+      </div>
+      <p v-else-if="episodes.length === 0" class="text-xs text-muted-foreground">
+        {{ t('film.velocut.noEpisodes') }}
+      </p>
+      <ul v-else class="flex max-h-72 flex-col gap-1 overflow-y-auto">
+        <li v-for="ep in episodes" :key="ep.name">
+          <Button
+            variant="outline"
+            size="sm"
+            class="h-auto w-full justify-between gap-2 py-1.5 text-start"
+            :disabled="sending !== null"
+            @click="send(ep)"
+          >
+            <span class="flex min-w-0 flex-col">
+              <span class="truncate">{{ ep.title }}</span>
+              <span
+                v-if="ep.activityId === activityId || ep.hasFilm"
+                class="truncate text-xs text-muted-foreground"
+                >{{
+                  [
+                    ep.activityId === activityId ? t('film.velocut.thisRide') : '',
+                    ep.hasFilm ? t('film.velocut.hasFilm') : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                }}</span
+              >
+            </span>
+            <span v-if="sending === ep.name" class="flex items-center gap-1 text-xs">
+              <Spinner size="sm" />
+              {{ t('film.velocut.sending') }}
+            </span>
+          </Button>
+        </li>
+      </ul>
+    </DialogContent>
+  </Dialog>
+</template>

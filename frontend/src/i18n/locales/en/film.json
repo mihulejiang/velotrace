@@ -151,16 +151,44 @@
     "pick": "Add videos",
     "reading": "Reading…",
     "remove": "Remove all clips",
+    "clear": "Clear",
     "summary": "{used} of {total} in the film",
     "offset": "Camera clock",
     "offsetUnit": "s (positive if the camera clock was behind)",
     "audio": "Keep the clips' own sound (music ducks under it)",
     "inPoint": "Start in clip",
-    "hint": "Pick the videos you shot on this ride from this device. They are placed on the route by their recording time and played here, never uploaded. If they land in the wrong place, correct the camera clock.",
+    "hint": "Pick the videos you shot on this ride from this device. They are placed on the route by their recording time and played here, never uploaded, and kept in this browser for this ride until you clear them. Add VeloCut's highlights.json with its clips to play each chosen shot whole. If they land in the wrong place, correct the camera clock.",
     "status": {
       "outside": "Not during this ride",
       "noTime": "No recording time",
       "undecodable": "This browser cannot decode it"
+    },
+    "notKept": "These clips could not be kept in this browser (no room or private window). The film still uses them until you leave."
+  },
+  "velocut": {
+    "import": "Import highlights from VeloCut",
+    "importTitle": "VeloCut highlights",
+    "importHint": "Highlight exports of this ride, newest first. The clips are downloaded into this browser.",
+    "importUnmatched": "No export is linked to this ride; showing every export.",
+    "noExports": "VeloCut has no highlight exports yet.",
+    "exportMeta": "{n} clips · {at}",
+    "downloading": "Downloading {percent}%",
+    "imported": "Imported {n} clips from VeloCut.",
+    "connecting": "Connecting to VeloCut…",
+    "close": "Close",
+    "send": "Send to VeloCut",
+    "sendTitle": "Send the film to VeloCut",
+    "sendHint": "Pick the episode that gets {file}.",
+    "noEpisodes": "VeloCut has no episodes yet.",
+    "thisRide": "This ride",
+    "hasFilm": "Has a film (replaced)",
+    "sending": "Sending…",
+    "sent": "Film sent to {episode}.",
+    "errors": {
+      "unreachable": "Cannot reach VeloCut at {url}. Is it running?",
+      "incompatible": "{url} is not a VeloCut version this page can talk to.",
+      "http": "VeloCut refused: {detail}",
+      "invalid": "VeloCut sent an answer this page cannot read."
     }
   },
   "recap": {

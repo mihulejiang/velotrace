@@ -5,9 +5,14 @@ import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemet
 import {
   alignClips,
   clipInPoint,
+  defaultClipLength,
   distanceAtRideTime,
+  HIGHLIGHT_MAX_S,
+  parseHighlightManifest,
   pickClips,
   startFromFileName,
+  withHighlight,
+  type AlignedClip,
   type FilmClipSource,
 } from '../filmClips'
 import type { FilmEvent } from '../filmEvents'
@@ -78,6 +83,14 @@ describe('clip timing', () => {
     // A camera clock 30 s behind: the correction moves every clip later.
     const fixed = alignClips([source('early', RIDE_START + 60_000)], RIDE_START, 1000, 30)
     expect(fixed[0]!.rideStartS).toBe(90)
+    // A VeloCut highlight is already on the ride's clock: the correction leaves it alone.
+    const synced = withHighlight(source('hl', RIDE_START + 60_000), {
+      shotId: 'S01',
+      filename: 'hl.mp4',
+      durationS: 3,
+      recordedAtMs: RIDE_START + 60_000,
+    })
+    expect(alignClips([synced], RIDE_START, 1000, 30)[0]!.rideStartS).toBe(60)
   })
 
   it('maps ride time to distance', () => {
@@ -107,6 +120,97 @@ describe('clip timing', () => {
     expect(pickClips(clips, 3).map((c) => c.source.id)).toEqual(['c0', 'c5', 'c9'])
     expect(pickClips(clips, 20)).toHaveLength(10)
     expect(pickClips(clips, 0)).toEqual([])
+  })
+})
+
+describe('VeloCut highlights', () => {
+  const manifest = {
+    format: 'velocut.highlight-clips',
+    format_version: 1,
+    episode_name: 'Ride to the lake',
+    velotrace_activity_id: 'abc',
+    timezone: 'Asia/Shanghai',
+    clips: [
+      {
+        shot_id: 's1',
+        filename: 'VID_20261128_111830_s1.mp4',
+        duration_sec: 4.2,
+        recorded_at: '2026-11-28T03:18:30.640Z',
+      },
+      { shot_id: 's2', filename: 'VID_20261128_112000_s2.mp4', recorded_at: 'not a time' },
+      { shot_id: 's3' },
+    ],
+  }
+  const highlight = (id: string, startMs: number, durationS: number): FilmClipSource =>
+    withHighlight(source(id, startMs, durationS), {
+      shotId: id,
+      filename: id,
+      durationS,
+      recordedAtMs: startMs,
+    })
+
+  it('reads a version-1 manifest and skips entries without a file', () => {
+    const m = parseHighlightManifest(manifest)!
+    expect(m.episodeName).toBe('Ride to the lake')
+    expect(m.activityId).toBe('abc')
+    expect(m.clips).toEqual([
+      {
+        shotId: 's1',
+        filename: 'VID_20261128_111830_s1.mp4',
+        durationS: 4.2,
+        recordedAtMs: Date.UTC(2026, 10, 28, 3, 18, 30, 640),
+      },
+      { shotId: 's2', filename: 'VID_20261128_112000_s2.mp4', durationS: null, recordedAtMs: null },
+    ])
+    expect(parseHighlightManifest({ ...manifest, format_version: 2 })).toBeNull()
+    expect(parseHighlightManifest({ ...manifest, format: 'other' })).toBeNull()
+    expect(parseHighlightManifest(null)).toBeNull()
+  })
+
+  it("starts a highlight at the manifest's recording time, else as read from the file", () => {
+    const [precise, missing] = parseHighlightManifest(manifest)!.clips
+    const read = source('VID_20261128_111830_s1.mp4', Date.UTC(2026, 10, 28, 3, 18, 30))
+    expect(withHighlight(read, precise!).startMs).toBe(Date.UTC(2026, 10, 28, 3, 18, 30, 640))
+    expect(withHighlight(read, missing!).startMs).toBe(read.startMs)
+    expect(withHighlight(read, missing!).highlight).toBe(missing)
+  })
+
+  it('plays a highlight whole, up to the cap and the clip budget', () => {
+    expect(defaultClipLength(source('plain', 0, 20), 3.5, 10)).toBe(3.5)
+    expect(defaultClipLength(highlight('short', 0, 4.24), 3.5, 10)).toBe(4.2)
+    expect(defaultClipLength(highlight('long', 0, 9), 3.5, 10)).toBe(HIGHLIGHT_MAX_S)
+    // A 15 s film has little room: the shot is trimmed to the budget, never below the style's.
+    expect(defaultClipLength(highlight('tight', 0, 9), 2, 2.25)).toBe(2.2)
+    expect(defaultClipLength(highlight('tight', 0, 9), 2, 1)).toBe(2)
+    expect(defaultClipLength(highlight('tiny', 0, 0.3), 2, 10)).toBe(0.8)
+  })
+
+  it('keeps every highlight that fits, in recording order, then fills with other clips', () => {
+    const clips = alignClips(
+      [
+        source('raw0', RIDE_START + 10_000),
+        highlight('h1', RIDE_START + 200_000, 5),
+        source('raw1', RIDE_START + 300_000),
+        highlight('h0', RIDE_START + 100_000, 4),
+        source('raw2', RIDE_START + 900_000),
+      ],
+      RIDE_START,
+      1000,
+      0,
+    )
+    const lengthOf = (c: AlignedClip) => defaultClipLength(c.source, 3.5, 20)
+    const ids = (budget: number) =>
+      pickClips(clips, 9, { seconds: budget, lengthOf }).map((c) => c.source.id)
+    expect(ids(9)).toEqual(['h0', 'h1'])
+    expect(ids(16)).toEqual(['raw0', 'h0', 'h1', 'raw2'])
+    expect(ids(4.5)).toEqual(['h0'])
+    expect(ids(0)).toEqual([])
+    // Without highlights, the budget changes nothing: the ordinary count rules.
+    const plain = clips.filter((c) => !c.source.highlight)
+    expect(pickClips(plain, 2, { seconds: 100, lengthOf }).map((c) => c.source.id)).toEqual([
+      'raw0',
+      'raw2',
+    ])
   })
 })
 

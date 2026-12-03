@@ -148,12 +148,25 @@ if [ -n "$ENDURAIN_HOST" ]; then
     FRONTEND_FOLDER="$runtime_frontend"
     export FRONTEND_DIR="$FRONTEND_FOLDER"
 
-    # Optional VeloCut (vlog editor) origin: the activity page links to it when set.
+    # Optional VeloCut (vlog editor) URL: the activity page links to it and the SPA calls its bridge API, so its
+    # origin (scheme://host[:port]) also joins the meta CSP connect-src below.
     VELOCUT_ENV_JS=""
+    VELOCUT_ORIGIN=""
     if [ -n "${VELOCUT_URL:-}" ]; then
         case "$VELOCUT_URL" in
             *[\"\\\<\>\ ]*) echo_error_log "VELOCUT_URL contains characters not allowed in a URL; ignored" ;;
-            http://*|https://*) VELOCUT_ENV_JS=", VELOCUT_URL: \"${VELOCUT_URL%/}\"" ;;
+            http://*|https://*)
+                VELOCUT_ENV_JS=", VELOCUT_URL: \"${VELOCUT_URL%/}\""
+                velocut_rest="${VELOCUT_URL#*://}"
+                velocut_rest="${velocut_rest%%[/?#]*}"
+                VELOCUT_ORIGIN="${VELOCUT_URL%%://*}://$velocut_rest"
+                case "$VELOCUT_ORIGIN" in
+                    *[!][A-Za-z0-9.:/_-]*|*://)
+                        VELOCUT_ORIGIN=""
+                        echo_error_log "VELOCUT_URL has no clean host[:port]; not added to CSP connect-src"
+                        ;;
+                esac
+                ;;
             *) echo_error_log "VELOCUT_URL must start with http:// or https://; ignored" ;;
         esac
     fi
@@ -196,14 +209,14 @@ if [ -n "$ENDURAIN_HOST" ]; then
             # the next ';' would corrupt the policy: the built HTML encodes quotes
             # as &#39; whose trailing ';' terminates the match early.
             tmp_file=$(mktemp) || exit 1
-            if ! sed "s#connect-src [^\"]*#connect-src 'self' $API_ORIGIN $WS_ORIGIN $EXTERNAL_CONNECT#g" "$INDEX_HTML" > "$tmp_file"; then
+            if ! sed "s#connect-src [^\"]*#connect-src 'self' $API_ORIGIN $WS_ORIGIN $EXTERNAL_CONNECT${VELOCUT_ORIGIN:+ $VELOCUT_ORIGIN}#g" "$INDEX_HTML" > "$tmp_file"; then
                 echo_error_log "Failed to update CSP connect-src in index.html"
                 rm -f "$tmp_file"
                 exit 1
             fi
             cat "$tmp_file" > "$INDEX_HTML" || { echo_error_log "Failed to write updated index.html"; rm -f "$tmp_file"; exit 1; }
             rm -f "$tmp_file"
-            echo_info_log "Hardened CSP connect-src to 'self' $API_ORIGIN $WS_ORIGIN $EXTERNAL_CONNECT"
+            echo_info_log "Hardened CSP connect-src to 'self' $API_ORIGIN $WS_ORIGIN $EXTERNAL_CONNECT${VELOCUT_ORIGIN:+ $VELOCUT_ORIGIN}"
         else
             echo_error_log "ENDURAIN_HOST is not a clean http(s) origin; left CSP connect-src as 'self'."
         fi

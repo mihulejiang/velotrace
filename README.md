@@ -110,7 +110,8 @@ docker compose up -d
 
 VeloCut 是独立仓库的骑行 vlog 剪辑工具。两边只通过 HTTP 通信，不共享代码，也不读对方的目录：
 
-- **VeloTrace → VeloCut**：服务端设置 `VELOCUT_URL`（如 `http://127.0.0.1:8765`）后，活动详情页对活动所有者显示"用这次骑行剪 vlog"，打开 `VELOCUT_URL/?velotrace_activity=<活动 ID>`；未设置时不显示。
+- **VeloTrace → VeloCut**：服务端设置 `VELOCUT_URL`（如 `http://127.0.0.1:8765`）后，活动详情页对活动所有者显示"用这次骑行剪 vlog"，打开 `VELOCUT_URL/?velotrace_activity=<活动 ID>`；未设置时不显示。同时该地址的源（scheme://host:port）会加入页面 CSP 的 `connect-src`，浏览器才能直连 VeloCut 的桥接接口；不是 http(s) 地址时启动时告警并忽略。
+- **VeloCut → VeloTrace（浏览器桥接）**：骑行影片编辑器经 VeloCut 的 `/api/bridge/*` 读取高光片段（`highlights.json`，格式 `velocut.highlight-clips` v1，每段按 `recorded_at` UTC 时间对位、整段即一个镜头），并可把导出的影片送回 VeloCut 某一期。VeloCut 只接受本机来源或其 `VELOTRACE_URL` 的来源，见 [docs/integrate/velocut-bridge.md](docs/integrate/velocut-bridge.md)。
 - **VeloCut → VeloTrace**：VeloCut 读取 `GET /api/v1/activities/{id}/ride-package`，得到活动摘要和合并后的轨迹点，成片可回链到活动页。本地开启免登录模式（`LOCAL_AUTO_SIGN_IN_USERNAME`）时，VeloCut 自动用 `/auth/local-sign-in` 取令牌，无需配置；关闭免登录（如公网部署）时，改用活动所有者创建的 API Key（只需 `activities:read`）。
 - 契约与兼容规则见 [docs/integrate/ride-package.md](docs/integrate/ride-package.md)。
 

@@ -151,16 +151,44 @@
     "pick": "添加视频",
     "reading": "正在读取…",
     "remove": "移除全部片段",
+    "clear": "清除",
     "summary": "已用 {used} / 共 {total} 段",
     "offset": "相机时钟校正",
     "offsetUnit": "秒（相机时间偏慢填正数）",
     "audio": "保留片段原声（音乐自动压低）",
     "inPoint": "片段起点",
-    "hint": "从本机选择这次骑行拍的视频，按录制时间放到路线上，只在本机播放，不会上传。位置对不上时，可以校正相机时钟。",
+    "hint": "从本机选择这次骑行拍的视频，按录制时间放到路线上，只在本机播放，不会上传；片段会为这次骑行保存在本浏览器，直到点“清除”。连同 VeloCut 导出的 highlights.json 一起选择，可完整播放其选定镜头。位置对不上时，可以校正相机时钟。",
     "status": {
       "outside": "不在本次骑行时间内",
       "noTime": "没有录制时间",
       "undecodable": "当前浏览器无法解码"
+    },
+    "notKept": "这些片段无法保存在本浏览器（空间不足或无痕窗口）。离开本页前仍可正常使用。"
+  },
+  "velocut": {
+    "import": "从 VeloCut 导入高光",
+    "importTitle": "VeloCut 高光",
+    "importHint": "这次骑行的高光导出，最新的在前。片段会下载到本浏览器。",
+    "importUnmatched": "没有关联这次骑行的导出，以下显示全部导出。",
+    "noExports": "VeloCut 还没有高光导出。",
+    "exportMeta": "{n} 段 · {at}",
+    "downloading": "下载中 {percent}%",
+    "imported": "已从 VeloCut 导入 {n} 段片段。",
+    "connecting": "正在连接 VeloCut…",
+    "close": "关闭",
+    "send": "发送到 VeloCut",
+    "sendTitle": "发送影片到 VeloCut",
+    "sendHint": "选择接收 {file} 的剧集。",
+    "noEpisodes": "VeloCut 还没有剧集。",
+    "thisRide": "本次骑行",
+    "hasFilm": "已有影片（将替换）",
+    "sending": "发送中…",
+    "sent": "影片已发送到 {episode}。",
+    "errors": {
+      "unreachable": "无法连接 {url} 上的 VeloCut，请确认它已启动。",
+      "incompatible": "{url} 不是本页面支持的 VeloCut 版本。",
+      "http": "VeloCut 拒绝了请求：{detail}",
+      "invalid": "VeloCut 返回了无法识别的内容。"
     }
   },
   "recap": {

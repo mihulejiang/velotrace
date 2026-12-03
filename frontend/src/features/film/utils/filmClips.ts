@@ -5,6 +5,8 @@
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 import { indexAtTime } from '@/features/activities/utils/playback'
 
+import { HOLD_RANGE_S } from './filmStyle'
+
 /** A video file the user picked, as read from its container. */
 export interface FilmClipSource {
   /** Stable id: the file name (recording names are unique per camera). */
@@ -18,6 +20,94 @@ export interface FilmClipSource {
   hasAudio: boolean
   /** Whether this browser can decode the video. */
   decodable: boolean
+  /** The shot VeloCut cut this file to, when it came from a VeloCut highlight export. */
+  highlight?: HighlightClip | null
+}
+
+/** One clip of a VeloCut highlight export (`highlights.json`): a file already cut to one shot. */
+export interface HighlightClip {
+  /** VeloCut's id of the chosen shot. */
+  shotId: string
+  /** File name of the exported clip. */
+  filename: string
+  /** Length of the clip in seconds, or `null` when the manifest does not say. */
+  durationS: number | null
+  /** When the shot was recorded, epoch ms (UTC), or `null` when the manifest does not say. */
+  recordedAtMs: number | null
+}
+
+/** A VeloCut highlight export manifest (`format: velocut.highlight-clips`, version 1). */
+export interface HighlightManifest {
+  /** VeloCut episode the clips were exported from. */
+  episodeName: string
+  /** The VeloTrace activity the episode is linked to, or `null`. */
+  activityId: string | null
+  /** The exported clips. */
+  clips: HighlightClip[]
+}
+
+/**
+ * Longest a VeloCut highlight plays in the film by default, in seconds: the longest hold the
+ * timeline allows, so a curated shot plays whole up to that and the user can still trim it there.
+ */
+export const HIGHLIGHT_MAX_S = HOLD_RANGE_S[1]
+
+const MANIFEST_FORMAT = 'velocut.highlight-clips'
+
+function optionalNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+function optionalTime(value: unknown): number | null {
+  if (typeof value !== 'string') return null
+  const ms = Date.parse(value)
+  return Number.isFinite(ms) ? ms : null
+}
+
+/**
+ * Reads a VeloCut `highlights.json`.
+ *
+ * @param data - The parsed JSON.
+ * @returns The manifest, or `null` when it is not a version-1 VeloCut highlight manifest.
+ */
+export function parseHighlightManifest(data: unknown): HighlightManifest | null {
+  if (!data || typeof data !== 'object') return null
+  const raw = data as Record<string, unknown>
+  if (raw.format !== MANIFEST_FORMAT || raw.format_version !== 1 || !Array.isArray(raw.clips)) {
+    return null
+  }
+  const clips: HighlightClip[] = []
+  for (const item of raw.clips as unknown[]) {
+    if (!item || typeof item !== 'object') continue
+    const c = item as Record<string, unknown>
+    if (typeof c.filename !== 'string' || !c.filename) continue
+    clips.push({
+      shotId: typeof c.shot_id === 'string' ? c.shot_id : String(c.shot_id ?? ''),
+      filename: c.filename,
+      durationS: optionalNumber(c.duration_sec),
+      recordedAtMs: optionalTime(c.recorded_at),
+    })
+  }
+  return {
+    episodeName: typeof raw.episode_name === 'string' ? raw.episode_name : '',
+    activityId:
+      typeof raw.velotrace_activity_id === 'string' && raw.velotrace_activity_id
+        ? raw.velotrace_activity_id
+        : null,
+    clips,
+  }
+}
+
+/**
+ * Marks a clip as a VeloCut highlight: its recording start becomes the manifest's `recorded_at`
+ * (to the millisecond, where the container only keeps whole seconds), else stays as read.
+ *
+ * @param source - The clip as read from its file.
+ * @param highlight - The manifest entry for this file.
+ * @returns The clip with its highlight.
+ */
+export function withHighlight(source: FilmClipSource, highlight: HighlightClip): FilmClipSource {
+  return { ...source, startMs: highlight.recordedAtMs ?? source.startMs, highlight }
 }
 
 /** A clip placed on the ride. */
@@ -76,7 +166,8 @@ export function startFromFileName(name: string, timezone: string | null): number
  * @param sources - Picked clips.
  * @param rideStartMs - Epoch ms of the first track sample.
  * @param rideDurationS - Seconds from the first to the last track sample.
- * @param offsetS - Seconds to add to every camera time (camera clock behind = positive).
+ * @param offsetS - Seconds to add to every camera time (camera clock behind = positive); not applied to
+ *   VeloCut highlights, whose times are already on the ride's clock.
  * @returns Clips in recording order.
  */
 export function alignClips(
@@ -88,7 +179,10 @@ export function alignClips(
   return sources
     .map((source): AlignedClip => {
       if (source.startMs === null) return { source, rideStartS: 0, status: 'noTime' }
-      const rideStartS = (source.startMs - rideStartMs) / 1000 + offsetS
+      // VeloCut already synced a highlight's time to the ride (its sync offset is in `recorded_at`
+      // and the file's creation time), so the camera clock offset would count twice.
+      const clockS = source.highlight ? 0 : offsetS
+      const rideStartS = (source.startMs - rideStartMs) / 1000 + clockS
       const outside = rideStartS + source.durationS <= 0 || rideStartS >= rideDurationS
       if (!source.decodable) return { source, rideStartS, status: 'undecodable' }
       return { source, rideStartS, status: outside ? 'outside' : 'ok' }
@@ -125,15 +219,77 @@ export function clipInPoint(
 }
 
 /**
- * The clips the film uses by default: at most `count`, spread evenly over the usable ones in
- * recording order, so a long ride is not all from its first hour.
+ * How long a clip plays in the film by default. A VeloCut highlight plays whole, up to
+ * {@link HIGHLIGHT_MAX_S} and to the film's clip budget (so a short film can still hold one); any
+ * other clip plays the style's excerpt length.
+ *
+ * @param source - The clip.
+ * @param styleLengthS - Excerpt length the style asks for.
+ * @param budgetS - Seconds the film has for clips.
+ * @returns Seconds, within the timeline's hold range for a highlight.
  */
-export function pickClips(clips: readonly AlignedClip[], count: number): AlignedClip[] {
-  const usable = clips.filter((c) => c.status === 'ok')
+export function defaultClipLength(
+  source: FilmClipSource,
+  styleLengthS: number,
+  budgetS: number,
+): number {
+  if (!source.highlight) return styleLengthS
+  const longest = Math.min(HIGHLIGHT_MAX_S, Math.max(styleLengthS, budgetS))
+  const length = Math.min(source.durationS, longest)
+  // Down to a tenth, so a length that fills the budget still fits it.
+  return Math.max(HOLD_RANGE_S[0], Math.floor(length * 10 + 1e-6) / 10)
+}
+
+/** `count` clips spread evenly over `list`, first and last included. */
+function spread(list: readonly AlignedClip[], count: number): AlignedClip[] {
   if (count <= 0) return []
-  if (usable.length <= count) return usable
+  if (list.length <= count) return [...list]
   return Array.from(
     { length: count },
-    (_, i) => usable[Math.round((i * (usable.length - 1)) / Math.max(1, count - 1))]!,
+    (_, i) => list[Math.round((i * (list.length - 1)) / Math.max(1, count - 1))]!,
   )
+}
+
+/** The most clips of `list`, spread evenly, whose lengths fit in `seconds`. */
+function spreadWithin(
+  list: readonly AlignedClip[],
+  seconds: number,
+  lengthOf: (clip: AlignedClip) => number,
+): AlignedClip[] {
+  for (let k = list.length; k > 0; k -= 1) {
+    const picked = spread(list, k)
+    if (picked.reduce((sum, c) => sum + lengthOf(c), 0) <= seconds) return picked
+  }
+  return []
+}
+
+/**
+ * The clips the film uses by default: at most `count`, spread evenly over the usable ones in
+ * recording order, so a long ride is not all from its first hour.
+ *
+ * VeloCut highlights were chosen by hand, so when there are any and `budget` is given they come
+ * first: all of them when their lengths fit the budget, else the most that fit, spread evenly.
+ * Other clips fill what is left of the budget the same way.
+ *
+ * @param clips - Clips placed on the ride.
+ * @param count - How many ordinary clips fit the film.
+ * @param budget - Seconds the film has for clips, and each clip's length in it.
+ * @returns The picked clips in recording order.
+ */
+export function pickClips(
+  clips: readonly AlignedClip[],
+  count: number,
+  budget?: { seconds: number; lengthOf: (clip: AlignedClip) => number },
+): AlignedClip[] {
+  const usable = clips.filter((c) => c.status === 'ok')
+  const highlights = usable.filter((c) => c.source.highlight)
+  if (!budget || highlights.length === 0) return spread(usable, count)
+  const kept = spreadWithin(highlights, budget.seconds, budget.lengthOf)
+  const left = budget.seconds - kept.reduce((sum, c) => sum + budget.lengthOf(c), 0)
+  const others = spreadWithin(
+    usable.filter((c) => !c.source.highlight),
+    left,
+    budget.lengthOf,
+  )
+  return [...kept, ...others].sort((a, b) => a.rideStartS - b.rideStartS)
 }

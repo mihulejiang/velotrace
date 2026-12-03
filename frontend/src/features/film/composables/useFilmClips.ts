@@ -2,15 +2,21 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue
 
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
+import { deleteClips, loadClips, saveClips, type StoredClip } from '../services/clipStore'
 import type { ClipSound } from '../utils/filmAudio'
 import { ClipFrames, decodeClipAudio, readClipSource } from '../utils/filmClipMedia'
 import {
   alignClips,
   clipInPoint,
+  defaultClipLength,
   distanceAtRideTime,
+  parseHighlightManifest,
   pickClips,
+  withHighlight,
   type AlignedClip,
   type FilmClipSource,
+  type HighlightClip,
+  type HighlightManifest,
 } from '../utils/filmClips'
 import type { FilmEvent } from '../utils/filmEvents'
 import type { FilmScript } from '../utils/filmScript'
@@ -26,19 +32,46 @@ export interface ClipEdits {
   audio: boolean
 }
 
+/** Whether a picked file is a video the film can read. */
+function isVideo(file: File): boolean {
+  return file.type.startsWith('video/') || /\.(mp4|mov|m4v)$/i.test(file.name)
+}
+
+/** Whether a picked file may be a VeloCut highlight manifest (its content decides). */
+function isManifest(file: File): boolean {
+  return /\.json$/i.test(file.name)
+}
+
+/** The highlight manifests among picked files; one that does not parse is skipped. */
+async function readManifests(files: readonly File[]): Promise<HighlightManifest[]> {
+  const out: HighlightManifest[] = []
+  for (const file of files.filter(isManifest)) {
+    try {
+      const manifest = parseHighlightManifest(JSON.parse(await file.text()))
+      if (manifest) out.push(manifest)
+    } catch {
+      // Not JSON: skipped.
+    }
+  }
+  return out
+}
+
 /**
  * The action-camera clips of one film: picked from this device (never uploaded), placed on the ride
  * by recording time, turned into film moments, and decoded for preview, export and the soundtrack.
+ * Picked clips are kept in this browser per activity and come back when the film is opened again.
  */
 export function useFilmClips(options: {
+  /** The activity the film is of; clips are kept per activity. */
+  activityId: Ref<string | null>
   track: Ref<readonly AlignedTrackPoint[]>
   rideStartMs: Ref<number | null>
   timezone: Ref<string | null>
   edits: Ref<ClipEdits>
   /** Excerpt length the style asks for. */
   lengthS: Ref<number>
-  /** How many clips fit the film by default. */
-  defaultCount: Ref<number>
+  /** Seconds the film has for clips by default. */
+  budgetS: Ref<number>
   /** Per-clip excerpt lengths the user set on the timeline. */
   lengthOverrides: Ref<Readonly<Record<string, number>>>
   frameSize: Ref<{ width: number; height: number }>
@@ -46,6 +79,8 @@ export function useFilmClips(options: {
   const sources = shallowRef<FilmClipSource[]>([])
   const files = new Map<string, File>()
   const loading = ref(false)
+  /** Set when the clips could not be kept in this browser; the film works on without. */
+  const storeFailed = ref(false)
 
   const rideDurationS = computed(() => {
     const pts = options.track.value
@@ -61,25 +96,52 @@ export function useFilmClips(options: {
           options.edits.value.offsetS,
         ),
   )
+  const sourcesById = computed(() => new Map(sources.value.map((s) => [s.id, s])))
+
+  /** How long a clip plays: the user's length, else its default. */
+  function lengthOf(id: string): number {
+    const override = options.lengthOverrides.value[`clip-${id}`]
+    if (override !== undefined) return override
+    const source = sourcesById.value.get(id)
+    return source
+      ? defaultClipLength(source, options.lengthS.value, options.budgetS.value)
+      : options.lengthS.value
+  }
+
   const chosen = computed<AlignedClip[]>(() => {
     const picks = options.edits.value.picks
-    if (picks === null) return pickClips(aligned.value, options.defaultCount.value)
+    if (picks === null) {
+      const count = Math.max(0, Math.floor(options.budgetS.value / options.lengthS.value))
+      return pickClips(aligned.value, count, {
+        seconds: options.budgetS.value,
+        lengthOf: (c) => lengthOf(c.source.id),
+      })
+    }
     return aligned.value.filter((c) => c.status === 'ok' && picks.includes(c.source.id))
   })
   const chosenIds = computed(() => new Set(chosen.value.map((c) => c.source.id)))
 
-  function lengthOf(id: string): number {
-    return options.lengthOverrides.value[`clip-${id}`] ?? options.lengthS.value
-  }
+  /**
+   * Hold lengths of the chosen VeloCut highlights the user has not set, by film-moment id, for the
+   * script (it falls back to the style's length for every other clip).
+   */
+  const holdDefaults = computed<Record<string, number>>(() =>
+    Object.fromEntries(
+      chosen.value
+        .filter((c) => c.source.highlight)
+        .map((c) => [`clip-${c.source.id}`, lengthOf(c.source.id)]),
+    ),
+  )
 
   /** Film moments for the chosen clips, at the route position of each excerpt's first frame. */
   const events = computed<FilmEvent[]>(() =>
     chosen.value.map((clip) => {
+      // A highlight is already cut to its shot: it plays from the start unless the user moves it.
       const inS = clipInPoint(
         clip,
         lengthOf(clip.source.id),
         rideDurationS.value,
-        options.edits.value.inPoints[clip.source.id],
+        options.edits.value.inPoints[clip.source.id] ?? (clip.source.highlight ? 0 : undefined),
       )
       const rideTimeS = clip.rideStartS + inS
       return {
@@ -92,33 +154,125 @@ export function useFilmClips(options: {
     }),
   )
 
-  async function add(list: FileList | File[]): Promise<void> {
+  /** Highlight entries by file name, from every manifest picked or imported so far. */
+  const highlightsByName = new Map<string, HighlightClip>()
+
+  /**
+   * Reads videos into the film. A VeloCut `highlights.json` among them, or `highlights` given with
+   * them, marks the matching clips as highlights, including clips added before it.
+   *
+   * @param list - Picked files: videos, and optionally VeloCut manifests.
+   * @param highlights - Highlight entries that came with the files from elsewhere.
+   * @param keep - Whether to keep the new and newly marked clips in this browser.
+   */
+  async function addFiles(
+    list: readonly File[],
+    highlights: readonly HighlightClip[],
+    keep: boolean,
+  ): Promise<void> {
+    const manifests = await readManifests(list)
+    for (const c of [...manifests.flatMap((m) => m.clips), ...highlights]) {
+      highlightsByName.set(c.filename, c)
+    }
+    const changed: StoredClip[] = []
+    const next = sources.value.map((s) => {
+      const highlight = highlightsByName.get(s.name)
+      if (s.highlight || !highlight) return s
+      changed.push({ file: files.get(s.id)!, highlight })
+      return withHighlight(s, highlight)
+    })
+    for (const file of list) {
+      if (!isVideo(file) || files.has(file.name)) continue
+      try {
+        const source = await readClipSource(file, options.timezone.value)
+        const highlight = highlightsByName.get(file.name) ?? null
+        next.push(highlight ? withHighlight(source, highlight) : source)
+        files.set(file.name, file)
+        changed.push({ file, highlight })
+      } catch {
+        // Not a readable video: skipped.
+      }
+    }
+    sources.value = next
+    if (keep) await keepClips(changed)
+  }
+
+  async function keepClips(list: readonly StoredClip[]): Promise<void> {
+    const id = options.activityId.value
+    if (!id || list.length === 0 || storeFailed.value) return
+    try {
+      await saveClips(id, list)
+    } catch {
+      // Out of room, or no IndexedDB (private window): the film works on, the clips are not kept.
+      storeFailed.value = true
+    }
+  }
+
+  /**
+   * Adds picked files to the film and keeps them in this browser.
+   *
+   * @param list - Videos, and optionally a VeloCut `highlights.json`.
+   * @param manifest - A VeloCut manifest describing the videos, when they came from the bridge.
+   */
+  async function add(list: FileList | File[], manifest: HighlightManifest | null = null) {
     loading.value = true
     try {
-      const next = [...sources.value]
-      for (const file of Array.from(list)) {
-        if (!file.type.startsWith('video/') && !/\.(mp4|mov|m4v)$/i.test(file.name)) continue
-        if (files.has(file.name)) continue
-        try {
-          next.push(await readClipSource(file, options.timezone.value))
-          files.set(file.name, file)
-        } catch {
-          // Not a readable video: skipped.
-        }
-      }
-      sources.value = next
+      await addFiles(Array.from(list), manifest?.clips ?? [], true)
     } finally {
       loading.value = false
     }
   }
 
-  function clear(): void {
+  /** Brings back the clips kept for the activity, once per activity. */
+  let restoredFor: string | null = null
+  async function restore(id: string): Promise<void> {
+    restoredFor = id
+    loading.value = true
+    try {
+      const kept = await loadClips(id)
+      if (options.activityId.value !== id) return
+      await addFiles(
+        kept.map((k) => k.file),
+        kept.flatMap((k) => (k.highlight ? [k.highlight] : [])),
+        false,
+      )
+    } catch {
+      // Nothing kept, or no IndexedDB: the film starts without clips.
+    } finally {
+      loading.value = false
+    }
+  }
+  watch(
+    [options.activityId, () => options.rideStartMs.value !== null],
+    ([id, ready]) => {
+      if (!id || !ready || restoredFor === id) return
+      if (restoredFor !== null) dispose()
+      void restore(id)
+    },
+    { immediate: true },
+  )
+
+  /** Removes every clip from the film and from this browser. */
+  async function clear(): Promise<void> {
+    dispose()
+    const id = options.activityId.value
+    if (!id) return
+    try {
+      await deleteClips(id)
+    } catch {
+      // No IndexedDB: nothing was kept.
+    }
+  }
+
+  /** Releases the decoders and forgets the clips in memory (kept clips stay in the browser). */
+  function dispose(): void {
     for (const d of previewDecoders.values()) d.dispose()
     previewDecoders.clear()
     previewState.clear()
     for (const d of decoders.values()) d.dispose()
     decoders.clear()
     files.clear()
+    highlightsByName.clear()
     sources.value = []
     sounds.value = []
   }
@@ -218,7 +372,7 @@ export function useFilmClips(options: {
     sounds.value = out
   }
 
-  onBeforeUnmount(clear)
+  onBeforeUnmount(dispose)
 
   return {
     sources,
@@ -226,7 +380,9 @@ export function useFilmClips(options: {
     chosen,
     chosenIds,
     events,
+    holdDefaults,
     loading,
+    storeFailed,
     sounds,
     rideDurationS,
     add,

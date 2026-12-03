@@ -75,6 +75,22 @@ SUPPORTED_FILE_FORMATS = [
 ]  # used to screen bulk import files
 
 
+def _canonical_origin(scheme: str, hostname: str, port: int | None) -> str:
+    """Return ``scheme://host[:port]`` as a browser sends it in ``Origin`` (RFC 6454): no default port, IPv6 bracketed.
+
+    Args:
+        scheme: The lower-case scheme, ``http`` or ``https``.
+        hostname: The lower-case host name or IP address, as ``urlsplit`` returns it.
+        port: The explicit port, or ``None``.
+
+    Returns:
+        The origin.
+    """
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    default_port = 443 if scheme == "https" else 80
+    return f"{scheme}://{host}" if port is None or port == default_port else f"{scheme}://{host}:{port}"
+
+
 # Settings — every value driven by an environment variable.
 class Settings(BaseSettings):
     """Environment-driven configuration values.
@@ -153,6 +169,10 @@ class Settings(BaseSettings):
     # (bare "*", scheme-only "https:") are dropped at startup
     # because they would defeat the connect-src protection.
     CSP_ADDITIONAL_CONNECT_SRC: Annotated[list[str], NoDecode] = []
+    # Origin of the local VeloCut vlog editor (e.g. "http://127.0.0.1:8765"). The SPA links rides to it and fetches its
+    # bridge API from the browser, so the origin is added to the HTML ``connect-src``. Reduced to scheme://host[:port];
+    # a value that is not an http(s) URL is ignored at startup with a warning.
+    VELOCUT_URL: str | None = None
     # Adds ``preload`` to the Strict-Transport-Security header sent in
     # deployed environments. It only matters once the operator submits the
     # domain to hstspreload.org, and removal from the list is slow.
@@ -402,10 +422,7 @@ class Settings(BaseSettings):
             raise ValueError(message) from err
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.path:
             raise ValueError(message)
-        host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
-        default_port = 443 if parts.scheme == "https" else 80
-        port = parts.port
-        return f"{parts.scheme}://{host}" if port is None or port == default_port else f"{parts.scheme}://{host}:{port}"
+        return _canonical_origin(parts.scheme, parts.hostname, parts.port)
 
     @field_validator("ALLOWED_REDIRECT_URIS", mode="before")
     @classmethod
@@ -563,6 +580,37 @@ class Settings(BaseSettings):
                 continue
             cleaned.append(entry)
         return cleaned
+
+    @field_validator("VELOCUT_URL", mode="before")
+    @classmethod
+    def _parse_velocut_url(cls, v: object) -> str | None:
+        """Reduce the VeloCut address to its origin, or drop it with a warning when it is not an http(s) URL.
+
+        The origin goes into the CSP ``connect-src`` directive, so a value with whitespace, quotes, ``;`` or ``,``, user
+        info, an invalid port or no host is ignored rather than failing startup; the SPA then hides the VeloCut entries.
+
+        Returns:
+            The canonical ``scheme://host[:port]`` origin, or ``None`` when unset or invalid.
+        """
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        value = str(v).strip()
+        origin = None
+        if not any(char.isspace() or char in "\"'\\<>;,@" for char in value):
+            try:
+                parts = urlsplit(value)
+                port = parts.port
+            except ValueError:
+                pass
+            else:
+                if parts.scheme in ("http", "https") and parts.hostname:
+                    origin = _canonical_origin(parts.scheme, parts.hostname, port)
+        if origin is None:
+            logger.warning(
+                f"Ignoring VELOCUT_URL '{value}': it must be an http(s) URL such as http://127.0.0.1:8765.",
+                extra=core_logger.context(console=True),
+            )
+        return origin
 
     @field_validator("SSRF_ALLOWED_HOSTS", mode="before")
     @classmethod

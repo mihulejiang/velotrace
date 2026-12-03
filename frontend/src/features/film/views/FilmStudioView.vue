@@ -5,6 +5,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import {
   ArrowLeft,
   Camera,
+  Clapperboard,
   Download,
   Gauge,
   HeartPulse,
@@ -13,6 +14,7 @@ import {
   Music,
   Pause,
   Play,
+  Send,
   RotateCcw,
   Shuffle,
   Swords,
@@ -57,17 +59,20 @@ import {
 import { useFootprintPhotosQuery } from '@/features/heatmap/composables/useHeatmapQuery'
 import { themeColor } from '@/lib/themeColor'
 import { formatHmsDuration } from '@/features/activities/utils/format'
+import { getVelocutUrl } from '@/services/runtime'
 import { formatZonedDateTime, rideLocalDay, rideStartMs } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
 import FilmTimeline from '../components/FilmTimeline.vue'
+import VelocutImportDialog from '../components/VelocutImportDialog.vue'
+import VelocutSendDialog from '../components/VelocutSendDialog.vue'
 import { useFilmClips } from '../composables/useFilmClips'
 import { useFilmMusic } from '../composables/useFilmMusic'
 import { useRoutePlaces } from '../composables/useRoutePlaces'
 import { buildFilmFrames, frameAtTime, type FilmCamera, type FilmFrame } from '../utils/filmCamera'
 import { hookSuggestions, titleSuggestions, type CopySuggestion } from '../utils/filmCopy'
 import { clampHold, loadFilmEdits, saveFilmEdits, type FilmEdits } from '../utils/filmEdits'
-import { distanceAtRideTime } from '../utils/filmClips'
+import { distanceAtRideTime, type HighlightManifest } from '../utils/filmClips'
 import { buildFilmPlaces, distinctPlaces, placeAtDistance } from '../utils/filmPlaces'
 import { FILM_TEMPLATE_IDS, FILM_TEMPLATES, HOLD_RANGE_S } from '../utils/filmStyle'
 import {
@@ -251,21 +256,21 @@ const clipEdits = computed(() => ({
   inPoints: edits.value.clipIn,
   audio: edits.value.clipAudio,
 }))
-/** How many clips fit by default: the hold budget left after the summit, at the style's length. */
-const clipDefaultCount = computed(() => {
+/** Seconds the clips have by default: the hold budget left after the summit. */
+const clipBudgetS = computed(() => {
   const st = style.value
   const introOutro = durationS.value <= 15 ? 4.5 : 6.2
   const summit = selectedEvents.value.some((e) => e.kind === 'summit') ? st.holdS.summit : 0
-  const budget = durationS.value * (1 - st.minRideShare) - introOutro - summit
-  return Math.max(0, Math.floor(budget / st.holdS.clip))
+  return Math.max(0, durationS.value * (1 - st.minRideShare) - introOutro - summit)
 })
 const clips = useFilmClips({
+  activityId,
   track,
   rideStartMs: computed(() => rideStart.value),
   timezone: computed(() => activity.value?.timezone ?? null),
   edits: clipEdits,
   lengthS: computed(() => style.value.holdS.clip),
-  defaultCount: clipDefaultCount,
+  budgetS: clipBudgetS,
   lengthOverrides: computed(() => edits.value.holds),
   frameSize: size,
 })
@@ -274,9 +279,33 @@ async function onClipFiles(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   if (!input.files?.length) return
   pause()
-  await clips.add(input.files)
+  const files = Array.from(input.files)
   input.value = ''
+  // A VeloCut manifest brings hand-picked shots: let the film pick again, preferring them.
+  if (files.some((f) => /\.json$/i.test(f.name))) edits.value.clipPicks = null
+  await clips.add(files)
 }
+watch(clips.storeFailed, (failed) => {
+  if (failed) toasts.warning(t('film.clips.notKept'))
+})
+async function clearClips(): Promise<void> {
+  pause()
+  await clips.clear()
+  edits.value.clipPicks = null
+  edits.value.clipIn = {}
+}
+
+// --- VeloCut (the user's local vlog editor): import its highlight clips, send it the film ---
+const velocutUrl = getVelocutUrl()
+const velocutImportOpen = ref(false)
+const velocutSendOpen = ref(false)
+async function onVelocutImport(files: File[], manifest: HighlightManifest): Promise<void> {
+  pause()
+  edits.value.clipPicks = null
+  await clips.add(files, manifest)
+  toasts.success(t('film.velocut.imported', { n: files.length }))
+}
+
 function toggleClip(id: string): void {
   const current = edits.value.clipPicks ?? [...clips.chosenIds.value]
   edits.value.clipPicks = current.includes(id) ? current.filter((x) => x !== id) : [...current, id]
@@ -330,7 +359,7 @@ const script = computed<FilmScript | null>(() =>
         durationS: durationS.value,
         fps: fps.value,
         style: style.value,
-        holdOverrides: edits.value.holds,
+        holdOverrides: { ...clips.holdDefaults.value, ...edits.value.holds },
         cardShifts: edits.value.shifts,
         beats: music.beats.value,
         places: filmPlaces.value,
@@ -736,6 +765,8 @@ watch(script, () => {
 // --- Export ---
 const exporting = ref(false)
 const exportProgress = ref(0)
+/** The last exported film, kept so it can also be sent to VeloCut. */
+const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
 let exportAbort: AbortController | null = null
 
 async function startExport(): Promise<void> {
@@ -771,8 +802,10 @@ async function startExport(): Promise<void> {
     const url = URL.createObjectURL(result.blob)
     const link = document.createElement('a')
     const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
+    const filename = `velotrace-${day}-${aspect.value}-${s.durationS}s${fps.value === 60 ? '-60fps' : ''}.mp4`
+    exportedFilm.value = { blob: result.blob, filename }
     link.href = url
-    link.download = `velotrace-${day}-${aspect.value}-${s.durationS}s${fps.value === 60 ? '-60fps' : ''}.mp4`
+    link.download = filename
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 5000)
     if (result.incompleteFrames > 0) {
@@ -854,6 +887,14 @@ const chip = (active: boolean) =>
             <Swords class="size-4" />
             {{ t('film.compare.open') }}
           </RouterLink>
+        </Button>
+        <Button
+          v-if="velocutUrl && activityId && exportedFilm && !exporting"
+          variant="outline"
+          @click="velocutSendOpen = true"
+        >
+          <Send class="size-4" />
+          {{ t('film.velocut.send') }}
         </Button>
         <Button v-if="exporting" variant="outline" @click="cancelExport">
           <X class="size-4" />
@@ -1243,14 +1284,26 @@ const chip = (active: boolean) =>
             <Button
               v-if="clips.sources.value.length > 0"
               variant="ghost"
-              size="icon"
-              :aria-label="t('film.clips.remove')"
-              :disabled="exporting"
-              @click="clips.clear()"
+              size="sm"
+              :title="t('film.clips.remove')"
+              :disabled="exporting || clips.loading.value"
+              @click="clearClips"
             >
               <X class="size-4" />
+              {{ t('film.clips.clear') }}
             </Button>
           </div>
+          <Button
+            v-if="velocutUrl && activityId"
+            variant="outline"
+            size="sm"
+            class="self-start"
+            :disabled="exporting || clips.loading.value"
+            @click="velocutImportOpen = true"
+          >
+            <Clapperboard class="size-4" />
+            {{ t('film.velocut.import') }}
+          </Button>
           <template v-if="clips.sources.value.length > 0">
             <label class="flex items-center gap-2 text-xs">
               {{ t('film.clips.offset') }}
@@ -1304,7 +1357,7 @@ const chip = (active: boolean) =>
           <input
             ref="clipInput"
             type="file"
-            accept="video/*"
+            accept="video/*,.json,application/json"
             multiple
             class="hidden"
             @change="onClipFiles"
@@ -1421,5 +1474,19 @@ const chip = (active: boolean) =>
         </div>
       </Card>
     </div>
+    <VelocutImportDialog
+      v-if="velocutUrl && activityId"
+      v-model:open="velocutImportOpen"
+      :base="velocutUrl"
+      :activity-id="activityId"
+      @imported="onVelocutImport"
+    />
+    <VelocutSendDialog
+      v-if="velocutUrl && activityId && exportedFilm"
+      v-model:open="velocutSendOpen"
+      :base="velocutUrl"
+      :activity-id="activityId"
+      :film="exportedFilm"
+    />
   </section>
 </template>

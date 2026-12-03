@@ -144,11 +144,17 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
             # Extra connect-src origins for deployments behind a
             # forward-auth reverse proxy that redirects API calls
-            # to its own domain (see CSP_ADDITIONAL_CONNECT_SRC).
-            connect_src = "'self' https://api.github.com"
-            extra_connect_src = core_config.settings.CSP_ADDITIONAL_CONNECT_SRC
-            if extra_connect_src:
-                connect_src = f"{connect_src} {' '.join(extra_connect_src)}"
+            # to its own domain (see CSP_ADDITIONAL_CONNECT_SRC),
+            # the VeloCut origin whose bridge API the SPA calls, and the tile domains.
+            velocut_origin = core_config.settings.VELOCUT_URL
+            connect_src = " ".join(
+                [
+                    "'self' https://api.github.com",
+                    *core_config.settings.CSP_ADDITIONAL_CONNECT_SRC,
+                    *([velocut_origin] if velocut_origin else []),
+                    *allowed_tile_domains,
+                ]
+            )
 
             # No inline script or style is allowed; the SPA writes styles through the CSSOM, which style-src does not
             # block. MapLibre GL fetches raster/DEM tiles over XHR/fetch and runs tile decoding in blob workers.
@@ -162,7 +168,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "script-src 'self' 'wasm-unsafe-eval'; "
                 "worker-src 'self' blob:; "
                 "child-src 'self' blob:; "
-                f"connect-src {connect_src} {tile_domains_str}; "
+                f"connect-src {connect_src}; "
                 f"media-src 'self' data:{blob_src}; "
                 "base-uri 'self'; "
                 "object-src 'none'; "

@@ -367,6 +367,54 @@ class TestSettings:
         # Scheme-only sources are dropped; the exact origin survives.
         assert s.CSP_ADDITIONAL_CONNECT_SRC == ["https://auth.example.com"]
 
+    def test_velocut_url_default_unset(self):
+        from core.config import Settings
+
+        assert Settings(_env_file=None).VELOCUT_URL is None
+
+    @pytest.mark.parametrize(
+        ("raw", "origin"),
+        [
+            ("http://127.0.0.1:8765", "http://127.0.0.1:8765"),
+            ("http://127.0.0.1:8765/", "http://127.0.0.1:8765"),
+            ("  HTTP://LocalHost:8765/app?x=1#y ", "http://localhost:8765"),
+            ("https://velocut.example.com:443/", "https://velocut.example.com"),
+            ("http://[::1]:8765", "http://[::1]:8765"),
+        ],
+    )
+    def test_velocut_url_reduced_to_origin(self, raw, origin):
+        from core.config import Settings
+
+        assert origin == Settings(_env_file=None, VELOCUT_URL=raw).VELOCUT_URL
+
+    @pytest.mark.parametrize("raw", ["", "   ", None])
+    def test_velocut_url_blank_is_unset(self, raw):
+        from core.config import Settings
+
+        assert Settings(_env_file=None, VELOCUT_URL=raw).VELOCUT_URL is None
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "127.0.0.1:8765",
+            "ftp://127.0.0.1:8765",
+            "javascript:alert(1)",
+            "http://",
+            "http://127.0.0.1:99999",
+            "http://user@127.0.0.1:8765",
+            "http://127.0.0.1:8765; script-src *",
+            'http://127.0.0.1:8765"',
+            "http://a.example.com,http://b.example.com",
+        ],
+    )
+    def test_velocut_url_invalid_is_ignored_with_warning(self, raw):
+        from core.config import Settings
+
+        with patch("core.config.logger") as mock_logger:
+            s = Settings(_env_file=None, VELOCUT_URL=raw)
+        assert s.VELOCUT_URL is None
+        mock_logger.warning.assert_called_once()
+
     def test_reverse_geo_rate_limit_float(self):
         from core.config import Settings
 
