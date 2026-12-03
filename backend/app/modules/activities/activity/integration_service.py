@@ -179,8 +179,9 @@ def list_user_activities_page(
 ) -> list[activity_schema.ActivityRead]:
     """Return one page of a user's own activities, newest first.
 
-    The profile export walks a user's whole library in batches; it is always the
-    owner reading their own data, so no visibility mask applies.
+    The profile export and the Strava gear assignment walk a user's whole library
+    in batches; it is always the owner reading their own data, so no visibility
+    mask applies, and every stored activity type is included, not only cycling.
 
     Args:
         user_id: The owning user id.
@@ -200,6 +201,7 @@ def list_user_activities_page(
         sort_by="start_time",
         sort_order="desc",
         user_is_owner=True,
+        every_type=True,
     )
 
 

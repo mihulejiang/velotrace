@@ -19,6 +19,9 @@ _USER_1 = uuid.UUID(int=1)
 _USER_2 = uuid.UUID(int=2)
 
 _BASE = datetime(2026, 7, 1, 9, tzinfo=UTC)
+#: VeloTrace lists only cycling activities (``PRODUCT_ACTIVITY_TYPE_IDS``); 4 is a road ride, 1 a run.
+_RIDE = 4
+_RUN = 1
 
 
 @pytest.fixture
@@ -27,10 +30,21 @@ def factory(pg_factory):
     return pg_factory
 
 
-def _add(factory, *, user_id=_USER_1, hours=0, visibility=2, gear_id=None, hide_start_time=False, created_at=None):
+def _add(
+    factory,
+    *,
+    user_id=_USER_1,
+    hours=0,
+    visibility=2,
+    gear_id=None,
+    hide_start_time=False,
+    created_at=None,
+    activity_type=_RIDE,
+):
     """Add an activity starting ``hours`` after the base time and return its id."""
     activity_id = _add_activity(factory, user_id=user_id)
     values = {
+        "activity_type": activity_type,
         "start_time": _BASE + timedelta(hours=hours),
         "end_time": _BASE + timedelta(hours=hours, minutes=30),
         "visibility": visibility,
@@ -68,6 +82,12 @@ class TestOwnFeed:
         _add(factory, user_id=_USER_2, hours=4)
 
         assert _walk(factory, _USER_1, 10) == [[public, followers, private]]
+
+    def test_a_non_cycling_activity_of_the_owner_is_not_listed(self, factory):
+        ride = _add(factory, hours=1)
+        _add(factory, hours=2, activity_type=_RUN)
+
+        assert _walk(factory, _USER_1, 10) == [[ride]]
 
     def test_the_cursor_walks_every_activity_once_across_slices(self, factory):
         ids = [_add(factory, hours=hours) for hours in range(5)]
@@ -125,6 +145,7 @@ class TestGearFilter:
         first, _ = self._gears(factory)
         _add(factory, hours=1, gear_id=first)
         _add(factory, hours=2)
+        _add(factory, hours=3, activity_type=_RUN)
 
         assert self._listed(factory, None)[1] == 2
 

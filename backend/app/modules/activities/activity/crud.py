@@ -199,6 +199,7 @@ def _apply_user_activity_filters[*Ts](
     user_is_owner: bool,
     followee_ids: Sequence[uuid.UUID] | None,
     gear_id: uuid.UUID | None = None,
+    every_type: bool = False,
 ) -> Select[*Ts]:
     """Apply the filters shared by the activity list, page and count queries.
 
@@ -215,6 +216,8 @@ def _apply_user_activity_filters[*Ts](
         followee_ids: The requester's accepted-followee user ids, resolved by
             the caller.
         gear_id: Optional gear filter.
+        every_type: Keep every stored type when ``activity_type`` is ``None``,
+            for reads of the whole library rather than the cycling product view.
 
     Returns:
         The filtered statement.
@@ -224,7 +227,7 @@ def _apply_user_activity_filters[*Ts](
         stmt = stmt.where(activity_models.Activity.gear_id == gear_id)
     if activity_type:
         stmt = stmt.where(activity_models.Activity.activity_type == activity_type.stored)
-    else:
+    elif not every_type:
         stmt = stmt.where(activity_models.Activity.activity_type.in_(activity_constants.PRODUCT_ACTIVITY_TYPE_IDS))
     # Date filters are evaluated in each activity's own timezone, so a
     # user filtering "1 May" gets their 1 May, not UTC's.
@@ -385,6 +388,7 @@ def get_user_activities_with_pagination(
     user_is_owner: bool,
     gear_id: uuid.UUID | None = None,
     followee_ids: Sequence[uuid.UUID] | None = None,
+    every_type: bool = False,
 ) -> list[activity_schema.ActivityRead]:
     """Get a page of user activities with filters and sorting.
 
@@ -404,6 +408,8 @@ def get_user_activities_with_pagination(
         gear_id: Optional gear filter.
         followee_ids: The requester's accepted-followee user ids, resolved
             by the caller; ``None`` for an owner-only or anonymous read.
+        every_type: Keep every stored type, not only the cycling ones, when
+            ``activity_type`` is ``None``.
 
     Returns:
         The matching activity schemas, empty when there are none.
@@ -420,6 +426,7 @@ def get_user_activities_with_pagination(
         user_is_owner=user_is_owner,
         gear_id=gear_id,
         followee_ids=followee_ids,
+        every_type=every_type,
     )
 
     stmt = stmt.order_by(*_sort_order_by(sort_by, sort_order, mask_hidden_values=not user_is_owner))
