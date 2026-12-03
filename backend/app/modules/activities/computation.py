@@ -126,10 +126,55 @@ def _moving_average(values: list[float], window_size: int) -> list[float]:
     return [statistics.mean(values[max(0, i - half) : min(n, i + half + 1)]) for i in range(n)]
 
 
+def _sample_interval_seconds(waypoints: Sequence[Mapping[str, Any]]) -> float:
+    """Return the median spacing between waypoints in seconds.
+
+    The smoothing windows are tuned for 1 s recording. Devices in smart-recording
+    mode log a point every few seconds, so a fixed point count would average
+    minutes of terrain and flatten real climbs.
+
+    Args:
+        waypoints: Samples with a ``time`` key (``YYYY-MM-DDTHH:MM:SS`` or datetime).
+
+    Returns:
+        The median positive spacing in seconds, or 1.0 when times are missing,
+        unparseable or not increasing (keeps the per-point behaviour).
+    """
+    try:
+        times = [
+            waypoint["time"] if isinstance(waypoint["time"], datetime) else datetime.fromisoformat(waypoint["time"])
+            for waypoint in waypoints
+        ]
+    except (KeyError, TypeError, ValueError):
+        return 1.0
+    gaps = [(current - previous).total_seconds() for previous, current in pairwise(times)]
+    gaps = [gap for gap in gaps if gap > 0]
+    if not gaps:
+        return 1.0
+    return max(1.0, statistics.median(gaps))
+
+
+def _window_for_interval(window_size: int, interval_seconds: float) -> int:
+    """Convert a window tuned for 1 s samples to a point count at ``interval_seconds``.
+
+    Args:
+        window_size: Window width in points at 1 s recording.
+        interval_seconds: Median sample spacing in seconds.
+
+    Returns:
+        An odd point count covering about the same time span, at least 1.
+    """
+    if window_size < 2 or interval_seconds <= 1.0:
+        return window_size
+    points = max(1, round(window_size / interval_seconds))
+    return points if points % 2 else points + 1
+
+
 def _smooth_elevations(
     values: list[float],
     median_window: int,
     avg_window: int,
+    interval_seconds: float = 1.0,
 ) -> list[float]:
     """Apply the median filter followed by the moving average.
 
@@ -137,10 +182,14 @@ def _smooth_elevations(
         values: Elevation samples in meters.
         median_window: Window size for the median pre-filter.
         avg_window: Window size for the moving-average smoother.
+        interval_seconds: Median sample spacing; both windows are scaled to
+            cover the same time span they cover at 1 s recording.
 
     Returns:
         The smoothed series, the same length as the input.
     """
+    median_window = _window_for_interval(median_window, interval_seconds)
+    avg_window = _window_for_interval(avg_window, interval_seconds)
     return _moving_average(_median_filter(values, median_window), avg_window)
 
 
@@ -152,7 +201,8 @@ def smooth_elevation_stream(
     """Return an elevation stream with ``ele`` smoothed and other keys unchanged.
 
     Uses the same series that :func:`compute_elevation_gain_and_loss` sums, so the
-    stored stream and the gain/loss agree. The whole stream is filtered at once.
+    stored stream and the gain/loss agree. The whole stream is filtered at once,
+    with windows scaled to the stream's sample spacing.
 
     Args:
         elevations: List of dicts with ``time`` and ``ele`` keys (meters).
@@ -167,7 +217,7 @@ def smooth_elevation_stream(
         values = [float(waypoint["ele"]) for waypoint in elevations]
     except (ValueError, KeyError, TypeError):
         return elevations
-    smoothed = _smooth_elevations(values, median_window, avg_window)
+    smoothed = _smooth_elevations(values, median_window, avg_window, _sample_interval_seconds(elevations))
     return [{**waypoint, "ele": ele} for waypoint, ele in zip(elevations, smoothed, strict=True)]
 
 
@@ -209,7 +259,8 @@ def compute_elevation_gain_and_loss(
     """Compute total elevation gain/loss in meters from waypoints.
 
     Applies a median filter then a moving-average smoother before
-    summing per-step deltas above ``threshold``.
+    summing per-step deltas above ``threshold``. Windows are scaled to the
+    stream's sample spacing when the waypoints carry ``time``.
 
     Args:
         elevations: List of dicts with an ``ele`` key (meters).
@@ -228,7 +279,7 @@ def compute_elevation_gain_and_loss(
     if not values:
         return None, None
 
-    filtered = _smooth_elevations(values, median_window, avg_window)
+    filtered = _smooth_elevations(values, median_window, avg_window, _sample_interval_seconds(elevations))
     return sum_elevation_deltas([{"ele": ele} for ele in filtered], threshold)
 
 

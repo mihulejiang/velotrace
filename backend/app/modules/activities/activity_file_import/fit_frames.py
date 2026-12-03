@@ -60,7 +60,7 @@ type FitSessionFields = tuple[
     int | None,
 ]
 
-#: One record sample: latitude, longitude, elevation, time, heart rate, cadence, power and temperature.
+#: One record sample: latitude, longitude, elevation, time, heart rate, cadence, power, temperature and speed.
 type FitRecordFields = tuple[
     float | None,
     float | None,
@@ -70,6 +70,7 @@ type FitRecordFields = tuple[
     int | None,
     int | None,
     int | None,
+    float | None,
 ]
 
 #: The split fields, in the order ``parse_frame_split`` returns them: split type, elapsed and timer seconds,
@@ -337,7 +338,8 @@ def parse_frame_record(frame: fitdecode.FitDataMessage) -> FitRecordFields:
         frame: The decoded FIT data message.
 
     Returns:
-        A tuple of latitude, longitude, elevation, time, heart rate, cadence, power and temperature.
+        A tuple of latitude, longitude, elevation, time, heart rate, cadence, power, temperature and
+        recorded speed (m/s).
     """
     # Extracting data using the helper function
     latitude = get_value_from_frame(frame, "position_lat")
@@ -352,11 +354,14 @@ def parse_frame_record(frame: fitdecode.FitDataMessage) -> FitRecordFields:
         cadence = cadence + fractional_cadence
     power = get_value_from_frame(frame, "power")
     temperature = get_value_from_frame(frame, "temperature")
+    # The device's own speed (wheel sensor or filtered GPS) reads 0 when stopped;
+    # prefer enhanced_speed and fall back to the legacy field.
+    speed = get_value_from_frame(frame, "enhanced_speed", get_value_from_frame(frame, "speed"))
 
     latitude, longitude = convert_coordinates_to_degrees(latitude, longitude)
 
     # Return all extracted values
-    return latitude, longitude, elevation, time, heart_rate, cadence, power, temperature
+    return latitude, longitude, elevation, time, heart_rate, cadence, power, temperature, speed
 
 
 def parse_frame_lap(frame: fitdecode.FitDataMessage) -> FitLap:

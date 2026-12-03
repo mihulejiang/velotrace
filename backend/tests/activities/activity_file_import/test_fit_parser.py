@@ -871,6 +871,42 @@ class TestParseFrameRecordCadence:
         assert waypoints == [{"time": "t0", "cad": 171}]
 
 
+class TestRecordSpeed:
+    """Record frames keep the device-recorded speed and derive it from GPS only when absent."""
+
+    _SEMICIRCLES_PER_DEGREE = 2**31 / 180
+
+    def _frames(self, **speed_fields):
+        start = datetime(2026, 11, 28, 3, 15, 38, tzinfo=UTC)
+        # Two fixes 8 s and ~140 m apart: GPS jitter at a stop would read ~17 m/s.
+        return [
+            _MockFrame(
+                timestamp=start + timedelta(seconds=8 * i),
+                position_lat=round((23.5 + 0.00126 * i) * self._SEMICIRCLES_PER_DEGREE),
+                position_long=round(113.6 * self._SEMICIRCLES_PER_DEGREE),
+                **speed_fields,
+            )
+            for i in range(2)
+        ]
+
+    def _speeds(self, **speed_fields):
+        state = fit_parser.FitParseState()
+        for frame in self._frames(**speed_fields):
+            fit_parser._handle_record_frame(frame, state)
+        return [waypoint["vel"] for waypoint in state.vel_waypoints]
+
+    def test_prefers_recorded_enhanced_speed(self):
+        assert self._speeds(enhanced_speed=0.0, speed=0.0) == [0.0, 0.0]
+
+    def test_falls_back_to_legacy_speed(self):
+        assert self._speeds(speed=5.5) == [5.5, 5.5]
+
+    def test_derives_speed_from_gps_without_recorded_speed(self):
+        speeds = self._speeds()
+        assert len(speeds) == 1
+        assert speeds[0] == pytest.approx(17.5, abs=0.5)
+
+
 class TestParseFrameLap:
     """Tests for parse_frame_lap speed/pace derivation."""
 

@@ -360,6 +360,34 @@ class TestElevationSmoothing:
         stream = [{"time": "t", "ele": None}]
         assert smooth_elevation_stream(stream) == stream
 
+    def test_sparse_recording_keeps_real_climbs(self):
+        # Smart recording: one point every 8 s on a steady 0.4 m/point climb with
+        # 0.3 m barometric noise. Point-based windows (21 points = ~3 min) would
+        # flatten it; time-based windows keep close to the 0.4 * 119 m truth.
+        start = datetime(2026, 11, 28, 3, 0, 0)
+        stream = [
+            {
+                "time": (start + timedelta(seconds=8 * i)).strftime("%Y-%m-%dT%H:%M:%S"),
+                "ele": 100 + 0.4 * i + (0.3 if i % 2 else -0.3) if i < 120 else 100 + 0.4 * 119,
+            }
+            for i in range(240)
+        ]
+        gain, _ = compute_elevation_gain_and_loss(stream)
+        assert gain == pytest.approx(0.4 * 119, rel=0.1)
+        smoothed = smooth_elevation_stream(stream)
+        smoothed_gain, _ = compute_elevation_gain_and_loss(smoothed, median_window=1, avg_window=1)
+        assert smoothed_gain == pytest.approx(gain, abs=1e-6)
+
+    def test_one_second_recording_keeps_point_windows(self):
+        start = datetime(2026, 11, 28, 3, 0, 0)
+        elevations = [100 + 0.5 * i + (4 if i % 2 == 0 else -4) for i in range(60)]
+        timed = [
+            {"time": (start + timedelta(seconds=i)).strftime("%Y-%m-%dT%H:%M:%S"), "ele": e}
+            for i, e in enumerate(elevations)
+        ]
+        untimed = [{"ele": e} for e in elevations]
+        assert compute_elevation_gain_and_loss(timed) == compute_elevation_gain_and_loss(untimed)
+
 
 class TestRunningCadenceNormalization:
     def test_double_running_cadence_folds_fractional(self):

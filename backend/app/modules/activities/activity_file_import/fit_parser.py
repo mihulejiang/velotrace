@@ -966,6 +966,7 @@ def _handle_record_frame(frame: fitdecode.FitDataMessage, state: FitParseState) 
         cadence,
         power,
         temperature,
+        recorded_speed,
     ) = activity_file_import_fit_frames.parse_frame_record(frame)
 
     if elevation is not None:
@@ -979,9 +980,12 @@ def _handle_record_frame(frame: fitdecode.FitDataMessage, state: FitParseState) 
     if temperature is not None:
         state.is_temperature_set = True
 
-    instant_speed = None
+    # Prefer the speed the device recorded: GPS jitter between sparse fixes
+    # reads as motion while stopped. Derive it from GPS only when absent.
+    instant_speed = recorded_speed
     if (
-        latitude is not None
+        instant_speed is None
+        and latitude is not None
         and state.prev_latitude is not None
         and longitude is not None
         and state.prev_longitude is not None
