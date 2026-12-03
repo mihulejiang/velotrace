@@ -33,7 +33,7 @@ def test_revision_graph_has_exactly_one_head(script_directory: ScriptDirectory) 
 
 
 def test_the_head_is_revision_99() -> None:
-    # Upstream ends at revision 95 (17_session_digest_and_strava_scope); this fork adds 18-21 on top of it.
+    # Upstream ends at revision 95 (17_session_digest_and_strava_scope); this fork adds 18-21 (versions/velotrace/).
     assert alembic_chain.script_directory().get_heads() == ["3823e58d87da"]
 
 
