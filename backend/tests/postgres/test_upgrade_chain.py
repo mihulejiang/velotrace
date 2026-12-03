@@ -220,6 +220,7 @@ def test_a_seeded_v0_20_install_upgrades_to_head_keeping_every_row(upgrade_db):
         **before,
         "migrations": before["migrations"] - 9 + 2,
         **dict.fromkeys(_TABLES_EMPTIED_BY_THE_CHAIN, 0),
+        **dict.fromkeys(alembic_chain.VELOTRACE_TABLES, 0),
     }
     assert set(_migrations_state(upgrade_db)) == {7, 11, 12, 13, 14}
     assert _scalar(upgrade_db, "SELECT to_regclass('cadence_spm_migration_rows')") is None
@@ -237,6 +238,7 @@ def test_a_seeded_install_at_head_has_a_row_in_every_table(upgrade_db):
     alembic_chain.upgrade(upgrade_db, _REVISION_84)
     _seed(upgrade_db, alembic_chain.seed_v0_21)
     alembic_chain.upgrade(upgrade_db, "head")
+    _seed(upgrade_db, alembic_chain.seed_velotrace)
 
     _assert_every_table_has_rows_but_the_emptied_one(upgrade_db)
 

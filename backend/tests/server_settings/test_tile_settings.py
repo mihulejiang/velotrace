@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import core.exceptions as core_exceptions
+import modules.server_settings.constants as server_settings_constants
 import modules.server_settings.models as server_settings_models
 import modules.server_settings.schema as server_settings_schema
 import modules.server_settings.service as server_settings_service
@@ -52,15 +53,14 @@ class TestAllowedTileDomainsForUrl:
     def test_a_custom_host_is_added_to_the_builtin_domains(self):
         result = server_settings_tile_service.allowed_tile_domains_for_url("https://tiles.example.com/{z}/{x}/{y}.png")
 
-        assert result[-1] == "https://tiles.example.com"
-        assert len(result) == 3
+        assert result == [*server_settings_constants.DEFAULT_ALLOWED_TILE_DOMAINS, "https://tiles.example.com"]
 
     def test_a_builtin_host_adds_nothing(self):
         result = server_settings_tile_service.allowed_tile_domains_for_url(
             "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         )
 
-        assert len(result) == 2
+        assert result == server_settings_constants.DEFAULT_ALLOWED_TILE_DOMAINS
 
 
 class TestGetTileMapsTemplates:
@@ -332,7 +332,7 @@ class TestGetAllowedTileDomains:
         assert "https://*.openstreetmap.org" in result
         assert "https://*.stadiamaps.com" in result
         assert "https://custom.tiles.com" in result
-        assert len(result) == 3
+        assert len(result) == len(server_settings_constants.DEFAULT_ALLOWED_TILE_DOMAINS) + 1
 
     @patch("modules.server_settings.service.get_server_settings")
     def test_get_allowed_tile_domains_with_builtin_domain(self, mock_get_settings, mock_db):
@@ -350,7 +350,7 @@ class TestGetAllowedTileDomains:
         assert "https://*.stadiamaps.com" in result
         # Should not duplicate stadiamaps.com
         assert result.count("https://*.stadiamaps.com") == 1
-        assert len(result) == 2
+        assert len(result) == len(server_settings_constants.DEFAULT_ALLOWED_TILE_DOMAINS)
 
     @patch("modules.server_settings.service.get_server_settings")
     def test_get_allowed_tile_domains_with_localhost(self, mock_get_settings, mock_db):
@@ -367,7 +367,7 @@ class TestGetAllowedTileDomains:
         assert "https://*.openstreetmap.org" in result
         assert "https://*.stadiamaps.com" in result
         assert "http://localhost:8080" in result
-        assert len(result) == 3
+        assert len(result) == len(server_settings_constants.DEFAULT_ALLOWED_TILE_DOMAINS) + 1
 
     @patch("modules.server_settings.service.get_server_settings")
     def test_get_allowed_tile_domains_invalid_url(self, mock_get_settings, mock_db):
@@ -383,7 +383,7 @@ class TestGetAllowedTileDomains:
         # Assert
         assert "https://*.openstreetmap.org" in result
         assert "https://*.stadiamaps.com" in result
-        assert len(result) == 2
+        assert len(result) == len(server_settings_constants.DEFAULT_ALLOWED_TILE_DOMAINS)
 
     @patch("modules.server_settings.service.get_server_settings")
     def test_get_allowed_tile_domains_db_error(self, mock_get_settings, mock_db):
@@ -397,4 +397,4 @@ class TestGetAllowedTileDomains:
         # Assert - should return builtins as fallback
         assert "https://*.openstreetmap.org" in result
         assert "https://*.stadiamaps.com" in result
-        assert len(result) == 2
+        assert len(result) == len(server_settings_constants.DEFAULT_ALLOWED_TILE_DOMAINS)

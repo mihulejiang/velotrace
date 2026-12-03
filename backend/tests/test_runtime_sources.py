@@ -59,6 +59,7 @@ class TestStoragePlainAreas:
                 "activity_files",
                 "activity_media",
                 "activity_thumbnails",
+                "footprint_photos",
                 "bulk_import_errors",
                 "profile_export_staging",
                 "profile_import_staging",

@@ -1693,3 +1693,38 @@ def seed_v0_21(connection: Connection) -> None:
     _seed_v0_21_activity_references(connection)
     seed_events(connection, IDP_EVENT_CASES, IDP_EVENT_METADATA, IDP_EVENT_PREFIX)
     seed_events(connection, ACTIVITY_EVENT_CASES, ACTIVITY_EVENT_METADATA, ACTIVITY_EVENT_PREFIX)
+
+
+#: The tables the VeloTrace revisions (``versions/velotrace/``) create. They follow upstream's last revision, so they
+#: come into being after every seed point of the chain and an upgraded install starts with them empty.
+VELOTRACE_TABLES = ("footprint_photos", "activity_route_places", "activity_power_bests")
+
+
+def seed_velotrace(connection: Connection) -> None:
+    """Insert one row into every table of ``VELOTRACE_TABLES``, on a database at head after the seeded upgrade.
+
+    The rows hang off the seeded admin's oldest activity, so they need ``seed_v0_20`` and the upgrade to head first.
+    Commits are the caller's.
+
+    Args:
+        connection: A connection on a database at head.
+    """
+    _execute(
+        connection,
+        """INSERT INTO footprint_photos (id, user_id, activity_id, latitude, longitude, photo_path, thumb_path,
+               source_hash)
+           SELECT gen_random_uuid(), user_id, id, 38.7, -9.1, 'photo.jpg', 'photo-thumb.jpg', repeat('a', 64)
+           FROM activities WHERE user_id = (SELECT id FROM users WHERE username = 'admin')
+           ORDER BY start_time LIMIT 1""",
+    )
+    _execute(
+        connection,
+        """INSERT INTO activity_route_places (id, activity_id, distance_m, latitude, longitude, locality, resolved)
+           SELECT gen_random_uuid(), activity_id, 0, 38.7, -9.1, 'Lisbon', true FROM footprint_photos""",
+    )
+    _execute(
+        connection,
+        """INSERT INTO activity_power_bests (activity_id, user_id, bests)
+           SELECT activity_id, user_id, CAST(:bests AS json) FROM footprint_photos""",
+        bests=json.dumps({"5": 400}),
+    )

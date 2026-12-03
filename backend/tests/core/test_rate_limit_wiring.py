@@ -38,7 +38,11 @@ import core.config as core_config
 import core.exceptions as core_exceptions
 import core.logger as core_logger
 import core.rate_limit as core_rate_limit
+import modules.activities.activity.footprint_photo_public_router as footprint_photo_public_router
+import modules.activities.activity.footprint_photo_router as footprint_photo_router
+import modules.activities.activity.heatmap_router as activity_heatmap_router
 import modules.activities.activity.public_router as activity_public_router
+import modules.activities.activity.route_place_router as activity_route_place_router
 import modules.activities.activity.router as activity_router
 import modules.activities.activity.summary_router as activity_summary_router
 import modules.activities.activity_detail.public_router as activity_detail_public_router
@@ -47,6 +51,8 @@ import modules.activities.activity_ingestion.router as ingestion_router
 import modules.activities.activity_laps.public_router as activity_laps_public_router
 import modules.activities.activity_media.public_router as activity_media_public_router
 import modules.activities.activity_media.router as activity_media_router
+import modules.activities.activity_power_bests.curve_router as activity_power_curve_router
+import modules.activities.activity_ride_package.router as activity_ride_package_router
 import modules.activities.activity_sets.public_router as activity_sets_public_router
 import modules.activities.activity_streams.public_router as activity_streams_public_router
 import modules.activities.activity_streams.router as activity_streams_router
@@ -120,6 +126,7 @@ def _registered_limits(func) -> list[str]:
 # sensitive endpoint cannot be added without also being asserted here.
 _TIERED_ENDPOINTS = [
     pytest.param(auth_router.login_for_access_token, core_rate_limit.SENSITIVE, id="login"),
+    pytest.param(auth_router.local_sign_in, core_rate_limit.SENSITIVE, id="local-sign-in"),
     pytest.param(auth_router.verify_mfa_and_login, core_rate_limit.SENSITIVE, id="mfa-verify"),
     pytest.param(password_change_router.complete_password_change, core_rate_limit.SENSITIVE, id="password-change"),
     pytest.param(jobs_router.read_job, core_rate_limit.JOB_POLL, id="job-poll"),
@@ -291,6 +298,17 @@ _TIERED_ENDPOINTS = [
     pytest.param(activity_router.edit_activity, core_rate_limit.WRITE, id="activity-edit"),
     pytest.param(activity_router.edit_activities, core_rate_limit.WRITE, id="activity-bulk-edit"),
     pytest.param(activity_router.delete_activity, core_rate_limit.WRITE, id="activity-delete"),
+    pytest.param(footprint_photo_router.import_footprint_photos, core_rate_limit.UPLOAD, id="footprint-photo-import"),
+    pytest.param(footprint_photo_router.delete_footprint_photo, core_rate_limit.WRITE, id="footprint-photo-delete"),
+    pytest.param(footprint_photo_router.list_footprint_photos, core_rate_limit.DEFAULT, id="footprint-photos-list"),
+    pytest.param(footprint_photo_router.list_ride_windows, core_rate_limit.DEFAULT, id="footprint-ride-windows"),
+    pytest.param(footprint_photo_router.read_footprint_photo, core_rate_limit.DEFAULT, id="footprint-photo-read"),
+    pytest.param(
+        activity_route_place_router.list_route_places, core_rate_limit.DEFAULT, id="activity-route-places-list"
+    ),
+    pytest.param(
+        activity_heatmap_router.read_activity_route_preview, core_rate_limit.DEFAULT, id="activity-route-preview"
+    ),
     pytest.param(websocket_router.issue_ws_ticket, core_rate_limit.WRITE, id="websocket-ticket"),
     pytest.param(followers_user_router.follow_user, core_rate_limit.WRITE, id="follow-user"),
     pytest.param(followers_router.accept_follow_request, core_rate_limit.WRITE, id="accept-follow-request"),
@@ -331,6 +349,19 @@ _TIERED_ENDPOINTS = [
     pytest.param(notifications_router.delete_notification, core_rate_limit.WRITE, id="notification-delete"),
     pytest.param(
         activity_summary_router.read_activity_summary, core_rate_limit.EXPENSIVE_READ, id="activity-summary-read"
+    ),
+    pytest.param(activity_summary_router.read_eddington, core_rate_limit.EXPENSIVE_READ, id="eddington-read"),
+    pytest.param(activity_summary_router.read_training_load, core_rate_limit.EXPENSIVE_READ, id="training-load-read"),
+    pytest.param(
+        activity_summary_router.read_personal_records, core_rate_limit.EXPENSIVE_READ, id="personal-records-read"
+    ),
+    pytest.param(
+        activity_heatmap_router.read_activity_heatmap, core_rate_limit.EXPENSIVE_READ, id="activity-heatmap-read"
+    ),
+    pytest.param(activity_heatmap_router.read_explorer_tiles, core_rate_limit.EXPENSIVE_READ, id="explorer-tiles-read"),
+    pytest.param(activity_power_curve_router.read_power_curve, core_rate_limit.EXPENSIVE_READ, id="power-curve-read"),
+    pytest.param(
+        activity_ride_package_router.read_ride_package, core_rate_limit.EXPENSIVE_READ, id="ride-package-read"
     ),
     pytest.param(
         activity_streams_router.list_activity_streams, core_rate_limit.EXPENSIVE_READ, id="activity-streams-list"
@@ -375,6 +406,16 @@ _TIERED_ENDPOINTS = [
     ),
     pytest.param(
         activity_thumbnail_public_router.read_activity_thumbnail, core_rate_limit.PUBLIC_READ, id="public-thumbnail"
+    ),
+    pytest.param(
+        footprint_photo_public_router.read_footprint_photo_file,
+        core_rate_limit.PUBLIC_READ,
+        id="public-footprint-photo-file",
+    ),
+    pytest.param(
+        footprint_photo_public_router.read_footprint_photo_thumb,
+        core_rate_limit.PUBLIC_READ,
+        id="public-footprint-photo-thumb",
     ),
     pytest.param(onboarding_public_router.read_onboarding_status, core_rate_limit.PUBLIC_READ, id="onboarding-status"),
     pytest.param(users_photo_router.read_user_photo, core_rate_limit.PUBLIC_READ, id="user-photo"),
