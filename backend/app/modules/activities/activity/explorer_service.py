@@ -125,8 +125,11 @@ def build_explorer(
         start_date=start_date,
         end_date=end_date,
         activity_type=activity_type,
-        limit=MAX_EXPLORER_RIDES,
+        limit=MAX_EXPLORER_RIDES + 1,
     )
+    # One row past the maximum tells a window with more rides apart from one with exactly the maximum.
+    truncated = len(rows) > MAX_EXPLORER_RIDES
+    rows = rows[:MAX_EXPLORER_RIDES]
     tiles: set[Tile] = set()
     rides = 0
     for offset in range(0, len(rows), _CHUNK):
@@ -163,5 +166,5 @@ def build_explorer(
         square=explorer_schema.ExplorerSquare(x=square[0], y=square[1], size=square[2]) if square else None,
         tiles=sorted(tiles),
         cluster_tiles=sorted(cluster),
-        truncated=len(rows) >= MAX_EXPLORER_RIDES,
+        truncated=truncated,
     )

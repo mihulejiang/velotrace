@@ -56,6 +56,45 @@ def test_build_explorer_scores_the_rides(monkeypatch) -> None:
     assert result.square_size == 1 and result.cluster_size == 0
 
 
+def _stub_rides(monkeypatch, available: int) -> list[int]:
+    """Serve ``available`` one-point rides from the heatmap query, honouring its ``limit``; return the limits asked."""
+    rides = [uuid.uuid4() for _ in range(available)]
+    limits: list[int] = []
+
+    class Row:
+        def __init__(self, ride_id: uuid.UUID) -> None:
+            self.id = ride_id
+
+    def list_heatmap_activities(*args, limit: int, **kwargs) -> list[Row]:
+        limits.append(limit)
+        return [Row(ride_id) for ride_id in rides[:limit]]
+
+    monkeypatch.setattr(explorer_service.activity_heatmap_crud, "list_heatmap_activities", list_heatmap_activities)
+    monkeypatch.setattr(
+        explorer_service.activities_contributor_registry,
+        "read_gps_waypoints",
+        lambda ids, db: {ride_id: [{"lat": 39.90, "lon": 116.30}] for ride_id in ids},
+    )
+    return limits
+
+
+def test_build_explorer_with_exactly_the_maximum_rides_is_not_truncated(monkeypatch) -> None:
+    monkeypatch.setattr(explorer_service, "MAX_EXPLORER_RIDES", 3)
+    _stub_rides(monkeypatch, available=3)
+    result = explorer_service.build_explorer(uuid.uuid4(), db=None)  # type: ignore[arg-type]
+    assert result.rides == 3
+    assert result.truncated is False
+
+
+def test_build_explorer_with_more_than_the_maximum_rides_counts_the_maximum_and_is_truncated(monkeypatch) -> None:
+    monkeypatch.setattr(explorer_service, "MAX_EXPLORER_RIDES", 3)
+    limits = _stub_rides(monkeypatch, available=5)
+    result = explorer_service.build_explorer(uuid.uuid4(), db=None)  # type: ignore[arg-type]
+    assert limits == [4]
+    assert result.rides == 3
+    assert result.truncated is True
+
+
 def test_eddington_number() -> None:
     assert eddington_service.eddington([]) == 0
     assert eddington_service.eddington([5, 5, 5]) == 3
