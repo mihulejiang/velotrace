@@ -73,3 +73,7 @@ endurain_data/
 !backend/app/modules/auth/credentials/data/password_blocklist.txt.gz
 # generated at docs build time
 docs/integrate/openapi.json
+
+# Desktop packaging output and downloaded native pieces (desktop/build.py)
+/build/
+/desktop/vendor/

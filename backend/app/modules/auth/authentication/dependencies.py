@@ -26,7 +26,7 @@ import modules.auth.known_devices.dependencies as known_devices_dependencies
 _REFRESH_TOKEN_COOKIE_BASE_NAME = "endurain_refresh_token"
 #: The name the browser sends the refresh cookie back under, fixed when the server starts.
 REFRESH_TOKEN_COOKIE_NAME = auth_computation.host_cookie_name(
-    _REFRESH_TOKEN_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT
+    _REFRESH_TOKEN_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT, desktop_mode=core_config.settings.DESKTOP_MODE
 )
 #: The ``__Host-`` prefix requires ``Path=/``; the cookie is set without a ``Domain`` attribute.
 REFRESH_TOKEN_COOKIE_PATH = "/"
@@ -223,12 +223,14 @@ def set_refresh_token_cookie(
     """
     clear_refresh_token_cookies(response, environment=environment)
     response.set_cookie(
-        key=auth_computation.host_cookie_name(_REFRESH_TOKEN_COOKIE_BASE_NAME, environment),
+        key=auth_computation.host_cookie_name(
+            _REFRESH_TOKEN_COOKIE_BASE_NAME, environment, desktop_mode=core_config.settings.DESKTOP_MODE
+        ),
         value=refresh_token,
         expires=expires_at,
         httponly=True,
         path=REFRESH_TOKEN_COOKIE_PATH,
-        secure=auth_computation.secure_cookie(environment),
+        secure=auth_computation.secure_cookie(environment, desktop_mode=core_config.settings.DESKTOP_MODE),
         samesite="strict",
     )
 
@@ -266,9 +268,11 @@ def clear_refresh_token_cookies(
 ) -> None:
     """Clear the refresh-token cookie."""
     response.delete_cookie(
-        key=auth_computation.host_cookie_name(_REFRESH_TOKEN_COOKIE_BASE_NAME, environment),
+        key=auth_computation.host_cookie_name(
+            _REFRESH_TOKEN_COOKIE_BASE_NAME, environment, desktop_mode=core_config.settings.DESKTOP_MODE
+        ),
         path=REFRESH_TOKEN_COOKIE_PATH,
-        secure=auth_computation.secure_cookie(environment),
+        secure=auth_computation.secure_cookie(environment, desktop_mode=core_config.settings.DESKTOP_MODE),
         httponly=True,
         samesite="strict",
     )

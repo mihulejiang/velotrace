@@ -173,6 +173,11 @@ class Settings(BaseSettings):
     # bridge API from the browser, so the origin is added to the HTML ``connect-src``. Reduced to scheme://host[:port];
     # a value that is not an http(s) URL is ignored at startup with a warning.
     VELOCUT_URL: str | None = None
+    # Desktop build (set by the desktop launcher, never in Docker): the server listens on loopback only for one local
+    # user. It finds VeloCut through the shared instance registry instead of VELOCUT_URL, lets the SPA reach any
+    # loopback port in ``connect-src``, signs the only active account in without a password when
+    # LOCAL_AUTO_SIGN_IN_USERNAME is unset, and sets auth cookies without ``Secure`` because the page is plain HTTP.
+    DESKTOP_MODE: bool = False
     # Adds ``preload`` to the Strict-Transport-Security header sent in
     # deployed environments. It only matters once the operator submits the
     # domain to hstspreload.org, and removal from the list is slow.

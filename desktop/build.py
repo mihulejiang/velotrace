@@ -1,0 +1,284 @@
+"""Build the VeloTrace desktop package for the platform this runs on.
+
+macOS: ``build/desktop/VeloTrace-<version>-macos-<arch>.dmg`` (an ``.app`` that lives in the menu bar).
+Windows: ``build/desktop/VeloTrace-<version>-windows-x64-setup.exe`` (Inno Setup, per-user install, no admin).
+
+The package carries its own Python (python-build-standalone via uv), the backend's locked dependencies, the built
+frontend, a private PostgreSQL (zonky embedded-postgres-binaries) and libmagic. Nothing is installed system-wide.
+
+Usage::
+
+    python3 desktop/build.py [--skip-frontend]
+
+Needs ``uv`` and ``npm`` on PATH. macOS also needs Homebrew (``brew fetch libmagic``, a download only, nothing is
+installed). Windows needs Inno Setup's ``iscc`` and ``LIBMAGIC_DIR`` pointing at an MSYS2 ``mingw64`` prefix with the
+``mingw-w64-x86_64-file`` package (``bin/libmagic-1.dll`` and ``share/misc/magic.mgc``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import io
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tomllib
+import urllib.request
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "build" / "desktop"
+PYTHON_VERSION = "3.13"
+PG_VERSION = "18.7.0"
+PG_URL = (
+    "https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-{plat}/{v}/"
+    "embedded-postgres-binaries-{plat}-{v}.jar"
+)
+# The backend pins its uv version; set UV="uvx --from uv==<version> uv" when the uv on PATH differs.
+UV = os.environ.get("UV", "uv").split()
+IS_MAC = sys.platform == "darwin"
+IS_WIN = os.name == "nt"
+
+
+def run(*cmd: str | Path, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
+    print("+", " ".join(str(c) for c in cmd), flush=True)
+    subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, check=True)
+
+
+def download(url: str, attempts: int = 3) -> bytes:
+    """Fetch a build input over HTTPS; large downloads through proxies drop now and then, so retry a few times."""
+    for attempt in range(1, attempts + 1):
+        print(f"+ download {url} (attempt {attempt})", flush=True)
+        try:
+            with urllib.request.urlopen(url, timeout=300) as resp:
+                return resp.read()
+        except OSError:
+            if attempt == attempts:
+                raise
+    raise AssertionError("unreachable")
+
+
+def arch() -> str:
+    machine = platform.machine().lower()
+    return "arm64" if machine in ("arm64", "aarch64") else "x64"
+
+
+def version() -> str:
+    with (ROOT / "backend" / "pyproject.toml").open("rb") as fh:
+        return str(tomllib.load(fh)["project"]["version"])
+
+
+def build_frontend() -> None:
+    env = {**os.environ, "VELOTRACE_DESKTOP": "1"}
+    npm = "npm.cmd" if IS_WIN else "npm"
+    run(npm, "ci", "--no-audit", "--no-fund", cwd=ROOT / "frontend", env=env)
+    run(npm, "run", "build-only", cwd=ROOT / "frontend", env=env)
+
+
+def stage_python(dest: Path) -> Path:
+    """Copy a relocatable CPython into ``dest`` and return its interpreter."""
+    download = OUT / "python-download"
+    run(*UV, "python", "install", PYTHON_VERSION, "--install-dir", download, "--no-bin")
+    exe_name = "python.exe" if IS_WIN else "bin/python3"
+    candidates = sorted(
+        p for p in download.glob("cpython-*") if (p / exe_name).exists() and "freethreaded" not in p.name
+    )
+    if not candidates:
+        raise SystemExit(f"uv did not install a CPython {PYTHON_VERSION} into {download}")
+    shutil.copytree(candidates[-1], dest, symlinks=True)
+    # The copy is private to this package, so packages go straight into it rather than into a venv.
+    for marker in dest.glob("**/EXTERNALLY-MANAGED"):
+        marker.unlink()
+    return dest / exe_name
+
+
+def install_dependencies(python: Path) -> None:
+    requirements = OUT / "requirements.txt"
+    exported = subprocess.run(
+        [*UV, "export", "--frozen", "--no-dev", "--no-hashes", "--no-emit-project"],
+        cwd=ROOT / "backend",
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    requirements.write_text(exported, encoding="utf-8")
+    run(*UV, "pip", "install", "--python", python, "--no-cache", "-r", requirements)
+    run(*UV, "pip", "install", "--python", python, "--no-cache", "pystray>=0.19.5")
+
+
+def copy_app(app: Path, app_version: str) -> None:
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache", ".ruff_cache")
+    source_app = ROOT / "backend" / "app"
+
+    def ignore_runtime(directory: str, names: list[str]) -> set[str]:
+        # The source checkout's own runtime data and logs stay behind; modules keep their bundled data files.
+        skipped = {n for n in names if n == "__pycache__" or n.endswith(".pyc")}
+        if Path(directory) == source_app:
+            skipped |= {"data", "logs"} & set(names)
+        return skipped
+
+    shutil.copytree(source_app, app / "backend" / "app", ignore=ignore_runtime)
+    shutil.copy2(ROOT / "backend" / "pyproject.toml", app / "backend" / "pyproject.toml")
+    shutil.copytree(ROOT / "frontend" / "dist", app / "frontend" / "dist", ignore=ignore)
+    (app / "desktop").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "desktop" / "launcher.py", app / "desktop" / "launcher.py")
+    (app / "desktop" / "VERSION").write_text(app_version + "\n", encoding="utf-8")
+    for name in ("LICENSE", "TRADEMARK.md"):
+        shutil.copy2(ROOT / name, app / name)
+
+
+def fetch_postgres(vendor: Path) -> None:
+    plat = {
+        ("darwin", "arm64"): "darwin-arm64v8",
+        ("darwin", "x64"): "darwin-amd64",
+        ("win32", "x64"): "windows-amd64",
+    }[(sys.platform, arch())]
+    url = PG_URL.format(plat=plat, v=PG_VERSION)
+    jar = zipfile.ZipFile(io.BytesIO(download(url)))
+    txz = next(n for n in jar.namelist() if n.endswith(".txz"))
+    target = vendor / "pgsql"
+    target.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(jar.read(txz)), mode="r:xz") as tar:
+        tar.extractall(target, filter="data")
+    for tool in ("initdb", "pg_ctl", "postgres"):
+        exe = target / "bin" / (tool + (".exe" if IS_WIN else ""))
+        if not exe.exists():
+            raise SystemExit(f"PostgreSQL bundle lacks {exe.name}")
+        if not IS_WIN:
+            exe.chmod(0o755)
+
+
+def fetch_libmagic(vendor: Path) -> None:
+    target = vendor / "libmagic"
+    if IS_MAC:
+        run("brew", "fetch", "--force-bottle", "libmagic")
+        cache = subprocess.run(["brew", "--cache"], check=True, capture_output=True, text=True).stdout.strip()
+        bottles = sorted(
+            glob.glob(os.path.join(cache, "downloads", "*--libmagic--*.bottle*.tar.gz")), key=os.path.getmtime
+        )
+        if not bottles:
+            raise SystemExit("brew fetch did not leave a libmagic bottle in the cache")
+        extract = OUT / "libmagic-bottle"
+        with tarfile.open(bottles[-1]) as tar:
+            tar.extractall(extract, filter="data")
+        prefix = next(extract.glob("libmagic/*"))
+        shutil.copytree(prefix / "lib", target / "lib", symlinks=True)
+        shutil.copytree(prefix / "share" / "misc", target / "share" / "misc")
+        return
+    source = Path(os.environ.get("LIBMAGIC_DIR") or "")
+    if not (source / "bin" / "libmagic-1.dll").is_file():
+        raise SystemExit("Set LIBMAGIC_DIR to an MSYS2 mingw64 prefix with the mingw-w64-x86_64-file package")
+    (target / "bin").mkdir(parents=True)
+    # libmagic and the compression libraries it links against.
+    for pattern in (
+        "libmagic-1.dll",
+        "libgnurx-0.dll",
+        "zlib1.dll",
+        "libbz2-1.dll",
+        "liblzma-5.dll",
+        "libzstd.dll",
+        "libwinpthread-1.dll",
+        "libgcc_s_seh-1.dll",
+    ):
+        for dll in (source / "bin").glob(pattern):
+            shutil.copy2(dll, target / "bin" / dll.name)
+    shutil.copytree(source / "share" / "misc", target / "share" / "misc")
+
+
+def make_icons(python: Path, desktop_out: Path) -> None:
+    """Render the app icon (.icns on macOS, .ico on Windows) from the brand logo with the bundled Pillow."""
+    logo = ROOT / "logo" / "brand_logo_light_theme.png"
+    script = (
+        "import sys; from PIL import Image\n"
+        "img = Image.open(sys.argv[1]).convert('RGBA')\n"
+        "side = max(img.size); canvas = Image.new('RGBA', (side, side), (0, 0, 0, 0))\n"
+        "canvas.paste(img, ((side - img.width) // 2, (side - img.height) // 2))\n"
+        "canvas.resize((1024, 1024)).save(sys.argv[2])\n"
+    )
+    target = desktop_out / ("velotrace.ico" if IS_WIN else "velotrace.icns")
+    run(python, "-c", script, logo, target)
+
+
+def package_mac(stage: Path, app_version: str) -> Path:
+    bundle = OUT / "VeloTrace.app"
+    contents = bundle / "Contents"
+    (contents / "MacOS").mkdir(parents=True)
+    shutil.move(str(stage), contents / "Resources")
+    make_icons(contents / "Resources" / "python" / "bin" / "python3", contents / "Resources")
+    launcher = contents / "MacOS" / "VeloTrace"
+    launcher.write_text(
+        '#!/bin/sh\nDIR="$(cd "$(dirname "$0")/../Resources" && pwd)"\n'
+        'exec "$DIR/python/bin/python3" -I "$DIR/app/desktop/launcher.py" "$@"\n',
+        encoding="utf-8",
+    )
+    launcher.chmod(0o755)
+    (contents / "Info.plist").write_text(
+        f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>VeloTrace</string>
+  <key>CFBundleDisplayName</key><string>VeloTrace 骑迹</string>
+  <key>CFBundleIdentifier</key><string>io.github.velotrace.desktop</string>
+  <key>CFBundleVersion</key><string>{app_version}</string>
+  <key>CFBundleShortVersionString</key><string>{app_version}</string>
+  <key>CFBundleExecutable</key><string>VeloTrace</string>
+  <key>CFBundleIconFile</key><string>velotrace.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+""",
+        encoding="utf-8",
+    )
+    run("codesign", "--force", "--deep", "--sign", "-", bundle)  # ad-hoc: arm64 code must carry a signature
+    dmg = OUT / f"VeloTrace-{app_version}-macos-{arch()}.dmg"
+    run("hdiutil", "create", "-volname", "VeloTrace", "-srcfolder", bundle, "-ov", "-format", "UDZO", dmg)
+    return dmg
+
+
+def package_windows(stage: Path, app_version: str) -> Path:
+    make_icons(stage / "python" / "python.exe", stage)
+    run(
+        "iscc",
+        f"/DAppVersion={app_version}",
+        f"/DStageDir={stage}",
+        f"/DOutputDir={OUT}",
+        ROOT / "desktop" / "velotrace.iss",
+    )
+    return OUT / f"VeloTrace-{app_version}-windows-x64-setup.exe"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--skip-frontend", action="store_true", help="reuse frontend/dist (built with VELOTRACE_DESKTOP=1)"
+    )
+    args = parser.parse_args()
+    if not (IS_MAC or IS_WIN):
+        raise SystemExit("The desktop package is built on macOS or Windows")
+
+    app_version = version()
+    shutil.rmtree(OUT, ignore_errors=True)
+    OUT.mkdir(parents=True)
+    if not args.skip_frontend:
+        build_frontend()
+    stage = OUT / "stage"
+    python = stage_python(stage / "python")
+    install_dependencies(python)
+    copy_app(stage / "app", app_version)
+    vendor = stage / "app" / "desktop" / "vendor"
+    fetch_postgres(vendor)
+    fetch_libmagic(vendor)
+    artifact = package_mac(stage, app_version) if IS_MAC else package_windows(stage, app_version)
+    print(f"Built {artifact}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

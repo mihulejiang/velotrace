@@ -140,19 +140,21 @@ def _secure_compare(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode(), b.encode())
 
 
-def secure_cookie(environment: str) -> bool:
+def secure_cookie(environment: str, *, desktop_mode: bool) -> bool:
     """Return whether the configured environment requires Secure cookies.
 
     Args:
         environment: The deployment environment name.
+        desktop_mode: Whether this is the desktop build, which serves plain HTTP on loopback, where some browsers
+            drop ``Secure`` cookies, so it never asks for them.
 
     Returns:
         True when auth cookies must only travel over HTTPS.
     """
-    return core_environment.is_deployed_environment(environment)
+    return not desktop_mode and core_environment.is_deployed_environment(environment)
 
 
-def host_cookie_name(name: str, environment: str) -> str:
+def host_cookie_name(name: str, environment: str, *, desktop_mode: bool) -> str:
     """Return the name a host-locked auth cookie is set and read under.
 
     A deployed environment sets ``Secure`` on its auth cookies. The ``__Host-`` prefix adds that a browser stores
@@ -162,8 +164,9 @@ def host_cookie_name(name: str, environment: str) -> str:
     Args:
         name: The cookie's base name.
         environment: The deployment environment name.
+        desktop_mode: Whether this is the desktop build (see ``secure_cookie``).
 
     Returns:
         The name with the ``__Host-`` prefix when the environment sets ``Secure``, else ``name``.
     """
-    return f"__Host-{name}" if secure_cookie(environment) else name
+    return f"__Host-{name}" if secure_cookie(environment, desktop_mode=desktop_mode) else name

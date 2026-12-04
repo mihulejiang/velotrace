@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { LoaderCircle } from '@lucide/vue'
 
@@ -40,6 +40,7 @@ interface OnboardingFormValues {
 }
 
 const router = useRouter()
+const route = useRoute()
 const { t } = useI18n()
 const { loginImageUrl, load } = usePublicServerSettings()
 const toasts = useToasts()
@@ -158,7 +159,8 @@ async function finish(): Promise<void> {
 const { values, errors, isValid, isSubmitting, submitError, handleSubmit, handleBlur } =
   useForm<OnboardingFormValues>({
     initialValues: {
-      token: '',
+      // The desktop app opens this page with the setup token it minted, so the user need not read it from the log.
+      token: typeof route.query.token === 'string' ? route.query.token : '',
       name: '',
       username: '',
       email: '',

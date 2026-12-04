@@ -592,15 +592,30 @@ class TestIsSecureCookieEnvironment:
 
     def test_returns_true_when_production(self):
         with patch.object(auth_transport_dependencies.core_config.settings, "ENVIRONMENT", "production"):
-            assert auth_computation.secure_cookie(auth_transport_dependencies.core_config.settings.ENVIRONMENT) is True
+            assert (
+                auth_computation.secure_cookie(
+                    auth_transport_dependencies.core_config.settings.ENVIRONMENT, desktop_mode=False
+                )
+                is True
+            )
 
     def test_returns_true_when_demo(self):
         with patch.object(auth_transport_dependencies.core_config.settings, "ENVIRONMENT", "demo"):
-            assert auth_computation.secure_cookie(auth_transport_dependencies.core_config.settings.ENVIRONMENT) is True
+            assert (
+                auth_computation.secure_cookie(
+                    auth_transport_dependencies.core_config.settings.ENVIRONMENT, desktop_mode=False
+                )
+                is True
+            )
 
     def test_returns_false_when_development(self):
         with patch.object(auth_transport_dependencies.core_config.settings, "ENVIRONMENT", "development"):
-            assert auth_computation.secure_cookie(auth_transport_dependencies.core_config.settings.ENVIRONMENT) is False
+            assert (
+                auth_computation.secure_cookie(
+                    auth_transport_dependencies.core_config.settings.ENVIRONMENT, desktop_mode=False
+                )
+                is False
+            )
 
 
 class TestClearRefreshTokenCookies:

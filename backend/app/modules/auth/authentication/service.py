@@ -918,7 +918,13 @@ def local_sign_in(
         NotFoundError: When local mode is off or the configured account does not exist or is inactive.
     """
     username = core_config.settings.LOCAL_AUTO_SIGN_IN_USERNAME
-    user = users_integration.get_user_by_username(username, db) if username else None
+    if username:
+        user = users_integration.get_user_by_username(username, db)
+    elif core_config.settings.DESKTOP_MODE:
+        # The desktop build is one person's machine: once setup created the account, sign it in.
+        user = users_integration.get_sole_active_user(db)
+    else:
+        user = None
     if user is None or not user.active:
         raise core_exceptions.NotFoundError("Local sign-in is not enabled")
     logger.warning(

@@ -22,7 +22,9 @@ import modules.auth.oauth_state.constants as oauth_state_constants
 #: A browser holds one at a time, so of two flows started together only the later can finish.
 _BINDING_COOKIE_BASE_NAME = "endurain_idp_binding"
 #: The name the browser sends the cookie back under, fixed when the server starts.
-BINDING_COOKIE_NAME = auth_computation.host_cookie_name(_BINDING_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT)
+BINDING_COOKIE_NAME = auth_computation.host_cookie_name(
+    _BINDING_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT, desktop_mode=core_config.settings.DESKTOP_MODE
+)
 #: The ``__Host-`` prefix requires ``Path=/``; the cookie is set without a ``Domain`` attribute.
 BINDING_COOKIE_PATH = "/"
 
@@ -120,7 +122,9 @@ def set_browser_binding_cookie(response: Response, browser_binding: str) -> None
         max_age=oauth_state_constants.STATE_TTL_SECONDS,
         path=BINDING_COOKIE_PATH,
         httponly=True,
-        secure=auth_computation.secure_cookie(core_config.settings.ENVIRONMENT),
+        secure=auth_computation.secure_cookie(
+            core_config.settings.ENVIRONMENT, desktop_mode=core_config.settings.DESKTOP_MODE
+        ),
         samesite="lax",
     )
 
@@ -135,6 +139,8 @@ def clear_browser_binding_cookie(response: Response) -> None:
         key=BINDING_COOKIE_NAME,
         path=BINDING_COOKIE_PATH,
         httponly=True,
-        secure=auth_computation.secure_cookie(core_config.settings.ENVIRONMENT),
+        secure=auth_computation.secure_cookie(
+            core_config.settings.ENVIRONMENT, desktop_mode=core_config.settings.DESKTOP_MODE
+        ),
         samesite="lax",
     )

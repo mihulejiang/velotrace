@@ -43,3 +43,26 @@ The VeloTrace page talks to a VeloCut running on the rider's machine directly fr
 - **VeloTrace side.** Set `VELOCUT_URL` (for example `http://127.0.0.1:8765`). Besides showing the VeloCut entries, its origin is added to the `connect-src` of the page's Content-Security-Policy; without it the browser blocks the requests. A value that is not an http(s) URL is ignored with a warning at startup.
 - **VeloCut side.** The bridge answers only on a local host name, and accepts cross-origin requests only from a local origin (`localhost`, `127.0.0.1`, `[::1]`) or exactly the origin of its `VELOTRACE_URL`. A VeloTrace served from another host must therefore be named in VeloCut's `VELOTRACE_URL`.
 - No credential crosses the bridge: VeloCut keeps its VeloTrace token or API key on its own server.
+
+## Desktop apps
+
+The desktop builds of VeloTrace and VeloCut (see [Desktop app](../getting-started/desktop-app.md)) find each other through a small instance registry instead of `VELOCUT_URL` / `VELOTRACE_URL`, since either may move to another port when its default is taken.
+
+- **Registry.** Each running app writes one JSON file, named after the app, to `~/Library/Application Support/Velo/instances/` on macOS or `%LOCALAPPDATA%\Velo\instances\` on Windows (`VELO_REGISTRY_DIR` overrides the folder). It removes its own file on exit.
+
+  ```json
+  {
+    "format": "velo.instance",
+    "format_version": 1,
+    "app": "velotrace",
+    "version": "0.21.0",
+    "url": "http://127.0.0.1:8080",
+    "health_url": "http://127.0.0.1:8080/api/v1/desktop/status",
+    "pid": 12345,
+    "started_at": "2026-12-03T18:39:19-08:00"
+  }
+  ```
+
+- **Reading it.** A reader accepts an entry only when `format` and `format_version` match, `url` and `health_url` are on a loopback host, and the health URL answers in time with the same `app`. VeloTrace answers on `GET /api/v1/desktop/status` and VeloCut on `GET /api/bridge/status`. A stale entry (the app crashed) fails the health check and is ignored.
+- **Precedence.** An explicit `VELOCUT_URL` (VeloTrace) or `VELOTRACE_URL` (VeloCut) wins over the registry. VeloTrace reads the registry on each load of the generated `/env.js`, so a VeloCut started later shows up after a page reload; VeloCut reads it whenever it talks to VeloTrace.
+- **The same single-instance check.** Each app also reads its own entry before starting; when a healthy instance already runs, a second start only opens the browser on it.

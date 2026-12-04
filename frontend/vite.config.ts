@@ -44,7 +44,9 @@ const CONTENT_SECURITY_POLICY = [
   // pinned here at container start by docker/start.sh (from ENDURAIN_HOST), which
   // rewrites this directive by matching to the end of the meta `content` attribute
   // — so connect-src MUST stay the LAST directive in this list.
-  "connect-src 'self' https://api.github.com https://*.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://s3.amazonaws.com https://*.stadiamaps.com",
+  // The desktop build (VELOTRACE_DESKTOP=1) also reaches VeloCut, whose loopback port is only known at run time.
+  "connect-src 'self' https://api.github.com https://*.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://s3.amazonaws.com https://*.stadiamaps.com" +
+    (process.env.VELOTRACE_DESKTOP === '1' ? ' http://127.0.0.1:* http://localhost:*' : ''),
 ].join('; ')
 
 /**
