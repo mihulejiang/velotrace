@@ -37,7 +37,7 @@ export interface PhotoLayerHandlers {
 }
 
 const PIN =
-  'relative block cursor-pointer transition-transform duration-200 ease-out hover:z-10 hover:scale-110 focus-visible:scale-110 focus-visible:outline-none'
+  'relative block cursor-pointer transition-transform duration-200 ease-out hover:scale-110 focus-visible:scale-110 focus-visible:outline-none'
 const FRAME =
   'block overflow-hidden rounded-xl border-2 border-white bg-muted shadow-[0_8px_20px_-6px_rgb(0_0_0/0.65)]'
 const STACK =
@@ -73,11 +73,17 @@ function pinElement(thumb: string | undefined, count: number | null, label: stri
     badge.textContent = count > 999 ? '999+' : String(count)
     el.appendChild(badge)
   }
+  // MapLibre positions the marker element with `transform`; the pin's own hover scale lives on
+  // the button inside, since a `scale` on the positioned element would scale its offset too.
+  const marker = document.createElement('div')
+  // Raised over neighbouring pins while hovered.
+  marker.className = 'hover:z-10'
+  marker.appendChild(el)
   // A pin sits on the map canvas container: keep its clicks from also selecting a track underneath.
   for (const type of ['mousedown', 'touchstart', 'dblclick'] as const) {
-    el.addEventListener(type, (e) => e.stopPropagation())
+    marker.addEventListener(type, (e) => e.stopPropagation())
   }
-  return el
+  return marker
 }
 
 export class PhotoMarkerLayer {
@@ -90,10 +96,13 @@ export class PhotoMarkerLayer {
     private readonly handlers: PhotoLayerHandlers,
     private readonly labels: { photo: string; cluster: (count: number) => string },
   ) {
-    const refresh = () => this.refresh()
-    map.on('moveend', refresh)
+    // Right after a zoom the loaded tiles can still be the previous zoom's, whose clusters
+    // differ: refresh only once the source has the tiles of the current view.
+    map.on('moveend', () => {
+      if (!map.getSource(PHOTO_SOURCE) || map.isSourceLoaded(PHOTO_SOURCE)) this.refresh()
+    })
     map.on('sourcedata', (e) => {
-      if (e.sourceId === PHOTO_SOURCE && e.isSourceLoaded) refresh()
+      if (e.sourceId === PHOTO_SOURCE && e.isSourceLoaded) this.refresh()
     })
   }
 
