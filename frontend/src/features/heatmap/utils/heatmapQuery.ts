@@ -3,12 +3,13 @@ import type { LocationQuery, LocationQueryRaw } from 'vue-router'
 import type { HeatmapSportFilter } from '../types'
 import type { HeatmapDatePreset } from './dateRange'
 
-/** How the heatmap draws the tracks. */
 /**
- * `points` draws every GPS sample as a dot, so roads ridden often build up into
- * bright lines and hot spots on their own; `lines` draws each track as a line.
+ * How the heatmap draws the tracks. `points` draws every GPS sample as a dot, so roads
+ * ridden often build up into bright lines and hot spots on their own; `lines` draws each
+ * track as a line; `lines3d` raises each road into a 3D line whose height and brightness
+ * follow how many rides took it.
  */
-export type HeatmapRenderMode = 'points' | 'lines'
+export type HeatmapRenderMode = 'points' | 'lines' | 'lines3d'
 
 /** The heatmap view state that lives in the URL, so a view can be shared or returned to. */
 export interface HeatmapUrlState {
@@ -34,7 +35,7 @@ export const DEFAULT_HEATMAP_STATE: HeatmapUrlState = {
 
 const SPORTS: readonly HeatmapSportFilter[] = ['', 'bike', 'run', 'walk', 'hike', 'swim']
 const RANGES: readonly HeatmapDatePreset[] = ['all', 'year', '90d', '30d', 'custom']
-const MODES: readonly HeatmapRenderMode[] = ['points', 'lines']
+const MODES: readonly HeatmapRenderMode[] = ['points', 'lines', 'lines3d']
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 function scalar(value: unknown): string {

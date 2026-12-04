@@ -44,6 +44,12 @@ describe('heatmap URL state', () => {
     })
   })
 
+  it('keeps the 3D lines mode in the URL', () => {
+    const state = { ...DEFAULT_HEATMAP_STATE, mode: 'lines3d' as const }
+    expect(heatmapStateToQuery(state)).toEqual({ mode: 'lines3d' })
+    expect(heatmapStateFromQuery({ mode: 'lines3d' }, BASEMAPS)).toEqual(state)
+  })
+
   it('ignores unknown or malformed values', () => {
     expect(
       heatmapStateFromQuery(
