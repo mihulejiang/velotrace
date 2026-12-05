@@ -362,6 +362,7 @@
     "allRideTypes": "All ride types",
     "listLimit": "Latest {count} shown",
     "modePoints": "Footprints",
+    "mode3dLines": "3D tracks",
     "modeLabel": "Drawing mode",
     "rangeLabel": "Date range",
     "basemapLabel": "Basemap",
@@ -430,6 +431,11 @@
       "pause": "Pause replay",
       "scrub": "Drag to show rides up to a day",
       "until": "Up to {date} · {count} rides"
+    },
+    "lines3d": {
+      "legendTitle": "Rides along here",
+      "legendHint": "Warmer colours = ridden more often; the busiest stretches glow. Drag the compass, or right-drag / Ctrl-drag, to rotate and tilt.",
+      "hovered": "{count} rides"
     }
   },
   "track": {

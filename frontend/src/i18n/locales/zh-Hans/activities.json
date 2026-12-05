@@ -362,6 +362,7 @@
     "allRideTypes": "全部骑行类型",
     "listLimit": "仅列出最近 {count} 条",
     "modePoints": "足迹点",
+    "mode3dLines": "3D 轨迹",
     "modeLabel": "绘制方式",
     "rangeLabel": "时间范围",
     "basemapLabel": "底图",
@@ -430,6 +431,11 @@
       "pause": "暂停回放",
       "scrub": "拖动查看某一天为止的轨迹",
       "until": "截至 {date} · {count} 次骑行"
+    },
+    "lines3d": {
+      "legendTitle": "经过次数",
+      "legendHint": "颜色越暖，代表骑过的次数越多，最常骑的路段会发光。拖动指南针，或右键 / 按住 Ctrl 拖动可旋转、俯仰。",
+      "hovered": "此处 {count} 次"
     }
   },
   "track": {

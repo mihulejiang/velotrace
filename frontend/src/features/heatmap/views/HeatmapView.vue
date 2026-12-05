@@ -15,10 +15,16 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Route,
+  Waypoints,
   X,
 } from '@lucide/vue'
 import { AnimatePresence, motion } from 'motion-v'
-import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import type {
+  ExpressionSpecification,
+  GeoJSONSource,
+  Map as MapLibreMap,
+  MapLayerMouseEvent,
+} from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 import type { ActivityType } from '@/features/activities/types'
@@ -46,7 +52,6 @@ import {
   BASEMAP_PRESETS,
   buildMapLibreStyle,
   coordinateBounds,
-  cooperativeGestureLocale,
   loadMapLibre,
   type BasemapId,
 } from '@/features/activities/utils/map3d'
@@ -64,6 +69,13 @@ import {
   useHeatmapQuery,
 } from '../composables/useHeatmapQuery'
 import { squareToGeoJson, tileBounds, tilesToGeoJson } from '../utils/explorerTiles'
+import {
+  buildHeatTraces,
+  HEAT_LINE_COLORS,
+  heatGridLevel,
+  heatLegendCounts,
+  type HeatTraces,
+} from '../utils/heatLines3d'
 import { deleteFootprintPhoto } from '../services/footprintPhotos'
 import type { FootprintPhoto } from '../types'
 import { PHOTO_CLUSTER_MAX_ZOOM, PhotoMarkerLayer, photosToGeoJson } from '../utils/photoMarkers'
@@ -112,7 +124,8 @@ useRouteQueryReplacement(
     }),
   ),
 )
-const is3D = ref(false)
+/** Terrain on or off; the 3D traces lie on the terrain, so that mode starts with it on. */
+const is3D = ref(initial.mode === 'lines3d')
 /** Footprint dot opacity and size multiplier (points mode). */
 const dotOpacity = ref(0.5)
 const heatRadius = ref(1)
@@ -175,13 +188,16 @@ const DATE_CHIPS: ReadonlyArray<{ value: HeatmapDatePreset; labelKey: string }> 
 const RENDER_MODES: ReadonlyArray<{ value: RenderMode; labelKey: string }> = [
   { value: 'points', labelKey: 'activities.heatmap.modePoints' },
   { value: 'lines', labelKey: 'activities.heatmap.modeLines' },
+  { value: 'lines3d', labelKey: 'activities.heatmap.mode3dLines' },
 ]
+
+const RENDER_MODE_ICONS = { points: Flame, lines: Route, lines3d: Waypoints } as const
 
 const renderModeOptions = computed(() =>
   RENDER_MODES.map((m) => ({
     value: m.value,
     label: t(m.labelKey),
-    icon: m.value === 'points' ? Flame : Route,
+    icon: RENDER_MODE_ICONS[m.value],
   })),
 )
 const dateOptions = computed(() =>
@@ -252,9 +268,14 @@ function fitAllTracks(targetTracks: readonly HeatmapTrack[] = tracks.value): voi
   if (!map || !bounds) return
   map.fitBounds(bounds, {
     padding: tracksPadding(),
-    pitch: is3D.value ? 52 : 0,
+    pitch: tilted() ? 52 : 0,
     duration: 650,
   })
+}
+
+/** Terrain and the 3D traces both look at the map at an angle. */
+function tilted(): boolean {
+  return is3D.value || renderMode.value === 'lines3d'
 }
 
 function focusTrack(tr: HeatmapTrack): void {
@@ -360,7 +381,124 @@ function syncHeatmapLayers(): void {
   applyRenderPaint()
   applyReplayFilter()
   syncSelectedLayer()
+  syncHeatTracesLayer()
 }
+
+// --- 3D traces: rides draped on the terrain, coloured by how often each stretch was ridden ---
+/** Traces already built for the current tracks, by grid level. */
+let heatTracesCache: { tracks: readonly HeatmapTrack[]; byLevel: Map<number, HeatTraces> } | null =
+  null
+const heatTraces = ref<HeatTraces | null>(null)
+/** Rides along the trace under the pointer. */
+const hoveredCount = ref<number | null>(null)
+const LEGEND_STOPS = [0, 0.5, 1] as const
+const legendCounts = computed(() => heatLegendCounts(heatTraces.value?.maxCount ?? 0, LEGEND_STOPS))
+const legendGradient = `linear-gradient(to right, ${HEAT_LINE_COLORS.map(
+  ([at, color]) => `${color} ${at * 100}%`,
+).join(', ')})`
+/** Glow under the busiest stretches, and the coloured trace on top. */
+const HEAT_TRACE_LAYERS = ['heat-traces-glow', 'heat-traces'] as const
+
+function heatTracesFor(level: number): HeatTraces {
+  if (heatTracesCache?.tracks !== tracks.value) {
+    heatTracesCache = { tracks: tracks.value, byLevel: new Map() }
+  }
+  let built = heatTracesCache.byLevel.get(level)
+  if (!built) {
+    built = buildHeatTraces(
+      tracks.value.map((tr) => tr.points),
+      level,
+    )
+    heatTracesCache.byLevel.set(level, built)
+  }
+  return built
+}
+
+/** Builds (or reuses) the traces for the current zoom and shows them in 3D traces mode only. */
+function syncHeatTracesLayer(): void {
+  if (!map || !styleReady) return
+  if (renderMode.value !== 'lines3d') {
+    for (const id of HEAT_TRACE_LAYERS) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none')
+    }
+    return
+  }
+  const built = heatTracesFor(heatGridLevel(map.getZoom()))
+  const lineSrc = map.getSource('heat-traces') as GeoJSONSource | undefined
+  if (!lineSrc) {
+    map.addSource('heat-traces', { type: 'geojson', data: built.lines })
+    const color = [
+      'interpolate',
+      ['linear'],
+      ['get', 'level'],
+      ...HEAT_LINE_COLORS.flat(),
+    ] as ExpressionSpecification
+    // Only the busiest stretches glow: the share of the top count, squared back from `level`.
+    const share: ExpressionSpecification = ['^', ['get', 'level'], 2]
+    map.addLayer({
+      id: 'heat-traces-glow',
+      type: 'line',
+      source: 'heat-traces',
+      layout: { 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['get', 'level'] },
+      paint: {
+        'line-color': color,
+        'line-width': byZoom([
+          [8, 6],
+          [12, 12],
+          [15, 18],
+        ]),
+        'line-blur': byZoom([
+          [8, 4],
+          [12, 8],
+          [15, 12],
+        ]),
+        'line-opacity': ['interpolate', ['linear'], share, 0.4, 0, 1, 0.8],
+      },
+    })
+    map.addLayer({
+      id: 'heat-traces',
+      type: 'line',
+      source: 'heat-traces',
+      layout: { 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['get', 'level'] },
+      paint: {
+        'line-color': color,
+        'line-width': byZoom([
+          [8, 1.2],
+          [12, 2.2],
+          [15, 4],
+        ]),
+        'line-opacity': 0.95,
+      },
+    })
+  } else if (heatTraces.value !== built) {
+    lineSrc.setData(built.lines)
+  }
+  heatTraces.value = built
+  for (const id of HEAT_TRACE_LAYERS) map.setLayoutProperty(id, 'visibility', 'visible')
+}
+
+function onHeatTraceHover(e: MapLayerMouseEvent): void {
+  const count = e.features?.[0]?.properties?.count
+  hoveredCount.value = typeof count === 'number' ? count : null
+}
+
+// The traces lie on the terrain: entering the mode turns the terrain on and tilts the map.
+watch(renderMode, (mode, previous) => {
+  hoveredCount.value = null
+  if (mode === 'lines3d') {
+    stopReplay()
+    replayIndex.value = null
+  }
+  syncHeatTracesLayer()
+  if (!map) return
+  if (mode === 'lines3d' && !is3D.value) {
+    toggle3D()
+  } else if (mode === 'lines3d' && map.getPitch() < 20) {
+    map.easeTo({ pitch: 55, bearing: -20, duration: 600 })
+  } else if (previous === 'lines3d' && !is3D.value) {
+    map.easeTo({ pitch: 0, bearing: 0, duration: 500 })
+  }
+})
 
 /** A linear zoom-interpolated expression from `[zoom, value]` stops. */
 function byZoom(stops: readonly (readonly [number, number])[]): ExpressionSpecification {
@@ -375,6 +513,8 @@ function themeToken(name: '--primary' | '--foreground'): string {
 function applyRenderPaint(): void {
   if (!map || !styleReady) return
   const points = renderMode.value === 'points'
+  // Only line mode draws the brand-coloured tracks; the other modes keep them as a click target.
+  const lines = renderMode.value === 'lines'
   const brand = themeToken('--primary')
   if (map.getLayer('footprint-dots')) map.setPaintProperty('footprint-dots', 'circle-color', brand)
   if (map.getLayer('heatmap-tracks-glow')) {
@@ -402,7 +542,7 @@ function applyRenderPaint(): void {
     map.setPaintProperty('footprint-dots', 'circle-opacity', dotOpacity.value)
   }
   if (map.getLayer('heatmap-tracks-glow')) {
-    map.setLayoutProperty('heatmap-tracks-glow', 'visibility', points ? 'none' : 'visible')
+    map.setLayoutProperty('heatmap-tracks-glow', 'visibility', lines ? 'visible' : 'none')
     map.setPaintProperty('heatmap-tracks-glow', 'line-opacity', 0.12)
   }
   if (map.getLayer('heatmap-tracks-core')) {
@@ -412,7 +552,7 @@ function applyRenderPaint(): void {
     map.setPaintProperty(
       'heatmap-tracks-core',
       'line-width',
-      points
+      !lines
         ? 10
         : byZoom([
             [8, 1],
@@ -420,7 +560,7 @@ function applyRenderPaint(): void {
             [15, 3.5],
           ]),
     )
-    map.setPaintProperty('heatmap-tracks-core', 'line-opacity', points ? 0 : 0.4)
+    map.setPaintProperty('heatmap-tracks-core', 'line-opacity', lines ? 0.4 : 0)
   }
 }
 
@@ -429,7 +569,7 @@ function toggle3D(): void {
   // Before the style loads, the `style.load` handler applies the new state.
   if (!map || !styleReady) return
   applyTerrain(map, is3D.value, 1.5)
-  map.easeTo(is3D.value ? { pitch: 54, duration: 500 } : { pitch: 0, bearing: 0, duration: 500 })
+  map.easeTo(tilted() ? { pitch: 54, duration: 500 } : { pitch: 0, bearing: 0, duration: 500 })
 }
 
 function setBasemap(next: BasemapId): void {
@@ -454,10 +594,7 @@ async function initMap(): Promise<void> {
     // Tracks fetched before the map is created frame the first paint directly.
     bounds: tracksBounds(tracks.value) ?? undefined,
     fitBoundsOptions: { padding: tracksPadding() },
-    // On desktop the map fills the viewport, so the wheel zooms it directly. On
-    // touch layouts the panel sits below the map: plain one-finger drags scroll the page.
-    cooperativeGestures: !isDesktop.value,
-    locale: cooperativeGestureLocale(t),
+    // The wheel zooms the map directly at every width, with no modifier key.
     maxPitch: 75,
     attributionControl: false,
   })
@@ -488,6 +625,15 @@ async function initMap(): Promise<void> {
   map.on('mouseleave', 'heatmap-tracks-core', () => {
     if (map) map.getCanvas().style.cursor = ''
   })
+
+  // One grid per whole zoom step: crossing a step re-counts the rides at the new cell size.
+  map.on('zoomend', syncHeatTracesLayer)
+  for (const id of HEAT_TRACE_LAYERS) {
+    map.on('mousemove', id, onHeatTraceHover)
+    map.on('mouseleave', id, () => {
+      hoveredCount.value = null
+    })
+  }
 
   map.on('style.load', () => {
     const firstLoad = !mapReady.value
@@ -986,7 +1132,7 @@ function formatTrackDate(iso: string | null): string {
 
         <!-- Timeline replay: rides appear in date order. -->
         <div
-          v-if="replayTimes.length >= 2"
+          v-if="replayTimes.length >= 2 && renderMode !== 'lines3d'"
           class="glass glass-liquid absolute bottom-3 left-14 z-20 flex items-center gap-2 rounded-full py-1 ps-1 pe-3 transition-[right] duration-300"
           :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : 'right-3'"
         >
@@ -1012,6 +1158,25 @@ function formatTrackDate(iso: string | null): string {
             @input="onReplayScrub"
           />
           <span class="hidden shrink-0 text-hint tabular-nums sm:inline">{{ replayLabel }}</span>
+        </div>
+
+        <!-- 3D traces legend: colour and glow stand for the ride count. -->
+        <div
+          v-if="renderMode === 'lines3d' && heatTraces && heatTraces.maxCount > 0"
+          class="glass glass-liquid pointer-events-none absolute bottom-3 left-14 z-20 flex w-56 flex-col gap-1.5 rounded-2xl px-3 py-2"
+          role="status"
+        >
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="text-caption">{{ t('activities.heatmap.lines3d.legendTitle') }}</span>
+            <span v-if="hoveredCount !== null" class="text-meta font-semibold tabular-nums">
+              {{ t('activities.heatmap.lines3d.hovered', { count: hoveredCount }) }}
+            </span>
+          </div>
+          <div class="h-2 rounded-full" :style="{ background: legendGradient }" />
+          <div class="flex justify-between text-hint tabular-nums">
+            <span v-for="(count, i) in legendCounts" :key="i">{{ count }}</span>
+          </div>
+          <p class="text-hint">{{ t('activities.heatmap.lines3d.legendHint') }}</p>
         </div>
 
         <!-- Re-open the panel (desktop, when collapsed). -->
