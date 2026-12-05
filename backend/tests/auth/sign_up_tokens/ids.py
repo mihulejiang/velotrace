@@ -12,4 +12,4 @@ def tid(label: str) -> uuid.UUID:
     Returns:
         A UUID derived from the label.
     """
-    return uuid.uuid5(uuid.NAMESPACE_URL, f"endurain-test-token:{label}")
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"velotrace-test-token:{label}")

@@ -27,7 +27,7 @@ from tests._helpers.auth import MOCK_USER_ID
 _SID = uuid.UUID("00000000-0000-4000-8000-0000000000a1")
 
 _MODULE = "modules.auth.authentication.principal_service"
-_ENROLMENT_REQUIRED = "urn:endurain:error:mfa-enrolment-required"
+_ENROLMENT_REQUIRED = "urn:velotrace:error:mfa-enrolment-required"
 _RequireMfa = server_settings_contracts.RequireMfa
 
 

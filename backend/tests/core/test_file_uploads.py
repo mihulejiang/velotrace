@@ -88,7 +88,7 @@ def _make_gpx_bytes() -> bytes:
     """Return a minimal valid GPX 1.1 document."""
     return (
         b'<?xml version="1.0" encoding="UTF-8"?>\n'
-        b'<gpx version="1.1" creator="endurain-tests"'
+        b'<gpx version="1.1" creator="velotrace-tests"'
         b' xmlns="http://www.topografix.com/GPX/1/1">\n'
         b"  <trk><name>t</name><trkseg>"
         b'<trkpt lat="0" lon="0"></trkpt>'

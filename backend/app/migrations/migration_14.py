@@ -11,11 +11,11 @@ logger = core_logger.get_logger(__name__)
 #: The state namespace this migration clears: the attempt, cooldown, job, ticket and per-user stores keyed under it.
 #: The provider rate-limit flags, the Strava token refresh claim and the limiter counters sit outside it and expire on
 #: their own TTL.
-_STATE_NAMESPACE = "endurain:"
+_STATE_NAMESPACE = "velotrace:"
 
 
 def process_migration_14(db: Session) -> None:
-    """Clear the ``endurain:`` state namespace once and mark the migration executed.
+    """Clear the ``velotrace:`` state namespace once and mark the migration executed.
 
     The keys of the namespace embed integer user ids, so none of them can name an account any more (this also lifts
     every account lockout). The migration is marked executed right after the clear, so no later start clears the

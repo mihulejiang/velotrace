@@ -42,4 +42,4 @@ An archive can be at most 500 MB, whatever the machine. The other limits depend 
 | More than 1 GB | 10,000 | 1 hour |
 | 1 GB or less | 5,000 | 30 minutes |
 
-An archive over the limit, a corrupt ZIP or a file that is not an Endurain export is refused with an explanation. To move more activities than the limit allows, use a [bulk import](importing.md) of the original files instead.
+An archive over the limit, a corrupt ZIP or a file that is not a VeloTrace export is refused with an explanation. To move more activities than the limit allows, use a [bulk import](importing.md) of the original files instead.

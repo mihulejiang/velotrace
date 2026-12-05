@@ -4,7 +4,7 @@ A new installation has no default account. Complete the onboarding page with the
 
 ## Docker Deployment
 
-Endurain provides a Docker image for simplified deployment. To get started, check out the `docker-compose.yml.example` file in the project repository and adjust it according to your setup. Supported tags are:
+VeloTrace provides a Docker image for simplified deployment. To get started, check out the `docker-compose.yml.example` file in the project repository and adjust it according to your setup. Supported tags are:
 
 - **latest:** contains the latest released version;
 - **major.minor version, example "v0.18":** latest patch release within the v0.18.x train;
@@ -12,40 +12,40 @@ Endurain provides a Docker image for simplified deployment. To get started, chec
 - **development version, example "dev-<commit sha>":** contains a development build of the commit specified. This is not a stable release and may contain issues and bugs. Please do not open issues if using a version like this unless asked by me.
 
 ## Supported Environment Variables
-Table below shows supported environment variables. Variables marked with optional "No" must be set, or Endurain does not start.
+Table below shows supported environment variables. Variables marked with optional "No" must be set, or VeloTrace does not start.
 
 | Environment variable  | Default value | Optional | Notes |
 | --- | --- | --- | --- |
-| LOCAL_PATH | /var/opt/endurain | Yes | Root directory for Docker volume mounts. Controls where activity files, images, logs, and database data are stored on the host. |
-| TZ | UTC | Yes | Timezone definition. Useful for TZ calculation for activities that do not have coordinates associated, like indoor swim or weight training. If not specified UTC will be used. List of available time zones [here](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones). Format `Europe/Lisbon` expected |
+| LOCAL_PATH | /var/opt/velotrace | Yes | Root directory for Docker volume mounts. Controls where activity files, images, logs, and database data are stored on the host. |
+| TZ | UTC | Yes | Timezone definition. Useful for TZ calculation for activities that do not have coordinates associated, like indoor swim or weight training. If not specified UTC will be used. List of available time zones [here](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones). Format `Asia/Shanghai` expected |
 | FRONTEND_DIR | `/app/frontend/dist` | Yes | You will only need to change this value if installing using bare metal method |
 | BACKEND_DIR | `/app/backend` | Yes | You will only need to change this value if installing using bare metal method |
 | DATA_DIR | `/app/backend/data` | Yes | You will only need to change this value if installing using bare metal method |
 | LOGS_DIR | `/app/backend/logs` | Yes | You will only need to change this value if installing using bare metal method |
 | FILES_DIR | `$DATA_DIR/activity_files` | Yes | Directory for activity files (processed, bulk import, upload staging). You will only need to change this value if installing using bare metal method |
-| ENDURAIN_HOST | No default set | `No` | Required for internal communication and Strava. For Strava https must be used. Host or local ip (example: http://192.168.1.10:8080 or https://endurain.com). Must be only `scheme://host[:port]`: no user info, path, trailing slash, query or fragment, or Endurain refuses to start. Endurain lower-cases the scheme and host and drops the default port (`:443` for `https`, `:80` for `http`), so `HTTPS://Endurain.Example.com:443` is used as `https://endurain.example.com`; that form is the token issuer and audience and the allowed browser origin. Plain `http` logs a warning at startup except for `localhost`, `127.0.0.1` and `::1` |
+| VELOTRACE_HOST | No default set | `No` | Required for internal communication and Strava. For Strava https must be used. Host or local ip (example: http://192.168.1.10:8080 or https://velotrace.example.com). Must be only `scheme://host[:port]`: no user info, path, trailing slash, query or fragment, or VeloTrace refuses to start. VeloTrace lower-cases the scheme and host and drops the default port (`:443` for `https`, `:80` for `http`), so `HTTPS://VeloTrace.Example.com:443` is used as `https://velotrace.example.com`; that form is the token issuer and audience and the allowed browser origin. Plain `http` logs a warning at startup except for `localhost`, `127.0.0.1` and `::1` |
 | DB_HOST | postgres | Yes | postgres |
 | DB_PORT | 5432 | Yes | PostgreSQL port |
-| DB_USER | endurain | Yes | N/A |
+| DB_USER | velotrace | Yes | N/A |
 | DB_PASSWORD | No default set | `No` | Database password. Alternatively, use `DB_PASSWORD_FILE` for Docker secrets |
-| DB_DATABASE | endurain | Yes | N/A |
+| DB_DATABASE | velotrace | Yes | N/A |
 | DB_SSLMODE | *(empty)* | Yes | Optional TLS mode for the PostgreSQL connection. Leave empty to disable (default — keeps local Postgres without SSL working). Accepted values match libpq: `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`. Recommended for any deployed environment: `require`. Most secure (validates CA + hostname): `verify-full` |
-| DB_POOL_SIZE | 20 | Yes | Connections each Endurain process keeps open to PostgreSQL. Must be at least `1`; an unusable value falls back to the default. See [Sizing](scaling-and-background-jobs.md#sizing) |
+| DB_POOL_SIZE | 20 | Yes | Connections each VeloTrace process keeps open to PostgreSQL. Must be at least `1`; an unusable value falls back to the default. See [Sizing](scaling-and-background-jobs.md#sizing) |
 | DB_MAX_OVERFLOW | 40 | Yes | Extra connections each process may open under load, on top of `DB_POOL_SIZE`. `0` or more; an unusable value falls back to the default. See [Sizing](scaling-and-background-jobs.md#sizing) |
 | DB_STATEMENT_TIMEOUT_SECONDS | 0 | Yes | Longest a single SQL statement may run before PostgreSQL cancels it, in seconds. `0` (default) disables the limit. Database migrations run on the same connection settings, so leave it unset for the start that upgrades the schema if a migration may run long |
 | DB_POOL_TIMEOUT_SECONDS | 30 | Yes | Longest a request waits for a free pooled connection before it fails, in seconds. Must be at least `1`; an unusable value falls back to the default. See [Sizing](scaling-and-background-jobs.md#sizing) |
 | DB_LOCK_TIMEOUT_SECONDS | 30 | Yes | Longest a statement waits for a row lock before PostgreSQL fails it, in seconds. Must be at least `1`, so a lock can never be waited on forever; an unusable value falls back to the default |
-| SECRET_KEY | No default set | `No` | Run `openssl rand -hex 32` on a terminal or use the [Secret Generators](../tools.md#secret-generators) tool. Example output is `69b85208190c96821050d4ba980a8a95d928ab7e0ebf1a40b8ef6d09fd8367d3`. A key shorter than 32 characters, or with fewer than 10 distinct characters, stops the start. Alternatively, use `SECRET_KEY_FILE` for Docker secrets. To rotate the key, list several separated by commas: the first signs and all of them verify. See [Rotating the signing key](storage-and-backups.md#rotating-the-signing-key) |
-| FERNET_KEY | No default set | `No` | Run `openssl rand -base64 32` on a terminal or use the base64 tool in the [Secret Generators](../tools.md#secret-generators). Example output is `7NfMMRSCWcoNDSjqBX8WoYH9nTFk1VdQOdZY13po53Y=`. Alternatively, use `FERNET_KEY_FILE` for Docker secrets. To rotate the key, list several separated by commas: the first encrypts and all of them decrypt. See [Rotating the encryption key](storage-and-backups.md#rotating-the-encryption-key) |
+| SECRET_KEY | No default set | `No` | Run `openssl rand -hex 32` on a terminal or use the [Secret Generators](../tools.md#secret-generators) tool. Example output is `7debb6cca91965085bde0882f5c52c8b6394793715dc65774e114b627645d9ab`. A key shorter than 32 characters, or with fewer than 10 distinct characters, stops the start. Alternatively, use `SECRET_KEY_FILE` for Docker secrets. To rotate the key, list several separated by commas: the first signs and all of them verify. See [Rotating the signing key](storage-and-backups.md#rotating-the-signing-key) |
+| FERNET_KEY | No default set | `No` | Run `openssl rand -base64 32` on a terminal or use the base64 tool in the [Secret Generators](../tools.md#secret-generators). Example output is `vr5pH38o1b9UAJdTInbdftdUWkM3s1obSKJtFgWr+Ac=`. Alternatively, use `FERNET_KEY_FILE` for Docker secrets. To rotate the key, list several separated by commas: the first encrypts and all of them decrypt. See [Rotating the encryption key](storage-and-backups.md#rotating-the-encryption-key) |
 | BEHIND_PROXY | false | Yes | Change to true if behind reverse proxy. Requires `TRUSTED_PROXIES`: the container refuses to start without a usable entry (a `FORWARDED_ALLOW_IPS` override also counts). |
-| ENVIRONMENT | production | Yes | `production`, `demo` and `development` allowed. `development` allows connections from localhost:8080, localhost:5173 and localhost:5174 at the CORS level and does not enforce a consistent deployment profile (see [Scaling and background jobs](scaling-and-background-jobs.md)). `demo` equals to `production` except it does not return user sessions. `demo` and `development` also serve the API documentation pages and the OpenAPI schema. **`production` and `demo` set the `Secure` flag on all authentication cookies (refresh token, OAuth/SSO session and device id), so Endurain must be served over HTTPS (directly or via a reverse proxy terminating TLS) for login, session refresh, and SSO to work** |
+| ENVIRONMENT | production | Yes | `production`, `demo` and `development` allowed. `development` allows connections from localhost:8080, localhost:5173 and localhost:5174 at the CORS level and does not enforce a consistent deployment profile (see [Scaling and background jobs](scaling-and-background-jobs.md)). `demo` equals to `production` except it does not return user sessions. `demo` and `development` also serve the API documentation pages and the OpenAPI schema. **`production` and `demo` set the `Secure` flag on all authentication cookies (refresh token, OAuth/SSO session and device id), so VeloTrace must be served over HTTPS (directly or via a reverse proxy terminating TLS) for login, session refresh, and SSO to work** |
 | LOG_LEVEL | info | Yes | Supported levels: critical, error, warning, info, debug, trace |
 | LOG_ACCESS | false | Yes | Set to `true` to log every API request (Uvicorn access log). Hidden by default. Applies when the container starts through the bundled `start.sh` |
 | LOG_WEBSOCKET_FRAMES | false | Yes | Set to `true` to log the websocket PING/PONG keepalive frames shown at `LOG_LEVEL=debug`. Hidden by default |
-| ALLOWED_REDIRECT_URIS | `com.endurain.endurain:/auth/sso/callback` | Yes | An app listed here receives tokens with every scope the signing-in user holds, administrator scopes included, so list only apps you trust with the whole account. Comma-separated list of the exact redirect addresses mobile apps may use after SSO (e.g., `com.endurain.endurain:/auth/sso/callback,nodomain.freeyourgadget.gadgetbridge://endurain/oauth/callback`). It is the only redirect allow-list: a redirect with a scheme must equal a listed address, and relative paths need no entry. The default is the callback of the Endurain mobile app. Setting the variable replaces the default, so keep `com.endurain.endurain:/auth/sso/callback` in the list. The scheme is matched case-insensitively and the rest exactly, so the same scheme with another path, or with a query string or fragment, is refused. Each entry is `scheme:target`, the `//` after the scheme optional (`org.endurain.app:/callback` and `org.endurain.app://callback` both work), or an exact `https://host/path` address for an Android App Link or iOS Universal Link, which needs a host, no user info and a valid port. Startup fails on an entry with a control character, without a target, with `http`, `javascript`, `data`, `file`, `vbscript` or `blob`, or with a malformed `https` address. See [Mobile SSO with PKCE](../integrate/oauth-sso-pkce.md#redirect-schemes) |
-| TRUSTED_PROXIES | No default set | Yes (required when `BEHIND_PROXY` is `true`) | Comma-separated list of trusted proxy IPs, CIDR ranges, or hostnames for correct client IP detection. Endurain reads `X-Forwarded-For` only from a connecting peer that matches an entry. `BEHIND_PROXY` is read only by the container entrypoint, which requires this variable when it is `true`. Defaults to `[]` (no proxy trusted) in every environment. `*` trusts every peer and lets a client forge its address with `X-Forwarded-For`, so use it only when nothing but the proxy can reach Endurain. Endurain joins repeated `X-Forwarded-For` lines into one list, reads it from the right, and takes the first address that is not a trusted proxy as the client; a hop is an IP address with an optional port, and a hop that is not one makes Endurain use the address of the connecting peer instead. **Hostname support:** You can use hostnames (e.g., `proxy.internal` or Docker container names like `caddy`) which are resolved to IPs at application startup and refreshed every minute in memory. This is useful in Docker deployments where container IPs may change on restart. If a hostname cannot be resolved, a warning is logged and the entry is skipped (graceful degradation). |
+| ALLOWED_REDIRECT_URIS | empty | Yes | An app listed here receives tokens with every scope the signing-in user holds, administrator scopes included, so list only apps you trust with the whole account. Comma-separated list of the exact redirect addresses mobile apps may use after SSO (e.g., `com.example.app:/auth/sso/callback`). It is the only redirect allow-list: a redirect with a scheme must equal a listed address, and relative paths need no entry. Empty by default, so no native app may receive a sign-in until one is listed. The scheme is matched case-insensitively and the rest exactly, so the same scheme with another path, or with a query string or fragment, is refused. Each entry is `scheme:target`, the `//` after the scheme optional (`com.example.app:/callback` and `com.example.app://callback` both work), or an exact `https://host/path` address for an Android App Link or iOS Universal Link, which needs a host, no user info and a valid port. Startup fails on an entry with a control character, without a target, with `http`, `javascript`, `data`, `file`, `vbscript` or `blob`, or with a malformed `https` address. See [Mobile SSO with PKCE](../integrate/oauth-sso-pkce.md#redirect-schemes) |
+| TRUSTED_PROXIES | No default set | Yes (required when `BEHIND_PROXY` is `true`) | Comma-separated list of trusted proxy IPs, CIDR ranges, or hostnames for correct client IP detection. VeloTrace reads `X-Forwarded-For` only from a connecting peer that matches an entry. `BEHIND_PROXY` is read only by the container entrypoint, which requires this variable when it is `true`. Defaults to `[]` (no proxy trusted) in every environment. `*` trusts every peer and lets a client forge its address with `X-Forwarded-For`, so use it only when nothing but the proxy can reach VeloTrace. VeloTrace joins repeated `X-Forwarded-For` lines into one list, reads it from the right, and takes the first address that is not a trusted proxy as the client; a hop is an IP address with an optional port, and a hop that is not one makes VeloTrace use the address of the connecting peer instead. **Hostname support:** You can use hostnames (e.g., `proxy.internal` or Docker container names like `caddy`) which are resolved to IPs at application startup and refreshed every minute in memory. This is useful in Docker deployments where container IPs may change on restart. If a hostname cannot be resolved, a warning is logged and the entry is skipped (graceful degradation). |
 | SSRF_ALLOWED_HOSTS | No default set | Yes | Comma-separated allowlist of exact hostnames (case-insensitive) and/or explicit IP CIDR ranges that may resolve to private/internal or other non-public addresses (including shared address space such as Tailscale, `100.64.0.0/10`) for admin-configured outbound calls (identity provider discovery, signing keys, token, userinfo and revocation calls, and the sign-in redirect). A listed host may also use plain `http://` for these; any other identity provider URL must use `https://`. Enables self-hosted identity providers (Authentik, Pocket ID, Keycloak, ...) reachable only over a private network. Example: `auth.internal.example.com,10.10.0.0/24,fd00::/64`. Wildcards (`*`) are rejected; CIDRs must be at least `/8` for IPv4 and `/32` for IPv6. Also covers the reverse-geocoding host and the map tile server used for activity thumbnails. Every allowlisted outbound call is audit-logged at INFO. |
-| CSP_ADDITIONAL_CONNECT_SRC | No default set | Yes | Comma-separated list of extra origins appended to the `Content-Security-Policy` `connect-src` directive. Set this when Endurain is behind a forward-auth reverse proxy (e.g. Pangolin) that redirects API calls to its own domain for session validation; without its origin here the browser blocks the redirect with a CSP error and the app fails to load. Example: `https://auth.example.com`. Use specific origins: overly broad values that would defeat `connect-src` are ignored with a warning at startup — the bare wildcard `*` and scheme-only sources like `https:` (host wildcards such as `https://*.example.com` are fine). Entries containing whitespace or `;` are also ignored (to prevent header injection). Default: empty (`connect-src` stays `'self'` plus `https://api.github.com` for the update check). |
+| CSP_ADDITIONAL_CONNECT_SRC | No default set | Yes | Comma-separated list of extra origins appended to the `Content-Security-Policy` `connect-src` directive. Set this when VeloTrace is behind a forward-auth reverse proxy (e.g. Pangolin) that redirects API calls to its own domain for session validation; without its origin here the browser blocks the redirect with a CSP error and the app fails to load. Example: `https://auth.example.com`. Use specific origins: overly broad values that would defeat `connect-src` are ignored with a warning at startup — the bare wildcard `*` and scheme-only sources like `https:` (host wildcards such as `https://*.example.com` are fine). Entries containing whitespace or `;` are also ignored (to prevent header injection). Default: empty (`connect-src` stays `'self'` plus `https://api.github.com` for the update check). |
 | HSTS_PRELOAD | false | Yes | Adds `preload` to the `Strict-Transport-Security` header (`max-age=31536000; includeSubDomains; preload`). The header is sent only in deployed environments. `preload` has an effect only after you submit your domain to [hstspreload.org](https://hstspreload.org); browsers then force HTTPS for the domain and all its subdomains, and removal from the list takes months, so enable it only when every subdomain serves HTTPS permanently. |
 | RATE_LIMIT_ENABLED | true | Yes | Enable or disable API rate limiting. Set to `false` to disable for development or testing. Accepted values are `true` and `false` |
 | DEPLOYMENT_PROFILE | local | Yes | Deployment shape selecting the backend for all shared state. `local` (default) uses in-process memory; `distributed` requires Redis and `JOBS_ENABLED=true`; `custom` has no defaults and every capability must be set (see [Scaling and background jobs](scaling-and-background-jobs.md)). A `distributed` or multi-worker deployment wired to memory is rejected at startup. |
@@ -62,12 +62,12 @@ Table below shows supported environment variables. Variables marked with optiona
 
 ### TRUSTED_PROXIES Examples
 
-When running Endurain behind a reverse proxy (e.g., Caddy, Nginx) with `BEHIND_PROXY=true`, configure `TRUSTED_PROXIES` to ensure correct client IP detection:
+When running VeloTrace behind a reverse proxy (e.g., Caddy, Nginx) with `BEHIND_PROXY=true`, configure `TRUSTED_PROXIES` to ensure correct client IP detection:
 
 **Docker Compose with Hostname (Recommended for Docker):**
 ```yaml
 services:
-  endurain:
+  velotrace:
     environment:
       BEHIND_PROXY: "true"
       TRUSTED_PROXIES: "caddy"  # Use the service name of your reverse proxy
@@ -108,17 +108,17 @@ If a hostname cannot be resolved, a warning is logged but the application contin
 WARNING: Failed to resolve TRUSTED_PROXIES hostname 'nonexistent': [Errno -3] Temporary failure in name resolution
 ```
 
-**Uvicorn forwarded headers:** with `BEHIND_PROXY=true` the container entrypoint also translates `TRUSTED_PROXIES` into uvicorn's `FORWARDED_ALLOW_IPS`, which is what makes `request.client` and the uvicorn access log (visible in `docker logs`) show the real client address instead of the proxy. Hostnames are resolved once at container start for this list, so a proxy that changes IP afterwards is only picked up on the next Endurain restart — the application's own client IP detection (rate limiting, sessions, audit logs) keeps working because it re-resolves hostnames every minute. With `BEHIND_PROXY=true`, the container refuses to start (exit status 1, with an error in the log) when `TRUSTED_PROXIES` is unset or has no usable entry, such as a list holding only a hostname that does not resolve. Setting `FORWARDED_ALLOW_IPS` explicitly in the container environment overrides this translation.
+**Uvicorn forwarded headers:** with `BEHIND_PROXY=true` the container entrypoint also translates `TRUSTED_PROXIES` into uvicorn's `FORWARDED_ALLOW_IPS`, which is what makes `request.client` and the uvicorn access log (visible in `docker logs`) show the real client address instead of the proxy. Hostnames are resolved once at container start for this list, so a proxy that changes IP afterwards is only picked up on the next VeloTrace restart — the application's own client IP detection (rate limiting, sessions, audit logs) keeps working because it re-resolves hostnames every minute. With `BEHIND_PROXY=true`, the container refuses to start (exit status 1, with an error in the log) when `TRUSTED_PROXIES` is unset or has no usable entry, such as a list holding only a hostname that does not resolve. Setting `FORWARDED_ALLOW_IPS` explicitly in the container environment overrides this translation.
 
-**Abuse and DDoS protection:** Endurain rate limits requests per user (or per client IP when unauthenticated, an IPv6 address by its /64) and caps upload sizes, but it does not absorb volumetric floods. Run it behind a reverse proxy or CDN that limits connections and request rates per client, caps request body size, and sets header and body timeouts so slow clients cannot hold connections open. Keep `RATE_LIMIT_ENABLED` at `true` and set `TRUSTED_PROXIES` correctly: a wrong value lets clients spoof their IP to evade limits, or puts every client in the proxy's single bucket.
+**Abuse and DDoS protection:** VeloTrace rate limits requests per user (or per client IP when unauthenticated, an IPv6 address by its /64) and caps upload sizes, but it does not absorb volumetric floods. Run it behind a reverse proxy or CDN that limits connections and request rates per client, caps request body size, and sets header and body timeouts so slow clients cannot hold connections open. Keep `RATE_LIMIT_ENABLED` at `true` and set `TRUSTED_PROXIES` correctly: a wrong value lets clients spoof their IP to evade limits, or puts every client in the proxy's single bucket.
 
-Table below shows the obligatory environment variables for postgres container. You should set them based on what was also set for the Endurain container.
+Table below shows the obligatory environment variables for postgres container. You should set them based on what was also set for the VeloTrace container.
 
 | Environemnt variable  | Default value | Optional | Notes |
 | --- | --- | --- | --- |
 | POSTGRES_PASSWORD | changeme | `No` | N/A |
-| POSTGRES_DB | endurain | `No` | N/A |
-| POSTGRES_USER | endurain | `No` | N/A |
+| POSTGRES_DB | velotrace | `No` | N/A |
+| POSTGRES_USER | velotrace | `No` | N/A |
 | PGDATA | /var/lib/postgresql/data/pgdata | `No` | N/A |
 
 To check Python backend dependencies used, see `backend/pyproject.toml` (managed with `uv`).
@@ -130,7 +130,7 @@ Frontend dependencies:
 
 ## Response compression
 
-Endurain gzip-compresses its responses (the API's JSON and the web app's files) for clients that send `Accept-Encoding: gzip`. There is nothing to configure. Endurain does not compress a response that already carries a `Content-Encoding`. A reverse proxy that compresses on its own will normally find the response already compressed and pass it through.
+VeloTrace gzip-compresses its responses (the API's JSON and the web app's files) for clients that send `Accept-Encoding: gzip`. There is nothing to configure. VeloTrace does not compress a response that already carries a `Content-Encoding`. A reverse proxy that compresses on its own will normally find the response already compressed and pass it through.
 
 ## Session Timeout Configuration (Optional)
 
@@ -140,7 +140,7 @@ These settings are edited in Settings > Server settings > Access & security.
 
 ## Docker Secrets Support
 
-Endurain supports [Docker secrets](https://docs.docker.com/compose/how-tos/use-secrets/) for securely managing sensitive environment variables. For the following environment variables, you can use `_FILE` variants that read the secret from a file instead of storing it directly in environment variables:
+VeloTrace supports [Docker secrets](https://docs.docker.com/compose/how-tos/use-secrets/) for securely managing sensitive environment variables. For the following environment variables, you can use `_FILE` variants that read the secret from a file instead of storing it directly in environment variables:
 
 - `DB_PASSWORD` → `DB_PASSWORD_FILE`
 - `SECRET_KEY` → `SECRET_KEY_FILE`
@@ -175,7 +175,7 @@ chown $(id -u):$(id -g) secrets/*.txt
 
 ```yaml
 services:
-  endurain:
+  velotrace:
     environment:
       - DB_PASSWORD_FILE=/run/secrets/db_password
       - SECRET_KEY_FILE=/run/secrets/secret_key
@@ -198,7 +198,7 @@ secrets:
 
 ## Audit trail
 
-Endurain keeps an append-only record of security-relevant actions in the `jasil_audit_log` table:
+VeloTrace keeps an append-only record of security-relevant actions in the `jasil_audit_log` table:
 
 - sign-ins, successful and refused, whether from a new device, sign-outs, lockouts, and refused session refreshes and API keys;
 - password changes and reset requests, two-step verification, backup codes issued and used, API key changes, and sessions signed out by the user or an administrator;
@@ -213,7 +213,7 @@ Endurain keeps an append-only record of security-relevant actions in the `jasil_
 
 Health entries, gear, goals, notifications, media, single activity uploads and deletes, and routine syncs are not recorded.
 
-Each row says who acted, from which address, on what, and how it ended. Work that runs in the background names the system as the actor, with the id of the request that started it. A row never holds a password, token, code, key or email address: only ids, counts, reasons and the names of the fields that changed. A row is written in the same transaction as the change it describes, so a change is never saved without its row. Endurain has no screen for the trail; query the table directly.
+Each row says who acted, from which address, on what, and how it ended. Work that runs in the background names the system as the actor, with the id of the request that started it. A row never holds a password, token, code, key or email address: only ids, counts, reasons and the names of the fields that changed. A row is written in the same transaction as the change it describes, so a change is never saved without its row. VeloTrace has no screen for the trail; query the table directly.
 
 **Retention.** The trail is kept for 90 days and this is not configurable. The database refuses to drop anything younger than 30 days. A maintenance job runs at startup and every 5 minutes. It creates the table's daily partitions a week ahead and drops those older than 90 days, a whole day at a time.
 
@@ -230,7 +230,7 @@ Keep the public key for whoever verifies the trail, and the private key with you
 `AUDIT_EXTERNAL_SINK_URI` adds a copy of every checkpoint outside the database. Use `file:///absolute/directory` on a mount the container can write but not rewrite (refused under the `distributed` profile, whose replicas share no disk), or `s3://bucket/prefix` on a separate bucket with Object Lock in compliance mode and a default retention period.
 
 !!! warning "What the audit trail does not prevent"
-    Endurain connects to PostgreSQL with one role, which owns the audit table. Anyone with that role or superuser access can disable the protection and rewrite rows. The signature and, above all, the external copy are what reveal it. Restoring a database backup also rolls the trail back to the backup.
+    VeloTrace connects to PostgreSQL with one role, which owns the audit table. Anyone with that role or superuser access can disable the protection and rewrite rows. The signature and, above all, the external copy are what reveal it. Restoring a database backup also rolls the trail back to the backup.
 
 ## Volumes
 
@@ -238,8 +238,8 @@ Docker image runs as a non-root user (`appuser`, UID and GID 1000 by default). F
 
 | Volume | Notes |
 | --- | --- |
-| `${LOCAL_PATH:-/var/opt/endurain}/backend/logs:/app/backend/logs` | Log files for the backend |
-| `${LOCAL_PATH:-/var/opt/endurain}/backend/data:/app/backend/data` | Necessary for image and activity files persistence on docker image update |
+| `${LOCAL_PATH:-/var/opt/velotrace}/backend/logs:/app/backend/logs` | Log files for the backend |
+| `${LOCAL_PATH:-/var/opt/velotrace}/backend/data:/app/backend/data` | Necessary for image and activity files persistence on docker image update |
 
 ## Image personalization
 
@@ -254,7 +254,7 @@ It is possible to personalize the login image in the login page. To do that, map
 
 Administrators choose the map tiles in the server settings page, under the maps section: a preset, or a custom tile URL with its attribution. A custom URL must use `https://` (`http://` is accepted only for `localhost` and `127.0.0.1`) and contain the `{z}`, `{x}` and `{y}` placeholders.
 
-Two parts of Endurain request tiles, and they treat the URL and the API key differently:
+Two parts of VeloTrace request tiles, and they treat the URL and the API key differently:
 
 - **Maps in the browser** use the tile URL as it is saved. The URL is part of the public server settings, which can be read without signing in, and the browser sends it to the tile provider. Anything written in the URL, including a key, is therefore visible to anyone who can reach the server.
 - **Map thumbnails** are rendered by the backend. It uses the tile URL and, if set, the **Tile server API key** field. The key is stored encrypted and is never sent to the browser, not even to the settings page: the field stays empty after saving, and leaving it empty keeps the stored key.
@@ -268,4 +268,4 @@ How the backend sends the key for thumbnails:
 
 Only Stadia Maps is sent the key in a header. For any other provider the parameter name is always `api_key`. Many providers document a different name for their key, for example `key`, `apikey`, `apiKey`, `access_token` or `access-token`, so a key entered in the field may not be accepted. For those providers, leave the **Tile server API key** field empty and write the key into the tile URL with the parameter name the provider documents, for example `https://tiles.example.com/{z}/{x}/{y}.png?key=YOUR_KEY`. Check your provider's documentation for the exact name.
 
-Putting a key in the URL has a cost: the key is stored unencrypted in the server settings and is exposed as described above. Keys in a URL query string can also appear in the provider's access logs and in the logs of proxies between Endurain and the provider. Use a key that can only read tiles, if your provider offers one. Endurain does not write the tile URL to its own log when a thumbnail fails, only the error type.
+Putting a key in the URL has a cost: the key is stored unencrypted in the server settings and is exposed as described above. Keys in a URL query string can also appear in the provider's access logs and in the logs of proxies between VeloTrace and the provider. Use a key that can only read tiles, if your provider offers one. VeloTrace does not write the tile URL to its own log when a thumbnail fails, only the error type.

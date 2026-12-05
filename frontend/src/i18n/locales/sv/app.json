@@ -1,5 +1,5 @@
 {
-  "logoAlt": "Endurain logotyp",
+  "logoAlt": "VeloTrace logotyp",
   "notFound": {
     "title": "Sidan hittades inte",
     "message": "Sidan du söker finns inte eller har flyttats",
@@ -13,9 +13,9 @@
   },
   "configError": {
     "title": "Konfigurationsfel",
-    "message": "Appen kunde inte nå Endurain-backend. Detta beror oftast på en saknad eller felkonfigurerad miljövariabel ENDURAIN_HOST, eller på att backend inte körs.",
+    "message": "Appen kunde inte nå VeloTrace-backend. Detta beror oftast på en saknad eller felkonfigurerad miljövariabel VELOTRACE_HOST, eller på att backend inte körs.",
     "notSet": "(inte angivet)",
-    "help": "Kontrollera att ENDURAIN_HOST pekar på den URL där din Endurain-instans är nåbar (till exempel https://endurain.example.com) och att backend körs, och ladda sedan om sidan.",
+    "help": "Kontrollera att VELOTRACE_HOST pekar på den URL där din VeloTrace-instans är nåbar (till exempel https://velotrace.example.com) och att backend körs, och ladda sedan om sidan.",
     "reload": "Ladda om"
   },
   "staleError": "Detta ändrades på annat håll medan du tittade på det, så inget sparades. Den aktuella versionen har lästs in. Granska den och försök igen.",

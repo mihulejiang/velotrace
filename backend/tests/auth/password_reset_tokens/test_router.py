@@ -238,7 +238,7 @@ class TestConfirmPasswordReset:
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
-        assert response.json()["type"] == "urn:endurain:error:password-too-short"
+        assert response.json()["type"] == "urn:velotrace:error:password-too-short"
 
     def test_confirm_password_reset_refuses_the_old_new_password_key(
         self,

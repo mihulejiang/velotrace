@@ -32,8 +32,8 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-const INVALID_TOKEN = 'urn:endurain:error:invalid-token'
-const SESSION_ENDED = 'urn:endurain:error:session-ended'
+const INVALID_TOKEN = 'urn:velotrace:error:invalid-token'
+const SESSION_ENDED = 'urn:velotrace:error:session-ended'
 
 const refreshTokenResponse = {
   next_step: 'tokens',
@@ -267,7 +267,7 @@ describe('apiFetch', () => {
       onSessionExpired(onExpired)
       expireSessionThenRefreshWith(() =>
         Promise.resolve(
-          jsonResponse({ type: 'urn:endurain:error:permission-denied', detail: 'Origin' }, 403),
+          jsonResponse({ type: 'urn:velotrace:error:permission-denied', detail: 'Origin' }, 403),
         ),
       )
 
@@ -284,13 +284,13 @@ describe('apiFetch', () => {
     fetchMock.mockImplementation((url: string) => {
       calls.push(url)
       return Promise.resolve(
-        jsonResponse({ type: 'urn:endurain:error:unauthorized', detail: 'Invalid password' }, 401),
+        jsonResponse({ type: 'urn:velotrace:error:unauthorized', detail: 'Invalid password' }, 401),
       )
     })
 
     await expect(apiFetch('/data', { method: 'POST' })).rejects.toMatchObject({
       status: 401,
-      type: 'urn:endurain:error:unauthorized',
+      type: 'urn:velotrace:error:unauthorized',
     })
     expect(calls).toEqual(['/data'])
     expect(onExpired).not.toHaveBeenCalled()
@@ -401,7 +401,7 @@ describe('RFC 9457 problem documents', () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(
         JSON.stringify({
-          type: 'urn:endurain:error:conflict',
+          type: 'urn:velotrace:error:conflict',
           title: 'Conflict',
           status: 409,
           detail: 'Follow relationship already exists',
@@ -414,7 +414,7 @@ describe('RFC 9457 problem documents', () => {
 
     await expect(apiFetch('/followers/users/2/follow', { method: 'POST' })).rejects.toMatchObject({
       status: 409,
-      type: 'urn:endurain:error:conflict',
+      type: 'urn:velotrace:error:conflict',
       requestId: 'req-abc',
       detail: 'Follow relationship already exists',
     })
@@ -422,7 +422,7 @@ describe('RFC 9457 problem documents', () => {
 
   it('carries the running job a 409 names as jobId, and null when it names none', async () => {
     const conflict = (body: object) =>
-      new Response(JSON.stringify({ type: 'urn:endurain:error:conflict', ...body }), {
+      new Response(JSON.stringify({ type: 'urn:velotrace:error:conflict', ...body }), {
         status: 409,
         headers: { 'Content-Type': 'application/problem+json' },
       }) as Response
@@ -454,7 +454,7 @@ describe('RFC 9457 problem documents', () => {
 })
 
 describe('apiFetch when the server requires MFA enrolment', () => {
-  const ENROLMENT_REQUIRED = 'urn:endurain:error:mfa-enrolment-required'
+  const ENROLMENT_REQUIRED = 'urn:velotrace:error:mfa-enrolment-required'
 
   it('signals once and still rejects with the problem type', async () => {
     const onRequired = vi.fn<() => void>()
@@ -471,7 +471,7 @@ describe('apiFetch when the server requires MFA enrolment', () => {
     const onRequired = vi.fn<() => void>()
     onMfaEnrolmentRequired(onRequired)
     fetchMock.mockResolvedValue(
-      jsonResponse({ type: 'urn:endurain:error:permission-denied', detail: 'no' }, 403),
+      jsonResponse({ type: 'urn:velotrace:error:permission-denied', detail: 'no' }, 403),
     )
 
     await expect(apiFetch('/data')).rejects.toMatchObject({ status: 403 })

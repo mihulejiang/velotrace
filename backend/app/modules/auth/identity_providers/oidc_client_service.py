@@ -100,17 +100,17 @@ class OidcClientService:
 
     @staticmethod
     def _discovery_key(idp_id: uuid.UUID) -> str:
-        return f"endurain:idp:oidc-discovery:{idp_id}"
+        return f"velotrace:idp:oidc-discovery:{idp_id}"
 
     @staticmethod
     def _jwks_key(jwks_uri: str) -> str:
         uri_hash = hashlib.sha256(jwks_uri.encode()).hexdigest()
-        return f"endurain:idp:jwks:{uri_hash}"
+        return f"velotrace:idp:jwks:{uri_hash}"
 
     @staticmethod
     def _jwks_refresh_key(jwks_uri: str) -> str:
         uri_hash = hashlib.sha256(jwks_uri.encode()).hexdigest()
-        return f"endurain:idp:jwks-refresh:{uri_hash}"
+        return f"velotrace:idp:jwks-refresh:{uri_hash}"
 
     def _claim_jwks_refresh(self, jwks_uri: str) -> bool:
         """Claim the right to download a provider's signing keys afresh, once per cooldown across all replicas.

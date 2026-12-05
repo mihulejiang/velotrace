@@ -1,7 +1,7 @@
-# Supported types within Endurain
+# Supported types within VeloTrace
 
 ## Supported activity types
-The table below details the activity types supported by Endurain. `activity_type` in a response, an activity edit and the `type` filter of the activity lists is the key, a string; the API refuses the number.
+The table below details the activity types supported by VeloTrace. `activity_type` in a response, an activity edit and the `type` filter of the activity lists is the key, a string; the API refuses the number.
 
 | Name | Key |
 | ---- | --- |
@@ -55,7 +55,7 @@ The table below details the activity types supported by Endurain. `activity_type
 
 
 ## Supported gear types
-The table below details the gear types supported by Endurain. `gear_type` in a gear and the `gear_type` filter of the gear list is the name, a string; the API refuses the number.
+The table below details the gear types supported by VeloTrace. `gear_type` in a gear and the `gear_type` filter of the gear list is the name, a string; the API refuses the number.
 
 | Name               | Notes                                   |
 |--------------------|-----------------------------------------|
@@ -70,7 +70,7 @@ The table below details the gear types supported by Endurain. `gear_type` in a g
 
 
 ## Supported bike component gear types
-The table below details the bike gear component types supported by Endurain:
+The table below details the bike gear component types supported by VeloTrace:
 
 | Value                       |
 |-----------------------------|
@@ -121,7 +121,7 @@ The table below details the bike gear component types supported by Endurain:
 
 
 ## Supported shoes component gear types
-The table below details the shoes component gear types supported by Endurain:
+The table below details the shoes component gear types supported by VeloTrace:
 
 | Value                       |
 |-----------------------------|
@@ -131,7 +131,7 @@ The table below details the shoes component gear types supported by Endurain:
 
 
 ## Supported racquet component gear types
-The table below details the racquet component gear types supported by Endurain:
+The table below details the racquet component gear types supported by VeloTrace:
 
 | Value                       |
 |-----------------------------|
@@ -143,7 +143,7 @@ The table below details the racquet component gear types supported by Endurain:
 
 
 ## Supported windsurf component gear types
-The table below details the windsurf component gear types supported by Endurain:
+The table below details the windsurf component gear types supported by VeloTrace:
 
 | Value                       |
 |-----------------------------|

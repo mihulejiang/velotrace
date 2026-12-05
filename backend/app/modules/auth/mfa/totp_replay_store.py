@@ -14,7 +14,7 @@ from jasil.providers import StateBackendUnavailableError, StateProvider
 
 import core.exceptions as core_exceptions
 
-_KEY_PREFIX = "endurain:auth:mfa:totp_step"
+_KEY_PREFIX = "velotrace:auth:mfa:totp_step"
 # A code can match the current step and one either side, so a claim must outlive all three steps (90 s).
 _CLAIM_TTL_SECONDS = 120
 _DRIFT_STEPS = 1

@@ -56,7 +56,7 @@ def key(namespace: str, name: str, subject: str) -> str:
     Returns:
         The storage key.
     """
-    return f"endurain:{namespace}:{name}:{subject}"
+    return f"velotrace:{namespace}:{name}:{subject}"
 
 
 class JobIndex:

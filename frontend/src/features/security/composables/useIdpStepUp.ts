@@ -15,8 +15,8 @@ const STORAGE_KEY = 'idp_step_up'
 const STORED_TTL_MS = 10 * 60 * 1000
 const TICKET_PARAM = 'step_up_ticket'
 const ERROR_PARAM = 'step_up_error'
-const IDP_REAUTH_REQUIRED_PROBLEM = 'urn:endurain:error:idp-reauth-required'
-const STEP_UP_FAILED_PROBLEM = 'urn:endurain:error:step-up-failed'
+const IDP_REAUTH_REQUIRED_PROBLEM = 'urn:velotrace:error:idp-reauth-required'
+const STEP_UP_FAILED_PROBLEM = 'urn:velotrace:error:step-up-failed'
 
 /** What the UI needs to reopen the right dialog after the provider round-trip. Never a secret. */
 export type StepUpPending = Record<string, unknown>

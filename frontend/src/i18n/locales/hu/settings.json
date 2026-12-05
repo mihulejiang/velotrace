@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "E-mail",
-      "description": "Az Endurain a jelszó-visszaállítási és regisztrációs e-maileket a környezetben beállított SMTP-szerveren keresztül küldi.",
+      "description": "Az VeloTrace a jelszó-visszaállítási és regisztrációs e-maileket a környezetben beállított SMTP-szerveren keresztül küldi.",
       "configured": "Az e-mail be van állítva.",
       "notConfigured": "Az e-mail nincs beállítva:",
       "send": "Teszt e-mail küldése",
@@ -737,7 +737,7 @@
     "confirmPhrase": "A megerősítéshez írd be: {phrase}",
     "mfaEnrolment": {
       "title": "Kétfaktoros hitelesítés beállítása",
-      "description": "Ez a szerver kétfaktoros hitelesítést követel meg. Állítsd be, hogy tovább használhasd az Enduraint, vagy jelentkezz ki.",
+      "description": "Ez a szerver kétfaktoros hitelesítést követel meg. Állítsd be, hogy tovább használhasd az VeloTrace-t, vagy jelentkezz ki.",
       "done": "A kétfaktoros hitelesítés be van állítva. Folytathatod.",
       "continue": "Folytatás",
       "signOut": "Kijelentkezés"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Kliens titkos kulcsa",
       "connectError": "Nem sikerült csatlakozni a Strava szolgáltatáshoz. Kérjük, ellenőrizd az adataidat, és próbáld újra.",
-      "scopeError": "A Strava nem kapta meg az Endurain által igényelt összes engedélyt. Csatlakozz újra, és hagyd bejelölve az összes engedélyt.",
+      "scopeError": "A Strava nem kapta meg az VeloTrace által igényelt összes engedélyt. Csatlakozz újra, és hagyd bejelölve az összes engedélyt.",
       "completing": "A Strava-kapcsolat befejezése…",
       "linkSuccess": "Strava csatlakoztatva",
       "retrieveActivitiesTitle": "Strava-tevékenységek lekérése",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "A Strava-felszerelésed lekérése a háttérben…",
       "retrieveGearError": "Nem sikerült elindítani a Strava-felszerelés lekérését. Kérjük, próbáld újra.",
       "unlinkTitle": "Lecsatlakoztatod a Strava szolgáltatást?",
-      "unlinkBody": "Az Endurain leáll a Stravából való importálással, és törli a Stravából szinkronizált tevékenységeket és felszerelést. Más forrásból származó tevékenységek, köztük a feltöltött Strava-exportfájlok megmaradnak.",
+      "unlinkBody": "Az VeloTrace leáll a Stravából való importálással, és törli a Stravából szinkronizált tevékenységeket és felszerelést. Más forrásból származó tevékenységek, köztük a feltöltött Strava-exportfájlok megmaradnak.",
       "unlinkSuccess": "Strava lecsatlakoztatva",
       "unlinkError": "Nem sikerült lecsatlakoztatni a Strava szolgáltatást. Kérjük, próbáld újra.",
       "revokedNotice": "A Strava-hozzáférés {revokedAt} napon megszűnt. A Stravával szinkronizált tevékenységek és felszerelés {deletionAt} napon törlődik, ha nem csatlakozol újra."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "A Garmin Connect-egészségügyi adataid lekérése a háttérben…",
       "retrieveHealthError": "Nem sikerült elindítani a Garmin Connect-egészségügyi adatok lekérését. Kérjük, próbáld újra.",
       "unlinkTitle": "Lecsatlakoztatod a Garmin Connectet?",
-      "unlinkBody": "Az Endurain leállítja az importálást a Garmin Connectből. A meglévő adataid megmaradnak.",
+      "unlinkBody": "Az VeloTrace leállítja az importálást a Garmin Connectből. A meglévő adataid megmaradnak.",
       "unlinkSuccess": "Garmin Connect lecsatlakoztatva",
       "unlinkError": "Nem sikerült lecsatlakoztatni a Garmin Connectet. Kérjük, próbáld újra."
     },
@@ -1283,14 +1283,14 @@
         "failed": "Az importálás nem fejeződött be: {reason}"
       },
       "failure": {
-        "invalid_file": "az archívum nem érvényes Endurain-exportálás. Semmi sem lett importálva.",
+        "invalid_file": "az archívum nem érvényes VeloTrace-exportálás. Semmi sem lett importálva.",
         "too_large": "az archívum túl nagy. Semmi sem lett importálva.",
         "too_many_activities": "az archívumban túl sok tevékenység van. Semmi sem lett importálva.",
         "timed_out": "túl sokáig tartott. Semmi sem lett importálva, ezért próbálkozhatsz újra.",
         "files_incomplete": "az adataid importálva lettek, de néhány fájl hiányzik. Ne importáld újra, mert megduplázná az adataidat.",
         "processing_failed": "valami elromlott. Semmi sem lett importálva, ezért próbálkozhatsz újra.",
         "wrong_account": "az archívum egy másik fiókból lett exportálva. Semmi sem lett importálva.",
-        "older_version": "az archívumot az Endurain egy régebbi verziója exportálta. Semmi sem lett importálva."
+        "older_version": "az archívumot az VeloTrace egy régebbi verziója exportálta. Semmi sem lett importálva."
       }
     },
     "tabs": {

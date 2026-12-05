@@ -36,7 +36,7 @@ def schedule_power_bests_backfill() -> None:
     """Queue one power-bests reconciliation pass."""
     core_scheduler.run_once(
         run_power_bests_backfill,
-        job_id="endurain_backfill_power_bests_oneshot",
+        job_id="velotrace_backfill_power_bests_oneshot",
         description="power-bests backfill",
         lock_name=power_bests_constants.BACKFILL_LOCK_NAME,
     )

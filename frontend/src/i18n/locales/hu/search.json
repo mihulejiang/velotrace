@@ -1,6 +1,6 @@
 {
   "title": "Keresés",
-  "subtitle": "Felhasználók, tevékenységek és felszerelések keresése az Endurainben.",
+  "subtitle": "Felhasználók, tevékenységek és felszerelések keresése az VeloTrace-ben.",
   "placeholder": "Keresés…",
   "clear": "Keresés törlése",
   "scopes": {
@@ -25,7 +25,7 @@
     "skating": "Görkorcsolyázás"
   },
   "idle": {
-    "title": "Keresés az Endurainben",
+    "title": "Keresés az VeloTrace-ben",
     "description": "Válaszd ki, mit keresel, majd kezdj el gépelni a találatokhoz.",
     "usersDescription": "Felhasználók kereséséhez írj be legalább {min} karaktert."
   },

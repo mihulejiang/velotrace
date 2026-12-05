@@ -10,10 +10,10 @@ API keys provide a stateless authentication mechanism for programmatic access an
 API keys use the following format:
 
 ```
-endurain_<43-character-base64url-random-string>
+velotrace_<43-character-base64url-random-string>
 ```
 
-- **Prefix**: `endurain_` — identifies Endurain API keys in secret scanning tools (e.g., GitHub secret scanning)
+- **Prefix**: `velotrace_` — identifies VeloTrace API keys in secret scanning tools (e.g., GitHub secret scanning)
 - **Random part**: 256 bits of cryptographically secure random data (`secrets.token_urlsafe(32)`), encoded as a 43-character base64url string
 - **Total length**: ~52 characters
 
@@ -37,7 +37,7 @@ API keys bypass the standard JWT requirements. Send the raw key using either opt
 
 ```http
 POST /api/v1/activities/upload
-X-API-Key: endurain_abc12345...
+X-API-Key: velotrace_abc12345...
 Content-Type: multipart/form-data
 
 (file body)
@@ -46,7 +46,7 @@ Content-Type: multipart/form-data
 **Option 2: `api_key` query parameter (for tools that cannot set custom headers):**
 
 ```http
-POST /api/v1/activities/upload?api_key=endurain_abc12345...
+POST /api/v1/activities/upload?api_key=velotrace_abc12345...
 Content-Type: multipart/form-data
 
 (file body)
@@ -71,7 +71,7 @@ Rate limits count key requests per client network (an IPv4 address, or an IPv6 /
 
 ## Managing API Keys
 
-API keys are managed through the Endurain web UI (Settings → Security → Sessions & access → API keys) or via the REST API. All management endpoints require a valid JWT access token.
+API keys are managed through the VeloTrace web UI (Settings → Security → Sessions & access → API keys) or via the REST API. All management endpoints require a valid JWT access token.
 
 Every API key expires. The maximum lifetime is set by an administrator (**Settings → Server settings → Access & security → Sessions**, 365 days by default, 1 to 3650), and `expires_at` is always present in the responses.
 
@@ -108,7 +108,7 @@ Content-Type: application/json
 | `expires_at` | No | ISO 8601 expiry datetime. Omit or `null` for the longest lifetime the server allows (365 days unless an administrator changed it). A later date is refused with `422` and a field error on `expires_at` |
 | `step_up` | Yes | The step-up verification object |
 | `step_up.current_password` | Conditionally | Required for accounts with a local password |
-| `step_up.idp_reauth` | Conditionally | Required for accounts without a local password. Without it the API answers `401` with `urn:endurain:error:idp-reauth-required` |
+| `step_up.idp_reauth` | Conditionally | Required for accounts without a local password. Without it the API answers `401` with `urn:velotrace:error:idp-reauth-required` |
 | `step_up.mfa_code` | Conditionally | Required when MFA is enabled on the account |
 
 **Create API Key Response (HTTP 201):**
@@ -124,7 +124,7 @@ Content-Type: application/json
   "last_used_at": null,
   "created_at": "2026-03-02T10:00:00Z",
   "is_active": true,
-  "key": "endurain_abc12345..."
+  "key": "velotrace_abc12345..."
 }
 ```
 
@@ -163,7 +163,7 @@ Revocation soft-deletes the key by setting `is_active = false`. Revoked keys are
 
 **Limit and retention:**
 
-An account holds at most 25 active API keys; a key is active while it is not revoked and has not expired. `POST /profile/api-keys` answers `409` with `urn:endurain:error:api-key-limit` at the limit: revoke or delete a key first. Endurain deletes a key 30 days after it was revoked or expired, so it then leaves the list.
+An account holds at most 25 active API keys; a key is active while it is not revoked and has not expired. `POST /profile/api-keys` answers `409` with `urn:velotrace:error:api-key-limit` at the limit: revoke or delete a key first. VeloTrace deletes a key 30 days after it was revoked or expired, so it then leaves the list.
 
 **Delete API Key (`DELETE /profile/api-keys/{id}`):**
 

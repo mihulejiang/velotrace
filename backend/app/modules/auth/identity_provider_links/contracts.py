@@ -55,7 +55,7 @@ class IdentityLinkRead(BaseModel):
 
 
 class IdpSessionTokenRead(BaseModel):
-    """Persisted identity-provider sign-in of one Endurain session, including its encrypted refresh and ID tokens."""
+    """Persisted identity-provider sign-in of one VeloTrace session, including its encrypted refresh and ID tokens."""
 
     id: uuid.UUID
     session_id: uuid.UUID

@@ -40,7 +40,7 @@ class TestHandlers:
         sign_up_subscribers.send_verification_email_for_event(event)
 
         prepare.assert_called_once_with(
-            _USER_4, event.event_id, sign_up_subscribers.core_config.settings.ENDURAIN_HOST, db
+            _USER_4, event.event_id, sign_up_subscribers.core_config.settings.VELOTRACE_HOST, db
         )
         session_local.return_value.__exit__.assert_called_once()
         send_email.assert_called_once_with(get_platform.return_value.mail, *prepare.return_value)
@@ -77,7 +77,7 @@ class TestEmailChangeVerificationHandler:
         sign_up_subscribers.send_email_change_verification_email_for_event(event)
 
         prepare.assert_called_once_with(
-            _USER_4, event.event_id, sign_up_subscribers.core_config.settings.ENDURAIN_HOST, db
+            _USER_4, event.event_id, sign_up_subscribers.core_config.settings.VELOTRACE_HOST, db
         )
         send_email.assert_called_once_with(get_platform.return_value.mail, *prepare.return_value)
 
@@ -114,7 +114,7 @@ class TestEmailChangedHandler:
             _event(sign_up_events.EMAIL_CHANGED, {"user_id": str(_USER_4), "token_id": str(tid("t1"))})
         )
 
-        prepare.assert_called_once_with(_USER_4, tid("t1"), sign_up_subscribers.core_config.settings.ENDURAIN_HOST, db)
+        prepare.assert_called_once_with(_USER_4, tid("t1"), sign_up_subscribers.core_config.settings.VELOTRACE_HOST, db)
         send_email.assert_called_once_with(
             get_platform.return_value.mail, "old@example.test", "subject", "html", "text"
         )

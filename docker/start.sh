@@ -62,20 +62,20 @@ for dir in $REQUIRED_DIRS; do
             fi
             echo_error_log "The bind mount on the host is not writable by container UID $current_uid, GID $current_gid."
             echo_error_log "Fix on the host - run once:"
-            echo_error_log "  sudo chown -R $current_uid:$current_gid /var/opt/endurain/backend"
-            echo_error_log "(Replace /var/opt/endurain with your LOCAL_PATH if set.)"
-            echo_error_log "See docs.endurain.com/getting-started/quick-start/#create-directory-structure"
+            echo_error_log "  sudo chown -R $current_uid:$current_gid /var/opt/velotrace/backend"
+            echo_error_log "(Replace /var/opt/velotrace with your LOCAL_PATH if set.)"
+            echo_error_log "See docs/getting-started/quick-start.md in the repository"
             exit 1
         fi
     fi
 done
 
-# Print ENDURAIN_HOST in the canonical form the backend validates
-# (config._validate_endurain_host): lower-case scheme and host, the default port
+# Print VELOTRACE_HOST in the canonical form the backend validates
+# (config._validate_velotrace_host): lower-case scheme and host, the default port
 # of the scheme dropped, IPv6 brackets and other ports kept. A value that is not
 # a clean http(s) origin, or whose host is not ASCII, is printed unchanged, so the
 # backend reports or canonicalises it.
-canonical_endurain_host() {
+canonical_velotrace_host() {
     value="$1"
     case "$value" in
         *[[:space:]\\?#@]*) printf '%s' "$value"; return 0 ;;
@@ -137,9 +137,9 @@ canonical_endurain_host() {
     fi
 }
 
-if [ -n "$ENDURAIN_HOST" ]; then
-    ENDURAIN_HOST=$(canonical_endurain_host "$ENDURAIN_HOST")
-    export ENDURAIN_HOST
+if [ -n "$VELOTRACE_HOST" ]; then
+    VELOTRACE_HOST=$(canonical_velotrace_host "$VELOTRACE_HOST")
+    export VELOTRACE_HOST
     # The built bundle in the image stays read-only for the runtime user, so the
     # rewrites below go to a per-start copy of it that the backend serves instead.
     # /tmp is writable under any UID, which keeps a custom `user:` working.
@@ -171,18 +171,18 @@ if [ -n "$ENDURAIN_HOST" ]; then
         esac
     fi
 
-    echo "window.env = { ENDURAIN_HOST: \"$ENDURAIN_HOST\"$VELOCUT_ENV_JS };" > "$FRONTEND_FOLDER/env.js"
-    echo_info_log "Runtime env.js written with ENDURAIN_HOST=$ENDURAIN_HOST${VELOCUT_ENV_JS:+ and VELOCUT_URL}"
+    echo "window.env = { VELOTRACE_HOST: \"$VELOTRACE_HOST\"$VELOCUT_ENV_JS };" > "$FRONTEND_FOLDER/env.js"
+    echo_info_log "Runtime env.js written with VELOTRACE_HOST=$VELOTRACE_HOST${VELOCUT_ENV_JS:+ and VELOCUT_URL}"
 
     # Pin the SPA's fallback Content-Security-Policy connect-src to the exact
-    # backend API/WebSocket origin derived from ENDURAIN_HOST, replacing the
+    # backend API/WebSocket origin derived from VELOTRACE_HOST, replacing the
     # broad build-time default. Only a statically served SPA relies on this meta
     # CSP; the backend response-header CSP stays authoritative where it serves
-    # the page. Re-derived on every start so it tracks ENDURAIN_HOST changes.
+    # the page. Re-derived on every start so it tracks VELOTRACE_HOST changes.
     INDEX_HTML="$FRONTEND_FOLDER/index.html"
     if [ -f "$INDEX_HTML" ]; then
         # Strip trailing slashes to get a clean origin (scheme://host[:port]).
-        API_ORIGIN="$ENDURAIN_HOST"
+        API_ORIGIN="$VELOTRACE_HOST"
         while [ "${API_ORIGIN%/}" != "$API_ORIGIN" ]; do
             API_ORIGIN="${API_ORIGIN%/}"
         done
@@ -195,7 +195,7 @@ if [ -n "$ENDURAIN_HOST" ]; then
         esac
 
         # Reject anything that is not a clean http(s) origin so a malformed
-        # ENDURAIN_HOST cannot inject extra CSP directives or break the meta tag.
+        # VELOTRACE_HOST cannot inject extra CSP directives or break the meta tag.
         case "$API_ORIGIN" in
             *[!A-Za-z0-9.:/_-]*) WS_ORIGIN="" ;;
         esac
@@ -218,7 +218,7 @@ if [ -n "$ENDURAIN_HOST" ]; then
             rm -f "$tmp_file"
             echo_info_log "Hardened CSP connect-src to 'self' $API_ORIGIN $WS_ORIGIN $EXTERNAL_CONNECT${VELOCUT_ORIGIN:+ $VELOCUT_ORIGIN}"
         else
-            echo_error_log "ENDURAIN_HOST is not a clean http(s) origin; left CSP connect-src as 'self'."
+            echo_error_log "VELOTRACE_HOST is not a clean http(s) origin; left CSP connect-src as 'self'."
         fi
     fi
 fi

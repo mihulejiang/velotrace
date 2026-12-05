@@ -44,7 +44,7 @@ describe('HealthWaterFormDialog', () => {
 
   it('tells the user to edit the entry when the day already has one', async () => {
     vi.mocked(apiFetch).mockRejectedValue(
-      new HttpError(409, 'Conflict', null, 'urn:endurain:error:conflict'),
+      new HttpError(409, 'Conflict', null, 'urn:velotrace:error:conflict'),
     )
     const wrapper = await openDialog()
     await wrapper.get('input[type="number"]').setValue('500')
@@ -62,7 +62,7 @@ describe('HealthWaterFormDialog', () => {
         422,
         'Unprocessable Content',
         null,
-        'urn:endurain:error:validation-failed',
+        'urn:velotrace:error:validation-failed',
         null,
         [{ field: 'body.amount_ml', message: 'm', type: 'less_than_equal' }],
       ),

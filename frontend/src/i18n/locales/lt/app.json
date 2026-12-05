@@ -1,5 +1,5 @@
 {
-  "logoAlt": "Endurain logotipas",
+  "logoAlt": "VeloTrace logotipas",
   "notFound": {
     "title": "Puslapis nerastas",
     "message": "Ieškomo puslapio nėra arba jis buvo perkeltas",
@@ -13,9 +13,9 @@
   },
   "configError": {
     "title": "Konfigūracijos klaida",
-    "message": "Programai nepavyko pasiekti Endurain serverio. Tai paprastai įvyksta dėl trūkstamo ar netinkamai sukonfigūruoto ENDURAIN_HOST aplinkos kintamojo arba dėl neveikiančio serverio.",
+    "message": "Programai nepavyko pasiekti VeloTrace serverio. Tai paprastai įvyksta dėl trūkstamo ar netinkamai sukonfigūruoto VELOTRACE_HOST aplinkos kintamojo arba dėl neveikiančio serverio.",
     "notSet": "(nenustatyta)",
-    "help": "Patikrinkite, ar ENDURAIN_HOST nurodo URL, kuriuo pasiekiama jūsų Endurain instancija (pavyzdžiui https://endurain.example.com) ir ar serveris veikia, tada iš naujo įkelkite puslapį.",
+    "help": "Patikrinkite, ar VELOTRACE_HOST nurodo URL, kuriuo pasiekiama jūsų VeloTrace instancija (pavyzdžiui https://velotrace.example.com) ir ar serveris veikia, tada iš naujo įkelkite puslapį.",
     "reload": "Įkelti iš naujo"
   },
   "staleError": "Tai buvo pakeista kitur, kol į tai žiūrėjote, todėl nieko neįrašyta. Įkelta dabartinė versija. Peržiūrėkite ją ir bandykite dar kartą.",

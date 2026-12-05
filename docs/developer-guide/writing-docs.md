@@ -16,8 +16,8 @@ Use `mkdocs build --strict` instead of `serve` to find broken links. The `DISABL
 
 | Folder | Audience | Content |
 | ------ | -------- | ------- |
-| `getting-started/` | People hosting Endurain | Install, reverse proxy, updates, scaling, troubleshooting |
-| `features/` | Users and administrators | What Endurain does and how to use it |
+| `getting-started/` | People hosting VeloTrace | Install, reverse proxy, updates, scaling, troubleshooting |
+| `features/` | Users and administrators | What VeloTrace does and how to use it |
 | `integrate/` | People building on the API | Authentication, errors, supported types |
 | `developer-guide/` | Contributors | Module structure, ingestion, events, UX guidelines |
 | `reference/` | Contributors | Generated Python API reference |

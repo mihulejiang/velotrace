@@ -14,7 +14,7 @@ Keep the ID token each identity-provider sign-in was issued
 
 RP-initiated logout (OpenID Connect RP-Initiated Logout 1.0) names the session to end with the ID token the
 provider issued at sign-in, so the sign-in keeps it, encrypted like the refresh token. Existing sign-ins hold none:
-signing out of such a session ends only the Endurain session.
+signing out of such a session ends only the VeloTrace session.
 
 Settle the identity-provider type and add the link-by-email and email-sync switches
 -----------------------------------------------------------------------------------

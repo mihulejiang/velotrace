@@ -62,7 +62,7 @@ devdocs/
 devscripts/
 
 # local data
-endurain_data/
+velotrace_data/
 
 # activity files
 *.gpx

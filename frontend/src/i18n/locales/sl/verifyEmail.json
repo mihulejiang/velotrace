@@ -35,7 +35,7 @@
   "restoredTitle": "Prejšnji e-poštni naslov obnovljen",
   "restoredBody": "Tvoj račun znova uporablja prejšnji e-poštni naslov, bil je povsod odjavljen in njegovi ključi API so bili preklicani. Nekdo drug morda pozna tvoje geslo, zato se prijavi in ga takoj spremeni ali uporabi povezavo za pozabljeno geslo.",
   "notRestoredTitle": "Prejšnjega e-poštnega naslova ni bilo mogoče obnoviti",
-  "notRestoredBody": "Sprememba je bila prijavljena, tvoj račun je bil povsod odjavljen in njegovi ključi API so bili preklicani. Tvoj prejšnji naslov zdaj uporablja drug račun, zato tvoj račun obdrži novega. Obrni se na skrbnika Endurain in spremeni geslo.",
+  "notRestoredBody": "Sprememba je bila prijavljena, tvoj račun je bil povsod odjavljen in njegovi ključi API so bili preklicani. Tvoj prejšnji naslov zdaj uporablja drug račun, zato tvoj račun obdrži novega. Obrni se na skrbnika VeloTrace in spremeni geslo.",
   "cancelInvalidTitle": "Ta povezava ne deluje več",
   "cancelInvalidBody": "Povezava je neveljavna, potekla ali že uporabljena, ali pa je bil e-poštni naslov po njenem pošiljanju znova spremenjen. Če še vedno meniš, da ima nekdo drug dostop, se prijavi in spremeni geslo.",
   "cancelError": "Spremembe ni bilo mogoče preklicati. Poskusi znova.",

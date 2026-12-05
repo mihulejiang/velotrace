@@ -29,7 +29,7 @@ const provider: IdentityProvider = {
   providerType: 'oidc',
   enabled: true,
   issuerUrl: 'https://auth.example.com',
-  clientId: 'endurain',
+  clientId: 'velotrace',
   scopes: 'openid profile email',
   icon: null,
   iconUploaded: false,
@@ -69,7 +69,7 @@ async function submitValidForm(wrapper: ReturnType<typeof mountDialog>) {
   await wrapper.find('input[name="name"]').setValue('Authentik')
   await wrapper.find('input[name="slug"]').setValue('authentik')
   await wrapper.find('input[name="issuerUrl"]').setValue('https://auth.example.com')
-  await wrapper.find('input[name="clientId"]').setValue('endurain')
+  await wrapper.find('input[name="clientId"]').setValue('velotrace')
   await wrapper.find('input[name="clientSecret"]').setValue('secret')
   await wrapper.find('form').trigger('submit')
   await flushPromises()
@@ -95,7 +95,7 @@ describe('IdentityProviderFormDialog save errors', () => {
 
   it('explains a refused issuer URL when the backend answers 400', async () => {
     vi.mocked(apiFetch).mockRejectedValue(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-input'),
     )
 
     const wrapper = mountDialog()
@@ -109,9 +109,9 @@ describe('IdentityProviderFormDialog save errors', () => {
   })
 
   it.each([
-    [409, 'urn:endurain:error:conflict', 'slugConflict'],
-    [409, 'urn:endurain:error:issuer-in-use', 'issuerInUse'],
-    [409, 'urn:endurain:error:identity-provider-locked', 'locked'],
+    [409, 'urn:velotrace:error:conflict', 'slugConflict'],
+    [409, 'urn:velotrace:error:issuer-in-use', 'issuerInUse'],
+    [409, 'urn:velotrace:error:identity-provider-locked', 'locked'],
   ])('maps a %i answer of type %s to %s', async (status, type, key) => {
     vi.mocked(apiFetch).mockRejectedValue(new HttpError(status, 'Conflict', null, type))
 
@@ -134,7 +134,7 @@ describe('IdentityProviderFormDialog save errors', () => {
 
   it('keeps the step-up dialog open and reports invalid credentials when it is refused', async () => {
     vi.mocked(apiFetch).mockRejectedValue(
-      new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'),
+      new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'),
     )
 
     const wrapper = mountDialog()
@@ -175,7 +175,7 @@ describe('IdentityProviderFormDialog slug', () => {
       const wrapper = mountDialog()
       await wrapper.find('input[name="name"]').setValue('Authentik')
       await wrapper.find('input[name="issuerUrl"]').setValue('https://auth.example.com')
-      await wrapper.find('input[name="clientId"]').setValue('endurain')
+      await wrapper.find('input[name="clientId"]').setValue('velotrace')
       await wrapper.find('input[name="clientSecret"]').setValue('secret')
       await wrapper.find('input[name="slug"]').setValue(slug)
       await wrapper.find('form').trigger('submit')
@@ -190,7 +190,7 @@ describe('IdentityProviderFormDialog slug', () => {
     const wrapper = mountDialog()
     await wrapper.find('input[name="name"]').setValue('Authentik')
     await wrapper.find('input[name="issuerUrl"]').setValue('https://auth.example.com')
-    await wrapper.find('input[name="clientId"]').setValue('endurain')
+    await wrapper.find('input[name="clientId"]').setValue('velotrace')
     await wrapper.find('input[name="clientSecret"]').setValue('secret')
     await wrapper.find('input[name="slug"]').setValue('login-sso')
     await wrapper.find('form').trigger('submit')
@@ -416,7 +416,7 @@ describe('IdentityProviderFormDialog step-up', () => {
         422,
         'Unprocessable Content',
         null,
-        'urn:endurain:error:validation-failed',
+        'urn:velotrace:error:validation-failed',
         null,
         [{ field: 'body.client_id', message: 'm', type: 'string_too_long' }],
       ),

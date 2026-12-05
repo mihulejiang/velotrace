@@ -52,7 +52,7 @@ class TestTooManyRequestsRetryAt:
 
         problem = TestProblemHeadersAndExtensions._client(error).get("/raises").json()
 
-        assert problem["type"] == "urn:endurain:error:too-many-requests"
+        assert problem["type"] == "urn:velotrace:error:too-many-requests"
         assert problem["scope"] == "sign-in"
 
     def test_the_retry_at_is_optional(self):

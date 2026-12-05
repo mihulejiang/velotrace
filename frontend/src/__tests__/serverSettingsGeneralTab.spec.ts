@@ -162,7 +162,7 @@ describe('GeneralTab audit trail retention', () => {
 
   it('keeps the step-up dialog open when the step-up is refused', async () => {
     mutateAsync.mockRejectedValue(
-      new HttpError(403, 'Forbidden', undefined, 'urn:endurain:error:step-up-failed'),
+      new HttpError(403, 'Forbidden', undefined, 'urn:velotrace:error:step-up-failed'),
     )
     const { wrapper, form } = mountGeneralTab()
 

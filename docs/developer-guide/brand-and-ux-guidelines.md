@@ -1,6 +1,6 @@
 # Brand & UX guidelines
 
-This page is the source of truth for Endurain's visual design, the brand
+This page is the source of truth for VeloTrace's visual design, the brand
 palette, typography, spacing, component primitives, and the UX patterns that
 keep screens consistent. Every component built or migrated for the frontend
 must follow it.
@@ -101,7 +101,7 @@ Slightly warm grays feel more organic and less "SaaS dashboard".
 
 Each sport gets a consistent badge color so activities are recognizable when
 scanning a list. Dark mode overrides each pair with a dark tint and light text
-(`.dark` block in `main.css`). Endurain uses **conventional sport colors** (running red,
+(`.dark` block in `main.css`). VeloTrace uses **conventional sport colors** (running red,
 cycling green, swimming blue), apply them through the
 [`ActivityTypeBadge`](#activity-primitives) primitive rather than by hand.
 
@@ -204,7 +204,7 @@ across multiple colors:
 Build UI by composing the shared primitives in
 `frontend/src/components/ui/`, do not re-implement them. Notable building
 blocks include `button`, `card`, `input`, `label`, `select`, `switch`,
-`dialog`, `dropdown-menu`, `tabs`, `popover`, `badge`, plus the Endurain
+`dialog`, `dropdown-menu`, `tabs`, `popover`, `badge`, plus the VeloTrace
 specific primitives below.
 
 ### Activity primitives

@@ -27,7 +27,7 @@ def two_linked_providers(pg_factory):
                     name=slug,
                     slug=slug,
                     issuer_url=f"https://{slug}.example.com",
-                    client_id="endurain",
+                    client_id="velotrace",
                     client_secret="secret",
                     enabled=True,
                 ),

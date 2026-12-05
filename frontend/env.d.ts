@@ -17,7 +17,7 @@ interface ImportMeta {
 interface Window {
   env?: {
     /** Runtime backend host injected by `/env.js`. */
-    ENDURAIN_HOST?: string
+    VELOTRACE_HOST?: string
     /** Runtime VeloCut (vlog editor) origin injected by `/env.js`; the vlog entry is hidden without it. */
     VELOCUT_URL?: string
   }

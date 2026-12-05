@@ -1,5 +1,5 @@
 {
-  "logoAlt": "Logo Endurain",
+  "logoAlt": "Logo VeloTrace",
   "notFound": {
     "title": "Nie znaleziono strony",
     "message": "Strona, której szukasz, nie istnieje lub została przeniesiona",
@@ -13,9 +13,9 @@
   },
   "configError": {
     "title": "Błąd konfiguracji",
-    "message": "Aplikacja nie mogła połączyć się z zapleczem Endurain. Zwykle jest to spowodowane brakującą lub błędnie skonfigurowaną zmienną środowiskową ENDURAIN_HOST albo niedziałającym zapleczem.",
+    "message": "Aplikacja nie mogła połączyć się z zapleczem VeloTrace. Zwykle jest to spowodowane brakującą lub błędnie skonfigurowaną zmienną środowiskową VELOTRACE_HOST albo niedziałającym zapleczem.",
     "notSet": "(nie ustawiono)",
-    "help": "Sprawdź, czy ENDURAIN_HOST wskazuje adres URL, pod którym dostępna jest Twoja instancja Endurain (na przykład https://endurain.example.com), oraz czy zaplecze działa, a następnie odśwież stronę.",
+    "help": "Sprawdź, czy VELOTRACE_HOST wskazuje adres URL, pod którym dostępna jest Twoja instancja VeloTrace (na przykład https://velotrace.example.com), oraz czy zaplecze działa, a następnie odśwież stronę.",
     "reload": "Odśwież"
   },
   "staleError": "Zostało to zmienione w innym miejscu, gdy na to patrzyłeś, więc nic nie zostało zapisane. Załadowano aktualną wersję. Sprawdź ją i spróbuj ponownie.",

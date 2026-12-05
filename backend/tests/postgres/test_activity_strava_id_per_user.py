@@ -1,6 +1,6 @@
 """A Strava activity ID is held per user against real PostgreSQL.
 
-Two Endurain accounts may link the same Strava athlete, so each stores that athlete's activities under the same
+Two VeloTrace accounts may link the same Strava athlete, so each stores that athlete's activities under the same
 Strava activity ID. Only ``(user_id, dedup_key)`` holds an activity once for a user.
 """
 

@@ -51,7 +51,7 @@ def test_an_expired_cursor_is_410_sync_expired():
         response = _client().get("/sync", params={"cursor": "old"})
 
     assert response.status_code == 410
-    assert response.json()["type"] == "urn:endurain:error:sync-expired"
+    assert response.json()["type"] == "urn:velotrace:error:sync-expired"
 
 
 def test_an_unknown_type_and_an_oversized_page_are_refused():
@@ -71,7 +71,7 @@ def test_a_cursor_of_the_old_format_is_410_sync_expired():
     response = _client().get("/sync", params={"cursor": old})
 
     assert response.status_code == 410
-    assert response.json()["type"] == "urn:endurain:error:sync-expired"
+    assert response.json()["type"] == "urn:velotrace:error:sync-expired"
 
 
 def test_a_cursor_with_a_malformed_id_is_400():

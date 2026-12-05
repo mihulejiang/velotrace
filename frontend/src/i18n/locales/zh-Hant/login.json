@@ -60,11 +60,11 @@
   "ssoAccountDisabled": "此帳號已停用",
   "ssoAutoCreateDisabled": "已停用自動建立帳號",
   "ssoEmailMissing": "身分提供者未分享電子郵件地址，因此無法建立帳號。請聯絡管理員檢查該提供者的電子郵件設定。",
-  "ssoEmailUnverified": "身分提供者尚未驗證您的電子郵件地址，而 Endurain 需要已驗證的地址才能讓您登入。請先在身分提供者處驗證您的電子郵件，然後再試一次。",
+  "ssoEmailUnverified": "身分提供者尚未驗證您的電子郵件地址，而 VeloTrace 需要已驗證的地址才能讓您登入。請先在身分提供者處驗證您的電子郵件，然後再試一次。",
   "ssoLinkByEmailDisabled": "已存在使用此電子郵件的帳號，且此身分提供者不透過電子郵件連結帳號。請使用密碼登入，然後在 設定 → 安全性 中連結該提供者。",
   "ssoErrorUndefined": "單一登入失敗",
   "noLoginMethods": "此伺服器未啟用任何登入方式",
-  "imageAlt": "Endurain 登入插圖",
+  "imageAlt": "VeloTrace 登入插圖",
   "tagline1": "記錄每一步",
   "tagline2": "掌握每一刻",
   "accountDeleted": {
@@ -73,7 +73,7 @@
     "backToLogin": "返回登入"
   },
   "onboarding": {
-    "title": "設定 Endurain",
+    "title": "設定 VeloTrace",
     "subtitle": "建立第一個管理員帳號。請從伺服器日誌中複製設定權杖：尋找包含 setup_token 的那一行。",
     "token": "設定權杖",
     "name": "姓名",

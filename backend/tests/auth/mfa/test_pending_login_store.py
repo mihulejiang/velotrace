@@ -147,9 +147,9 @@ class TestWrongCodes:
         store.record_wrong_code("challenge")
 
         key = state.incr.call_args.args[0]
-        assert key.startswith("endurain:auth:mfa:challenge-attempts:")
-        assert not key.startswith("endurain:auth:mfa:pending")
-        assert "challenge" not in key.removeprefix("endurain:auth:mfa:challenge-attempts:")
+        assert key.startswith("velotrace:auth:mfa:challenge-attempts:")
+        assert not key.startswith("velotrace:auth:mfa:pending")
+        assert "challenge" not in key.removeprefix("velotrace:auth:mfa:challenge-attempts:")
         assert state.incr.call_args.kwargs == {"ttl_seconds": 300}
 
     def test_a_claim_removes_the_count(self):

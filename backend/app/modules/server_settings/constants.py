@@ -109,7 +109,7 @@ DEPRECATED_ENV_WARNING = (
     "The environment variables {names} are deprecated. Their values were saved to the "
     "database and are now edited in Settings > Server. Remove them from your "
     "environment: while they are set they overwrite the stored values on every start, "
-    "and from v0.22.0 Endurain refuses to start while any of them is set."
+    "and from v0.22.0 VeloTrace refuses to start while any of them is set."
 )
 
 

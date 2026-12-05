@@ -3,7 +3,7 @@
 import modules.auth.sign_up_tokens.email_messages as email_messages
 
 
-def _make_service(frontend_host: str = "https://endurain.example.com") -> str:
+def _make_service(frontend_host: str = "https://velotrace.example.com") -> str:
     """Return the frontend host the message builders take."""
     return frontend_host
 
@@ -109,7 +109,7 @@ class TestGetEmailChangeConfirmationEmail:
         subject, html_body, text_body = email_messages.get_email_change_confirmation_email(
             "Alice", "https://example.com/verify-email?token=xyz", _make_service(), locale="en"
         )
-        assert subject == "Endurain - Confirm your new email address"
+        assert subject == "VeloTrace - Confirm your new email address"
         assert "signing up" not in html_body
         assert "signing up" not in text_body
 
@@ -176,7 +176,7 @@ class TestGetAdminSignupNotificationEmail:
             locale="en",
         )
         # The link should contain the frontend host (escaped)
-        assert "endurain.example.com" in html_body
+        assert "velotrace.example.com" in html_body
 
     def test_html_escapes_sign_up_username(self):
         """HTML body escapes special characters in the new user's username."""
@@ -310,7 +310,7 @@ class TestGetExistingAccountEmail:
 
     def test_the_subject_is_localized_in_english(self):
         subject, _, _ = email_messages.get_existing_account_email("Alice", _make_service(), locale="en")
-        assert subject == "Endurain - Sign-up attempt with your email"
+        assert subject == "VeloTrace - Sign-up attempt with your email"
 
 
 class TestGetEmailChangedEmail:
@@ -320,9 +320,9 @@ class TestGetEmailChangedEmail:
         subject, html_body, text_body = email_messages.get_email_changed_email(
             "Alice",
             "alice@example.org",
-            "https://endurain.example.com",
+            "https://velotrace.example.com",
             locale="en",
-            revert_link="https://endurain.example.com/cancel-email-change?token=c.m",
+            revert_link="https://velotrace.example.com/cancel-email-change?token=c.m",
             revert_days=7,
         )
 
@@ -330,17 +330,17 @@ class TestGetEmailChangedEmail:
         assert "a***@example.org" in html_body
         assert "a***@example.org" in text_body
         assert "alice@example.org" not in html_body + text_body
-        assert "https://endurain.example.com/cancel-email-change?token=c.m" in html_body
-        assert "https://endurain.example.com/cancel-email-change?token=c.m" in text_body
+        assert "https://velotrace.example.com/cancel-email-change?token=c.m" in html_body
+        assert "https://velotrace.example.com/cancel-email-change?token=c.m" in text_body
         assert "within 7 days" in text_body
 
     def test_escapes_the_name(self):
         _, html_body, _ = email_messages.get_email_changed_email(
             "<b>Al</b>",
             "alice@example.org",
-            "https://endurain.example.com",
+            "https://velotrace.example.com",
             locale="en",
-            revert_link="https://endurain.example.com/x?token=c.m",
+            revert_link="https://velotrace.example.com/x?token=c.m",
             revert_days=7,
         )
 
@@ -348,11 +348,11 @@ class TestGetEmailChangedEmail:
 
     def test_without_a_revert_link_the_notice_has_none_and_names_the_administrator(self):
         _, html_body, text_body = email_messages.get_email_changed_email(
-            "Alice", "alice@example.org", "https://endurain.example.com", locale="en"
+            "Alice", "alice@example.org", "https://velotrace.example.com", locale="en"
         )
 
         assert "cancel-email-change" not in html_body + text_body
-        assert "contact your Endurain administrator" in text_body
+        assert "contact your VeloTrace administrator" in text_body
 
     def test_mask_keeps_the_first_character_and_the_domain(self):
         assert email_messages.mask_email("bob@mail.example.org") == "b***@mail.example.org"
@@ -366,7 +366,7 @@ class TestGetEmailChangeAddressTakenEmail:
             "Alice", _make_service(), locale="en"
         )
 
-        assert subject == "Endurain - Someone tried to use your email address"
+        assert subject == "VeloTrace - Someone tried to use your email address"
         assert "Hi Alice," in text_body
         assert "/login" not in html_body + text_body
         assert "token=" not in html_body + text_body
@@ -384,7 +384,7 @@ class TestGetEmailChangeAddressTakenEmail:
         english = core_i18n.t("email_change_taken.subject", "en")
         for locale in core_i18n.SUPPORTED_LOCALES:
             subject, _, _ = email_messages.get_email_change_address_taken_email("Alice", _make_service(), locale=locale)
-            assert subject.startswith("Endurain")
+            assert subject.startswith("VeloTrace")
             if locale != "en":
                 assert subject != english
 
@@ -398,7 +398,7 @@ class TestGetEmailChangeRequestedEmail:
     def test_carries_the_cancel_link_and_never_the_full_new_address(self):
         subject, html_body, text_body = self._build()
 
-        assert subject.startswith("Endurain - ")
+        assert subject.startswith("VeloTrace - ")
         for body in (html_body, text_body):
             assert self.LINK in body
             assert "secret.person@example.com" not in body
@@ -423,7 +423,7 @@ class TestGetAdminEmailChangeRequestedEmail:
     def test_names_the_administrator_masks_the_new_address_and_has_no_link(self):
         subject, html_body, text_body = self._build()
 
-        assert subject.startswith("Endurain - ")
+        assert subject.startswith("VeloTrace - ")
         for body in (html_body, text_body):
             assert "administrator" in body
             assert "s***@example.com" in body

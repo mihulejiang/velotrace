@@ -6,9 +6,9 @@ indexes the application leans on. They run when ``TEST_DATABASE_URL`` names a
 disposable database and are skipped otherwise, so the default ``pytest`` run
 needs no database.
 
-    docker run -d --rm --name endurain-test-pg -e POSTGRES_USER=endurain \\
-        -e POSTGRES_PASSWORD=test -e POSTGRES_DB=endurain_test -p 55432:5432 postgres:18
-    TEST_DATABASE_URL=postgresql+psycopg://endurain:test@localhost:55432/endurain_test \\
+    docker run -d --rm --name velotrace-test-pg -e POSTGRES_USER=velotrace \\
+        -e POSTGRES_PASSWORD=test -e POSTGRES_DB=velotrace_test -p 55432:5432 postgres:18
+    TEST_DATABASE_URL=postgresql+psycopg://velotrace:test@localhost:55432/velotrace_test \\
         uv run pytest -m postgres
 """
 

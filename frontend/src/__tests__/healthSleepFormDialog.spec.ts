@@ -167,7 +167,7 @@ describe('HealthSleepFormDialog stage consistency', () => {
 
   it('shows a specific message when the server refuses the figures', async () => {
     vi.mocked(apiFetch).mockRejectedValue(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-input'),
     )
     const wrapper = await openDialog()
     await setInput(wrapper, 'input[type="number"]', '7')

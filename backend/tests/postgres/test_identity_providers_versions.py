@@ -24,7 +24,7 @@ def _create_provider(factory) -> idp_schema.IdentityProviderRead:
         name="Keycloak",
         slug="keycloak",
         issuer_url="https://idp.example.com",
-        client_id="endurain",
+        client_id="velotrace",
         client_secret="secret",
     )
     with factory() as db:

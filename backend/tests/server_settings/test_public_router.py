@@ -36,7 +36,7 @@ class TestReadPublicServerSettings:
             tileserver_regenerate_thumbnails_on_change=False,
             password_length_regular_users=8,
             password_length_admin_users=12,
-            allowed_redirect_uris=["endurain://cb"],
+            allowed_redirect_uris=["velotrace://cb"],
         )
 
         mock_get_settings.return_value = mock_settings
@@ -53,7 +53,7 @@ class TestReadPublicServerSettings:
         assert "signup_require_admin_approval" not in data
         assert data["signup_require_email_verification"] is True
         assert "allowed_redirect_schemes" not in data
-        assert data["allowed_redirect_uris"] == ["endurain://cb"]
+        assert data["allowed_redirect_uris"] == ["velotrace://cb"]
 
     @patch("modules.server_settings.public_router.server_settings_service.get_server_settings_for_public")
     def test_read_public_server_settings_not_found(

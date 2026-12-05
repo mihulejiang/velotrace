@@ -111,7 +111,7 @@ class TestUserIdentityProviderModel:
 
 
 class TestIdpSessionTokenModel:
-    """The sign-in behind one Endurain session, with the refresh token it was issued."""
+    """The sign-in behind one VeloTrace session, with the refresh token it was issued."""
 
     def test_the_table_name(self):
         assert IdpSessionToken.__tablename__ == "idp_session_tokens"

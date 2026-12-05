@@ -40,8 +40,8 @@ HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
 DEFAULT_PG_PORT = 54329
 PORT_SEARCH = 20
-DB_USER = "endurain"
-DB_NAME = "endurain"
+DB_USER = "velotrace"
+DB_NAME = "velotrace"
 BACKUPS_KEPT = 3
 EXE = ".exe" if os.name == "nt" else ""
 
@@ -347,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
             {
                 "DESKTOP_MODE": "true",
                 "ENVIRONMENT": "production",
-                "ENDURAIN_HOST": url,
+                "VELOTRACE_HOST": url,
                 "DB_HOST": HOST,
                 "DB_PORT": str(pg.port),
                 "DB_USER": DB_USER,

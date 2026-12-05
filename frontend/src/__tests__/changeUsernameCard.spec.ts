@@ -47,7 +47,7 @@ function mountCard(
   props: { hasLocalPassword?: boolean; mfaEnabled?: boolean } = {},
 ) {
   const wrapper = mount(ChangeUsernameCard, {
-    props: { username: 'joao', hasLocalPassword: false, mfaEnabled: false, resume, ...props },
+    props: { username: 'rider', hasLocalPassword: false, mfaEnabled: false, resume, ...props },
     global: { plugins: [i18n] },
   })
   mounted.push(wrapper)
@@ -94,7 +94,7 @@ describe('ChangeUsernameCard', () => {
   it('does not submit the current username, whatever its case, as a change', async () => {
     const wrapper = mountCard(resumed)
     await nextTick()
-    await wrapper.find('#security-new-username').setValue(' Joao ')
+    await wrapper.find('#security-new-username').setValue(' Rider ')
     expect(wrapper.text()).toContain('This is already your username.')
     expect(wrapper.find<HTMLButtonElement>('button[type="submit"]').element.disabled).toBe(true)
 
@@ -144,7 +144,7 @@ describe('ChangeUsernameCard', () => {
   it('says so when the username is already taken (409)', async () => {
     change.mockImplementation((_input, options) =>
       (options as { onError: (error: Error) => void }).onError(
-        new HttpError(409, 'Conflict', null, 'urn:endurain:error:conflict'),
+        new HttpError(409, 'Conflict', null, 'urn:velotrace:error:conflict'),
       ),
     )
     const wrapper = mountCard(resumed)
@@ -162,7 +162,7 @@ describe('ChangeUsernameCard', () => {
           422,
           'Unprocessable Content',
           null,
-          'urn:endurain:error:validation-failed',
+          'urn:velotrace:error:validation-failed',
           null,
           [{ field: 'body.username', message: 'm', type: 'string_too_short' }],
         ),

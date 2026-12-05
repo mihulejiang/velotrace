@@ -84,7 +84,7 @@ class ImportAccountMismatchError(ProfileImportError):
 
 
 class ImportArchiveFromOlderVersionError(ProfileImportError):
-    """Raised when the archive was exported by an Endurain version that used integer ids."""
+    """Raised when the archive was exported by a VeloTrace version that used integer ids."""
 
     pass
 

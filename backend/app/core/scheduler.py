@@ -99,7 +99,7 @@ def _mark_key(lock_name: str) -> str:
     Returns:
         The state key.
     """
-    return f"endurain:scheduler:last-run:{lock_name}"
+    return f"velotrace:scheduler:last-run:{lock_name}"
 
 
 def _is_due(lock_name: str) -> bool:
@@ -272,13 +272,13 @@ def start_scheduler(jobs: Sequence[ScheduledJob] = ()) -> None:
     # starve the daily prune declared in platform_jobs().
     run_once(
         platform_retention.prune_expired_records,
-        job_id="endurain_prune_expired_records_oneshot",
+        job_id="velotrace_prune_expired_records_oneshot",
         description="retention prune",
     )
     # After a downtime longer than the partitions made ahead, today's audit partition is missing until this runs.
     run_once(
         jasil_audit.run_audit_maintenance,
-        job_id="endurain_audit_maintenance_oneshot",
+        job_id="velotrace_audit_maintenance_oneshot",
         description="audit trail maintenance",
     )
 
@@ -328,7 +328,7 @@ def _scheduler_job_id(description: str) -> str:
     Raises:
         None.
     """
-    return "endurain_" + "_".join(description.lower().split())
+    return "velotrace_" + "_".join(description.lower().split())
 
 
 def add_scheduler_job(

@@ -416,7 +416,7 @@ describe('uploadErrorMessage', () => {
   const t = (key: string, params?: Record<string, unknown>) =>
     params ? `${key}:${params.seconds}` : key
   const problem = (status: number, code: string, retryAfter: number | null = null) =>
-    new HttpError(status, 'x', null, `urn:endurain:error:${code}`, null, [], retryAfter)
+    new HttpError(status, 'x', null, `urn:velotrace:error:${code}`, null, [], retryAfter)
 
   it.each([
     [problem(413, 'payload-too-large'), 'home.upload.tooLarge'],

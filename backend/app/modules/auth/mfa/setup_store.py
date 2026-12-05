@@ -18,7 +18,7 @@ import core.logger as core_logger
 
 logger = core_logger.get_logger(__name__)
 
-_MFA_SECRET_KEY_PREFIX = "endurain:auth:mfa:setup_secret"  # noqa: S105 - storage key prefix, not a credential
+_MFA_SECRET_KEY_PREFIX = "velotrace:auth:mfa:setup_secret"  # noqa: S105 - storage key prefix, not a credential
 _DEFAULT_TTL_SECONDS: int = 300
 
 

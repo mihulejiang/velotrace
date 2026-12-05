@@ -1,26 +1,12 @@
-# Security Policy
+# 安全策略
 
-## Supported Versions
+## 支持的版本
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.21.X   | :white_check_mark: |
-| 0.20.X and earlier   | :x: |
+只维护最新发布的版本。
 
-## Reporting a Vulnerability
+## 报告漏洞
 
-Please **do not** open a public issue.
+请不要公开提交 issue。到 GitHub 仓库的 **Security** 页点 **Report a vulnerability** 私下报告：
+<https://github.com/mihulejiang/velotrace/security/advisories/new>
 
-Report privately through GitHub: go to the **Security** tab and click **Report a vulnerability**
-(https://github.com/endurain-project/endurain/security/advisories/new).
-
-If you can't use GitHub, send an email to joao@endurain.com instead.
-
-Please include:
-- Steps to reproduce the vulnerability;
-- Potential impact;
-- Any suggested fixes, if available.
-
-I will provide an acknowledgment when possible. Reporters are credited in the published advisory unless they prefer otherwise.
-
-Thank you for helping keep this project secure!
+请附上复现步骤、可能的影响，以及修复建议（如果有）。

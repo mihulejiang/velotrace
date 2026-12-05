@@ -769,11 +769,11 @@ class TestStartIdpLinkFromANativeApp:
             ),
             patch(
                 f"{self._MODULE}.identity_providers_integration.is_native_redirect",
-                side_effect=lambda redirect: redirect.startswith("endurain://"),
+                side_effect=lambda redirect: redirect.startswith("velotrace://"),
             ),
             patch(
                 f"{self._MODULE}.identity_providers_integration.issue_link_ticket",
-                return_value="https://endurain.example.com/api/v1/public/idp/link?ticket=t",
+                return_value="https://velotrace.example.com/api/v1/public/idp/link?ticket=t",
             ) as issue,
         ):
             flow = identity_link_service.start_idp_link(
@@ -784,10 +784,10 @@ class TestStartIdpLinkFromANativeApp:
     def test_a_native_redirect_gets_a_ticket_url_and_no_binding_cookie(self, mock_db):
         state = MagicMock()
 
-        flow, issue = self._start(mock_db, "endurain://link-result", state)
+        flow, issue = self._start(mock_db, "velotrace://link-result", state)
 
         assert isinstance(flow, identity_providers_contracts.TicketedFlowStart)
-        assert flow.authorization_url == "https://endurain.example.com/api/v1/public/idp/link?ticket=t"
+        assert flow.authorization_url == "https://velotrace.example.com/api/v1/public/idp/link?ticket=t"
         issue.assert_called_once_with(state, "https://idp.example.com/auth", "binding")
 
     def test_a_web_redirect_keeps_the_binding_cookie_flow(self, mock_db):

@@ -64,7 +64,7 @@ const provider: IdentityProvider = {
   providerType: 'oidc',
   enabled: true,
   issuerUrl: 'https://auth.example.com',
-  clientId: 'endurain',
+  clientId: 'velotrace',
   scopes: 'openid profile email',
   icon: null,
   iconUploaded: false,

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# This script is used in Endurain's demo instance.
+# This script is used in VeloTrace's demo instance.
 
 # This script restores the Postgres database from a backup by replacing
 # the current postgres data folder with a backup copy. It also stops
@@ -9,12 +9,12 @@
 
 # To schedule this script to run daily at midnight, add the following line
 # to your crontab (edit crontab with `crontab -e`):
-# 0 0 * * * /opt/containers/endurain/restore_postgres.sh >> /opt/containers/endurain/restore_logfile.log 2>&1
+# 0 0 * * * /opt/containers/velotrace/restore_postgres.sh >> /opt/containers/velotrace/restore_logfile.log 2>&1
 
 # Exit on any error
 set -e
 
-rm -f /opt/containers/endurain/restore_logfile.log
+rm -f /opt/containers/velotrace/restore_logfile.log
 
 echo "Stopping Docker containers..."
 docker compose down

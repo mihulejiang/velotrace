@@ -12,7 +12,7 @@ import modules.auth.known_devices.constants as known_devices_constants
 
 #: The cookie that names the browser a user signs in from. Strict because every sign-in that reads it is a
 #: same-site request from the web app.
-_DEVICE_COOKIE_BASE_NAME = "endurain_device"
+_DEVICE_COOKIE_BASE_NAME = "velotrace_device"
 #: The name the browser sends the cookie back under, fixed when the server starts.
 DEVICE_COOKIE_NAME = auth_computation.host_cookie_name(
     _DEVICE_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT, desktop_mode=core_config.settings.DESKTOP_MODE

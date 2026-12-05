@@ -95,7 +95,7 @@ describe('HealthFastingFormDialog', () => {
 
   it('shows a specific message when the fast overlaps another', async () => {
     vi.mocked(apiFetch).mockRejectedValue(
-      new HttpError(409, 'Conflict', null, 'urn:endurain:error:conflict'),
+      new HttpError(409, 'Conflict', null, 'urn:velotrace:error:conflict'),
     )
     const wrapper = await openDialog({ entry })
     await wrapper.find('textarea').setValue('Felt good')
@@ -108,7 +108,7 @@ describe('HealthFastingFormDialog', () => {
 
   it('shows a specific message when the server refuses the times or status', async () => {
     vi.mocked(apiFetch).mockRejectedValue(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-input'),
     )
     const wrapper = await openDialog({ entry })
     await wrapper.find('textarea').setValue('Felt good')

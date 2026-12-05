@@ -105,7 +105,7 @@ def test_unlinking_the_last_sign_in_method_is_a_conflict_problem(client):
         )
 
     assert response.status_code == 409
-    assert response.json()["type"] == "urn:endurain:error:last-sign-in-method"
+    assert response.json()["type"] == "urn:velotrace:error:last-sign-in-method"
 
 
 @pytest.mark.parametrize("action", ["link", "unlink"])

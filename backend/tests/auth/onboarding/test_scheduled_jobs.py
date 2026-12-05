@@ -49,4 +49,4 @@ def test_with_an_account_it_mints_and_logs_nothing(users, state, caplog):
         assert onboarding_scheduled_jobs.issue_onboarding_token_if_needed() is None
 
     assert not [r for r in caplog.records if r.name.endswith("onboarding.scheduled_jobs")]
-    assert list(state.iter_keys("endurain:auth:onboarding:")) == []
+    assert list(state.iter_keys("velotrace:auth:onboarding:")) == []

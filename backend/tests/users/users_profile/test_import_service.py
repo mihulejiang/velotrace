@@ -206,7 +206,7 @@ class TestImportServiceAccountCheck:
             )
 
     def test_an_archive_with_an_integer_account_id_is_refused_as_from_an_older_version(self) -> None:
-        with pytest.raises(ImportArchiveFromOlderVersionError, match="older Endurain version"):
+        with pytest.raises(ImportArchiveFromOlderVersionError, match="older VeloTrace version"):
             self._run(
                 {"id": 4, "username": "source", "email": "source@example.com"},
                 {"username": "source", "email": "source@example.com"},

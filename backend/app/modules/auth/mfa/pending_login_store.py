@@ -17,8 +17,8 @@ import modules.auth.lockout.contracts as lockout_contracts
 import modules.auth.lockout.integration_service as lockout_integration
 import modules.auth.mfa.totp_replay_store as mfa_totp_replay_store
 
-_PENDING_MFA_KEY_PREFIX = "endurain:auth:mfa:pending"
-_CHALLENGE_ATTEMPTS_KEY_PREFIX = "endurain:auth:mfa:challenge-attempts"
+_PENDING_MFA_KEY_PREFIX = "velotrace:auth:mfa:pending"
+_CHALLENGE_ATTEMPTS_KEY_PREFIX = "velotrace:auth:mfa:challenge-attempts"
 _PENDING_MFA_TTL_SECONDS = 300
 
 #: Wrong codes one challenge takes before it ends and the client must sign in again.

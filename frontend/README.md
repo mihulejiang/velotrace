@@ -1,6 +1,6 @@
-# Endurain frontend (v2)
+# VeloTrace frontend (v2)
 
-The next-generation Endurain web client — a ground-up rewrite of `frontend`
+The next-generation VeloTrace web client — a ground-up rewrite of `frontend`
 following the strangler-fig plan in `devdocs/UX_INCREMENTAL_MIGRATION_PLAN.md`.
 
 ## Stack

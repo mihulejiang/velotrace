@@ -1,5 +1,5 @@
 {
-  "logoAlt": "Logo Endurain",
+  "logoAlt": "Logo VeloTrace",
   "notFound": {
     "title": "Stránka nenalezena",
     "message": "Stránka, kterou hledáte, neexistuje nebo byla přesunuta",
@@ -13,9 +13,9 @@
   },
   "configError": {
     "title": "Chyba konfigurace",
-    "message": "Aplikace se nemohla připojit k backendu Endurain. To je obvykle způsobeno chybějící nebo špatně nastavenou proměnnou prostředí ENDURAIN_HOST nebo tím, že backend neběží.",
+    "message": "Aplikace se nemohla připojit k backendu VeloTrace. To je obvykle způsobeno chybějící nebo špatně nastavenou proměnnou prostředí VELOTRACE_HOST nebo tím, že backend neběží.",
     "notSet": "(nenastaveno)",
-    "help": "Zkontrolujte, že ENDURAIN_HOST odkazuje na URL, kde je vaše instance Endurain dostupná (například https://endurain.example.com), a že backend běží, poté stránku znovu načtěte.",
+    "help": "Zkontrolujte, že VELOTRACE_HOST odkazuje na URL, kde je vaše instance VeloTrace dostupná (například https://velotrace.example.com), a že backend běží, poté stránku znovu načtěte.",
     "reload": "Znovu načíst"
   },
   "staleError": "Toto bylo změněno jinde, zatímco jste na to koukali, takže nic nebylo uloženo. Byla načtena aktuální verze. Zkontrolujte ji a zkuste to znovu.",

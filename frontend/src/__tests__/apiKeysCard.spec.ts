@@ -80,7 +80,7 @@ describe('ApiKeysCard create refusals', () => {
         422,
         'Unprocessable',
         null,
-        'urn:endurain:error:validation-failed',
+        'urn:velotrace:error:validation-failed',
         null,
         fieldError('body.expires_at'),
       ),
@@ -98,7 +98,7 @@ describe('ApiKeysCard create refusals', () => {
         422,
         'Unprocessable',
         null,
-        'urn:endurain:error:validation-failed',
+        'urn:velotrace:error:validation-failed',
         null,
         fieldError('body.expires_at'),
       ),
@@ -116,7 +116,7 @@ describe('ApiKeysCard create refusals', () => {
         422,
         'Unprocessable',
         null,
-        'urn:endurain:error:validation-failed',
+        'urn:velotrace:error:validation-failed',
         null,
         fieldError('body.scopes'),
       ),
@@ -134,7 +134,7 @@ describe('ApiKeysCard create refusals', () => {
         422,
         'Unprocessable',
         null,
-        'urn:endurain:error:validation-failed',
+        'urn:velotrace:error:validation-failed',
         null,
         fieldError('body.scopes.0'),
       ),
@@ -148,7 +148,7 @@ describe('ApiKeysCard create refusals', () => {
   it('tells the user when the account holds the most active keys', async () => {
     await createFailsWith(
       null,
-      new HttpError(409, 'Conflict', null, 'urn:endurain:error:api-key-limit'),
+      new HttpError(409, 'Conflict', null, 'urn:velotrace:error:api-key-limit'),
     )
 
     expect(mocks.toastError).toHaveBeenCalledWith(
@@ -159,7 +159,7 @@ describe('ApiKeysCard create refusals', () => {
   it('shows the generic error for a 400, which this route does not raise', async () => {
     await createFailsWith(
       null,
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-input'),
     )
 
     expect(mocks.toastError).toHaveBeenCalledWith(

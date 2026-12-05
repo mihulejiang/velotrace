@@ -35,7 +35,7 @@
   "restoredTitle": "Vorig e-mailadres hersteld",
   "restoredBody": "Je account gebruikt weer het vorige e-mailadres, is overal uitgelogd en de API-sleutels zijn ingetrokken. Iemand anders kent mogelijk je wachtwoord, dus log in en wijzig het nu, of gebruik de link voor een vergeten wachtwoord.",
   "notRestoredTitle": "Je vorige e-mailadres kon niet worden hersteld",
-  "notRestoredBody": "De wijziging is gemeld, je account is overal uitgelogd en de API-sleutels zijn ingetrokken. Een ander account gebruikt nu je vorige adres, dus je account behoudt het nieuwe. Neem contact op met je Endurain-beheerder en wijzig je wachtwoord.",
+  "notRestoredBody": "De wijziging is gemeld, je account is overal uitgelogd en de API-sleutels zijn ingetrokken. Een ander account gebruikt nu je vorige adres, dus je account behoudt het nieuwe. Neem contact op met je VeloTrace-beheerder en wijzig je wachtwoord.",
   "cancelInvalidTitle": "Deze link werkt niet meer",
   "cancelInvalidBody": "De link is ongeldig, verlopen of al gebruikt, of het e-mailadres is opnieuw gewijzigd nadat de link was verstuurd. Als je nog steeds denkt dat iemand anders toegang heeft, log dan in en wijzig je wachtwoord.",
   "cancelError": "We konden de wijziging niet annuleren. Probeer het opnieuw.",

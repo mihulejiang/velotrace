@@ -33,7 +33,7 @@ def claim_email(
     Raises:
         StateBackendUnavailableError: When the state store cannot be reached.
     """
-    key = f"endurain:auth:email_cooldown:{kind}:{user_id}"
+    key = f"velotrace:auth:email_cooldown:{kind}:{user_id}"
     value = b"1" if claimant is None else claimant.encode()
     if state.set_if_absent(key, value, cooldown_seconds):
         return True

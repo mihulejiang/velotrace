@@ -104,9 +104,9 @@ class TestPolicyProblemTypes:
     @pytest.mark.parametrize(
         ("error", "problem_type"),
         [
-            (credentials_contracts.PasswordTooShortError("short"), "urn:endurain:error:password-too-short"),
-            (credentials_contracts.PasswordTooCommonError(), "urn:endurain:error:password-too-common"),
-            (credentials_contracts.PasswordMatchesAccountError(), "urn:endurain:error:password-matches-account"),
+            (credentials_contracts.PasswordTooShortError("short"), "urn:velotrace:error:password-too-short"),
+            (credentials_contracts.PasswordTooCommonError(), "urn:velotrace:error:password-too-common"),
+            (credentials_contracts.PasswordMatchesAccountError(), "urn:velotrace:error:password-matches-account"),
         ],
     )
     def test_each_reason_has_its_own_problem_type_and_422(self, client, error, problem_type):

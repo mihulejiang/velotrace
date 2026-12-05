@@ -1,4 +1,4 @@
-"""RP-initiated logout: end an identity-provider sign-in at the provider when its Endurain session ends."""
+"""RP-initiated logout: end an identity-provider sign-in at the provider when its VeloTrace session ends."""
 
 import uuid
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -50,7 +50,7 @@ class EndSessionService:
 
         It may reach the network; hold no database session.
 
-        The user-facing operation, ending the Endurain session, has already succeeded when this runs, so a failure
+        The user-facing operation, ending the VeloTrace session, has already succeeded when this runs, so a failure
         here is logged and answers None: the provider session simply stays. The ID token is never logged.
 
         Args:

@@ -1,4 +1,4 @@
-"""Translate Endurain's settings into the substrate's configuration object.
+"""Translate VeloTrace's settings into the substrate's configuration object.
 
 JASIL never reads environment variables: the host builds a
 :class:`~jasil.settings.JasilSettings` from whatever source it likes and installs
@@ -20,8 +20,8 @@ import jasil.settings as jasil_settings
 
 import core.config as core_config
 
-#: The Redis Pub/Sub channel carrying realtime hints, namespaced to Endurain.
-REALTIME_CHANNEL = "endurain:realtime"
+#: The Redis Pub/Sub channel carrying realtime hints, namespaced to VeloTrace.
+REALTIME_CHANNEL = "velotrace:realtime"
 
 
 def build_jasil_settings(
@@ -74,7 +74,7 @@ def _build_audit_settings(settings: core_config.Settings) -> jasil_settings.Audi
     return jasil_settings.AuditSettings(
         signing_key=core_config.read_secret("AUDIT_SIGNING_KEY") or None,
         external_sink_uri=settings.AUDIT_EXTERNAL_SINK_URI or None,
-        app_name="endurain",
+        app_name="velotrace",
         app_version=core_config.API_VERSION,
     )
 

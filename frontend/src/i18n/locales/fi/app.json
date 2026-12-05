@@ -1,5 +1,5 @@
 {
-  "logoAlt": "Endurain-logo",
+  "logoAlt": "VeloTrace-logo",
   "notFound": {
     "title": "Sivua ei löytynyt",
     "message": "Etsimääsi sivua ei ole olemassa tai se on siirretty",
@@ -13,9 +13,9 @@
   },
   "configError": {
     "title": "Määritysvirhe",
-    "message": "Sovellus ei saanut yhteyttä Endurainin taustapalveluun. Tämä johtuu yleensä puuttuvasta tai väärin määritetystä ENDURAIN_HOST-ympäristömuuttujasta tai siitä, ettei taustapalvelu ole käynnissä.",
+    "message": "Sovellus ei saanut yhteyttä VeloTrace-in taustapalveluun. Tämä johtuu yleensä puuttuvasta tai väärin määritetystä VELOTRACE_HOST-ympäristömuuttujasta tai siitä, ettei taustapalvelu ole käynnissä.",
     "notSet": "(ei asetettu)",
-    "help": "Tarkista, että ENDURAIN_HOST osoittaa osoitteeseen, josta Endurain-instanssisi on tavoitettavissa (esimerkiksi https://endurain.example.com) ja että taustapalvelu on käynnissä, ja lataa sitten sivu uudelleen.",
+    "help": "Tarkista, että VELOTRACE_HOST osoittaa osoitteeseen, josta VeloTrace-instanssisi on tavoitettavissa (esimerkiksi https://velotrace.example.com) ja että taustapalvelu on käynnissä, ja lataa sitten sivu uudelleen.",
     "reload": "Lataa uudelleen"
   },
   "staleError": "Tätä muutettiin muualla, kun katselit sitä, joten mitään ei tallennettu. Nykyinen versio on ladattu. Tarkista se ja yritä uudelleen.",

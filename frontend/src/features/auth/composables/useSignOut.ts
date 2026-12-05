@@ -5,7 +5,7 @@ import { useToasts } from '@/composables/useToasts'
 import { useAuthStore } from '@/features/auth/stores/auth'
 
 /**
- * Signs the user out of Endurain and, when the session signed in through an
+ * Signs the user out of VeloTrace and, when the session signed in through an
  * identity provider that supports RP-initiated logout, sends the browser to the
  * provider so its session ends too. Otherwise it shows the login page. When the server
  * could not be reached the session stays, and an error toast says so.

@@ -326,7 +326,7 @@ class TestWebExchange:
         assert body["token_type"] == "bearer"
         assert "csrf_token" not in body
         assert "refresh_token" not in body
-        assert "endurain_refresh_token" in response.headers["set-cookie"]
+        assert "velotrace_refresh_token" in response.headers["set-cookie"]
 
     def test_a_mobile_header_cannot_redeem_a_web_session(self, plain_signin):
         session_id = self._web_session(plain_signin)
@@ -356,7 +356,7 @@ class TestClientTypeClaim:
         refresh_token = next(
             value
             for name, value in (c.split("=", 1) for c in cookies)
-            if name.endswith("endurain_refresh_token") and value != '""'
+            if name.endswith("velotrace_refresh_token") and value != '""'
         )
         assert self._client_type(refresh_token, TokenType.REFRESH) == "web"
 

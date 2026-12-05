@@ -101,7 +101,7 @@ _ACTIVITY_FILE_AREA = activity_file_constants.ACTIVITY_FILE_STORAGE_AREA
 
 _GPX = (
     b'<?xml version="1.0" encoding="UTF-8"?>\n'
-    b'<gpx version="1.1" creator="endurain-test" xmlns="http://www.topografix.com/GPX/1/1">'
+    b'<gpx version="1.1" creator="velotrace-test" xmlns="http://www.topografix.com/GPX/1/1">'
     b"<trk><name>Seed</name><trkseg>"
     b'<trkpt lat="38.7" lon="-9.1"><ele>10</ele><time>2026-07-28T09:00:00Z</time></trkpt>'
     b'<trkpt lat="38.8" lon="-9.2"><ele>12</ele><time>2026-07-28T09:00:10Z</time></trkpt>'

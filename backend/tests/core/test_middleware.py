@@ -58,7 +58,7 @@ class TestCookieRouteOriginMiddleware:
         assert response.status_code == 403
         assert response.headers["content-type"].startswith("application/problem+json")
         body = response.json()
-        assert body["type"] == "urn:endurain:error:permission-denied"
+        assert body["type"] == "urn:velotrace:error:permission-denied"
         assert body["detail"] == "Origin not allowed"
 
     @pytest.mark.parametrize("path", [REFRESH_PATH, LOGOUT_PATH])

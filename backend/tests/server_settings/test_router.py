@@ -373,7 +373,7 @@ class TestEditServerSettingsStepUp:
         response = self._put(fast_api_client, self._body(signup_enabled=True))
 
         assert response.status_code == 403
-        assert response.json()["type"] == "urn:endurain:error:step-up-failed"
+        assert response.json()["type"] == "urn:velotrace:error:step-up-failed"
 
 
 class TestEditNeedsIfMatch:
@@ -751,4 +751,4 @@ class TestMailSettingsStepUp:
         response = self._put(fast_api_client, self._body(step_up=STEP_UP))
 
         assert response.status_code == 403
-        assert response.json()["type"] == "urn:endurain:error:step-up-failed"
+        assert response.json()["type"] == "urn:velotrace:error:step-up-failed"

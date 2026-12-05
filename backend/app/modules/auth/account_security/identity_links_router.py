@@ -46,7 +46,7 @@ def start_idp_link(
     account without one, ``idp_reauth``), and an MFA code when MFA is enabled. The browser then follows
     ``authorization_url``, signs in at the provider, and the callback returns to ``redirect``. For a web client the
     response sets a cookie that binds the link to this browser. For a native-app ``redirect`` the app opens
-    ``authorization_url`` in the system browser, which is not the app's HTTP client: the URL is an Endurain address
+    ``authorization_url`` in the system browser, which is not the app's HTTP client: the URL is a VeloTrace address
     with a single-use ticket that lives two minutes, and the browser that opens it receives the binding cookie and is
     redirected to the provider. The callback then returns to ``redirect`` with ``idp_link=success`` or
     ``idp_link=error``.

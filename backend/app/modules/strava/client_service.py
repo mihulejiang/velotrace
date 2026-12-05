@@ -206,7 +206,7 @@ def handle_rejected_token(
     The tokens are cleared and the notification row committed together; the live push is
     published after. The client id and secret stay, so relinking is one step. Nothing happens
     when the stored refresh token is no longer ``refresh_token``: the user relinked, or
-    another job already unlinked it and told them. When ``revoked`` is set the user withdrew Endurain's
+    another job already unlinked it and told them. When ``revoked`` is set the user withdrew VeloTrace's
     access on Strava: the time is stored with the tokens, the data stays for the grace period, and the notice
     names the day it is deleted unless the user relinks.
 
@@ -263,7 +263,7 @@ def call_strava[T](
 ) -> T:
     """Make one Strava call, confirming a 401 with the token endpoint instead of trusting it.
 
-    A 401 can mean the access token expired or that the user withdrew Endurain's access on Strava. So the
+    A 401 can mean the access token expired or that the user withdrew VeloTrace's access on Strava. So the
     stored refresh token is used once, through :func:`refresh_user_strava_token`, and the call is made again
     with the new token. Only Strava refusing the refresh token, or refusing the new access token as well, is a
     revocation. A refresh that fails for any other reason leaves the tokens and the data alone and stops the

@@ -1,4 +1,4 @@
-"""The container entrypoint writes the same canonical ``ENDURAIN_HOST`` the backend validates."""
+"""The container entrypoint writes the same canonical ``VELOTRACE_HOST`` the backend validates."""
 
 import asyncio
 import re
@@ -17,20 +17,20 @@ pytestmark = pytest.mark.skipif(SHELL is None, reason="needs a POSIX shell")
 
 
 def _canonical_in_shell(value: str) -> str:
-    """Run start.sh's ``canonical_endurain_host`` on ``value`` in isolation.
+    """Run start.sh's ``canonical_velotrace_host`` on ``value`` in isolation.
 
     Args:
-        value: The raw ``ENDURAIN_HOST``.
+        value: The raw ``VELOTRACE_HOST``.
 
     Returns:
         What the function prints.
     """
-    match = re.search(r"^canonical_endurain_host\(\) \{\n.*?^\}\n", START_SH.read_text(), re.DOTALL | re.MULTILINE)
-    assert match, "canonical_endurain_host is missing from start.sh"
+    match = re.search(r"^canonical_velotrace_host\(\) \{\n.*?^\}\n", START_SH.read_text(), re.DOTALL | re.MULTILINE)
+    assert match, "canonical_velotrace_host is missing from start.sh"
 
     async def run() -> str:
         process = await asyncio.create_subprocess_exec(
-            SHELL, "-c", f'{match.group(0)}\ncanonical_endurain_host "$1"', "sh", value, stdout=asyncio.subprocess.PIPE
+            SHELL, "-c", f'{match.group(0)}\ncanonical_velotrace_host "$1"', "sh", value, stdout=asyncio.subprocess.PIPE
         )
         stdout, _ = await process.communicate()
         assert process.returncode == 0
@@ -56,7 +56,7 @@ def _canonical_in_shell(value: str) -> str:
 )
 def test_shell_matches_backend_canonical_form(value: str) -> None:
     """The shell canonical form equals the Python validator's."""
-    assert _canonical_in_shell(value) == Settings._validate_endurain_host(value)
+    assert _canonical_in_shell(value) == Settings._validate_velotrace_host(value)
 
 
 @pytest.mark.parametrize("value", ["https://host/", "ftp://host", "https://user@host", "host", "https://host:abc"])
@@ -70,7 +70,7 @@ def test_non_ascii_host_is_left_for_the_backend_to_canonicalise() -> None:
     value = "https://H\u00d4ST:0443"
 
     assert _canonical_in_shell(value) == value
-    assert Settings._validate_endurain_host(_canonical_in_shell(value)) == Settings._validate_endurain_host(value)
+    assert Settings._validate_velotrace_host(_canonical_in_shell(value)) == Settings._validate_velotrace_host(value)
 
 
 def _run_start_script(tmp_path: Path, **env: str) -> tuple[int, str, str]:

@@ -126,7 +126,7 @@ describe('MailSettingsForm step-up', () => {
 
   it('keeps the step-up dialog open and reports invalid credentials when it is refused', async () => {
     vi.mocked(apiFetch).mockRejectedValue(
-      new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'),
+      new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'),
     )
     const wrapper = mountForm()
     await submitSettings(wrapper)

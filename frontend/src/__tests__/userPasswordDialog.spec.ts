@@ -69,7 +69,7 @@ describe('UserPasswordDialog weak password', () => {
 
   it('emits the minimum of the target user tier when the password is too short', async () => {
     mutateAsync.mockRejectedValue(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:password-too-short'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:password-too-short'),
     )
     const wrapper = await submitFilled()
 
@@ -91,7 +91,7 @@ describe('UserPasswordDialog weak password', () => {
 
   it('reports a refused step-up as invalid credentials and stays open', async () => {
     mutateAsync.mockRejectedValue(
-      new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'),
+      new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'),
     )
     const wrapper = await submitFilled()
 
@@ -102,8 +102,8 @@ describe('UserPasswordDialog weak password', () => {
   })
 
   it.each([
-    [400, 'urn:endurain:error:invalid-input'],
-    [422, 'urn:endurain:error:validation-failed'],
+    [400, 'urn:velotrace:error:invalid-input'],
+    [422, 'urn:velotrace:error:validation-failed'],
   ])(
     'shows the generic error for a %i that is not a password policy problem',
     async (status, type) => {

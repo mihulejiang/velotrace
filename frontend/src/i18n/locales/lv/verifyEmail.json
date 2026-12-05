@@ -35,7 +35,7 @@
   "restoredTitle": "Iepriekšējā e-pasta adrese atjaunota",
   "restoredBody": "Jūsu konts atkal izmanto iepriekšējo e-pasta adresi, tika izrakstīts visur, un tā API atslēgas tika atsauktas. Kāds cits var zināt Jūsu paroli, tāpēc piesakieties un nomainiet to tagad vai izmantojiet aizmirstās paroles saiti.",
   "notRestoredTitle": "Jūsu iepriekšējo e-pasta adresi neizdevās atjaunot",
-  "notRestoredBody": "Par izmaiņām tika ziņots, Jūsu konts tika izrakstīts visur, un tā API atslēgas tika atsauktas. Jūsu iepriekšējo adresi tagad izmanto cits konts, tāpēc Jūsu konts patur jauno. Sazinieties ar Endurain administratoru un nomainiet paroli.",
+  "notRestoredBody": "Par izmaiņām tika ziņots, Jūsu konts tika izrakstīts visur, un tā API atslēgas tika atsauktas. Jūsu iepriekšējo adresi tagad izmanto cits konts, tāpēc Jūsu konts patur jauno. Sazinieties ar VeloTrace administratoru un nomainiet paroli.",
   "cancelInvalidTitle": "Šī saite vairs nedarbojas",
   "cancelInvalidBody": "Saite nav derīga, tās derīgums beidzies vai tā jau izmantota, vai arī e-pasta adrese tika vēlreiz mainīta pēc tās nosūtīšanas. Ja joprojām domājat, ka kādam citam ir piekļuve, piesakieties un nomainiet paroli.",
   "cancelError": "Neizdevās atcelt izmaiņas. Lūdzu, mēģiniet vēlreiz.",

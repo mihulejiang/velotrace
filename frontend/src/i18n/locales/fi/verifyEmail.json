@@ -35,7 +35,7 @@
   "restoredTitle": "Aiempi sähköpostiosoite palautettu",
   "restoredBody": "Tilisi käyttää jälleen aiempaa sähköpostiosoitettaan, se kirjattiin ulos kaikkialta ja sen API-avaimet mitätöitiin. Joku muu saattaa tietää salasanasi, joten kirjaudu sisään ja vaihda se nyt tai käytä unohtuneen salasanan linkkiä.",
   "notRestoredTitle": "Aiempaa sähköpostiosoitettasi ei voitu palauttaa",
-  "notRestoredBody": "Muutos ilmoitettiin, tilisi kirjattiin ulos kaikkialta ja sen API-avaimet mitätöitiin. Toinen tili käyttää nyt aiempaa osoitettasi, joten tilisi säilyttää uuden. Ota yhteyttä Endurain-ylläpitäjääsi ja vaihda salasanasi.",
+  "notRestoredBody": "Muutos ilmoitettiin, tilisi kirjattiin ulos kaikkialta ja sen API-avaimet mitätöitiin. Toinen tili käyttää nyt aiempaa osoitettasi, joten tilisi säilyttää uuden. Ota yhteyttä VeloTrace-ylläpitäjääsi ja vaihda salasanasi.",
   "cancelInvalidTitle": "Tämä linkki ei enää toimi",
   "cancelInvalidBody": "Linkki on virheellinen, vanhentunut tai jo käytetty, tai sähköpostiosoite vaihdettiin uudelleen sen lähettämisen jälkeen. Jos silti epäilet, että joku muu pääsee tilillesi, kirjaudu sisään ja vaihda salasanasi.",
   "cancelError": "Muutosta ei voitu peruuttaa. Yritä uudelleen.",

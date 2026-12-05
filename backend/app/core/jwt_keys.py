@@ -1,4 +1,4 @@
-"""The JWT signing algorithm, keys, clock leeway and signature check shared by everything that reads Endurain's tokens.
+"""The JWT signing algorithm, keys, clock leeway and signature check shared by everything that reads VeloTrace's tokens.
 
 The authentication module issues and validates access and refresh tokens; the rate limiter reads an access token
 before authentication runs to name a per-user bucket. Both take the algorithm allow-list, the keys, the leeway and

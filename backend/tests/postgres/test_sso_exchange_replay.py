@@ -56,7 +56,7 @@ def pending_exchange(pg_factory, session_policy):
                 name="Keycloak",
                 slug="keycloak",
                 issuer_url="https://idp.example.com",
-                client_id="endurain",
+                client_id="velotrace",
                 client_secret="secret",
                 enabled=True,
             ),

@@ -85,7 +85,7 @@ Flag identity providers that have an uploaded icon
 --------------------------------------------------
 
 The icon column held a built-in key or a custom icon URL, and a URL on another host is blocked by the page's
-Content-Security-Policy. ``icon_uploaded`` marks a provider whose icon is stored in Endurain and served from it;
+Content-Security-Policy. ``icon_uploaded`` marks a provider whose icon is stored in VeloTrace and served from it;
 it is set only by the icon upload and removal routes, so an edited form never resets it. The icon column now holds
 only a built-in key, so a custom URL is cleared.
 

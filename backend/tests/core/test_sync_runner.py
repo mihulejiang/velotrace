@@ -127,7 +127,7 @@ class TestRunRecorded:
         state = MemoryState()
         states = core_attempt_state.SyncStateStore(state, "feature", 60, job_kind=lambda kind: f"feature_{kind}")
         old = _begin(states)
-        state.delete(f"endurain:feature:sync:claim:{MOCK_USER_ID}:gear")
+        state.delete(f"velotrace:feature:sync:claim:{MOCK_USER_ID}:gear")
         new = _begin(states)
 
         core_sync_runner.run_recorded(states, MOCK_USER_ID, _Kinds.GEAR, old.id, lambda: True, will_retry=False)

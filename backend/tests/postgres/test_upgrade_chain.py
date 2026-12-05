@@ -1943,7 +1943,7 @@ def test_migration_13_renames_the_user_files_after_the_upgrade(upgrade_db, tmp_p
     for area, blobs in old_blobs.items():
         for key, data in blobs.items():
             storage.save(area, key, data, "application/octet-stream")
-    for key in ("endurain:rate:1", "endurain:lock:2"):
+    for key in ("velotrace:rate:1", "velotrace:lock:2"):
         state.set(key, b"cleared")
     state.set("other:key", b"kept")
     folder_roots = (files_dir / "bulk_import", files_dir / "strava_import")
@@ -2030,8 +2030,8 @@ def test_migration_13_renames_the_user_files_after_the_upgrade(upgrade_db, tmp_p
     with Session(upgrade_db) as db, patch("migrations.migration_14.platform_runtime") as runtime:
         runtime.get_active_platform.return_value.state = state
         migration_14.process_migration_14(db)
-    assert state.get("endurain:rate:1") is None
-    assert state.get("endurain:lock:2") is None
+    assert state.get("velotrace:rate:1") is None
+    assert state.get("velotrace:lock:2") is None
     assert state.get("other:key") == b"kept"
     assert _migrations_state(upgrade_db)[14] is True
     assert _scalar(upgrade_db, "SELECT to_regclass('uuid_migration_ids')") is None

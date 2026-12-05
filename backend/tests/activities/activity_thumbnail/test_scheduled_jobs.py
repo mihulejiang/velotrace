@@ -49,6 +49,6 @@ class TestOneShotScheduling:
 
         mock_run_once.assert_called_once_with(
             regenerate_all_thumbnails,
-            job_id="endurain_regenerate_all_thumbnails",
+            job_id="velotrace_regenerate_all_thumbnails",
             description="thumbnail regeneration",
         )

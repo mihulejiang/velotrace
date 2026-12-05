@@ -26,7 +26,7 @@ def install_host_check(app: FastAPI) -> None:
 def runtime_env() -> dict[str, str]:
     """Return the ``window.env`` the desktop SPA loads from ``/env.js``.
 
-    ``ENDURAIN_HOST`` is left out so the SPA calls the API on the origin it was opened from (``127.0.0.1`` or
+    ``VELOTRACE_HOST`` is left out so the SPA calls the API on the origin it was opened from (``127.0.0.1`` or
     ``localhost``). An explicit ``VELOCUT_URL`` setting wins; otherwise the running VeloCut is taken from the registry.
 
     Returns:

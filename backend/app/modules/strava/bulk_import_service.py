@@ -121,9 +121,9 @@ def parse_activities_manifest(manifest_path: str) -> StravaActivitiesManifest | 
 
 
 def create_gear_dictionary_for_bulk_import(user_id: uuid.UUID, db: Session) -> dict[str, list[uuid.UUID]]:
-    """Creates a dictionary that links gear nicknames in Endurain to their Endurain gear IDs.
+    """Creates a dictionary that links gear nicknames in VeloTrace to their VeloTrace gear IDs.
 
-    The dictionary includes both base Endurain gear nickname and the gear name smoosh
+    The dictionary includes both base VeloTrace gear nickname and the gear name smoosh
     ("{brand} {model} {name}") that Strava uses for its shoe gear listing in activities.csv
 
     Args:
@@ -183,7 +183,7 @@ def build_metadata_dict(
         )
         return strava_activity_metadata
 
-    # Importing the Strava activity id into ``strava_activity_id`` would make Endurain think the activity is
+    # Importing the Strava activity id into ``strava_activity_id`` would make VeloTrace think the activity is
     # linked to Strava by the active linking mechanism, so it only goes in the import record. Media is
     # attached after the activity exists.
     strava_activity_metadata["name"] = row["Activity Name"]
@@ -192,7 +192,7 @@ def build_metadata_dict(
     # Needed for checking for duplicates within multi-file .fit file Strava bulk imports
     strava_activity_metadata["activity date"] = row["Activity Date"]
 
-    # Gear names in Endurain have all +'s swapped to spaces, thus the CSV's name needs the same.
+    # Gear names in VeloTrace have all +'s swapped to spaces, thus the CSV's name needs the same.
     activity_gear = (row["Activity Gear"] or "").replace("+", " ").strip()
     gear_ids = (users_existing_gear_nickname_to_id or {}).get(activity_gear) if activity_gear else None
     strava_activity_metadata["gear_id"] = gear_ids[0] if gear_ids else None
@@ -245,7 +245,7 @@ def build_import_dictionary(
 
 
 def does_activity_start_time_match_the_data_in_strava_activities_csv(
-    activity: activity_contracts.ActivityCore,  # A parsed activity about to be added to Endurain
+    activity: activity_contracts.ActivityCore,  # A parsed activity about to be added to VeloTrace
     # A dictionary containing parsed information from a Strava activities.csv file
     activity_metadata_dict: dict[str, Any],
 ) -> bool:
@@ -257,7 +257,7 @@ def does_activity_start_time_match_the_data_in_strava_activities_csv(
     start time of the activity's strava activities.csv file data.  If it does import.
 
     Formatting of times in the two files:
-        Activity start time - from Endurain activity parser: 2023-10-21T07:41:47
+        Activity start time - from VeloTrace activity parser: 2023-10-21T07:41:47
         Activity start time - from Strava activities.csv: Oct 21, 2023, 8:13:28 AM
 
     Returns: True if the start times match.  False if they do not.
@@ -267,14 +267,14 @@ def does_activity_start_time_match_the_data_in_strava_activities_csv(
     # than assuming either. Parsing this as a string unconditionally raised
     # TypeError once the contract started coercing, which failed the whole file
     # and sent every multi-activity .fit in a Strava export to the error dir.
-    endurain_parsed_file_start_date = core_timezone.to_utc_aware(activity.start_time)
-    if endurain_parsed_file_start_date is None:
+    velotrace_parsed_file_start_date = core_timezone.to_utc_aware(activity.start_time)
+    if velotrace_parsed_file_start_date is None:
         return False
     strava_csv_start_date = datetime.strptime(activity_metadata_dict["activity date"], _STRAVA_CSV_DATE_FORMAT)
     # Ensure both are tz-aware (or both naive) for comparison
     if strava_csv_start_date.tzinfo is None:
         strava_csv_start_date = strava_csv_start_date.replace(tzinfo=UTC)
-    return endurain_parsed_file_start_date == strava_csv_start_date
+    return velotrace_parsed_file_start_date == strava_csv_start_date
 
 
 def import_media_from_strava_bulk_export(

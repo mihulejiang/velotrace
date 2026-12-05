@@ -60,11 +60,11 @@
   "ssoAccountDisabled": "Tento účet je deaktivovaný",
   "ssoAutoCreateDisabled": "Automatické vytváranie účtov je vypnuté",
   "ssoEmailMissing": "Poskytovateľ identity nezdieľal e-mailovú adresu, takže sa nepodarilo vytvoriť účet. Požiadajte správcu, aby skontroloval e-mailové nastavenia poskytovateľa.",
-  "ssoEmailUnverified": "Poskytovateľ identity neoveril vašu e-mailovú adresu a Endurain potrebuje na prihlásenie overenú adresu. Overte e-mail u poskytovateľa identity a skúste to znova.",
+  "ssoEmailUnverified": "Poskytovateľ identity neoveril vašu e-mailovú adresu a VeloTrace potrebuje na prihlásenie overenú adresu. Overte e-mail u poskytovateľa identity a skúste to znova.",
   "ssoLinkByEmailDisabled": "Účet s týmto e-mailom už existuje a tento poskytovateľ identity nepripája účty podľa e-mailu. Prihláste sa heslom a potom pripojte poskytovateľa v Nastavenia → Zabezpečenie.",
   "ssoErrorUndefined": "Jednotné prihlásenie zlyhalo",
   "noLoginMethods": "Na tomto serveri nie sú povolené žiadne metódy prihlásenia",
-  "imageAlt": "Ilustrácia prihlásenia Endurain",
+  "imageAlt": "Ilustrácia prihlásenia VeloTrace",
   "tagline1": "Sleduj každý pohyb",
   "tagline2": "Vlastni každý okamih",
   "accountDeleted": {
@@ -73,7 +73,7 @@
     "backToLogin": "Späť na prihlásenie"
   },
   "onboarding": {
-    "title": "Nastavenie Endurain",
+    "title": "Nastavenie VeloTrace",
     "subtitle": "Vytvorte prvý účet správcu. Skopírujte inštalačný token z logu servera: hľadajte riadok obsahujúci setup_token.",
     "token": "Inštalačný token",
     "name": "Meno",

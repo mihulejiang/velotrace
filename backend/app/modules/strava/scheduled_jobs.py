@@ -1,6 +1,6 @@
 """The Strava module's scheduled work, declared by the module that owns it.
 
-The hourly deletion of the Strava data of users who revoked Endurain's access on Strava and did not
+The hourly deletion of the Strava data of users who revoked VeloTrace's access on Strava and did not
 relink within the grace period. Declared here so the composition root can collect it without
 ``core.scheduler`` importing a provider.
 """

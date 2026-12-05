@@ -13,7 +13,7 @@ export const BUILTIN_PROVIDER_ICONS = [
 
 export type BuiltinProviderIcon = (typeof BUILTIN_PROVIDER_ICONS)[number]
 
-/** The sentinel icon option meaning "upload an image to Endurain". */
+/** The sentinel icon option meaning "upload an image to VeloTrace". */
 export const UPLOADED_ICON = 'uploaded'
 
 /** Image types the backend accepts for an uploaded icon. */

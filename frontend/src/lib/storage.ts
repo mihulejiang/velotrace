@@ -1,4 +1,4 @@
-const PREFIX = 'endurain:'
+const PREFIX = 'velotrace:'
 const DEVICE_SCOPED_KEYS = new Set([`${PREFIX}theme`, `${PREFIX}locale`])
 
 /**

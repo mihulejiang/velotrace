@@ -89,7 +89,7 @@ def send_security_changed_email_for_event(event: Event) -> None:
             payload.user_id,
             payload.change.value,
             payload.idp_id,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
             access_type=payload.access_type,
         ),
@@ -110,7 +110,7 @@ def send_idp_linked_email_for_event(event: Event) -> None:
         payload.user_id,
         change,
         lambda db: account_security_service.prepare_security_change_email(
-            payload.user_id, change, payload.idp_id, core_config.settings.ENDURAIN_HOST, db
+            payload.user_id, change, payload.idp_id, core_config.settings.VELOTRACE_HOST, db
         ),
         mail,
     )
@@ -126,7 +126,7 @@ def send_password_reset_completed_email_for_event(event: Event) -> None:
         payload.user_id,
         change,
         lambda db: account_security_service.prepare_security_change_email(
-            payload.user_id, change, None, core_config.settings.ENDURAIN_HOST, db
+            payload.user_id, change, None, core_config.settings.VELOTRACE_HOST, db
         ),
         mail,
     )
@@ -142,7 +142,7 @@ def send_account_locked_email_for_event(event: Event) -> None:
         payload.user_id,
         change,
         lambda db: account_security_service.prepare_security_change_email(
-            payload.user_id, change, None, core_config.settings.ENDURAIN_HOST, db
+            payload.user_id, change, None, core_config.settings.VELOTRACE_HOST, db
         ),
         mail,
     )
@@ -158,7 +158,7 @@ def send_mfa_locked_email_for_event(event: Event) -> None:
         payload.user_id,
         change,
         lambda db: account_security_service.prepare_security_change_email(
-            payload.user_id, change, None, core_config.settings.ENDURAIN_HOST, db
+            payload.user_id, change, None, core_config.settings.VELOTRACE_HOST, db
         ),
         mail,
     )
@@ -174,7 +174,7 @@ def send_step_up_session_ended_email_for_event(event: Event) -> None:
         payload.user_id,
         change,
         lambda db: account_security_service.prepare_security_change_email(
-            payload.user_id, change, None, core_config.settings.ENDURAIN_HOST, db
+            payload.user_id, change, None, core_config.settings.VELOTRACE_HOST, db
         ),
         mail,
     )
@@ -190,7 +190,7 @@ def send_step_up_locked_email_for_event(event: Event) -> None:
         payload.user_id,
         change,
         lambda db: account_security_service.prepare_security_change_email(
-            payload.user_id, change, None, core_config.settings.ENDURAIN_HOST, db
+            payload.user_id, change, None, core_config.settings.VELOTRACE_HOST, db
         ),
         mail,
     )
@@ -211,7 +211,7 @@ def send_new_device_sign_in_email_for_event(event: Event) -> None:
             payload.ip_address,
             payload.method.value,
             payload.signed_in_at,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
         ),
         mail,
@@ -231,7 +231,7 @@ def send_backup_code_used_email_for_event(event: Event) -> None:
             payload.user_id,
             change,
             None,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
             backup_codes_remaining=payload.backup_codes_remaining,
         ),
@@ -249,7 +249,7 @@ def send_refresh_reuse_email_for_event(event: Event) -> None:
         payload.user_id,
         change,
         lambda db: account_security_service.prepare_security_change_email(
-            payload.user_id, change, None, core_config.settings.ENDURAIN_HOST, db
+            payload.user_id, change, None, core_config.settings.VELOTRACE_HOST, db
         ),
         mail,
     )
@@ -264,7 +264,7 @@ def send_admin_promoted_email_for_event(event: Event) -> None:
         payload.admin_user_id,
         users_events.USERS_ADMIN_PROMOTED,
         lambda db: account_security_service.prepare_admin_promoted_email(
-            payload.user_id, payload.admin_user_id, core_config.settings.ENDURAIN_HOST, db
+            payload.user_id, payload.admin_user_id, core_config.settings.VELOTRACE_HOST, db
         ),
         mail,
     )

@@ -1,6 +1,6 @@
 # 路线图
 
-VeloTrace 是 [Endurain](https://github.com/endurain-project/endurain) 的个人骑行向分支。这里只列本分支的方向，不是排期；没有写日期的条目都不代表承诺时间。
+这里只列 VeloTrace 的方向，不是排期；没有写日期的条目都不代表承诺时间。
 
 ## 已实现
 
@@ -12,8 +12,4 @@ VeloTrace 是 [Endurain](https://github.com/endurain-project/endurain) 的个人
 
 ## 不在计划内
 
-- 社交与通知：本分支已移除相关入口与残留界面，上游路线图中的帖子、评论、点赞、赛事、挑战与 ActivityPub 联邦也不跟进。
-
-## 上游
-
-- 本分支基于上游 Endurain v0.21.0，遵循 AGPL-3.0。本分支独有的数据库迁移单独放在 `backend/app/alembic/versions/velotrace/`，合并上游时见该目录的 README。
+- 社交与通知：已移除相关入口与残留界面，帖子、评论、点赞、赛事、挑战与 ActivityPub 联邦不在计划内。

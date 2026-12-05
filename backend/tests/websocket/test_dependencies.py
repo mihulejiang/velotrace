@@ -27,20 +27,20 @@ def _websocket(origin, allowed):
     return SimpleNamespace(headers=headers, app=SimpleNamespace(state=SimpleNamespace(cors_allow_origins=allowed)))
 
 
-@pytest.mark.parametrize("origin", [None, "https://endurain.example"])
+@pytest.mark.parametrize("origin", [None, "https://velotrace.example"])
 def test_an_allowed_or_absent_origin_passes(origin):
-    websocket_dependencies.require_allowed_origin(_websocket(origin, ["https://endurain.example"]))
+    websocket_dependencies.require_allowed_origin(_websocket(origin, ["https://velotrace.example"]))
 
 
 def test_a_foreign_origin_is_refused():
     with pytest.raises(WebSocketException) as err:
-        websocket_dependencies.require_allowed_origin(_websocket("https://evil.example", ["https://endurain.example"]))
+        websocket_dependencies.require_allowed_origin(_websocket("https://evil.example", ["https://velotrace.example"]))
 
     assert err.value.code == 1008
 
 
 def test_every_browser_origin_is_refused_when_none_are_configured():
-    websocket = _websocket("https://endurain.example", [])
+    websocket = _websocket("https://velotrace.example", [])
     del websocket.app.state.cors_allow_origins
 
     with pytest.raises(WebSocketException):

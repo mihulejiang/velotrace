@@ -60,11 +60,11 @@
   "ssoAccountDisabled": "Dieses Konto ist deaktiviert",
   "ssoAutoCreateDisabled": "Automatische Kontoerstellung ist deaktiviert",
   "ssoEmailMissing": "Der Identitätsanbieter hat keine E-Mail-Adresse übermittelt, daher konnte kein Konto erstellt werden. Bitte deinen Administrator, die E-Mail-Einstellungen des Anbieters zu prüfen.",
-  "ssoEmailUnverified": "Der Identitätsanbieter hat deine E-Mail-Adresse nicht bestätigt, und Endurain benötigt eine bestätigte Adresse, um dich anzumelden. Bestätige deine E-Mail-Adresse beim Identitätsanbieter und versuche es dann erneut.",
+  "ssoEmailUnverified": "Der Identitätsanbieter hat deine E-Mail-Adresse nicht bestätigt, und VeloTrace benötigt eine bestätigte Adresse, um dich anzumelden. Bestätige deine E-Mail-Adresse beim Identitätsanbieter und versuche es dann erneut.",
   "ssoLinkByEmailDisabled": "Ein Konto mit dieser E-Mail-Adresse existiert bereits, und dieser Identitätsanbieter verknüpft Konten nicht per E-Mail. Melde dich mit deinem Passwort an und verknüpfe den Anbieter dann unter Einstellungen → Sicherheit.",
   "ssoErrorUndefined": "Single Sign-On fehlgeschlagen",
   "noLoginMethods": "Auf diesem Server sind keine Anmeldemethoden aktiviert",
-  "imageAlt": "Endurain Anmelde-Illustration",
+  "imageAlt": "VeloTrace Anmelde-Illustration",
   "tagline1": "Jeden Schritt verfolgen",
   "tagline2": "Jeden Moment besitzen",
   "accountDeleted": {
@@ -73,7 +73,7 @@
     "backToLogin": "Zurück zur Anmeldung"
   },
   "onboarding": {
-    "title": "Endurain einrichten",
+    "title": "VeloTrace einrichten",
     "subtitle": "Erstelle das erste Administratorkonto. Kopiere das Setup-Token aus dem Serverprotokoll: Suche nach der Zeile, die setup_token enthält.",
     "token": "Setup-Token",
     "name": "Name",

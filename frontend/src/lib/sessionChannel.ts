@@ -1,4 +1,4 @@
-const CHANNEL_NAME = 'endurain:session'
+const CHANNEL_NAME = 'velotrace:session'
 const SESSION_ENDED = 'session-ended'
 
 let channel: BroadcastChannel | null | undefined

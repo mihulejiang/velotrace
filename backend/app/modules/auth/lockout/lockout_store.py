@@ -12,7 +12,7 @@ import core.hashing as core_hashing
 import core.key_derivation as core_key_derivation
 import modules.auth.lockout.contracts as lockout_contracts
 
-_AUTH_KEY_PREFIX = "endurain:auth"
+_AUTH_KEY_PREFIX = "velotrace:auth"
 
 
 def normalize_username_key(username: str) -> str:

@@ -1,4 +1,4 @@
-"""Request body size cap for the Endurain API.
+"""Request body size cap for the VeloTrace API.
 
 The upload validators check a file's size only after the framework has received the whole body and
 spooled it to disk, and nothing bounds a JSON body at all, so a client could fill the temporary volume or

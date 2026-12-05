@@ -18,7 +18,7 @@ logger = core_logger.get_logger(__name__)
 def get_orphaned_idp_session_tokens_page(
     after_id: uuid.UUID | None, limit: int, db: Session, *, user_id: uuid.UUID | None = None
 ) -> tuple[list[auth_identity_links_contracts.IdpSessionTokenRead], uuid.UUID | None]:
-    """Find the sign-ins in one window whose Endurain session no longer exists.
+    """Find the sign-ins in one window whose VeloTrace session no longer exists.
 
     Args:
         after_id: Keyset cursor; None reads from the first sign-in, otherwise only sign-ins with a greater id are read.

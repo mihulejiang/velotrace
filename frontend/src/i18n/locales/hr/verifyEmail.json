@@ -35,7 +35,7 @@
   "restoredTitle": "Prethodna adresa e-pošte je vraćena",
   "restoredBody": "Vaš račun ponovno koristi prethodnu adresu e-pošte, odjavljen je posvuda, a njegovi API ključevi su opozvani. Netko drugi možda zna vašu lozinku pa se prijavite i promijenite je sada ili upotrijebite poveznicu za zaboravljenu lozinku.",
   "notRestoredTitle": "Vaša prethodna adresa e-pošte nije mogla biti vraćena",
-  "notRestoredBody": "Promjena je prijavljena, vaš je račun odjavljen posvuda, a njegovi API ključevi opozvani. Drugi račun sada koristi vašu prethodnu adresu pa vaš račun zadržava novu. Obratite se svom Endurain administratoru i promijenite lozinku.",
+  "notRestoredBody": "Promjena je prijavljena, vaš je račun odjavljen posvuda, a njegovi API ključevi opozvani. Drugi račun sada koristi vašu prethodnu adresu pa vaš račun zadržava novu. Obratite se svom VeloTrace administratoru i promijenite lozinku.",
   "cancelInvalidTitle": "Ova poveznica više ne radi",
   "cancelInvalidBody": "Poveznica je nevažeća, istekla ili već iskorištena, ili je adresa e-pošte ponovno promijenjena nakon njezina slanja. Ako i dalje mislite da netko drugi ima pristup, prijavite se i promijenite lozinku.",
   "cancelError": "Nismo mogli otkazati promjenu. Pokušajte ponovno.",

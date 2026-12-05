@@ -16,7 +16,7 @@ The `sub` claim of access and refresh tokens is the user's UUID.
 
 Both tokens carry `client_type` (`web` or `mobile`), the client type of their session, and no `client_id`.
 
-A `401` is one of two kinds, told apart by its problem type. `urn:endurain:error:invalid-token` (`WWW-Authenticate: Bearer error="invalid_token"`) means only that the access token of a resource route is missing, expired or invalid: refresh once and replay the request. `urn:endurain:error:session-ended` (`WWW-Authenticate: Session`) is final and is answered for every refusal of `/auth/refresh` and for a dead pending sign-in at `/auth/mfa/verify` and `/auth/password-change`: clear the local session and sign in again, without a retry. A failed password sign-in is a plain `401` with `WWW-Authenticate: Session`, a scheme token that carries no parameters. `/auth/logout` never answers `401`.
+A `401` is one of two kinds, told apart by its problem type. `urn:velotrace:error:invalid-token` (`WWW-Authenticate: Bearer error="invalid_token"`) means only that the access token of a resource route is missing, expired or invalid: refresh once and replay the request. `urn:velotrace:error:session-ended` (`WWW-Authenticate: Session`) is final and is answered for every refusal of `/auth/refresh` and for a dead pending sign-in at `/auth/mfa/verify` and `/auth/password-change`: clear the local session and sign in again, without a retry. A failed password sign-in is a plain `401` with `WWW-Authenticate: Session`, a scheme token that carries no parameters. `/auth/logout` never answers `401`.
 
 #### Session Configuration
 
@@ -35,8 +35,8 @@ Token and session lifetimes are server settings, not environment variables. An a
 
 | Variable | Description | Default | Required |
 | -------- | ----------- | ------- | -------- |
-| `ENVIRONMENT` | Controls refresh cookie security for login, refresh, and OAuth/SSO token exchange. `production` and `demo` set the `Secure` flag on the refresh cookie and the OAuth/SSO session cookie, which requires Endurain to be served over HTTPS in those environments for login, session refresh, and SSO to work. | `production` | No |
-| `ALLOWED_REDIRECT_URIS` | Comma-separated exact redirect addresses allowed as SSO redirect targets (e.g., `com.endurain.endurain:/auth/sso/callback,nodomain.freeyourgadget.gadgetbridge://endurain/oauth/callback`). It is the only redirect allow-list: a redirect with a scheme must equal a listed address, and relative paths need no entry. The default is the callback of the Endurain mobile app; setting the variable replaces the default, so keep `com.endurain.endurain:/auth/sso/callback` in the list. The scheme is matched case-insensitively and the rest exactly, query string and fragment included. An `https` entry must be `https://host/path` (an Android App Link or iOS Universal Link) with a host, no user info and a valid port. Startup fails on an entry with `http`, `javascript`, `data`, `file`, `vbscript` or `blob`, with a control character, without a target, or with a malformed `https` address. An app listed here receives tokens with every scope the signing-in user holds, administrator scopes included, so list only apps you trust with the whole account. See [Redirect addresses](oauth-sso-pkce.md#redirect-schemes). | `com.endurain.endurain:/auth/sso/callback` | No |
+| `ENVIRONMENT` | Controls refresh cookie security for login, refresh, and OAuth/SSO token exchange. `production` and `demo` set the `Secure` flag on the refresh cookie and the OAuth/SSO session cookie, which requires VeloTrace to be served over HTTPS in those environments for login, session refresh, and SSO to work. | `production` | No |
+| `ALLOWED_REDIRECT_URIS` | Comma-separated exact redirect addresses allowed as SSO redirect targets (e.g., `com.example.app:/auth/sso/callback`). It is the only redirect allow-list: a redirect with a scheme must equal a listed address, and relative paths need no entry. Empty by default. The scheme is matched case-insensitively and the rest exactly, query string and fragment included. An `https` entry must be `https://host/path` (an Android App Link or iOS Universal Link) with a host, no user info and a valid port. Startup fails on an entry with `http`, `javascript`, `data`, `file`, `vbscript` or `blob`, with a control character, without a target, or with a malformed `https` address. An app listed here receives tokens with every scope the signing-in user holds, administrator scopes included, so list only apps you trust with the whole account. See [Redirect addresses](oauth-sso-pkce.md#redirect-schemes). | empty | No |
 | `SSRF_ALLOWED_HOSTS` | SSRF allowlist for admin-configured outbound calls (identity provider discovery, signing keys, token, userinfo and revocation calls, and the sign-in redirect). A listed host may also use plain `http://` for these; any other identity provider URL must use `https://`. Also covers the reverse-geocoding host and the map tile server used for activity thumbnails. Comma-separated list of exact hostnames (case-insensitive) and/or explicit IP CIDR ranges. Supports self-hosted identity providers on private networks, including shared address space such as Tailscale (`100.64.0.0/10`). Examples: `auth.internal.example.com` or `auth.internal.example.com,10.10.0.0/24,fd00::/64`. A wildcard, a malformed entry or a range wider than IPv4 /8 or IPv6 /32 is ignored with a startup warning. Every allowlisted outbound call is logged at INFO level for audit. | `` | No |
 
 #### Rate Limiting and Shared State
@@ -68,7 +68,7 @@ For web clients, the refresh token cookie is configured with:
 
 ## Security Scopes
 
-Endurain uses OAuth-style scopes to control API access. Each scope controls access to specific resource groups:
+VeloTrace uses OAuth-style scopes to control API access. Each scope controls access to specific resource groups:
 
 ### Available Scopes
 
@@ -122,7 +122,7 @@ All errors, including authentication and authorization failures, use one problem
 ### For OAuth/SSO Integration
 
 1. **Always use PKCE** - Required for OAuth/SSO login
-2. **Leave the `state` to the server** - The OAuth state is created and checked server-side and the `endurain_idp_binding` cookie binds it to the browser; the initiate route takes no `state` from the client
+2. **Leave the `state` to the server** - The OAuth state is created and checked server-side and the `velotrace_idp_binding` cookie binds it to the browser; the initiate route takes no `state` from the client
 3. **Implement proper redirect URL validation** - Prevents open redirects
 4. **Handle provider errors gracefully** with user-friendly messages
 5. **Support account linking** - Allow users to connect multiple providers

@@ -61,7 +61,7 @@ describe('StravaCallbackView', () => {
 
   it('explains a grant that lacks a required permission', async () => {
     completeStravaLink.mockRejectedValue(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:provider-scope-insufficient'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:provider-scope-insufficient'),
     )
 
     await mountView()

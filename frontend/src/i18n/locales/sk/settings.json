@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "E-mail",
-      "description": "Endurain odosiela e-maily na obnovenie hesla a registráciu cez SMTP server nakonfigurovaný v prostredí.",
+      "description": "VeloTrace odosiela e-maily na obnovenie hesla a registráciu cez SMTP server nakonfigurovaný v prostredí.",
       "configured": "E-mail je nakonfigurovaný.",
       "notConfigured": "E-mail nie je nakonfigurovaný:",
       "send": "Odoslať testovací e-mail",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Na potvrdenie napíšte {phrase}",
     "mfaEnrolment": {
       "title": "Nastavte dvojfaktorové overovanie",
-      "description": "Tento server vyžaduje dvojfaktorové overovanie. Nastavte ho, aby ste mohli ďalej používať Endurain, alebo sa odhláste.",
+      "description": "Tento server vyžaduje dvojfaktorové overovanie. Nastavte ho, aby ste mohli ďalej používať VeloTrace, alebo sa odhláste.",
       "done": "Dvojfaktorové overovanie je nastavené. Môžete pokračovať.",
       "continue": "Pokračovať",
       "signOut": "Odhlásiť sa"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Tajný kľúč klienta",
       "connectError": "Pripojenie k Strava sa nepodarilo. Skontrolujte svoje údaje a skúste to znova.",
-      "scopeError": "Strava nezískala všetky oprávnenia, ktoré Endurain potrebuje. Pripojte sa znova a nechajte všetky oprávnenia zaškrtnuté.",
+      "scopeError": "Strava nezískala všetky oprávnenia, ktoré VeloTrace potrebuje. Pripojte sa znova a nechajte všetky oprávnenia zaškrtnuté.",
       "completing": "Dokončovanie pripojenia Strava…",
       "linkSuccess": "Strava pripojená",
       "retrieveActivitiesTitle": "Načítať aktivity zo Strava",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Načítavanie vášho Strava vybavenia na pozadí…",
       "retrieveGearError": "Načítavanie Strava vybavenia sa nepodarilo spustiť. Skúste to znova.",
       "unlinkTitle": "Odpojiť Strava?",
-      "unlinkBody": "Endurain prestane importovať zo Strava a odstráni aktivity a vybavenie synchronizované zo Strava. Aktivity z iných zdrojov, vrátane nahraných exportných súborov Strava, zostanú zachované.",
+      "unlinkBody": "VeloTrace prestane importovať zo Strava a odstráni aktivity a vybavenie synchronizované zo Strava. Aktivity z iných zdrojov, vrátane nahraných exportných súborov Strava, zostanú zachované.",
       "unlinkSuccess": "Strava odpojená",
       "unlinkError": "Strava sa nepodarilo odpojiť. Skúste to znova.",
       "revokedNotice": "Prístup k Strava skončil {revokedAt}. Aktivity a vybavenie synchronizované so Strava budú odstránené {deletionAt}, ak sa znova nepripojíte."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Načítavanie vašich zdravotných údajov Garmin Connect na pozadí…",
       "retrieveHealthError": "Načítavanie zdravotných údajov Garmin Connect sa nepodarilo spustiť. Skúste to znova.",
       "unlinkTitle": "Odpojiť Garmin Connect?",
-      "unlinkBody": "Endurain prestane importovať z Garmin Connect. Vaše existujúce údaje zostanú zachované.",
+      "unlinkBody": "VeloTrace prestane importovať z Garmin Connect. Vaše existujúce údaje zostanú zachované.",
       "unlinkSuccess": "Garmin Connect odpojený",
       "unlinkError": "Garmin Connect sa nepodarilo odpojiť. Skúste to znova."
     },
@@ -1283,14 +1283,14 @@
         "failed": "Import nebol dokončený: {reason}"
       },
       "failure": {
-        "invalid_file": "archív nie je platným exportom Endurain. Nič sa neimportovalo.",
+        "invalid_file": "archív nie je platným exportom VeloTrace. Nič sa neimportovalo.",
         "too_large": "archív je príliš veľký. Nič sa neimportovalo.",
         "too_many_activities": "archív obsahuje príliš veľa aktivít. Nič sa neimportovalo.",
         "timed_out": "trval príliš dlho. Nič sa neimportovalo, takže to môžete skúsiť znova.",
         "files_incomplete": "vaše údaje boli importované, ale niektoré súbory chýbajú. Neimportujte ich znova, údaje by sa zduplikovali.",
         "processing_failed": "niečo sa pokazilo. Nič sa neimportovalo, takže to môžete skúsiť znova.",
         "wrong_account": "archív bol exportovaný z iného účtu. Nič sa neimportovalo.",
-        "older_version": "archív bol exportovaný staršou verziou Endurain. Nič sa neimportovalo."
+        "older_version": "archív bol exportovaný staršou verziou VeloTrace. Nič sa neimportovalo."
       }
     },
     "tabs": {

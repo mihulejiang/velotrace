@@ -1695,8 +1695,8 @@ def seed_v0_21(connection: Connection) -> None:
     seed_events(connection, ACTIVITY_EVENT_CASES, ACTIVITY_EVENT_METADATA, ACTIVITY_EVENT_PREFIX)
 
 
-#: The tables the VeloTrace revisions (``versions/velotrace/``) create. They follow upstream's last revision, so they
-#: come into being after every seed point of the chain and an upgraded install starts with them empty.
+#: The tables the VeloTrace revisions (``versions/velotrace/``) create. They follow the last ``v0_21_0`` revision, so
+#: they come into being after every seed point of the chain and an upgraded install starts with them empty.
 VELOTRACE_TABLES = ("footprint_photos", "activity_route_places", "activity_power_bests")
 
 

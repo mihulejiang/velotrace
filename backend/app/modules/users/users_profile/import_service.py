@@ -324,7 +324,7 @@ class ImportService:
         archived = user_data[0] if user_data else {}
         archived_id = archived.get("id")
         if isinstance(archived_id, int) and not isinstance(archived_id, bool):
-            raise ImportArchiveFromOlderVersionError("This archive was exported by an older Endurain version")
+            raise ImportArchiveFromOlderVersionError("This archive was exported by an older VeloTrace version")
         username, email = archived.get("username"), archived.get("email")
         if not username and not email:
             return

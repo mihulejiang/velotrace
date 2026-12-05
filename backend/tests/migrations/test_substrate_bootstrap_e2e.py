@@ -48,7 +48,7 @@ class TestBootstrapAgainstSqlite:
         assert jasil_migrations.db_revision(sqlite_engine) == jasil_migrations.head_revision()
 
     def test_adopts_a_legacy_schema_and_upgrades_it_to_the_jasil_names(self, sqlite_engine):
-        # What Endurain's own history leaves behind: the unprefixed baseline
+        # What VeloTrace's own history leaves behind: the unprefixed baseline
         # tables, no version table, none of the later revisions' additions.
         jasil_migrations.upgrade(sqlite_engine, "rev0001")
         with sqlite_engine.begin() as connection:
@@ -73,7 +73,7 @@ class TestBootstrapAgainstSqlite:
 
 class TestMigrationOwnership:
     def test_application_history_still_creates_the_substrate_tables(self):
-        """Legacy Endurain revisions remain available to existing installations."""
+        """Legacy VeloTrace revisions remain available to existing installations."""
         from pathlib import Path
 
         versions = Path("app/alembic/versions")

@@ -35,7 +35,7 @@
   "restoredTitle": "Az előző e-mail-cím visszaállítva",
   "restoredBody": "A fiókod ismét az előző e-mail-címét használja, mindenhol kijelentkeztettük, az API-kulcsait pedig visszavontuk. Lehet, hogy valaki más ismeri a jelszavadat, ezért jelentkezz be, és módosítsd most, vagy használd az elfelejtett jelszó hivatkozást.",
   "notRestoredTitle": "Az előző e-mail-címedet nem sikerült visszaállítani",
-  "notRestoredBody": "A módosítást jelentették, a fiókodból mindenhol kijelentkeztettük, az API-kulcsait pedig visszavontuk. Az előző címedet most már egy másik fiók használja, így a fiókod megtartja az újat. Fordulj az Endurain rendszergazdájához, és módosítsd a jelszavadat.",
+  "notRestoredBody": "A módosítást jelentették, a fiókodból mindenhol kijelentkeztettük, az API-kulcsait pedig visszavontuk. Az előző címedet most már egy másik fiók használja, így a fiókod megtartja az újat. Fordulj az VeloTrace rendszergazdájához, és módosítsd a jelszavadat.",
   "cancelInvalidTitle": "Ez a hivatkozás már nem működik",
   "cancelInvalidBody": "A hivatkozás érvénytelen, lejárt vagy már felhasználták, vagy az e-mail-címet a hivatkozás elküldése után újra módosították. Ha továbbra is úgy gondolod, hogy valaki más hozzáfér a fiókodhoz, jelentkezz be, és módosítsd a jelszavadat.",
   "cancelError": "Nem sikerült megszakítani a módosítást. Kérjük, próbáld újra.",

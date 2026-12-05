@@ -13,15 +13,15 @@ import modules.auth.api_keys.utils as api_keys_utils
 class TestGenerateApiKey:
     """Test suite for generate_api_key."""
 
-    def test_starts_with_endurain_prefix(self):
-        """Generated keys start with 'endurain_'."""
+    def test_starts_with_velotrace_prefix(self):
+        """Generated keys start with 'velotrace_'."""
         key = api_keys_utils.generate_api_key()
-        assert key.startswith("endurain_")
+        assert key.startswith("velotrace_")
 
     def test_sufficient_entropy(self):
         """Key random part is at least 32 characters long (≥ 256 bits)."""
         key = api_keys_utils.generate_api_key()
-        random_part = key[len("endurain_") :]
+        random_part = key[len("velotrace_") :]
         # token_urlsafe(32) produces 43 base64url chars
         assert len(random_part) >= 32
 
@@ -35,26 +35,26 @@ class TestHashApiKey:
 
     def test_returns_64_char_hex_string(self):
         """SHA-256 digest is 64 lowercase hex chars."""
-        raw_key = "endurain_sometoken"
+        raw_key = "velotrace_sometoken"
         result = api_keys_utils.hash_api_key(raw_key)
         assert len(result) == 64
         assert result == result.lower()
 
     def test_matches_stdlib_sha256(self):
         """hash_api_key matches a direct hashlib.sha256 call."""
-        raw_key = "endurain_knownvalue"
+        raw_key = "velotrace_knownvalue"
         expected = hashlib.sha256(raw_key.encode()).hexdigest()
         assert api_keys_utils.hash_api_key(raw_key) == expected
 
     def test_deterministic(self):
         """Same input always produces the same hash."""
-        raw_key = "endurain_deterministictest"
+        raw_key = "velotrace_deterministictest"
         assert api_keys_utils.hash_api_key(raw_key) == api_keys_utils.hash_api_key(raw_key)
 
     def test_different_inputs_different_hashes(self):
         """Different raw keys produce different hashes."""
-        h1 = api_keys_utils.hash_api_key("endurain_aaa")
-        h2 = api_keys_utils.hash_api_key("endurain_bbb")
+        h1 = api_keys_utils.hash_api_key("velotrace_aaa")
+        h2 = api_keys_utils.hash_api_key("velotrace_bbb")
         assert h1 != h2
 
 

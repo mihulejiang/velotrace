@@ -1,6 +1,6 @@
 {
   "title": "Søk",
-  "subtitle": "Finn brukere, aktiviteter og utstyr på tvers av Endurain.",
+  "subtitle": "Finn brukere, aktiviteter og utstyr på tvers av VeloTrace.",
   "placeholder": "Søk…",
   "clear": "Tøm søk",
   "scopes": {
@@ -25,7 +25,7 @@
     "skating": "Skøyting"
   },
   "idle": {
-    "title": "Søk i Endurain",
+    "title": "Søk i VeloTrace",
     "description": "Velg hva du vil lete etter, og begynn deretter å skrive for å se treff.",
     "usersDescription": "Skriv inn minst {min} tegn for å søke etter brukere."
   },

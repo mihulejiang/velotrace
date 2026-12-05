@@ -33,11 +33,11 @@ if not _db_password:
 # Define the database connection URL using environment variables
 db_url = URL.create(
     drivername="postgresql+psycopg",
-    username=os.environ.get("DB_USER", "endurain"),
+    username=os.environ.get("DB_USER", "velotrace"),
     password=_db_password,
     host=os.environ.get("DB_HOST", "postgres"),
     port=int(os.environ.get("DB_PORT", "5432")),
-    database=os.environ.get("DB_DATABASE", "endurain"),
+    database=os.environ.get("DB_DATABASE", "velotrace"),
 )
 
 #: Connections the pool keeps open, and extra ones it may open under load, per process.

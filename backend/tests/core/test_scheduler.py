@@ -14,13 +14,13 @@ class TestSchedulerJobId:
         from core.scheduler import _scheduler_job_id
 
         result = _scheduler_job_id("refresh Strava user tokens every 60 minutes")
-        assert result == "endurain_refresh_strava_user_tokens_every_60_minutes"
+        assert result == "velotrace_refresh_strava_user_tokens_every_60_minutes"
 
     def test_handles_single_word_description(self):
         from core.scheduler import _scheduler_job_id
 
         result = _scheduler_job_id("test")
-        assert result == "endurain_test"
+        assert result == "velotrace_test"
 
 
 class TestStartScheduler:
@@ -154,7 +154,7 @@ class TestAddSchedulerJob:
                 "interval",
                 minutes=60,
                 args=[True],
-                id="endurain_test_job_every_60_minutes",
+                id="velotrace_test_job_every_60_minutes",
                 replace_existing=True,
             )
             mock_log.info.assert_called_once()
@@ -351,14 +351,14 @@ class TestRunDueJob:
         marks_seen_while_running = []
 
         def operation():
-            marks_seen_while_running.append(platform.state.get("endurain:scheduler:last-run:sweep"))
+            marks_seen_while_running.append(platform.state.get("velotrace:scheduler:last-run:sweep"))
 
         with patch("core.scheduler.platform_runtime") as runtime:
             runtime.get_active_platform.return_value = platform
             run_due_job("sweep", 1440, operation)
 
         assert marks_seen_while_running == [None]
-        assert platform.state.get("endurain:scheduler:last-run:sweep") is not None
+        assert platform.state.get("velotrace:scheduler:last-run:sweep") is not None
 
     def test_an_unreachable_state_store_still_runs_the_job_under_its_lock(self):
         from core.scheduler import run_due_job
@@ -384,7 +384,7 @@ class TestRunDueJob:
             assert run_due_job("sweep", 5, operation) is None
 
         operation.assert_not_called()
-        assert platform.state.get("endurain:scheduler:last-run:sweep") is None
+        assert platform.state.get("velotrace:scheduler:last-run:sweep") is None
 
     async def test_an_async_job_is_due_once_per_interval_too(self):
         from core.scheduler import _run_due_async_job

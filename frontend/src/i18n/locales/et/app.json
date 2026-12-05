@@ -1,5 +1,5 @@
 {
-  "logoAlt": "Enduraini logo",
+  "logoAlt": "VeloTrace-i logo",
   "notFound": {
     "title": "Lehte ei leitud",
     "message": "Otsitavat lehte ei ole olemas või see on teisaldatud",
@@ -13,9 +13,9 @@
   },
   "configError": {
     "title": "Seadistusviga",
-    "message": "Rakendus ei saanud Enduraini backendiga ühendust. Tavaliselt põhjustab seda puuduv või valesti seadistatud keskkonnamuutuja ENDURAIN_HOST või see, et backend ei tööta.",
+    "message": "Rakendus ei saanud VeloTrace-i backendiga ühendust. Tavaliselt põhjustab seda puuduv või valesti seadistatud keskkonnamuutuja VELOTRACE_HOST või see, et backend ei tööta.",
     "notSet": "(määramata)",
-    "help": "Kontrolli, et ENDURAIN_HOST viitaks aadressile, kus sinu Enduraini eksemplar on kättesaadav (näiteks https://endurain.example.com) ja et backend töötab, seejärel laadi leht uuesti.",
+    "help": "Kontrolli, et VELOTRACE_HOST viitaks aadressile, kus sinu VeloTrace-i eksemplar on kättesaadav (näiteks https://velotrace.example.com) ja et backend töötab, seejärel laadi leht uuesti.",
     "reload": "Laadi uuesti"
   },
   "staleError": "Seda muudeti mujal, kui vaatasid seda, seetõttu ei salvestatud midagi. Praegune versioon on laaditud. Vaata see üle ja proovi uuesti.",

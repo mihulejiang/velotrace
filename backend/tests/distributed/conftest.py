@@ -8,11 +8,11 @@ mid-job and a lease outliving its handler. They are slow (a few minutes) and
 skipped unless every service below is configured, so the default ``pytest`` run
 and CI need none of them.
 
-    docker run -d --rm --name e-pg -e POSTGRES_USER=endurain -e POSTGRES_PASSWORD=test \\
-        -e POSTGRES_DB=endurain_test -p 55432:5432 postgres:18
+    docker run -d --rm --name e-pg -e POSTGRES_USER=velotrace -e POSTGRES_PASSWORD=test \\
+        -e POSTGRES_DB=velotrace_test -p 55432:5432 postgres:18
     docker run -d --rm --name e-redis -p 56379:6379 redis:7
     docker run -d --rm --name e-s3 -p 59090:9090 adobe/s3mock:latest
-    TEST_DATABASE_URL=postgresql+psycopg://endurain:test@localhost:55432/endurain_test \\
+    TEST_DATABASE_URL=postgresql+psycopg://velotrace:test@localhost:55432/velotrace_test \\
     TEST_REDIS_URL=redis://localhost:56379/0 \\
     TEST_S3_ENDPOINT_URL=http://localhost:59090 \\
         uv run pytest -m distributed
@@ -48,7 +48,7 @@ def cluster(request, tmp_path):
         database_url=os.environ["TEST_DATABASE_URL"],
         redis_url=os.environ["TEST_REDIS_URL"],
         s3_endpoint_url=os.environ["TEST_S3_ENDPOINT_URL"],
-        s3_bucket=os.environ.get("TEST_S3_BUCKET", "endurain-test"),
+        s3_bucket=os.environ.get("TEST_S3_BUCKET", "velotrace-test"),
     )
     deployment = Cluster(config, tmp_path, name=request.node.name)
     try:

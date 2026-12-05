@@ -1,5 +1,5 @@
 {
-  "logoAlt": "Logotip d'Endurain",
+  "logoAlt": "Logotip d'VeloTrace",
   "notFound": {
     "title": "Pàgina no trobada",
     "message": "La pàgina que cerques no existeix o s'ha mogut",
@@ -13,9 +13,9 @@
   },
   "configError": {
     "title": "Error de configuració",
-    "message": "L'aplicació no s'ha pogut connectar al backend d'Endurain. Això sol ser causat per una variable d'entorn ENDURAIN_HOST absent o mal configurada, o perquè el backend no s'està executant.",
+    "message": "L'aplicació no s'ha pogut connectar al backend d'VeloTrace. Això sol ser causat per una variable d'entorn VELOTRACE_HOST absent o mal configurada, o perquè el backend no s'està executant.",
     "notSet": "(sense definir)",
-    "help": "Comprova que ENDURAIN_HOST apunta a l'URL on la teva instància d'Endurain és accessible (per exemple https://endurain.example.com) i que el backend s'està executant; després, torna a carregar la pàgina.",
+    "help": "Comprova que VELOTRACE_HOST apunta a l'URL on la teva instància d'VeloTrace és accessible (per exemple https://velotrace.example.com) i que el backend s'està executant; després, torna a carregar la pàgina.",
     "reload": "Torna a carregar"
   },
   "staleError": "Això s'ha canviat en un altre lloc mentre ho estaves mirant, així que no s'ha desat res. S'ha carregat la versió actual. Revisa-la i torna-ho a provar.",

@@ -15,8 +15,8 @@ import modules.auth.login_audit.audit_actions as login_audit_actions
 
 _USER_ID = uuid.UUID(int=1)
 _SESSION_ID = uuid.UUID(int=7)
-INVALID_TOKEN = "urn:endurain:error:invalid-token"
-STEP_UP_FAILED = "urn:endurain:error:step-up-failed"
+INVALID_TOKEN = "urn:velotrace:error:invalid-token"
+STEP_UP_FAILED = "urn:velotrace:error:step-up-failed"
 # Three-part JWT signed with a different secret and already expired.
 STALE_JWT = (
     "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9."

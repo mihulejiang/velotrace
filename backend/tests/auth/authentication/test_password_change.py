@@ -320,7 +320,7 @@ class TestPasswordChangeRoute:
         response = _change(signin, challenge, password)
 
         assert response.status_code == 422
-        assert response.json()["type"] == f"urn:endurain:error:{code}"
+        assert response.json()["type"] == f"urn:velotrace:error:{code}"
         assert _credential(signin).password_change_required is True
         assert _sessions(signin) == 0
         assert _change(signin, challenge).status_code == 200

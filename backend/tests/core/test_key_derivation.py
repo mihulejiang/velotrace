@@ -29,7 +29,7 @@ class TestDeriveKey:
         with patch("core.key_derivation.core_config.read_secret", return_value=_SECRET):
             key = core_key_derivation.derive_key("jwt")
 
-        assert key == hmac.new(_SECRET.encode(), b"endurain:jwt", hashlib.sha256).hexdigest()
+        assert key == hmac.new(_SECRET.encode(), b"velotrace:jwt", hashlib.sha256).hexdigest()
 
     def test_differs_per_purpose_and_from_the_secret(self):
         with patch("core.key_derivation.core_config.read_secret", return_value=_SECRET):
@@ -67,7 +67,7 @@ class TestKeyList:
             keys = core_key_derivation.derive_keys("jwt")
 
         assert keys == tuple(
-            hmac.new(secret.encode(), b"endurain:jwt", hashlib.sha256).hexdigest() for secret in (_SECRET, "t" * 64)
+            hmac.new(secret.encode(), b"velotrace:jwt", hashlib.sha256).hexdigest() for secret in (_SECRET, "t" * 64)
         )
 
     def test_the_single_key_is_the_first(self):

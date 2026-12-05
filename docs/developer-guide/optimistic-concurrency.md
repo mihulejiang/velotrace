@@ -1,6 +1,6 @@
 # Versioned writes: ETag and If-Match
 
-This page explains how Endurain stops two clients from silently overwriting each other, and what a new resource must do to take part. The client-facing contract (what to send, which status you get) is in [Errors, concurrency and rate limits](../integrate/errors-and-limits.md#concurrent-edits-with-etag-and-if-match); read it first if you build on the API.
+This page explains how VeloTrace stops two clients from silently overwriting each other, and what a new resource must do to take part. The client-facing contract (what to send, which status you get) is in [Errors, concurrency and rate limits](../integrate/errors-and-limits.md#concurrent-edits-with-etag-and-if-match); read it first if you build on the API.
 
 ## The idea
 

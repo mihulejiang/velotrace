@@ -67,7 +67,7 @@ def schedule_provider_refresh() -> None:
     """Queue one provider refresh fan-out, so a restart catches up on what it missed."""
     core_scheduler.run_once(
         enqueue_provider_refreshes,
-        job_id="endurain_provider_refresh_oneshot",
+        job_id="velotrace_provider_refresh_oneshot",
         description="provider refresh fan-out",
         lock_name=REFRESH_FANOUT_LOCK_NAME,
     )

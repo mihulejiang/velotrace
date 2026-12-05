@@ -36,7 +36,7 @@ class TestHandler:
         self, session_local, get_platform, get_state, settings, prepare, send_email
     ):
         db = session_local.return_value.__enter__.return_value
-        settings.ENDURAIN_HOST = "https://example.test"
+        settings.VELOTRACE_HOST = "https://example.test"
         prepare.return_value = ("person@example.test", "subject", "<p>body</p>", "body")
         get_platform.return_value.mail = MagicMock()
 

@@ -125,7 +125,7 @@ describe('authGuard', () => {
       routeTo({ requiresAuth: false, guestOnly: true }, '/login', {
         sso: 'success',
         session_id: '42de30a8-8592-475b-96ba-8dc3d9406051',
-        redirect: 'endurain://auth/sso/callback',
+        redirect: 'velotrace://auth/sso/callback',
         external_redirect: 'true',
       }),
     )

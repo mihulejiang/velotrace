@@ -267,7 +267,7 @@ describe('UserApiKeysList', () => {
     await wrapper.get('form').trigger('submit')
     const { onError } = mocks.revokeMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }
 
-    onError(new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'))
+    onError(new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(
       i18n.global.t('settings.security.linked.invalidCredentials'),
@@ -282,7 +282,7 @@ describe('UserApiKeysList', () => {
     await wrapper.get('form').trigger('submit')
     const { onError } = mocks.revokeMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }
 
-    onError(new HttpError(404, 'Not Found', null, 'urn:endurain:error:not-found'))
+    onError(new HttpError(404, 'Not Found', null, 'urn:velotrace:error:not-found'))
     await flushPromises()
 
     expect(mocks.toastError).toHaveBeenCalledWith(

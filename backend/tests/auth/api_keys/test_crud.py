@@ -63,7 +63,7 @@ def test_create_api_key_stages_hashed_key(mock_db):
     data = api_keys_schema.UserApiKeyCreate(
         step_up={"current_password": "pw"}, name="CLI", scopes=["activities:upload"]
     )
-    raw_key = "endurain_12345678secret"
+    raw_key = "velotrace_12345678secret"
     expires_at = datetime.now(UTC) + timedelta(days=30)
     with (
         patch.object(api_keys_models, "UsersApiKeys", return_value=row) as constructor,

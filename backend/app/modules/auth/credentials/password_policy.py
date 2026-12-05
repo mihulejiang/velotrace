@@ -15,7 +15,7 @@ from pathlib import Path
 import modules.auth.credentials.contracts as credentials_contracts
 
 _BLOCKLIST_PATH = Path(__file__).parent / "data" / "password_blocklist.txt.gz"
-_APPLICATION_NAME = "endurain"
+_APPLICATION_NAME = "velotrace"
 
 #: Letters, digits and a few symbols that are easy to read and to type on most keyboards: none of ``0 O o 1 l I``,
 #: which look alike, and no symbol that needs a dead key or a modifier combination on some layouts (``^ ~ ` \ | " '``).

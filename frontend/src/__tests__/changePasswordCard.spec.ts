@@ -133,7 +133,7 @@ describe('ChangePasswordCard server refusals', () => {
 
   it('names the weak new password instead of blaming the current one on a 422', async () => {
     mutateAsync.mockRejectedValue(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:password-too-common'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:password-too-common'),
     )
     await submitFilled()
 
@@ -142,7 +142,7 @@ describe('ChangePasswordCard server refusals', () => {
 
   it('tells the user the new password is the current one', async () => {
     mutateAsync.mockRejectedValue(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:password-unchanged'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:password-unchanged'),
     )
     await submitFilled()
 
@@ -151,7 +151,7 @@ describe('ChangePasswordCard server refusals', () => {
 
   it('reports a refused step-up as a wrong current password', async () => {
     mutateAsync.mockRejectedValue(
-      new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'),
+      new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'),
     )
     await submitFilled()
 
@@ -162,7 +162,7 @@ describe('ChangePasswordCard server refusals', () => {
 
   it('falls back to the generic error for an unrelated 422', async () => {
     mutateAsync.mockRejectedValue(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:invalid-input'),
     )
     await submitFilled()
 
@@ -171,7 +171,7 @@ describe('ChangePasswordCard server refusals', () => {
 
   it('does not read a bare 400 as a wrong current password', async () => {
     mutateAsync.mockRejectedValue(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-input'),
     )
     await submitFilled()
 

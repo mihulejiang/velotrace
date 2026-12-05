@@ -20,7 +20,7 @@ describe('renderMarkdown', () => {
   })
 
   it('forces links to open safely in a new tab', () => {
-    const html = renderMarkdown('[endurain](https://example.com)')
+    const html = renderMarkdown('[velotrace](https://example.com)')
     expect(html).toContain('href="https://example.com"')
     expect(html).toContain('target="_blank"')
     expect(html).toContain('rel="noopener noreferrer"')

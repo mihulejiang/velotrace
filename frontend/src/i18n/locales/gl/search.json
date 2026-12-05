@@ -1,6 +1,6 @@
 {
   "title": "Buscar",
-  "subtitle": "Atopa usuarios, actividades e equipamento en Endurain.",
+  "subtitle": "Atopa usuarios, actividades e equipamento en VeloTrace.",
   "placeholder": "Buscar…",
   "clear": "Limpar busca",
   "scopes": {
@@ -25,7 +25,7 @@
     "skating": "Patinaxe"
   },
   "idle": {
-    "title": "Buscar en Endurain",
+    "title": "Buscar en VeloTrace",
     "description": "Escolle o que queres buscar e comeza a escribir para ver resultados.",
     "usersDescription": "Escribe polo menos {min} caracteres para buscar usuarios."
   },

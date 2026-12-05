@@ -105,7 +105,7 @@ class TestCreateUserApiKey:
         )
 
         assert response.status_code == 409
-        assert response.json()["type"] == "urn:endurain:error:api-key-limit"
+        assert response.json()["type"] == "urn:velotrace:error:api-key-limit"
 
     @patch("modules.auth.account_security.api_key_service.create_user_api_key")
     def test_create_user_api_key_success(
@@ -137,7 +137,7 @@ class TestCreateUserApiKey:
             last_used_at=None,
             created_at=now,
             is_active=True,
-            key="endurain_rawsecretkey",
+            key="velotrace_rawsecretkey",
         )
 
         payload = {
@@ -157,7 +157,7 @@ class TestCreateUserApiKey:
         assert response.status_code == 201
         data = response.json()
         assert "key" in data
-        assert data["key"] == "endurain_rawsecretkey"
+        assert data["key"] == "velotrace_rawsecretkey"
         assert data["scopes"] == ["activities:upload"]
         assert response.headers["cache-control"] == "no-store"
         assert response.headers["pragma"] == "no-cache"
@@ -603,7 +603,7 @@ class TestApiKeyResponseSafety:
             last_used_at=None,
             created_at=now,
             is_active=True,
-            key="endurain_rawsecretkey",
+            key="velotrace_rawsecretkey",
         )
 
         payload = {
@@ -620,9 +620,9 @@ class TestApiKeyResponseSafety:
 
         assert response.status_code == 201
         data = response.json()
-        assert data.get("key") == "endurain_rawsecretkey", "Raw key must appear in creation response"
+        assert data.get("key") == "velotrace_rawsecretkey", "Raw key must appear in creation response"
         # Count occurrences across all values, not just keys
-        raw_key_occurrences = sum(1 for v in data.values() if v == "endurain_rawsecretkey")
+        raw_key_occurrences = sum(1 for v in data.values() if v == "velotrace_rawsecretkey")
         assert raw_key_occurrences == 1, "Raw key must appear exactly once"
 
     @patch("modules.auth.account_security.api_key_service.create_user_api_key")
@@ -660,7 +660,7 @@ class TestApiKeyResponseSafety:
             last_used_at=None,
             created_at=now,
             is_active=True,
-            key="endurain_rawsecretkey",
+            key="velotrace_rawsecretkey",
         )
 
         payload = {

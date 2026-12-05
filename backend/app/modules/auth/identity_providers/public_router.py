@@ -308,7 +308,7 @@ def backchannel_logout(
     """Receive an OpenID Connect Back-Channel Logout request from an identity provider.
 
     Register this URL at the provider as its back-channel logout URI. The provider posts a signed `logout_token`
-    (`application/x-www-form-urlencoded`) when the user signs out there; Endurain verifies it against the provider's
+    (`application/x-www-form-urlencoded`) when the user signs out there; VeloTrace verifies it against the provider's
     signing keys and ends the sessions it names: those signed in under its `sid`, only the user's when a `sub` is
     named too, or every session the user signed in to through the provider when only a `sub` is named. A token is
     accepted once. The answer is 200 with no body when the sessions ended or none was signed in, and 400 when the

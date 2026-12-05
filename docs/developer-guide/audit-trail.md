@@ -1,6 +1,6 @@
 # Audit trail
 
-This page says which actions Endurain records in the audit trail, how a package declares and writes them, and what CI enforces. For retention, tamper evidence and signing, see [Audit trail](../getting-started/advanced-setup.md#audit-trail) in the setup guide.
+This page says which actions VeloTrace records in the audit trail, how a package declares and writes them, and what CI enforces. For retention, tamper evidence and signing, see [Audit trail](../getting-started/advanced-setup.md#audit-trail) in the setup guide.
 
 ## What the trail is for
 

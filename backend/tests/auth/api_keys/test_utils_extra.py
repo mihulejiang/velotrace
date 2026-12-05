@@ -10,14 +10,14 @@ class TestGenerateApiKey:
     """
 
     def test_generate_api_key_starts_with_prefix(self):
-        """Test that generated key starts with the 'endurain_' prefix."""
+        """Test that generated key starts with the 'velotrace_' prefix."""
         key = auth_api_keys_utils.generate_api_key()
-        assert key.startswith("endurain_")
+        assert key.startswith("velotrace_")
 
     def test_generate_api_key_length(self):
         """Test that generated key has expected minimum length."""
         key = auth_api_keys_utils.generate_api_key()
-        # "endurain_" (9 chars) + token_urlsafe(32) is at least 43 chars
+        # "velotrace_" (9 chars) + token_urlsafe(32) is at least 43 chars
         assert len(key) > 9
 
     def test_generate_api_key_uniqueness(self):
@@ -29,7 +29,7 @@ class TestGenerateApiKey:
     def test_generate_api_key_random_part_length(self):
         """Test that the random part has at least 40 characters (base64url of 32 bytes)."""
         key = auth_api_keys_utils.generate_api_key()
-        random_part = key[len("endurain_") :]
+        random_part = key[len("velotrace_") :]
         assert len(random_part) >= 40
 
 
@@ -40,28 +40,28 @@ class TestHashApiKey:
 
     def test_hash_api_key_returns_64_hex_chars(self):
         """Test that SHA-256 digest is 64 hexadecimal characters."""
-        digest = auth_api_keys_utils.hash_api_key("endurain_sometoken")
+        digest = auth_api_keys_utils.hash_api_key("velotrace_sometoken")
         assert len(digest) == 64
         assert all(c in "0123456789abcdef" for c in digest)
 
     def test_hash_api_key_deterministic(self):
         """Test that the same input always produces the same hash."""
-        raw_key = "endurain_testinput"
+        raw_key = "velotrace_testinput"
         digest1 = auth_api_keys_utils.hash_api_key(raw_key)
         digest2 = auth_api_keys_utils.hash_api_key(raw_key)
         assert digest1 == digest2
 
     def test_hash_api_key_different_inputs(self):
         """Test that different inputs produce different hashes."""
-        digest1 = auth_api_keys_utils.hash_api_key("endurain_keyA")
-        digest2 = auth_api_keys_utils.hash_api_key("endurain_keyB")
+        digest1 = auth_api_keys_utils.hash_api_key("velotrace_keyA")
+        digest2 = auth_api_keys_utils.hash_api_key("velotrace_keyB")
         assert digest1 != digest2
 
     def test_hash_api_key_known_value(self):
         """Test hash against a known SHA-256 value for correctness."""
         import hashlib
 
-        raw = "endurain_known_test_value"
+        raw = "velotrace_known_test_value"
         expected = hashlib.sha256(raw.encode()).hexdigest()
         assert auth_api_keys_utils.hash_api_key(raw) == expected
 

@@ -361,7 +361,7 @@ def create_app() -> FastAPI:
         # The schema is served where the documentation pages are, and the published API reference holds it otherwise.
         openapi_url="/openapi.json" if is_development_or_demo else None,
         title="VeloTrace",
-        summary="VeloTrace API for cycling route visualization and activity tracking (based on Endurain)",
+        summary="VeloTrace API for cycling route visualization and activity tracking (based on VeloTrace)",
         servers=OPENAPI_SERVERS,
         openapi_tags=OPENAPI_TAGS,
         version=core_config.API_VERSION,
@@ -400,10 +400,10 @@ def create_app() -> FastAPI:
             "http://localhost:8080",
             "http://localhost:5173",
             "http://localhost:5174",
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
         ]
     else:
-        cors_allow_origins = [core_config.settings.ENDURAIN_HOST]
+        cors_allow_origins = [core_config.settings.VELOTRACE_HOST]
 
     # The websocket handshake is not covered by CORS, so its route checks the same list.
     fastapi_app.state.cors_allow_origins = cors_allow_origins

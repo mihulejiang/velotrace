@@ -338,7 +338,7 @@ def transform_csv_shoe_gear_to_schema_gear(
 ) -> list[gears_schema.GearCreate]:
     """Turn parsed shoes CSV rows into gear to create.
 
-    Strava allows nameless shoes and Endurain does not, so each one gets the default
+    Strava allows nameless shoes and VeloTrace does not, so each one gets the default
     name plus the next number not taken by the user's gear or an earlier shoe.
 
     Args:

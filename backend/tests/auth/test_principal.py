@@ -81,9 +81,9 @@ class TestCredentialVariants:
 
     def test_api_key_cred_stores_id_and_prefix(self):
         """ApiKeyCred preserves api_key_id and key_prefix."""
-        cred = ApiKeyCred(api_key_id=_KEY_ID, key_prefix="endurain")
+        cred = ApiKeyCred(api_key_id=_KEY_ID, key_prefix="velotrace")
         assert cred.api_key_id == _KEY_ID
-        assert cred.key_prefix == "endurain"
+        assert cred.key_prefix == "velotrace"
 
     def test_session_cookie_cred_stores_session_id(self):
         """SessionCookieCred preserves session_id."""

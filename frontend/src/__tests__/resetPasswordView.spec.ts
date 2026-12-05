@@ -57,7 +57,7 @@ describe('ResetPasswordView weak password', () => {
 
   it('shows the specific message for a password built from the account details', async () => {
     confirmPasswordReset.mockRejectedValue(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:password-matches-account'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:password-matches-account'),
     )
     const wrapper = await submitFilled()
 
@@ -66,7 +66,7 @@ describe('ResetPasswordView weak password', () => {
 
   it('shows the specific message for the current password', async () => {
     confirmPasswordReset.mockRejectedValue(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:password-unchanged'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:password-unchanged'),
     )
     const wrapper = await submitFilled()
 
@@ -75,7 +75,7 @@ describe('ResetPasswordView weak password', () => {
 
   it('keeps the generic weak-password message for any other 422', async () => {
     confirmPasswordReset.mockRejectedValue(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:validation-failed'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:validation-failed'),
     )
     const wrapper = await submitFilled()
 
@@ -164,7 +164,7 @@ describe('ResetPasswordView token validation', () => {
 
   it('shows the invalid-link state when the token is refused', async () => {
     validatePasswordResetToken.mockRejectedValue(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-input'),
     )
     const wrapper = mount(ResetPasswordView, { global: { plugins: [i18n] } })
     await flushPromises()

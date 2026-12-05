@@ -1,12 +1,12 @@
 # Scaling and background jobs
 
-Endurain runs as a single process by default. This page explains the settings that change that: where shared state lives, how background work is delivered, and how to run extra web workers or a dedicated job worker.
+VeloTrace runs as a single process by default. This page explains the settings that change that: where shared state lives, how background work is delivered, and how to run extra web workers or a dedicated job worker.
 
 If you run one container with the default compose file, you do not need to change anything here.
 
 ## How background work flows
 
-Some work happens after a request returns: map thumbnails, reverse geocoding, retained source files, imports and notifications. Heart-rate zones are not stored; they are computed from your current max heart rate whenever an activity's streams are read. Endurain publishes an event when something happens (for example an activity is created), and independent subscribers react to it.
+Some work happens after a request returns: map thumbnails, reverse geocoding, retained source files, imports and notifications. Heart-rate zones are not stored; they are computed from your current max heart rate whenever an activity's streams are read. VeloTrace publishes an event when something happens (for example an activity is created), and independent subscribers react to it.
 
 | Mode | Setting | Behaviour |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Every derived-work subscriber also has a scheduled backfill, so a lost event is 
 
 How each module behaves, what is retried, what is dropped and what repairs it is in [Background work and failure handling](background-work-by-module.md). The [subscriber catalog](background-work-by-module.md#subscriber-catalog) lists every durable job by id, and [the same event, two deployments](background-work-by-module.md#the-same-event-two-deployments) walks one event through both modes.
 
-When an activity is stored, Endurain publishes an event such as `activity.created`. Subscribers (thumbnails, geocoding, notifications) react to it. Where the event goes depends on your settings.
+When an activity is stored, VeloTrace publishes an event such as `activity.created`. Subscribers (thumbnails, geocoding, notifications) react to it. Where the event goes depends on your settings.
 
 ### Default: one process
 
@@ -72,11 +72,11 @@ Replicas share no local state: rate limits, login lockout and pending MFA live i
 
 ### Live updates
 
-The browser keeps a WebSocket open to one API replica, and Endurain uses it only to say "something changed, refetch" (for example, a new notification). A process that notices the change, whether another replica or a dedicated worker, publishes that hint on a Redis channel that every replica listens to. The replica holding the user's socket passes it on; the others drop it.
+The browser keeps a WebSocket open to one API replica, and VeloTrace uses it only to say "something changed, refetch" (for example, a new notification). A process that notices the change, whether another replica or a dedicated worker, publishes that hint on a Redis channel that every replica listens to. The replica holding the user's socket passes it on; the others drop it.
 
 With the default single process there is no Redis involved and the hint is delivered in the same process. A hint is never the record: it is best-effort and can be lost, for example while a replica reconnects to Redis. Notifications are always saved first, and the interface also refreshes them every minute, when the connection comes back and when the notifications panel opens, so a lost hint only delays an update.
 
-The channel is called `endurain:realtime` and is shared by the whole Redis server, so two deployments on one server need separate Redis instances.
+The channel is called `velotrace:realtime` and is shared by the whole Redis server, so two deployments on one server need separate Redis instances.
 
 The `custom` profile is held to the same rule: if it declares more than one process (`WEB_WORKERS` above 1, or a dedicated job worker), startup refuses `memory://` state and events and a `noop://` lock.
 
@@ -118,7 +118,7 @@ The `custom` profile is held to the same rule: if it declares more than one proc
 
 ## Startup validation
 
-Endurain refuses to start on an inconsistent topology and names the variable at fault. It rejects:
+VeloTrace refuses to start on an inconsistent topology and names the variable at fault. It rejects:
 
 - `distributed` or `WEB_WORKERS>1` with state or events resolving to `memory://`;
 - `distributed` with `STORAGE_URI` unset or `local://`, because replicas do not share a disk;
@@ -129,7 +129,7 @@ Endurain refuses to start on an inconsistent topology and names the variable at 
 
 With `ENVIRONMENT=development` these become warnings instead.
 
-Endurain also refuses to start when `JOBS_LEASE_SECONDS` is below 45 (three worker heartbeats) or above 1800 (the longest a single job may run).
+VeloTrace also refuses to start when `JOBS_LEASE_SECONDS` is below 45 (three worker heartbeats) or above 1800 (the longest a single job may run).
 
 ## Recipes
 
@@ -153,13 +153,13 @@ REDIS_URL=redis://redis:6379/0
 Set `JOBS_RUN_IN_PROCESS_WORKER=false` for the API and for the worker alike. `REDIS_URL` is required: the API and the worker are separate processes and share state through it. Add a second service from the same image:
 
 ```yaml
-  endurain-worker:
+  velotrace-worker:
     image: ghcr.io/mihulejiang/velotrace:latest
     env_file: .env
     environment:
       APP_ROLE: worker
     depends_on:
-      - endurain
+      - velotrace
 ```
 
 The API applies database migrations at startup; the worker does not. A worker started earlier waits, logging that it is waiting, until the schema is current, then starts claiming jobs.
@@ -169,7 +169,7 @@ The API applies database migrations at startup; the worker does not. A worker st
 ```env
 DEPLOYMENT_PROFILE=distributed
 REDIS_URL=redis://redis:6379/0
-STORAGE_URI=s3://my-bucket/endurain
+STORAGE_URI=s3://my-bucket/velotrace
 LOCK_URI=postgres-advisory://
 JOBS_ENABLED=true
 ```
@@ -203,7 +203,7 @@ Each web process keeps its own database pool of up to 60 connections by default 
 
 ## Strava and Garmin Connect syncs
 
-Every hour Endurain queues one refresh job per user who has linked Strava or Garmin Connect, and each job syncs the last 24 hours for that user (and refreshes their Strava token first). A user whose previous refresh has not finished is skipped, so a backed-up queue does not grow. The same jobs back the "retrieve activities" buttons in settings, which return a job you can poll.
+Every hour VeloTrace queues one refresh job per user who has linked Strava or Garmin Connect, and each job syncs the last 24 hours for that user (and refreshes their Strava token first). A user whose previous refresh has not finished is skipped, so a backed-up queue does not grow. The same jobs back the "retrieve activities" buttons in settings, which return a job you can poll.
 
 - Each job is independent, so jobs are spread across workers, retried with backoff when durable jobs are enabled, and one slow account cannot hold up the others.
 - Strava's rate limits are per application. When one is hit, every process and replica stops calling Strava until it expires; the state is shared through `STATE_URI`.

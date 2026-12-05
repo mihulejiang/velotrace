@@ -49,7 +49,7 @@ def strava_link(
 
     Send the ``state``, ``code`` and ``scope`` Strava put on the callback. ``scope`` is the comma-separated
     list of permissions the user granted; a link whose grant lacks ``read``, ``profile:read_all`` or
-    ``activity:read_all`` is refused with 400 and ``urn:endurain:error:provider-scope-insufficient`` before
+    ``activity:read_all`` is refused with 400 and ``urn:velotrace:error:provider-scope-insufficient`` before
     the code is exchanged. Poll ``GET /jobs/{job_id}`` for the outcome. A second request while one is
     pending is answered 409.
     """

@@ -33,7 +33,7 @@ vi.mock('@/features/config/composables/usePublicServerSettings', () => ({
 }))
 
 vi.mock('@/features/config/composables/useAppConfig', () => ({
-  useAppConfig: () => ({ config: ref({ branding: { appName: 'Endurain' } }) }),
+  useAppConfig: () => ({ config: ref({ branding: { appName: 'VeloTrace' } }) }),
 }))
 
 vi.mock('@/features/auth/composables/useSsoLogin', () => ({
@@ -181,7 +181,7 @@ describe('LoginView password-change step', () => {
 
   it('returns to the sign-in form with a message when the challenge is refused', async () => {
     auth.changePassword.mockRejectedValue(
-      new HttpError(401, 'Unauthorized', null, 'urn:endurain:error:session-ended'),
+      new HttpError(401, 'Unauthorized', null, 'urn:velotrace:error:session-ended'),
     )
     const wrapper = mountView()
     await toPasswordChangeStep(wrapper)
@@ -195,7 +195,7 @@ describe('LoginView password-change step', () => {
 
   it('shows the reason a refused password gives and keeps the step', async () => {
     auth.changePassword.mockRejectedValue(
-      new HttpError(422, 'Unprocessable Content', null, 'urn:endurain:error:password-too-common'),
+      new HttpError(422, 'Unprocessable Content', null, 'urn:velotrace:error:password-too-common'),
     )
     const wrapper = mountView()
     await toPasswordChangeStep(wrapper)
@@ -208,7 +208,7 @@ describe('LoginView password-change step', () => {
 
   it('names a refusal that has no password reason', async () => {
     auth.changePassword.mockRejectedValue(
-      new HttpError(422, 'Unprocessable Content', null, 'urn:endurain:error:validation-failed'),
+      new HttpError(422, 'Unprocessable Content', null, 'urn:velotrace:error:validation-failed'),
     )
     const wrapper = mountView()
     await toPasswordChangeStep(wrapper)

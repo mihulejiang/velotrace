@@ -132,7 +132,7 @@ def _visible_to_requester_condition(followee_ids: Sequence[uuid.UUID] | None) ->
     """Build the non-owner activity visibility condition.
 
     Live Strava API data is owner-only under the Strava API Policy, regardless
-    of the activity's Endurain visibility. A Strava bulk-export file uploaded by
+    of the activity's VeloTrace visibility. A Strava bulk-export file uploaded by
     the user does not populate ``strava_activity_id`` and remains governed by
     the normal visibility rules.
 

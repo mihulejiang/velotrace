@@ -6,23 +6,23 @@ How to find out what went wrong. Start with the logs, then check background work
 
 Every API error includes a `request_id`, and the same id is in the server log (see [Errors, concurrency and rate limits](../integrate/errors-and-limits.md)). The id is also returned in the `X-Request-ID` header. Ask the user for the id from the failed response, then search the log for it.
 
-- In Docker: `docker compose logs endurain | grep <request_id>`
-- The server also writes JSON lines to `app.log` in `LOGS_DIR` (`/app/backend/logs` in the image, `/var/opt/endurain/backend/logs` on the host with the default compose file).
+- In Docker: `docker compose logs velotrace | grep <request_id>`
+- The server also writes JSON lines to `app.log` in `LOGS_DIR` (`/app/backend/logs` in the image, `/var/opt/velotrace/backend/logs` on the host with the default compose file).
 - Raise the detail with `LOG_LEVEL=debug` (or `trace`) and restart. Return it to `info` afterwards.
 
-## Endurain does not start
+## VeloTrace does not start
 
-Endurain refuses to start on an inconsistent configuration and names the setting at fault. Read the first error in the log. The cases are listed in [Scaling and background jobs](scaling-and-background-jobs.md#startup-validation); the common ones are:
+VeloTrace refuses to start on an inconsistent configuration and names the setting at fault. Read the first error in the log. The cases are listed in [Scaling and background jobs](scaling-and-background-jobs.md#startup-validation); the common ones are:
 
 - `WEB_WORKERS` above 1, or `DEPLOYMENT_PROFILE=distributed`, without Redis for state and events.
 - `distributed` with local storage.
 - A job worker with `JOBS_LEASE_SECONDS` below 45.
 
-A missing `SECRET_KEY`, `FERNET_KEY`, `DB_PASSWORD` or `ENDURAIN_HOST`, a `FERNET_KEY` with an invalid or empty entry in its comma-separated list, a `SECRET_KEY` with an empty entry in its comma-separated list, an entry shorter than 32 characters or an entry with fewer than 10 distinct characters, or an `ENVIRONMENT` other than `production`, `demo` or `development` also stops the start. So does a `SECRET_KEY`, `FERNET_KEY` or `DB_PASSWORD` that is still the example value published in `.env.example`; generate a new one with `openssl rand -hex 32` (`SECRET_KEY`, `DB_PASSWORD`) or `openssl rand -base64 32` (`FERNET_KEY`).
+A missing `SECRET_KEY`, `FERNET_KEY`, `DB_PASSWORD` or `VELOTRACE_HOST`, a `FERNET_KEY` with an invalid or empty entry in its comma-separated list, a `SECRET_KEY` with an empty entry in its comma-separated list, an entry shorter than 32 characters or an entry with fewer than 10 distinct characters, or an `ENVIRONMENT` other than `production`, `demo` or `development` also stops the start. So does a `SECRET_KEY`, `FERNET_KEY` or `DB_PASSWORD` that is still the example value published in `.env.example`; generate a new one with `openssl rand -hex 32` (`SECRET_KEY`, `DB_PASSWORD`) or `openssl rand -base64 32` (`FERNET_KEY`).
 
 ## You cannot sign in
 
-- **After the first start:** the `ENDURAIN_HOST` value must match the URL you open, including `https` once a reverse proxy is in place. See [Quick start](quick-start.md#visit-the-site).
+- **After the first start:** the `VELOTRACE_HOST` value must match the URL you open, including `https` once a reverse proxy is in place. See [Quick start](quick-start.md#visit-the-site).
 - **Behind a reverse proxy:** set `BEHIND_PROXY=true` and `TRUSTED_PROXIES` to your proxy, otherwise client addresses and secure cookies are wrong. The container refuses to start when `BEHIND_PROXY=true` and `TRUSTED_PROXIES` has no usable entry; the log says so.
 - **Single sign-on problems:** see the troubleshooting section of [Single Sign-On](../features/single-sign-on.md).
 - **Too many attempts:** after repeated failures an account or address is locked out for a while, and the API answers `429` with a `Retry-After` header.
@@ -81,4 +81,4 @@ Each web process keeps up to 60 database connections. If requests time out waiti
 
 ## Still stuck
 
-Open an issue on [GitHub](https://github.com/endurain-project/endurain/issues) with the Endurain version, your deployment shape, the relevant log lines (with secrets removed) and the `request_id` if you have one.
+Open an issue on [GitHub](https://github.com/mihulejiang/velotrace/issues) with the VeloTrace version, your deployment shape, the relevant log lines (with secrets removed) and the `request_id` if you have one.

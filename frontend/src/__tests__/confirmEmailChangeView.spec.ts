@@ -83,7 +83,7 @@ describe('ConfirmEmailChangeView', () => {
     [404, 'not-found'],
   ])('shows the invalid-link error, without a retry, on %i', async (status, code) => {
     confirmEmailChange.mockRejectedValue(
-      new HttpError(status, 'Refused', null, `urn:endurain:error:${code}`),
+      new HttpError(status, 'Refused', null, `urn:velotrace:error:${code}`),
     )
     const wrapper = await mountView()
     await wrapper.get('button').trigger('click')
@@ -96,7 +96,7 @@ describe('ConfirmEmailChangeView', () => {
 
   it('says the address is taken on a 409', async () => {
     confirmEmailChange.mockRejectedValue(
-      new HttpError(409, 'Conflict', null, 'urn:endurain:error:conflict'),
+      new HttpError(409, 'Conflict', null, 'urn:velotrace:error:conflict'),
     )
     const wrapper = await mountView()
     await wrapper.get('button').trigger('click')

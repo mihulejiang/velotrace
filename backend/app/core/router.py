@@ -106,7 +106,7 @@ class HealthResponse(BaseModel):
 _HEALTH_RETRY_AFTER_SECONDS = 5
 
 #: Key the health probe reads. It is never written, so the probe leaves nothing in the backend.
-_STATE_PROBE_KEY = "endurain:health:probe"
+_STATE_PROBE_KEY = "velotrace:health:probe"
 
 
 #: How old the latest sealed checkpoint, or how recent a failed refusal-row write, may be before the audit

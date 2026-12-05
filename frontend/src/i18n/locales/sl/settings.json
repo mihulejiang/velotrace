@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "E-pošta",
-      "description": "Endurain pošilja e-pošto za ponastavitev gesla in registracijo prek strežnika SMTP, nastavljenega v okolju.",
+      "description": "VeloTrace pošilja e-pošto za ponastavitev gesla in registracijo prek strežnika SMTP, nastavljenega v okolju.",
       "configured": "E-pošta je nastavljena.",
       "notConfigured": "E-pošta ni nastavljena:",
       "send": "Pošlji testno e-pošto",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Za potrditev vnesi {phrase}",
     "mfaEnrolment": {
       "title": "Nastavi dvostopenjsko avtentikacijo",
-      "description": "Ta strežnik zahteva dvostopenjsko avtentikacijo. Nastavi jo, da lahko še naprej uporabljaš Endurain, ali pa se odjavi.",
+      "description": "Ta strežnik zahteva dvostopenjsko avtentikacijo. Nastavi jo, da lahko še naprej uporabljaš VeloTrace, ali pa se odjavi.",
       "done": "Dvostopenjska avtentikacija je nastavljena. Lahko nadaljuješ.",
       "continue": "Nadaljuj",
       "signOut": "Odjavi se"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Skrivnost stranke",
       "connectError": "Ni se bilo mogoče povezati s Strava. Prosim, preveri podatke in poskusi znova.",
-      "scopeError": "Strava ni prejela vseh dovoljenj, ki jih Endurain potrebuje. Povežite se znova in pustite vsa dovoljenja označena.",
+      "scopeError": "Strava ni prejela vseh dovoljenj, ki jih VeloTrace potrebuje. Povežite se znova in pustite vsa dovoljenja označena.",
       "completing": "Dokončevanje Strava povezave…",
       "linkSuccess": "Strava povezana",
       "retrieveActivitiesTitle": "Pridobi Strava aktivnosti",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Pridobivanje Strava opreme v ozadju…",
       "retrieveGearError": "Pridobivanja Strava opreme ni bilo mogoče začeti. Prosim, poskusi znova.",
       "unlinkTitle": "Odklopi Strava?",
-      "unlinkBody": "Endurain bo prenehal uvoziti iz Strave in izbrisal aktivnosti in opremo, sinhronizirane iz Strave. Aktivnosti iz drugih virov, vključno z naloženimi izvoznimi datotekami Strave, bodo ohranjene.",
+      "unlinkBody": "VeloTrace bo prenehal uvoziti iz Strave in izbrisal aktivnosti in opremo, sinhronizirane iz Strave. Aktivnosti iz drugih virov, vključno z naloženimi izvoznimi datotekami Strave, bodo ohranjene.",
       "unlinkSuccess": "Strava odklopljena",
       "unlinkError": "Strave ni bilo mogoče odklopiti. Prosim, poskusi znova.",
       "revokedNotice": "Dostop do Strave se je končal {revokedAt}. Aktivnosti in oprema, sinhronizirane s Stravo, bodo izbrisane {deletionAt}, če se ne povežete znova."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Pridobivanje Garmin Connect zdravstvenih podatkov v ozadju…",
       "retrieveHealthError": "Pridobivanja Garmin Connect zdravstvenih podatkov ni bilo mogoče začeti. Prosim, poskusi znova.",
       "unlinkTitle": "Odklopi Garmin Connect?",
-      "unlinkBody": "Endurain bo prenehal uvažati iz Garmin Connect. Obstoječi podatki so ohranjeni.",
+      "unlinkBody": "VeloTrace bo prenehal uvažati iz Garmin Connect. Obstoječi podatki so ohranjeni.",
       "unlinkSuccess": "Garmin Connect odklopljen",
       "unlinkError": "Garmin Connect ni bilo mogoče odklopiti. Prosim, poskusi znova."
     },
@@ -1283,14 +1283,14 @@
         "failed": "Uvoz ni bil dokončan: {reason}"
       },
       "failure": {
-        "invalid_file": "arhiv ni veljaven izvoz Endurain. Nič ni bilo uvoženo.",
+        "invalid_file": "arhiv ni veljaven izvoz VeloTrace. Nič ni bilo uvoženo.",
         "too_large": "arhiv je prevelik. Nič ni bilo uvoženo.",
         "too_many_activities": "arhiv vsebuje preveč aktivnosti. Nič ni bilo uvoženo.",
         "timed_out": "trajal je predolgo. Nič ni bilo uvoženo, zato lahko poskusiš znova.",
         "files_incomplete": "tvoji podatki so bili uvoženi, vendar nekaj datotek manjka. Ne uvozi jih znova, ker bi se podatki podvojili.",
         "processing_failed": "nekaj je šlo narobe. Nič ni bilo uvoženo, zato lahko poskusiš znova.",
         "wrong_account": "arhiv je bil izvožen iz drugega računa. Nič ni bilo uvoženo.",
-        "older_version": "arhiv je izvozila starejša različica Endurain. Nič ni bilo uvoženo."
+        "older_version": "arhiv je izvozila starejša različica VeloTrace. Nič ni bilo uvoženo."
       }
     },
     "tabs": {

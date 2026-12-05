@@ -18,7 +18,7 @@ import { ifMatchHeaders, rowVersion } from '@/services/ifMatch'
 import { toStepUpWire } from '@/features/security/services/security'
 
 /** Problem type of an edit refused because it would activate a user who awaits approval. */
-export const APPROVAL_PENDING_TYPE = 'urn:endurain:error:approval-pending'
+export const APPROVAL_PENDING_TYPE = 'urn:velotrace:error:approval-pending'
 
 /**
  * Maps a raw `UserRead` payload to the clean {@link ManagedUser} model — the

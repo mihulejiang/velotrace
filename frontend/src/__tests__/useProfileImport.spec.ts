@@ -135,7 +135,7 @@ describe('profile import composables', () => {
         409,
         'Conflict',
         null,
-        'urn:endurain:error:conflict',
+        'urn:velotrace:error:conflict',
         null,
         [],
         null,

@@ -1,4 +1,4 @@
-# Endurain
+# VeloTrace
 
 Self-hosted fitness tracking application.
 Backend: Python 3.13, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, and the `jasil` platform package.
@@ -9,8 +9,8 @@ Deployment: Docker multi-stage image (amd64, arm64).
 
 | Working on | Read |
 | --- | --- |
-| Backend code or tests | `.agents/skills/endurain-backend/SKILL.md` |
-| Frontend code or tests | `.agents/skills/endurain-frontend/SKILL.md` |
+| Backend code or tests | `.agents/skills/velotrace-backend/SKILL.md` |
+| Frontend code or tests | `.agents/skills/velotrace-frontend/SKILL.md` |
 | Fixing a bug, failing test or CI failure | `.agents/skills/debugging/SKILL.md` |
 | Commit messages and PRs | `.agents/skills/conventional-commits/SKILL.md` |
 | Writing or editing a skill | `.agents/skills/skill-authoring/SKILL.md` |
@@ -109,7 +109,7 @@ npm run gen:api      # after backend API changes
 - A client-editable resource is versioned: reads carry an `ETag`, `PUT`/`PATCH` require `If-Match` (`core_dependencies.IfMatch`), a stale write is 412, and an HTTP route never accepts `*` (`docs/developer-guide/optimistic-concurrency.md`).
 - Nothing blocks an API request: provider calls, large uploads, exports and bulk deletes run as a job or bounded pool and answer 202, and no database session stays open across a network call.
 - A route that names another user (`{user_id}`) requires an admin scope or checks ownership against `CurrentUserId`; `users:read` and `profile` belong to every user.
-- State shared across requests or replicas (rate limits, OAuth state, tickets, claims) goes through the platform `StateProvider`, never a module-level dict, lock or cache; review against `.agents/skills/endurain-backend/references/scaling-review.md`.
+- State shared across requests or replicas (rate limits, OAuth state, tickets, claims) goes through the platform `StateProvider`, never a module-level dict, lock or cache; review against `.agents/skills/velotrace-backend/references/scaling-review.md`.
 - A security-relevant change or refusal (auth, credentials, admin actions, integrations, data leaving or entering, who can see data) writes an audit row as `docs/developer-guide/audit-trail.md` says; `details` never hold a value or a secret.
 - A provider rate-limit response becomes `TooManyRequestsError` with `retry_at`, so ingestion defers the work instead of burning retries.
 - A route follows `docs/developer-guide/http-api.md`; `backend/tests/architecture/test_api_contract.py` enforces it, and its registers of existing violations only shrink.

@@ -16,7 +16,7 @@ import modules.auth.identity_providers.id_token_service as id_token_service
 
 KID = "logout-key"
 ISS = "https://idp.example.com"
-AUD = "endurain-client"
+AUD = "velotrace-client"
 JWKS_URI = "https://idp.example.com/jwks"
 EVENT = "http://schemas.openid.net/event/backchannel-logout"
 

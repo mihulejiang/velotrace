@@ -1,6 +1,6 @@
 {
   "title": "Haku",
-  "subtitle": "Etsi käyttäjiä, aktiviteetteja ja varusteita Endurainista.",
+  "subtitle": "Etsi käyttäjiä, aktiviteetteja ja varusteita VeloTrace-ista.",
   "placeholder": "Hae…",
   "clear": "Tyhjennä haku",
   "scopes": {
@@ -25,7 +25,7 @@
     "skating": "Luistelu"
   },
   "idle": {
-    "title": "Hae Endurainista",
+    "title": "Hae VeloTrace-ista",
     "description": "Valitse mitä etsit ja ala kirjoittaa nähdäksesi osumat.",
     "usersDescription": "Kirjoita vähintään {min} merkkiä hakeaksesi käyttäjiä."
   },

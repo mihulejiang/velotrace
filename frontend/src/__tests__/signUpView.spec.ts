@@ -154,7 +154,7 @@ describe('SignUpView weak password', () => {
     requireVerification.value = false
     requestSignUp.mockReset()
     requestSignUp.mockRejectedValue(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:password-too-common'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:password-too-common'),
     )
     const wrapper = await mountFilled()
     await wrapper.get('input[name="new-password"]').setValue('long-enough-pass')
@@ -170,7 +170,7 @@ describe('SignUpView weak password', () => {
     requireVerification.value = false
     requestSignUp.mockReset()
     requestSignUp.mockRejectedValue(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:invalid-input'),
     )
     const wrapper = await mountFilled()
     await wrapper.get('input[name="new-password"]').setValue('long-enough-pass')
@@ -199,7 +199,7 @@ describe('SignUpView throttling', () => {
         status,
         'Too Many Requests',
         null,
-        `urn:endurain:error:${code}`,
+        `urn:velotrace:error:${code}`,
         null,
         [],
         wait,

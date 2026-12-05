@@ -200,7 +200,7 @@ def test_a_logout_leaves_the_identity_provider_tokens_of_the_users_other_session
 
 
 class TestLogoutEndsTheProviderSessionLast:
-    """The Endurain session is ended and committed before the provider's endpoint is resolved."""
+    """The VeloTrace session is ended and committed before the provider's endpoint is resolved."""
 
     @staticmethod
     def _logout(client_type, db, *, events, end_session="request", url="https://idp.example.com/out"):
@@ -231,7 +231,7 @@ class TestLogoutEndsTheProviderSessionLast:
         assert events == ["read", "delete", "commit", "resolve"]
         assert result == "https://idp.example.com/out"
         read.assert_called_once_with(_SESSION_ID, mock_db)
-        resolve.assert_called_once_with("request", f"{core_config.settings.ENDURAIN_HOST}/login")
+        resolve.assert_called_once_with("request", f"{core_config.settings.VELOTRACE_HOST}/login")
 
     def test_a_mobile_client_gets_no_return_address(self, mock_db):
         _, _, resolve = self._logout(auth_constants.ClientType.MOBILE, mock_db, events=[])

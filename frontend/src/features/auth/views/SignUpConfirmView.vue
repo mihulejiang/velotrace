@@ -25,8 +25,8 @@ import { compose, required } from '@/utils/validators'
 
 type Status = 'password' | 'success' | 'error' | 'resend'
 
-const EMAIL_VERIFICATION_DISABLED_TYPE = 'urn:endurain:error:email-verification-disabled'
-const SIGN_UP_DISABLED_TYPE = 'urn:endurain:error:permission-denied'
+const EMAIL_VERIFICATION_DISABLED_TYPE = 'urn:velotrace:error:email-verification-disabled'
+const SIGN_UP_DISABLED_TYPE = 'urn:velotrace:error:permission-denied'
 
 /** Form field shape backing the choose-password form. */
 interface ChoosePasswordValues {

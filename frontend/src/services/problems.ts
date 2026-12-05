@@ -1,7 +1,7 @@
 import { HttpError } from '@/services/http'
 
 /** Prefix every API problem type URN shares. */
-const PROBLEM_PREFIX = 'urn:endurain:error:'
+const PROBLEM_PREFIX = 'urn:velotrace:error:'
 
 /**
  * Whether an error is an API problem of one of the given kinds. Branch on this rather than on the

@@ -47,7 +47,7 @@
 
 - `points` are oldest first, one per moment at which any stream has a sample. A field is `null` where that stream has no sample at that moment; the package does not interpolate.
 - Times are UTC. A Strava stream timed in seconds from the start is placed using the activity's `start_time`.
-- `web_url` is built from `ENDURAIN_HOST`, so a tool can link back to the ride.
+- `web_url` is built from `VELOTRACE_HOST`, so a tool can link back to the ride.
 
 ## Compatibility
 

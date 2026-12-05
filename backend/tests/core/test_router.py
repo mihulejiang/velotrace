@@ -309,7 +309,7 @@ class TestUnknownApiPath(_FileResponseTestMixin):
         mock.assert_not_called()
         assert response.status_code == 404
         assert response.headers["content-type"].startswith("application/problem+json")
-        assert response.json()["type"] == "urn:endurain:error:not-found"
+        assert response.json()["type"] == "urn:velotrace:error:not-found"
 
     def test_the_bare_api_prefix_is_a_404_too(self, tmp_path):
         with patch("core.router.core_utils.return_frontend_index") as mock:
@@ -346,7 +346,7 @@ class TestWellKnownPaths(_FileResponseTestMixin):
         mock.assert_not_called()
         assert response.status_code == 404
         assert response.headers["content-type"].startswith("application/problem+json")
-        assert response.json()["type"] == "urn:endurain:error:not-found"
+        assert response.json()["type"] == "urn:velotrace:error:not-found"
 
     def test_a_path_that_only_starts_like_well_known_still_gets_the_app(self, tmp_path):
         with patch("core.router.core_utils.return_frontend_index") as mock:

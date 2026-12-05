@@ -1,6 +1,6 @@
 # VeloTrace
 
-VeloTrace 是基于开源自托管运动追踪平台 [Endurain](https://github.com/endurain-project/endurain)（v0.21.0）二次开发的个人骑行平台。保留 Strava / Garmin Connect 同步与 GPX / FIT / TCX 上传，界面以骑行为中心重排，新增**热力图与探索**、**活动详情三向联动分析**、**训练负荷**、**骑行海报与骑行影片**，并可与 VeloCut 互通。社交与通知功能已移除。
+VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同步与 GPX / FIT / TCX 上传，界面以骑行为中心，提供**热力图与探索**、**活动详情三向联动分析**、**训练负荷**、**骑行海报与骑行影片**，并可与 VeloCut 互通。
 
 **在线演示与下载**：<https://mihulejiang.github.io/velotrace/>（演示是网页版的真实界面，数据为合成示例，只读）。
 
@@ -36,7 +36,7 @@ VeloTrace 是基于开源自托管运动追踪平台 [Endurain](https://github.c
 - **骑行实况（`/activity/:id/film`）**：根据轨迹、遥测和途中照片自动生成剪辑脚本，3D 卫星地形镜头，在浏览器内导出 MP4（30 / 60 帧）；纪录片 / 卡点快剪 / 爬坡专题模板、时间轴编辑、本机配乐卡点、沿途地名；可按录制时间融合运动相机实拍片段（含 VeloCut 导出的高光）。视频与配乐只在浏览器内处理，不上传。
 - **同路线对比（`/activity/:id/compare`）与回顾影片（`/film/recap`）**：对比影片自动选出同路线的另一次骑行同场竞速；回顾影片支持年度、时间范围和多日旅行三种模式。
 
-### 6. 数据同步与导入（Endurain 原生能力）
+### 6. 数据同步与导入（VeloTrace 原生能力）
 - **Strava 自动同步**（OAuth2 授权）
 - **Garmin Connect 同步**
 - **手动批量上传**：支持 `.gpx`、`.fit`、`.tcx` 轨迹文件
@@ -68,7 +68,7 @@ VeloTrace 是基于开源自托管运动追踪平台 [Endurain](https://github.c
 ### 1. 准备环境变量
 
 ```bash
-# 复制环境变量模板并按需修改数据库密码、SECRET_KEY 与 ENDURAIN_HOST
+# 复制环境变量模板并按需修改数据库密码、SECRET_KEY 与 VELOTRACE_HOST
 cp .env.example .env
 ```
 
@@ -138,7 +138,7 @@ backend/
 │   ├── activity/eddington_*.py                       # Eddington 数
 │   ├── activity_power_bests/                         # 各时长最佳功率、功率曲线、定时补算
 │   └── activity_ride_package/                        # 给 VeloCut 的骑行数据包接口
-├── app/alembic/versions/velotrace/                   # 本 fork 独有迁移（18–21），合并上游前先读其 README
+├── app/alembic/versions/velotrace/                   # v0.21 基线之后新增的迁移（18–21），见其 README
 └── tests/activities/                                 # 热力图、ride-package 等测试
 
 frontend/src/features/
@@ -161,7 +161,7 @@ npm run check
 npm run build-only
 
 # 后端接口变更后，从运行中的服务重新生成前端 OpenAPI TypeScript 类型
-ENDURAIN_OPENAPI_SOURCE=http://localhost:8080/openapi.json npm run gen:api
+VELOTRACE_OPENAPI_SOURCE=http://localhost:8080/openapi.json npm run gen:api
 
 # 后端单元测试（需 Python 3.13；python-magic 依赖系统库 libmagic，宿主机缺失时在容器内运行）
 cd backend
@@ -176,7 +176,6 @@ uv run pytest tests/activities/test_heatmap.py
 
 ---
 
-## 上游项目与开源协议
+## 开源协议
 
-- 本项目基于 [endurain-project/endurain](https://github.com/endurain-project/endurain) 构建，遵循 **[AGPL-3.0](./LICENSE)** 开源协议。
-- Endurain® 商标归原作者 João Vitória Silva 所有，详情见 [TRADEMARK.md](./TRADEMARK.md)。
+- 本项目遵循 **[AGPL-3.0](./LICENSE)** 开源协议。

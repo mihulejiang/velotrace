@@ -73,7 +73,7 @@ describe('MfaCard refused step-up', () => {
         })
       }
       return Promise.reject(
-        new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'),
+        new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'),
       )
     })
   })

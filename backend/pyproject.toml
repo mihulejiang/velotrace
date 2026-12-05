@@ -1,8 +1,8 @@
 [project]
 name = "velotrace"
 version = "1.0.0"
-description = "VeloTrace API — cycling route 3D visualization and activity analytics (based on Endurain)"
-authors = [{name = "João Vitória Silva", email = "joao@endurain.com"}]
+description = "VeloTrace API — cycling route 3D visualization and activity analytics"
+authors = [{name = "mihulejiang"}]
 # readme intentionally omitted — internal app, not published to PyPI
 requires-python = ">=3.13,<4.0"
 dependencies = [
@@ -96,7 +96,7 @@ docs = [
 [tool.uv]
 required-version = "0.13.9"
 exclude-newer = "7 days"
-# jasil and safeuploads are first-party (endurain-project) and published through
+# jasil and safeuploads are published through
 # PyPI Trusted Publishing with PEP 740 attestations, so they are exempt from the
 # quarantine the cutoff applies to third-party releases. Every other dependency
 # keeps it.
@@ -233,7 +233,7 @@ select = [
     "D",      # pydocstyle; see per-file-ignores for the exempt paths
 ]
 ignore = [
-    "B008",   # do not perform function calls in argument defaults (FastAPI Depends/Query) — tracked in https://github.com/endurain-project/endurain/issues/653
+    "B008",   # do not perform function calls in argument defaults (FastAPI Depends/Query)
 ]
 
 [tool.ruff.lint.pydocstyle]

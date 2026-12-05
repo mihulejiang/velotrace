@@ -1,6 +1,6 @@
 {
   "title": "Hledat",
-  "subtitle": "Najděte uživatele, aktivity a vybavení napříč Endurain.",
+  "subtitle": "Najděte uživatele, aktivity a vybavení napříč VeloTrace.",
   "placeholder": "Hledat…",
   "clear": "Vymazat hledání",
   "scopes": {
@@ -25,7 +25,7 @@
     "skating": "Bruslení"
   },
   "idle": {
-    "title": "Hledat v Endurain",
+    "title": "Hledat v VeloTrace",
     "description": "Vyberte, co chcete najít, a začněte psát, abyste viděli shody.",
     "usersDescription": "Pro hledání uživatelů zadejte alespoň {min} znaky."
   },

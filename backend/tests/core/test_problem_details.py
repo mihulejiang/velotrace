@@ -63,7 +63,7 @@ class TestProblemDocumentShape:
         assert resp.status_code == 404
         assert resp.headers["content-type"].startswith(core_problem_details.PROBLEM_CONTENT_TYPE)
         body = resp.json()
-        assert body["type"] == "urn:endurain:error:not-found"
+        assert body["type"] == "urn:velotrace:error:not-found"
         assert body["title"] == "Not Found"
         assert body["status"] == 404
         assert body["detail"] == "Activity 7 not found"
@@ -91,7 +91,7 @@ class TestProblemDocumentShape:
         assert response.headers["www-authenticate"] == authenticate
         assert response.headers["content-type"].startswith(core_problem_details.PROBLEM_CONTENT_TYPE)
         assert response.json() == {
-            "type": "urn:endurain:error:unauthorized",
+            "type": "urn:velotrace:error:unauthorized",
             "title": "Unauthorized",
             "status": 401,
             "detail": "Bearer token expired" if authenticate == "Bearer" else "API key expired",
@@ -105,7 +105,7 @@ class TestProblemDocumentShape:
         assert resp.status_code == 403
         assert resp.headers["content-type"].startswith(core_problem_details.PROBLEM_CONTENT_TYPE)
         body = resp.json()
-        assert body["type"] == "urn:endurain:error:forbidden"
+        assert body["type"] == "urn:velotrace:error:forbidden"
         assert body["detail"] == "Nope"
 
     def test_structured_http_exception_detail_is_flattened(self):
@@ -115,7 +115,7 @@ class TestProblemDocumentShape:
         assert body["status"] == 413
         assert body["detail"] == "Too big"
         # The helper's own code becomes the type, not a nested object.
-        assert body["type"] == "urn:endurain:error:file-size-exceeded"
+        assert body["type"] == "urn:velotrace:error:file-size-exceeded"
 
     def test_validation_error_keeps_detail_a_string(self):
         """FastAPI's default 422 makes ``detail`` a list for this one status."""
@@ -124,7 +124,7 @@ class TestProblemDocumentShape:
         assert resp.status_code == 422
         body = resp.json()
         assert isinstance(body["detail"], str)
-        assert body["type"] == "urn:endurain:error:validation-failed"
+        assert body["type"] == "urn:velotrace:error:validation-failed"
         assert body["errors"][0]["field"].endswith("count")
         assert body["errors"][0]["message"]
 
@@ -161,18 +161,18 @@ class TestErrorCodesAreStable:
     @pytest.mark.parametrize(
         ("error", "expected_type", "expected_status"),
         [
-            (core_exceptions.NotFoundError, "urn:endurain:error:not-found", 404),
-            (core_exceptions.PermissionDeniedError, "urn:endurain:error:permission-denied", 403),
-            (core_exceptions.InvalidInputError, "urn:endurain:error:invalid-input", 400),
-            (core_exceptions.InvalidMfaCodeError, "urn:endurain:error:invalid-mfa-code", 400),
-            (core_exceptions.EmailVerificationDisabledError, "urn:endurain:error:email-verification-disabled", 403),
-            (core_exceptions.MfaEnrolmentRequiredError, "urn:endurain:error:mfa-enrolment-required", 403),
-            (core_exceptions.LastSignInMethodError, "urn:endurain:error:last-sign-in-method", 409),
-            (core_exceptions.LastAdministratorError, "urn:endurain:error:last-administrator", 409),
-            (core_exceptions.ConflictError, "urn:endurain:error:conflict", 409),
-            (core_exceptions.UnsupportedFormatError, "urn:endurain:error:unsupported-format", 415),
-            (core_exceptions.UnsupportedMediaTypeError, "urn:endurain:error:unsupported-media-type", 415),
-            (core_exceptions.ProcessingError, "urn:endurain:error:internal-error", 500),
+            (core_exceptions.NotFoundError, "urn:velotrace:error:not-found", 404),
+            (core_exceptions.PermissionDeniedError, "urn:velotrace:error:permission-denied", 403),
+            (core_exceptions.InvalidInputError, "urn:velotrace:error:invalid-input", 400),
+            (core_exceptions.InvalidMfaCodeError, "urn:velotrace:error:invalid-mfa-code", 400),
+            (core_exceptions.EmailVerificationDisabledError, "urn:velotrace:error:email-verification-disabled", 403),
+            (core_exceptions.MfaEnrolmentRequiredError, "urn:velotrace:error:mfa-enrolment-required", 403),
+            (core_exceptions.LastSignInMethodError, "urn:velotrace:error:last-sign-in-method", 409),
+            (core_exceptions.LastAdministratorError, "urn:velotrace:error:last-administrator", 409),
+            (core_exceptions.ConflictError, "urn:velotrace:error:conflict", 409),
+            (core_exceptions.UnsupportedFormatError, "urn:velotrace:error:unsupported-format", 415),
+            (core_exceptions.UnsupportedMediaTypeError, "urn:velotrace:error:unsupported-media-type", 415),
+            (core_exceptions.ProcessingError, "urn:velotrace:error:internal-error", 500),
         ],
     )
     def test_type_urn_and_status(self, error, expected_type, expected_status):
@@ -225,7 +225,7 @@ class TestDatabaseErrorBoundary:
         assert resp.status_code == 500
         assert resp.headers["content-type"].startswith(core_problem_details.PROBLEM_CONTENT_TYPE)
         body = resp.json()
-        assert body["type"] == "urn:endurain:error:internal-error"
+        assert body["type"] == "urn:velotrace:error:internal-error"
         assert body["status"] == 500
 
     def test_the_statement_and_parameters_are_not_disclosed(self):
@@ -251,7 +251,7 @@ class TestInvalidTokenError:
 
         assert response.status_code == 401
         assert response.headers["www-authenticate"] == 'Bearer error="invalid_token"'
-        assert response.json()["type"] == "urn:endurain:error:invalid-token"
+        assert response.json()["type"] == "urn:velotrace:error:invalid-token"
         assert response.json()["detail"] == "Token is expired."
 
     def test_request_without_token_gets_a_bare_challenge(self):
@@ -259,9 +259,9 @@ class TestInvalidTokenError:
 
         assert response.status_code == 401
         assert response.headers["www-authenticate"] == "Bearer"
-        assert response.json()["type"] == "urn:endurain:error:invalid-token"
+        assert response.json()["type"] == "urn:velotrace:error:invalid-token"
 
     def test_other_unauthorized_errors_keep_their_own_type(self):
         response = self._raising_client(core_exceptions.UnauthenticatedError("Wrong password")).get("/token")
 
-        assert response.json()["type"] == "urn:endurain:error:unauthorized"
+        assert response.json()["type"] == "urn:velotrace:error:unauthorized"

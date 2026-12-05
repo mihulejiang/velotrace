@@ -4,7 +4,7 @@ A clear description of the change.
 
 ## Feature freeze note
 
-Endurain is currently in a temporary feature freeze.
+VeloTrace is currently in a temporary feature freeze.
 
 Preferred PRs during this period:
 

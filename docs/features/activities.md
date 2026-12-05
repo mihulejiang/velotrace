@@ -1,6 +1,6 @@
 # Activities
 
-An activity is one recorded workout. This page covers what Endurain shows for one, how you find activities, and what you can change. For getting activities in, see [Importing data](importing.md) and [Integrations](integrations.md). For who can see them, see [Sharing, privacy and followers](sharing-and-privacy.md).
+An activity is one recorded workout. This page covers what VeloTrace shows for one, how you find activities, and what you can change. For getting activities in, see [Importing data](importing.md) and [Integrations](integrations.md). For who can see them, see [Sharing, privacy and followers](sharing-and-privacy.md).
 
 ## Where activities come from
 
@@ -35,7 +35,7 @@ Elevation is smoothed when the activity is stored, so the chart and the elevatio
 
 ### Heart-rate zones
 
-Zones are computed when you open the activity, not stored, so changing your maximum heart rate updates old activities too. The boundaries are 60, 70, 80 and 90 % of your maximum heart rate. The maximum is the value in your profile; without one, Endurain uses 220 minus your age from your birthdate. Without either there are no zones.
+Zones are computed when you open the activity, not stored, so changing your maximum heart rate updates old activities too. The boundaries are 60, 70, 80 and 90 % of your maximum heart rate. The maximum is the value in your profile; without one, VeloTrace uses 220 minus your age from your birthdate. Without either there are no zones.
 
 ## Finding activities
 

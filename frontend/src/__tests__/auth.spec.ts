@@ -419,9 +419,9 @@ describe('auth store', () => {
   })
 
   it('clears user-scoped storage while preserving device preferences on logout', async () => {
-    localStorage.setItem('endurain:activity-draft', JSON.stringify({ name: 'Morning ride' }))
-    localStorage.setItem('endurain:theme', JSON.stringify('dark'))
-    localStorage.setItem('endurain:locale', JSON.stringify('en'))
+    localStorage.setItem('velotrace:activity-draft', JSON.stringify({ name: 'Morning ride' }))
+    localStorage.setItem('velotrace:theme', JSON.stringify('dark'))
+    localStorage.setItem('velotrace:locale', JSON.stringify('en'))
     vi.mocked(loginWithPassword).mockResolvedValue(tokenResponse)
     vi.mocked(fetchCurrentUser).mockResolvedValue(authUser)
     vi.mocked(logoutSession).mockResolvedValue({ idp_logout_url: null })
@@ -430,9 +430,9 @@ describe('auth store', () => {
     await auth.login('demo', 'password123')
     await auth.logout()
 
-    expect(localStorage.getItem('endurain:activity-draft')).toBeNull()
-    expect(localStorage.getItem('endurain:theme')).toBe(JSON.stringify('dark'))
-    expect(localStorage.getItem('endurain:locale')).toBe(JSON.stringify('en'))
+    expect(localStorage.getItem('velotrace:activity-draft')).toBeNull()
+    expect(localStorage.getItem('velotrace:theme')).toBe(JSON.stringify('dark'))
+    expect(localStorage.getItem('velotrace:locale')).toBe(JSON.stringify('en'))
   })
 
   it('clears auth state on session expiry and reports the prior status', async () => {

@@ -104,7 +104,7 @@ describe('SignUpConfirmView', () => {
 
   it('keeps the form and shows the policy error on a 422', async () => {
     confirmSignUp.mockRejectedValueOnce(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:validation-failed'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:validation-failed'),
     )
     const wrapper = await mountView()
     await submitPassword(wrapper)
@@ -115,7 +115,7 @@ describe('SignUpConfirmView', () => {
 
   it('names the minimum when the server refuses a password that is too short', async () => {
     confirmSignUp.mockRejectedValueOnce(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:password-too-short'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:password-too-short'),
     )
     const wrapper = await mountView()
     await submitPassword(wrapper)
@@ -134,7 +134,7 @@ describe('SignUpConfirmView', () => {
 
   it('shows the invalid-link error and offers a new email when the link is refused', async () => {
     confirmSignUp.mockRejectedValue(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-input'),
     )
     resendSignUpVerification.mockResolvedValue({ next_step: 'check_email' })
     const wrapper = await mountView()
@@ -153,10 +153,10 @@ describe('SignUpConfirmView', () => {
 
   it('tells the user to wait when resending is rate limited', async () => {
     confirmSignUp.mockRejectedValue(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-input'),
     )
     resendSignUpVerification.mockRejectedValue(
-      new HttpError(429, 'Too Many Requests', null, 'urn:endurain:error:too-many-requests'),
+      new HttpError(429, 'Too Many Requests', null, 'urn:velotrace:error:too-many-requests'),
     )
     const wrapper = await mountView()
     await submitPassword(wrapper)
@@ -170,7 +170,7 @@ describe('SignUpConfirmView', () => {
 
   it('says email verification is off when the server has it disabled', async () => {
     confirmSignUp.mockRejectedValue(
-      new HttpError(403, 'Forbidden', null, 'urn:endurain:error:email-verification-disabled'),
+      new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:email-verification-disabled'),
     )
     const wrapper = await mountView()
     await submitPassword(wrapper)
@@ -180,7 +180,7 @@ describe('SignUpConfirmView', () => {
 
   it('says sign-up is turned off, without offering a resend, when the server refuses the confirmation', async () => {
     confirmSignUp.mockRejectedValue(
-      new HttpError(403, 'Forbidden', null, 'urn:endurain:error:permission-denied'),
+      new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:permission-denied'),
     )
     const wrapper = await mountView()
     await submitPassword(wrapper)
@@ -194,7 +194,7 @@ describe('SignUpConfirmView', () => {
     route.query = {}
     route.hash = ''
     resendSignUpVerification.mockRejectedValue(
-      new HttpError(403, 'Forbidden', null, 'urn:endurain:error:permission-denied'),
+      new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:permission-denied'),
     )
     const wrapper = await mountView()
 

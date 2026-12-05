@@ -147,7 +147,7 @@ describe('LinkedAccountsCard unlink', () => {
     await dialog.get('form').trigger('submit')
     const { onError } = mocks.unlink.mock.calls[0]![1] as { onError: (e: unknown) => void }
 
-    onError(new HttpError(409, 'Conflict', null, 'urn:endurain:error:last-sign-in-method'))
+    onError(new HttpError(409, 'Conflict', null, 'urn:velotrace:error:last-sign-in-method'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(
       i18n.global.t('settings.security.linked.lastMethodError'),

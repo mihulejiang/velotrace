@@ -73,7 +73,7 @@ describe('security mappers', () => {
 
   it('maps MFA setup (drops the app name)', () => {
     expect(
-      mapMfaSetup({ secret: 'SEC', qr_code: 'data:image/png;base64,AAA', app_name: 'Endurain' }),
+      mapMfaSetup({ secret: 'SEC', qr_code: 'data:image/png;base64,AAA', app_name: 'VeloTrace' }),
     ).toEqual({ secret: 'SEC', qrCode: 'data:image/png;base64,AAA' })
   })
 
@@ -142,7 +142,7 @@ describe('security service requests', () => {
     vi.mocked(apiFetch).mockResolvedValue({
       secret: 'SEC',
       qr_code: 'data:image/png;base64,AAA',
-      app_name: 'Endurain',
+      app_name: 'VeloTrace',
     })
 
     expect(await setupMfa()).toEqual({ secret: 'SEC', qrCode: 'data:image/png;base64,AAA' })

@@ -24,7 +24,7 @@ SESSION_ID = uuid.UUID("11111111-2222-3333-4444-555555555555")
 OTHER_IDP_ID = uuid.uuid4()
 HOST = "https://app.example.com"
 AUD = "client-id-123"
-NATIVE = "com.endurain.endurain:/auth/sso/callback"
+NATIVE = "com.velotrace.velotrace:/auth/sso/callback"
 
 
 @pytest.fixture

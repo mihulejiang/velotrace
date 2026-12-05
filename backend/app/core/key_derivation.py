@@ -55,7 +55,7 @@ def derive_keys(purpose: str) -> tuple[str, ...]:
     if not raw_secrets:
         return ()
     return tuple(
-        hmac.new(secret.encode(), f"endurain:{purpose}".encode(), hashlib.sha256).hexdigest()
+        hmac.new(secret.encode(), f"velotrace:{purpose}".encode(), hashlib.sha256).hexdigest()
         for secret in core_config.parse_key_list(raw_secrets, "SECRET_KEY")
     )
 

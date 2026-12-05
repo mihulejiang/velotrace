@@ -32,7 +32,7 @@ def _oidc_client() -> identity_providers_oidc_client.OidcClientService:
 
 def _authorization_service() -> identity_providers_authorization.AuthorizationService:
     """Build the service that starts provider flows at this entrypoint."""
-    return identity_providers_authorization.AuthorizationService(_oidc_client(), core_config.settings.ENDURAIN_HOST)
+    return identity_providers_authorization.AuthorizationService(_oidc_client(), core_config.settings.VELOTRACE_HOST)
 
 
 def get_identity_provider(idp_id: uuid.UUID, db: Session) -> identity_providers_contracts.IdentityProviderState | None:
@@ -71,13 +71,13 @@ def issue_link_ticket(state: StateProvider, authorization_url: str, browser_bind
         browser_binding: The secret the redeeming browser keeps in a cookie.
 
     Returns:
-        The Endurain URL the app opens in the system browser.
+        The VeloTrace URL the app opens in the system browser.
     """
     ticket = identity_providers_link_tickets.LinkTicketStore(state).issue(
         identity_providers_contracts.LinkTicket(authorization_url=authorization_url, browser_binding=browser_binding)
     )
     return identity_providers_utils.append_query_params(
-        f"{core_config.settings.ENDURAIN_HOST}{core_config.ROOT_PATH}/public/idp/link", {"ticket": ticket}
+        f"{core_config.settings.VELOTRACE_HOST}{core_config.ROOT_PATH}/public/idp/link", {"ticket": ticket}
     )
 
 
@@ -205,7 +205,7 @@ def end_session_url(
     """Build the provider URL that ends the session at the provider, after the caller committed; None on failure.
 
     It may reach the network for discovery, so no database session may be open. A failure is logged and answers
-    None, because the Endurain session has already ended.
+    None, because the VeloTrace session has already ended.
     """
     return identity_providers_end_session.EndSessionService(_oidc_client()).end_session_url(
         request, post_logout_redirect_uri

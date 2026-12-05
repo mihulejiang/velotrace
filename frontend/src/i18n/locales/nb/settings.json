@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "E-post",
-      "description": "Endurain sender e-poster for tilbakestilling av passord og registrering via SMTP-serveren som er konfigurert i miljøet.",
+      "description": "VeloTrace sender e-poster for tilbakestilling av passord og registrering via SMTP-serveren som er konfigurert i miljøet.",
       "configured": "E-post er konfigurert.",
       "notConfigured": "E-post er ikke konfigurert:",
       "send": "Send test-e-post",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Skriv {phrase} for å bekrefte",
     "mfaEnrolment": {
       "title": "Sett opp tofaktorautentisering",
-      "description": "Denne serveren krever tofaktorautentisering. Sett den opp for å fortsette å bruke Endurain, eller logg ut.",
+      "description": "Denne serveren krever tofaktorautentisering. Sett den opp for å fortsette å bruke VeloTrace, eller logg ut.",
       "done": "Tofaktorautentisering er satt opp. Du kan fortsette.",
       "continue": "Fortsett",
       "signOut": "Logg ut"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Klienthemmelighet",
       "connectError": "Kunne ikke koble til Strava. Vennligst sjekk detaljene dine og prøv igjen.",
-      "scopeError": "Strava fikk ikke alle tillatelsene Endurain trenger. Koble til på nytt, og la alle tillatelser være avkrysset.",
+      "scopeError": "Strava fikk ikke alle tillatelsene VeloTrace trenger. Koble til på nytt, og la alle tillatelser være avkrysset.",
       "completing": "Fullfører Strava-tilkoblingen…",
       "linkSuccess": "Strava tilkoblet",
       "retrieveActivitiesTitle": "Hent Strava-aktiviteter",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Henter Strava-utstyret ditt i bakgrunnen…",
       "retrieveGearError": "Kunne ikke starte henting av Strava-utstyr. Vennligst prøv igjen.",
       "unlinkTitle": "Koble fra Strava?",
-      "unlinkBody": "Endurain slutter å importere fra Strava og sletter aktivitetene og utstyret som er synkronisert fra Strava. Aktiviteter fra andre kilder, også opplastede Strava-eksportfiler, beholdes.",
+      "unlinkBody": "VeloTrace slutter å importere fra Strava og sletter aktivitetene og utstyret som er synkronisert fra Strava. Aktiviteter fra andre kilder, også opplastede Strava-eksportfiler, beholdes.",
       "unlinkSuccess": "Strava frakoblet",
       "unlinkError": "Kunne ikke koble fra Strava. Vennligst prøv igjen.",
       "revokedNotice": "Tilgangen til Strava opphørte {revokedAt}. Aktiviteter og utstyr som er synkronisert med Strava, slettes {deletionAt} med mindre du kobler til igjen."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Henter Garmin Connect-helsedataene dine i bakgrunnen…",
       "retrieveHealthError": "Kunne ikke starte henting av Garmin Connect-helsedata. Vennligst prøv igjen.",
       "unlinkTitle": "Koble fra Garmin Connect?",
-      "unlinkBody": "Endurain vil slutte å importere fra Garmin Connect. De eksisterende dataene dine beholdes.",
+      "unlinkBody": "VeloTrace vil slutte å importere fra Garmin Connect. De eksisterende dataene dine beholdes.",
       "unlinkSuccess": "Garmin Connect frakoblet",
       "unlinkError": "Kunne ikke koble fra Garmin Connect. Vennligst prøv igjen."
     },
@@ -1283,14 +1283,14 @@
         "failed": "Importen ble ikke fullført: {reason}"
       },
       "failure": {
-        "invalid_file": "arkivet er ikke en gyldig Endurain-eksport. Ingenting ble importert.",
+        "invalid_file": "arkivet er ikke en gyldig VeloTrace-eksport. Ingenting ble importert.",
         "too_large": "arkivet er for stort. Ingenting ble importert.",
         "too_many_activities": "arkivet har for mange aktiviteter. Ingenting ble importert.",
         "timed_out": "det tok for lang tid. Ingenting ble importert, så du kan prøve igjen.",
         "files_incomplete": "dataene dine ble importert, men noen filer mangler. Ikke importer på nytt, da det ville duplisere dataene dine.",
         "processing_failed": "noe gikk galt. Ingenting ble importert, så du kan prøve igjen.",
         "wrong_account": "arkivet ble eksportert fra en annen konto. Ingenting ble importert.",
-        "older_version": "arkivet ble eksportert av en eldre Endurain-versjon. Ingenting ble importert."
+        "older_version": "arkivet ble eksportert av en eldre VeloTrace-versjon. Ingenting ble importert."
       }
     },
     "tabs": {

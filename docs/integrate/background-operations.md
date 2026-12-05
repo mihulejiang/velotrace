@@ -95,7 +95,7 @@ Reading an upload job needs the `activities:upload` scope. Starting a bulk impor
 
 `POST /activities/upload`, a multipart form with the file in `file`. It needs the `activities:upload` scope and accepts a bearer token or an [API key](api-keys.md). The file is stored and queued, then the route answers `202` with the job. Cheap refusals come back at once as errors instead of a job: an unsupported extension or a file whose content is not that type is `415`, a file over the limit is `413`, and a file that is empty or fails the other content checks is `400`.
 
-A user may have at most 10 uploads open at once, counting those pending, processing or deferred. The 11th is `409` with `urn:endurain:error:conflict` and a `detail` that names the limit. It is refused before the file is stored, and no job is created. Poll your open uploads until one finishes, then upload again. A replay with an `Idempotency-Key` that already has a job answers with that job even at the limit.
+A user may have at most 10 uploads open at once, counting those pending, processing or deferred. The 11th is `409` with `urn:velotrace:error:conflict` and a `detail` that names the limit. It is refused before the file is stored, and no job is created. Poll your open uploads until one finishes, then upload again. A replay with an `Idempotency-Key` that already has a job answers with that job even at the limit.
 
 Send an `Idempotency-Key` header (up to 255 characters) to make a retry safe. A client that never saw the `202` has no job id to poll, and a replay without a key would import the file twice.
 
@@ -125,7 +125,7 @@ Poll `GET /jobs/{job_id}` and read `files_done` and `files_failed` against `file
 
 **Garmin Connect gear and health sync.** `POST /garmin/gear` and `POST /garmin/health` (with `start_date` and `end_date`, at most 31 days) answer `202` with a `garmin_sync_gear` or `garmin_sync_health` job. A second request of the same kind while one is queued or running is `409`.
 
-**Strava link, gear sync and unlink.** `POST /strava/link` (the `state`, `code` and `scope` from the Strava callback), `POST /strava/gear` and `POST /strava/unlink` (with the caller's [step-up](account-security.md#step-up-request-body)) answer `202` with a `strava_link`, `strava_gear` or `strava_unlink` job. A second request of the same kind while one is queued or running is `409`. A link whose granted scopes are too few is refused at once with `400` and `urn:endurain:error:provider-scope-insufficient`. Unlinking revokes the authorization with Strava and deletes the activities and gear imported from it. When the user withdraws Endurain's access on Strava instead, Endurain clears the tokens at the next sync and `GET /profile` carries two read-only fields until the user connects again or the data is deleted: `strava_revoked_at`, when Strava access ended, and `strava_data_deletion_at`, 7 days later, when the Strava-synced activities and gear are deleted. Both are `null` otherwise, and neither can be set by a client.
+**Strava link, gear sync and unlink.** `POST /strava/link` (the `state`, `code` and `scope` from the Strava callback), `POST /strava/gear` and `POST /strava/unlink` (with the caller's [step-up](account-security.md#step-up-request-body)) answer `202` with a `strava_link`, `strava_gear` or `strava_unlink` job. A second request of the same kind while one is queued or running is `409`. A link whose granted scopes are too few is refused at once with `400` and `urn:velotrace:error:provider-scope-insufficient`. Unlinking revokes the authorization with Strava and deletes the activities and gear imported from it. When the user withdraws VeloTrace's access on Strava instead, VeloTrace clears the tokens at the next sync and `GET /profile` carries two read-only fields until the user connects again or the data is deleted: `strava_revoked_at`, when Strava access ended, and `strava_data_deletion_at`, 7 days later, when the Strava-synced activities and gear are deleted. Both are `null` otherwise, and neither can be set by a client.
 
 A provider that answers with a rate limit makes the job `failed` (gear and health syncs) or `queued` with `retry_after` set (activity refreshes). The routes that start a provider sync (`/activities/refresh`, `/garmin/activities`, `/garmin/gear`, `/garmin/health`, `/strava/activities` and `/strava/gear`) are limited to 6 requests per minute.
 
@@ -147,11 +147,11 @@ One request carries one of the two edits: `400` when the body names no field to 
 
 `POST /users/{user_id}/delete` needs `users:write`, the user's `ETag` in `If-Match` (see [Errors, concurrency and rate limits](errors-and-limits.md#concurrent-edits-with-etag-and-if-match)) and the administrator's own [step-up](account-security.md#step-up-authentication) in the body's `step_up` object (`current_password`, or `idp_reauth` for an administrator without a password, and `mfa_code` when MFA is on). It signs the user out everywhere, deactivates the account and answers `202` with a `user_deletion` job, which then erases the data. Any administrator with `users:read-all` can read the job; it is kept for 2 hours. Until the account is gone, the administrator's user reads (`GET /users` and `GET /users/{user_id}`) carry `deletion_requested_at`, when the deletion was queued. It is `null` for an account that is not being deleted, and no client can set it.
 
-- `409` with `urn:endurain:error:last-administrator` when the user is the only administrator; make another user an administrator first. A `409` (`urn:endurain:error:conflict`) naming the running job when a deletion is already pending.
+- `409` with `urn:velotrace:error:last-administrator` when the user is the only administrator; make another user an administrator first. A `409` (`urn:velotrace:error:conflict`) naming the running job when a deletion is already pending.
 - `403` when an administrator targets their own account. Use `POST /profile/delete-account` for that.
-- `403` with `urn:endurain:error:step-up-failed` (or `401` `idp-reauth-required`) when the administrator's step-up does not verify; nothing is deleted.
+- `403` with `urn:velotrace:error:step-up-failed` (or `401` `idp-reauth-required`) when the administrator's step-up does not verify; nothing is deleted.
 - `412` and `428` as for any versioned write.
-- If the job fails, the account stays deactivated and signed out. Endurain queues the deletion again every hour, up to five times, and after that an administrator deletes the account again.
+- If the job fails, the account stays deactivated and signed out. VeloTrace queues the deletion again every hour, up to five times, and after that an administrator deletes the account again.
 
 ## Delete your account
 
@@ -161,7 +161,7 @@ One request carries one of the two edits: `400` when the body names no field to 
 - **There is nothing for the user to poll.** The response has no `Content-Location`: reading an account deletion needs an administrator scope, and the user can no longer sign in to call anything. A client should treat the `202` as final: sign the user out locally and show that the account is being deleted.
 - **How long the erasure takes is not fixed.** The data is removed in batches, so a large account takes longer. The job's record lives for 2 hours. There is no completion message.
 - **It cannot be undone.** Export the profile first to keep a copy.
-- `409` with `urn:endurain:error:last-administrator` when the user is the only administrator, and a `409` (`urn:endurain:error:conflict`) when a deletion is already pending. `403` with `urn:endurain:error:step-up-failed` when the step-up does not verify (or `401` `idp-reauth-required` when an account without a password sends no `idp_reauth`); nothing is deleted.
+- `409` with `urn:velotrace:error:last-administrator` when the user is the only administrator, and a `409` (`urn:velotrace:error:conflict`) when a deletion is already pending. `403` with `urn:velotrace:error:step-up-failed` when the step-up does not verify (or `401` `idp-reauth-required` when an account without a password sends no `idp_reauth`); nothing is deleted.
 
 ## Gear deletion
 
@@ -169,7 +169,7 @@ One request carries one of the two edits: `400` when the body names no field to 
 
 ## Conflicts (`409`)
 
-A start route answers `409` with `urn:endurain:error:conflict` while the same kind of work is already running for the user. The problem document carries the running job's id as `job_id`, and the response carries `Content-Location` naming it, so a client that lost the `202` of the first request picks the job up again from there:
+A start route answers `409` with `urn:velotrace:error:conflict` while the same kind of work is already running for the user. The problem document carries the running job's id as `job_id`, and the response carries `Content-Location` naming it, so a client that lost the `202` of the first request picks the job up again from there:
 
 - a bulk import, a profile export, a profile import, a bulk visibility or activity-type edit, a gear deletion, a Garmin Connect link, a Garmin Connect gear or health sync, a Strava link, gear sync or unlink, an account deletion.
 
@@ -185,7 +185,7 @@ Do not retry a `409` straight away. Poll the running job until it reaches a fina
 
 An attachment a record has one of (a profile photo, a user's photo, an identity provider's icon, the login page photo) is replaced with `PUT` on its path (`/profile/photo`, `/users/{user_id}/photo`, `/identity-providers/{idp_id}/icon`, `/server-settings/login-photo`), a multipart form with the image in `file`. The route answers `201` when there was nothing there before and `200` when it replaced an image; `DELETE` on the same path removes it.
 
-Every upload route declares its body limit in the OpenAPI document as `x-max-body-bytes`: the largest file plus 1 MiB for the multipart framing. A body over the limit is `413` with `urn:endurain:error:payload-too-large`, refused before the route runs. A file of a type the route does not accept is `415` (`urn:endurain:error:unsupported-format` for an activity file, `urn:endurain:error:unsupported-media-type` for an image or media file); any other file the server cannot accept is `400`. See [Errors, concurrency and rate limits](errors-and-limits.md#upload-size-limits).
+Every upload route declares its body limit in the OpenAPI document as `x-max-body-bytes`: the largest file plus 1 MiB for the multipart framing. A body over the limit is `413` with `urn:velotrace:error:payload-too-large`, refused before the route runs. A file of a type the route does not accept is `415` (`urn:velotrace:error:unsupported-format` for an activity file, `urn:velotrace:error:unsupported-media-type` for an image or media file); any other file the server cannot accept is `400`. See [Errors, concurrency and rate limits](errors-and-limits.md#upload-size-limits).
 
 | Route | Accepts | Largest file |
 | ----- | ------- | ------------ |

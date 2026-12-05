@@ -215,7 +215,7 @@ describe('gear service requests', () => {
 
   it('returns null when the gear does not exist', async () => {
     vi.mocked(apiFetch).mockRejectedValue(
-      new HttpError(404, 'Not Found', null, 'urn:endurain:error:not-found'),
+      new HttpError(404, 'Not Found', null, 'urn:velotrace:error:not-found'),
     )
     await expect(fetchGearById('00000000-0000-4000-8000-000000000005')).resolves.toBeNull()
   })
@@ -311,7 +311,7 @@ describe('gear service requests', () => {
       412,
       'Precondition Failed',
       null,
-      'urn:endurain:error:precondition-failed',
+      'urn:velotrace:error:precondition-failed',
     )
     vi.mocked(apiFetch).mockRejectedValue(stale)
 
@@ -324,7 +324,7 @@ describe('deleteGearErrorKey', () => {
   it('names a stale copy, a deletion already running and any other failure apart', () => {
     expect(deleteGearErrorKey(new HttpError(412, 'Precondition Failed'))).toBe('app.staleError')
     expect(
-      deleteGearErrorKey(new HttpError(409, 'Conflict', null, 'urn:endurain:error:conflict')),
+      deleteGearErrorKey(new HttpError(409, 'Conflict', null, 'urn:velotrace:error:conflict')),
     ).toBe('gears.delete.inProgress')
     expect(deleteGearErrorKey(new Error('Deleting the gear failed'))).toBe('gears.delete.error')
   })

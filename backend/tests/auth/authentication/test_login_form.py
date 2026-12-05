@@ -25,7 +25,7 @@ def test_a_multipart_form_with_a_nul_is_a_validation_failure(client):
 
     assert response.status_code == 422
     body = response.json()
-    assert body["type"] == "urn:endurain:error:validation-failed"
+    assert body["type"] == "urn:velotrace:error:validation-failed"
     assert body["errors"][0]["field"] == "body.username"
 
 
@@ -95,7 +95,7 @@ def test_a_field_over_the_limit_is_a_validation_failure_like_a_nul(client, field
 
     assert response.status_code == 422
     body = response.json()
-    assert body["type"] == "urn:endurain:error:validation-failed"
+    assert body["type"] == "urn:velotrace:error:validation-failed"
     assert body["errors"][0]["field"] == f"body.{field}"
 
 

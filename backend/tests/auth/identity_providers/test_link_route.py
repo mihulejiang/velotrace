@@ -76,7 +76,7 @@ def test_a_request_without_a_ticket_is_malformed(client):
 def test_the_ticket_url_is_an_absolute_address_of_this_route(state):
     url = idp_integration.issue_link_ticket(state, PROVIDER_URL, "binding")
 
-    assert url.startswith(f"{core_config.settings.ENDURAIN_HOST}{PREFIX}/link?ticket=")
+    assert url.startswith(f"{core_config.settings.VELOTRACE_HOST}{PREFIX}/link?ticket=")
 
 
 def test_the_ticket_contract_is_frozen():

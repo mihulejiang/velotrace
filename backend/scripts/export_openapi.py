@@ -45,8 +45,8 @@ def build_openapi() -> dict:
         contribute to the schema).
     """
     app = core_problem_details.ProblemDetailsFastAPI(
-        title="Endurain",
-        summary="Endurain API for the Endurain app",
+        title="VeloTrace",
+        summary="VeloTrace API for the VeloTrace app",
         servers=OPENAPI_SERVERS,
         openapi_tags=OPENAPI_TAGS,
         version=core_config.API_VERSION,

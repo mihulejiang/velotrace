@@ -39,7 +39,7 @@ def read_sync(
     to some record types (repeat the parameter); without it, every type the caller's scopes can read is walked:
     `activities:read` for activities, `health:read` for health records, `health-targets:read` for the targets and
     `gears:read` for gear and components. A type asked for without its scope is `403`. A cursor older than
-    90 days is `410` with `urn:endurain:error:sync-expired`: discard the local copy and sync from the start.
+    90 days is `410` with `urn:velotrace:error:sync-expired`: discard the local copy and sync from the start.
     Changes appear about two minutes after they happen.
     """
     return sync_service.sync(

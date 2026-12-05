@@ -1,4 +1,4 @@
-"""Structured application logging for the Endurain backend.
+"""Structured application logging for the VeloTrace backend.
 
 Standard usage — one module-level logger, driven with the stdlib ``logging`` API::
 

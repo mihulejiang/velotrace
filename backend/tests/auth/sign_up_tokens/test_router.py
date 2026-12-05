@@ -484,7 +484,7 @@ class TestConfirmSignUpEndpoint:
         )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.json()["type"] == "urn:endurain:error:email-verification-disabled"
+        assert response.json()["type"] == "urn:velotrace:error:email-verification-disabled"
 
     @patch("modules.auth.sign_up_tokens.service.server_settings_integration.get_server_settings")
     def test_confirm_sign_up_missing_token_returns_422(
@@ -737,7 +737,7 @@ class TestSignUpOffEndpoints:
         response = signup_client.post(path, json=body)
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.json()["type"] == "urn:endurain:error:permission-denied"
+        assert response.json()["type"] == "urn:velotrace:error:permission-denied"
         assert "not enabled" in response.json()["detail"].lower()
 
     @patch("modules.auth.sign_up_tokens.service.credentials_integration")
@@ -753,7 +753,7 @@ class TestSignUpOffEndpoints:
         response = signup_client.post("/sign-up/sign-up/confirm", json={"token": "tok", "password": "ChosenPass1!"})
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.json()["type"] == "urn:endurain:error:permission-denied"
+        assert response.json()["type"] == "urn:velotrace:error:permission-denied"
         assert "not enabled" in response.json()["detail"].lower()
 
     @patch("modules.auth.sign_up_tokens.service.sign_up_event_publishers")
@@ -795,7 +795,7 @@ class TestConfirmSignUpPasswordPolicy:
         response = signup_client.post("/sign-up/sign-up/confirm", json={"token": "tok", "password": "Short1!x"})
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
-        assert response.json()["type"] == "urn:endurain:error:password-too-short"
+        assert response.json()["type"] == "urn:velotrace:error:password-too-short"
         mock_db.commit.assert_not_called()
 
 

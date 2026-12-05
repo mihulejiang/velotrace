@@ -68,7 +68,7 @@ class StagedBrowserFlow(BaseModel):
 class EndSessionRequest(BaseModel):
     """What ending a session at its identity provider needs, read while the sign-in is still stored.
 
-    The sign-in is deleted once the Endurain session ends, so the provider and the ID token are read first and the
+    The sign-in is deleted once the VeloTrace session ends, so the provider and the ID token are read first and the
     provider URL is built afterwards, with no database session open.
 
     Attributes:
@@ -104,7 +104,7 @@ class TicketedFlowStart(BaseModel):
     opens it receives the binding cookie and is redirected to the provider.
 
     Attributes:
-        authorization_url: The Endurain URL that redeems the ticket.
+        authorization_url: The VeloTrace URL that redeems the ticket.
     """
 
     authorization_url: str

@@ -89,7 +89,7 @@ async function saveRefusedWith(error: HttpError) {
 describe('UserFormDialog refusals', () => {
   it('names the last administrator when the server refuses to demote or deactivate them', async () => {
     const wrapper = await saveRefusedWith(
-      new HttpError(409, 'Conflict', null, 'urn:endurain:error:last-administrator'),
+      new HttpError(409, 'Conflict', null, 'urn:velotrace:error:last-administrator'),
     )
 
     expect(wrapper.emitted('error')?.[0]).toEqual([
@@ -99,7 +99,7 @@ describe('UserFormDialog refusals', () => {
 
   it('points to the approve action when the server refuses to activate a user awaiting approval', async () => {
     const wrapper = await saveRefusedWith(
-      new HttpError(409, 'Conflict', null, 'urn:endurain:error:approval-pending'),
+      new HttpError(409, 'Conflict', null, 'urn:velotrace:error:approval-pending'),
     )
 
     expect(wrapper.emitted('error')?.[0]).toEqual([
@@ -109,7 +109,7 @@ describe('UserFormDialog refusals', () => {
 
   it('reports any other conflict as a username or email already in use', async () => {
     const wrapper = await saveRefusedWith(
-      new HttpError(409, 'Conflict', null, 'urn:endurain:error:conflict'),
+      new HttpError(409, 'Conflict', null, 'urn:velotrace:error:conflict'),
     )
 
     expect(wrapper.emitted('error')?.[0]).toEqual([i18n.global.t('settings.users.form.conflict')])
@@ -117,7 +117,7 @@ describe('UserFormDialog refusals', () => {
 
   it('shows the generic error for a 400, which no user route raises for a password', async () => {
     const wrapper = await saveRefusedWith(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-input'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-input'),
     )
 
     expect(wrapper.emitted('error')?.[0]).toEqual([i18n.global.t('settings.users.form.saveError')])

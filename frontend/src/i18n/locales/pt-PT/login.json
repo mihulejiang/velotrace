@@ -60,11 +60,11 @@
   "ssoAccountDisabled": "Esta conta está desativada",
   "ssoAutoCreateDisabled": "A criação automática de contas está desativada",
   "ssoEmailMissing": "O fornecedor de identidade não partilhou um endereço de email, por isso não foi possível criar uma conta. Pede ao teu administrador que verifique as definições de email do fornecedor.",
-  "ssoEmailUnverified": "O fornecedor de identidade não verificou o teu endereço de email e o Endurain precisa de um endereço verificado para iniciares sessão. Verifica o teu email junto do fornecedor de identidade e tenta novamente.",
+  "ssoEmailUnverified": "O fornecedor de identidade não verificou o teu endereço de email e o VeloTrace precisa de um endereço verificado para iniciares sessão. Verifica o teu email junto do fornecedor de identidade e tenta novamente.",
   "ssoLinkByEmailDisabled": "Já existe uma conta com este email e este fornecedor de identidade não associa contas por email. Inicia sessão com a tua palavra-passe e depois associa o fornecedor em Definições → Segurança.",
   "ssoErrorUndefined": "O início de sessão único falhou",
   "noLoginMethods": "Não há métodos de início de sessão ativos neste servidor",
-  "imageAlt": "Ilustração de início de sessão do Endurain",
+  "imageAlt": "Ilustração de início de sessão do VeloTrace",
   "tagline1": "Regista cada movimento",
   "tagline2": "Conquista cada momento",
   "accountDeleted": {
@@ -73,7 +73,7 @@
     "backToLogin": "Voltar ao início de sessão"
   },
   "onboarding": {
-    "title": "Configurar o Endurain",
+    "title": "Configurar o VeloTrace",
     "subtitle": "Cria a primeira conta de administrador. Copia o token de configuração do registo do servidor: procura a linha que contém setup_token.",
     "token": "Token de configuração",
     "name": "Nome",

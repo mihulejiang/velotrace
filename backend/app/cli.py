@@ -134,7 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
     Returns:
         The parser, with one sub-command per recovery action.
     """
-    parser = argparse.ArgumentParser(prog="python -m cli", description="Endurain recovery commands.")
+    parser = argparse.ArgumentParser(prog="python -m cli", description="VeloTrace recovery commands.")
     commands = parser.add_subparsers(dest="command", required=True)
     reset = commands.add_parser("reset-mfa", help="Turn off two-step verification for an account.")
     reset.add_argument("username", help="The account's username.")

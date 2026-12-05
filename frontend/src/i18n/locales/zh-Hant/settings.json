@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "電子郵件",
-      "description": "Endurain 透過環境中設定的 SMTP 伺服器寄送重設密碼與註冊郵件。",
+      "description": "VeloTrace 透過環境中設定的 SMTP 伺服器寄送重設密碼與註冊郵件。",
       "configured": "電子郵件已設定。",
       "notConfigured": "電子郵件尚未設定：",
       "send": "寄送測試郵件",
@@ -737,7 +737,7 @@
     "confirmPhrase": "輸入 {phrase} 以確認",
     "mfaEnrolment": {
       "title": "設定雙重驗證",
-      "description": "此伺服器要求使用雙重驗證。請設定雙重驗證以繼續使用 Endurain，或登出。",
+      "description": "此伺服器要求使用雙重驗證。請設定雙重驗證以繼續使用 VeloTrace，或登出。",
       "done": "雙重驗證已設定完成。您可以繼續。",
       "continue": "繼續",
       "signOut": "登出"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "用戶端密碼",
       "connectError": "無法連接至 Strava，請確認您的資料後再試一次。",
-      "scopeError": "Strava 沒有取得 Endurain 所需的全部權限。請重新連線,並保持所有權限處於勾選狀態。",
+      "scopeError": "Strava 沒有取得 VeloTrace 所需的全部權限。請重新連線,並保持所有權限處於勾選狀態。",
       "completing": "正在完成 Strava 連接…",
       "linkSuccess": "Strava 已連接",
       "retrieveActivitiesTitle": "擷取 Strava 活動",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "正在背景擷取您的 Strava 裝備…",
       "retrieveGearError": "無法開始擷取 Strava 裝備，請再試一次。",
       "unlinkTitle": "中斷連接 Strava？",
-      "unlinkBody": "Endurain 將停止從 Strava 匯入，並刪除從 Strava 同步的活動和裝備。來自其他來源的活動（包括上傳的 Strava 匯出檔案）會保留。",
+      "unlinkBody": "VeloTrace 將停止從 Strava 匯入，並刪除從 Strava 同步的活動和裝備。來自其他來源的活動（包括上傳的 Strava 匯出檔案）會保留。",
       "unlinkSuccess": "Strava 已中斷連接",
       "unlinkError": "無法中斷連接 Strava，請再試一次。",
       "revokedNotice": "Strava 存取已於 {revokedAt} 結束。除非你重新連線，否則透過 Strava 同步的活動和裝備將於 {deletionAt} 刪除。"
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "正在背景擷取您的 Garmin Connect 健康數據…",
       "retrieveHealthError": "無法開始擷取 Garmin Connect 健康數據，請再試一次。",
       "unlinkTitle": "中斷連接 Garmin Connect？",
-      "unlinkBody": "Endurain 將停止從 Garmin Connect 匯入，您現有的資料將保留。",
+      "unlinkBody": "VeloTrace 將停止從 Garmin Connect 匯入，您現有的資料將保留。",
       "unlinkSuccess": "Garmin Connect 已中斷連接",
       "unlinkError": "無法中斷連接 Garmin Connect，請再試一次。"
     },
@@ -1283,14 +1283,14 @@
         "failed": "匯入未完成：{reason}"
       },
       "failure": {
-        "invalid_file": "該壓縮檔不是有效的 Endurain 匯出檔案，未匯入任何內容。",
+        "invalid_file": "該壓縮檔不是有效的 VeloTrace 匯出檔案，未匯入任何內容。",
         "too_large": "該壓縮檔太大，未匯入任何內容。",
         "too_many_activities": "該壓縮檔中的活動太多，未匯入任何內容。",
         "timed_out": "耗時過長，未匯入任何內容，因此您可以再試一次。",
         "files_incomplete": "您的資料已匯入，但缺少部分檔案。請勿再次匯入，否則會產生重複資料。",
         "processing_failed": "發生問題，未匯入任何內容，因此您可以再試一次。",
         "wrong_account": "此封存檔是從另一個帳號匯出的，未匯入任何內容。",
-        "older_version": "此封存檔由較舊版本的 Endurain 匯出，未匯入任何內容。"
+        "older_version": "此封存檔由較舊版本的 VeloTrace 匯出，未匯入任何內容。"
       }
     },
     "tabs": {

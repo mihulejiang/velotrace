@@ -119,7 +119,7 @@ describe('UserCredentialActionDialog', () => {
     await submit(wrapper)
     const { onError } = mocks.mfaMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }
 
-    onError(new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'))
+    onError(new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(
       i18n.global.t('settings.security.linked.invalidCredentials'),
@@ -132,7 +132,7 @@ describe('UserCredentialActionDialog', () => {
     await submit(wrapper)
     const { onError } = mocks.passwordMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }
 
-    onError(new HttpError(409, 'Conflict', null, 'urn:endurain:error:conflict'))
+    onError(new HttpError(409, 'Conflict', null, 'urn:velotrace:error:conflict'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(
       i18n.global.t('settings.users.requirePasswordChange.refused'),
@@ -144,7 +144,7 @@ describe('UserCredentialActionDialog', () => {
     await submit(wrapper)
     const { onError } = mocks.mfaMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }
 
-    onError(new HttpError(409, 'Conflict', null, 'urn:endurain:error:conflict'))
+    onError(new HttpError(409, 'Conflict', null, 'urn:velotrace:error:conflict'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(i18n.global.t('settings.users.mfaReset.refused'))
   })
@@ -154,7 +154,7 @@ describe('UserCredentialActionDialog', () => {
     await submit(wrapper)
     const { onError } = mocks.mfaMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }
 
-    onError(new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-input'))
+    onError(new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-input'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(i18n.global.t('settings.users.mfaReset.error'))
   })

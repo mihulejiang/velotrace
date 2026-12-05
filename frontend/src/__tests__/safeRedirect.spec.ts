@@ -7,11 +7,11 @@ import {
 } from '@/composables/useSafeRedirect'
 
 const APP_CALLBACKS = [
-  'endurain://callback',
-  'endurain:/oauth2redirect',
-  'Endurain:callback',
-  'endurain://x',
-  'endurain:/x',
+  'velotrace://callback',
+  'velotrace:/oauth2redirect',
+  'VeloTrace:callback',
+  'velotrace://x',
+  'velotrace:/x',
 ]
 
 beforeEach(() => {
@@ -67,8 +67,8 @@ describe('getSafeRedirect', () => {
   })
 
   it('blocks a control character inside a custom-scheme deep link', () => {
-    setAllowedRedirectUris(['endurain://call\nback'])
-    expect(getSafeRedirect('endurain://call\nback')).toBe('/')
+    setAllowedRedirectUris(['velotrace://call\nback'])
+    expect(getSafeRedirect('velotrace://call\nback')).toBe('/')
   })
 
   it('blocks absolute http(s) URLs', () => {
@@ -80,12 +80,12 @@ describe('getSafeRedirect', () => {
   })
 
   it('allows listed native-app custom-scheme deep links', () => {
-    expect(getSafeRedirect('endurain://callback')).toBe('endurain://callback')
+    expect(getSafeRedirect('velotrace://callback')).toBe('velotrace://callback')
   })
 
   it('allows a deep link without an authority, as RFC 3986 ends the scheme at the first colon', () => {
-    expect(getSafeRedirect('endurain:/oauth2redirect')).toBe('endurain:/oauth2redirect')
-    expect(getSafeRedirect('Endurain:callback')).toBe('Endurain:callback')
+    expect(getSafeRedirect('velotrace:/oauth2redirect')).toBe('velotrace:/oauth2redirect')
+    expect(getSafeRedirect('VeloTrace:callback')).toBe('VeloTrace:callback')
   })
 
   it('blocks script-bearing pseudo-scheme redirects', () => {
@@ -109,15 +109,15 @@ describe('getSafeRedirect', () => {
 
 describe('isNativeRedirect', () => {
   it('recognises a listed app address but not an unlisted http(s) one', () => {
-    expect(isNativeRedirect('endurain://x')).toBe(true)
+    expect(isNativeRedirect('velotrace://x')).toBe(true)
     expect(isNativeRedirect('https://x')).toBe(false)
     expect(isNativeRedirect('/x')).toBe(false)
     expect(isNativeRedirect('https:x')).toBe(false)
   })
 
   it('reads the scheme up to the first colon only from a well-formed scheme', () => {
-    expect(isNativeRedirect('endurain:/x')).toBe(true)
-    expect(isNativeRedirect('/endurain:/x')).toBe(false)
+    expect(isNativeRedirect('velotrace:/x')).toBe(true)
+    expect(isNativeRedirect('/velotrace:/x')).toBe(false)
     expect(isNativeRedirect('end urain:/x')).toBe(false)
   })
 
@@ -178,15 +178,15 @@ describe('a claimed-https address', () => {
 
 describe('setAllowedRedirectUris', () => {
   it('allows an exact address', () => {
-    setAllowedRedirectUris(['endurain://oauth/callback'])
-    expect(isNativeRedirect('endurain://oauth/callback')).toBe(true)
-    expect(getSafeRedirect('endurain://oauth/callback')).toBe('endurain://oauth/callback')
+    setAllowedRedirectUris(['velotrace://oauth/callback'])
+    expect(isNativeRedirect('velotrace://oauth/callback')).toBe(true)
+    expect(getSafeRedirect('velotrace://oauth/callback')).toBe('velotrace://oauth/callback')
   })
 
   it('matches the scheme case-insensitively and the rest exactly', () => {
-    setAllowedRedirectUris(['endurain://oauth/Callback'])
-    expect(isNativeRedirect('ENDURAIN://oauth/Callback')).toBe(true)
-    expect(isNativeRedirect('endurain://oauth/callback')).toBe(false)
+    setAllowedRedirectUris(['velotrace://oauth/Callback'])
+    expect(isNativeRedirect('VELOTRACE://oauth/Callback')).toBe(true)
+    expect(isNativeRedirect('velotrace://oauth/callback')).toBe(false)
   })
 
   it('matches an address without an authority, its path case kept', () => {
@@ -197,20 +197,20 @@ describe('setAllowedRedirectUris', () => {
   })
 
   it.each([
-    'endurain://other',
-    'endurain://oauth/callback/extra',
-    'endurain://oauth/callback?x=1',
-    'endurain://oauth/callback#frag',
+    'velotrace://other',
+    'velotrace://oauth/callback/extra',
+    'velotrace://oauth/callback?x=1',
+    'velotrace://oauth/callback#frag',
   ])('refuses %s, another address under a listed scheme', (redirect) => {
-    setAllowedRedirectUris(['endurain://oauth/callback'])
+    setAllowedRedirectUris(['velotrace://oauth/callback'])
     expect(isNativeRedirect(redirect)).toBe(false)
     expect(getSafeRedirect(redirect)).toBe('/')
   })
 
   it('allows no custom scheme while no address is set', () => {
     setAllowedRedirectUris([])
-    expect(isNativeRedirect('endurain://anything')).toBe(false)
-    expect(getSafeRedirect('endurain://anything')).toBe('/')
+    expect(isNativeRedirect('velotrace://anything')).toBe(false)
+    expect(getSafeRedirect('velotrace://anything')).toBe('/')
   })
 
   it('refuses a scheme that only appears in another listed address', () => {

@@ -1,6 +1,6 @@
 # Realtime updates
 
-Endurain pushes small "something changed, fetch it again" hints to signed-in clients over a WebSocket, so the notification bell updates without polling. The hint is not the data: the client fetches the data through the normal API. This page is the contract for building a client.
+VeloTrace pushes small "something changed, fetch it again" hints to signed-in clients over a WebSocket, so the notification bell updates without polling. The hint is not the data: the client fetches the data through the normal API. This page is the contract for building a client.
 
 Use it as an optimisation. Everything it announces is also available by polling the API, and a client that never connects loses nothing except freshness.
 
@@ -28,7 +28,7 @@ A ticket is single use, bound to your user and to the session of the access toke
 
 ### Origin check
 
-A browser sends an `Origin` header with the handshake. Endurain accepts it only when the origin is one it serves (the same list as CORS: your `ENDURAIN_HOST`, and the development origins in `development`). A different origin is refused with close code `1008`. A client that sends no `Origin`, such as a mobile app, is accepted, and the ticket still authenticates it.
+A browser sends an `Origin` header with the handshake. VeloTrace accepts it only when the origin is one it serves (the same list as CORS: your `VELOTRACE_HOST`, and the development origins in `development`). A different origin is refused with close code `1008`. A client that sends no `Origin`, such as a mobile app, is accepted, and the ticket still authenticates it.
 
 ### Handshake limit
 
@@ -95,7 +95,7 @@ flowchart LR
       E1[Something happens] --> M1[Hint delivered in the same process] --> S1[The user's socket]
     end
     subgraph Dist[Several replicas and workers]
-      E2[Something happens in any process] --> R[(Redis channel endurain:realtime)]
+      E2[Something happens in any process] --> R[(Redis channel velotrace:realtime)]
       R --> A1[Replica A]
       R --> A2[Replica B]
       A1 -->|holds the user's socket| S2[The user's socket]
@@ -105,7 +105,7 @@ flowchart LR
 
 - **Local:** no Redis is involved. The hint goes straight to the sockets of the same process.
 - **Session ends:** a revoked session publishes `auth.sessions_revoked` after its transaction commits, and the websocket module turns it into a control message on the same channel (under a separate `control:<user UUID>` key, never forwarded to clients). Every replica closes the matching sockets it holds with `4401`.
-- **Distributed or several workers:** the process that notices the change, whether an API replica or a job worker, publishes the hint on the Redis channel `endurain:realtime`. Every API replica receives it, and the one that holds the user's socket forwards it. The others drop it.
+- **Distributed or several workers:** the process that notices the change, whether an API replica or a job worker, publishes the hint on the Redis channel `velotrace:realtime`. Every API replica receives it, and the one that holds the user's socket forwards it. The others drop it.
 - The channel carries the same Redis connection as the event bus, so it needs `EVENTS_URI` or `REDIS_URL`. Two deployments must not share a Redis server, or they would see each other's hints.
 - The limit of 5 sockets per user is per process, so behind a load balancer with several replicas a user can hold up to 5 on each.
 

@@ -42,7 +42,7 @@ class TestUnavailable:
         assert resp.status_code == 503
         assert resp.headers["content-type"].startswith(core_problem_details.PROBLEM_CONTENT_TYPE)
         assert resp.headers["retry-after"] == "5"
-        assert resp.json()["type"] == "urn:endurain:error:service-unavailable"
+        assert resp.json()["type"] == "urn:velotrace:error:service-unavailable"
         assert "hunter2" not in resp.text
 
     def test_an_unavailable_database_is_logged_as_a_warning(self, caplog):
@@ -67,7 +67,7 @@ class TestConflict:
 
         assert resp.status_code == 409
         assert resp.headers["content-type"].startswith(core_problem_details.PROBLEM_CONTENT_TYPE)
-        assert resp.json()["type"] == "urn:endurain:error:conflict"
+        assert resp.json()["type"] == "urn:velotrace:error:conflict"
         assert "hunter2" not in resp.text
 
     def test_a_conflict_is_not_logged_as_an_error(self, caplog):

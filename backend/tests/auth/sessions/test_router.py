@@ -217,7 +217,7 @@ class TestRevokeSessionUser:
         )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.json()["type"] == "urn:endurain:error:step-up-failed"
+        assert response.json()["type"] == "urn:velotrace:error:step-up-failed"
 
     @patch("modules.auth.sessions.router.sessions_service.delete_session")
     def test_a_missing_session_is_404(self, mock_delete, sessions_client) -> None:
@@ -306,7 +306,7 @@ class TestRevokeSessionsUser:
         response = sessions_client.post(f"/users/{MOCK_USER_ID}/sessions/revoke", json={"step_up": STEP_UP})
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
-        assert response.json()["type"] == "urn:endurain:error:step-up-failed"
+        assert response.json()["type"] == "urn:velotrace:error:step-up-failed"
 
     def test_the_delete_route_is_gone(self, sessions_client) -> None:
         """DELETE on the sessions collection is not served any more."""

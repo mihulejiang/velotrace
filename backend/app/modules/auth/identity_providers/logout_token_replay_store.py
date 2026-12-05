@@ -12,7 +12,7 @@ from jasil.providers import StateBackendUnavailableError, StateProvider
 import core.exceptions as core_exceptions
 import core.hashing as core_hashing
 
-_KEY_PREFIX = "endurain:idp:logout-jti"
+_KEY_PREFIX = "velotrace:idp:logout-jti"
 
 
 def claim_logout_token(state: StateProvider, idp_id: uuid.UUID, jti: str, ttl_seconds: int) -> bool:

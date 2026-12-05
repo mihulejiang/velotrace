@@ -1,6 +1,6 @@
 {
   "title": "Zoeken",
-  "subtitle": "Zoek gebruikers, activiteiten en uitrusting in Endurain.",
+  "subtitle": "Zoek gebruikers, activiteiten en uitrusting in VeloTrace.",
   "placeholder": "Zoeken…",
   "clear": "Zoekterm wissen",
   "scopes": {
@@ -25,7 +25,7 @@
     "skating": "Schaatsen"
   },
   "idle": {
-    "title": "Zoek in Endurain",
+    "title": "Zoek in VeloTrace",
     "description": "Kies wat je wilt zoeken en begin dan te typen om resultaten te zien.",
     "usersDescription": "Typ minstens {min} tekens om naar gebruikers te zoeken."
   },

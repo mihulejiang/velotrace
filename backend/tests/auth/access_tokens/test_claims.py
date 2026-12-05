@@ -1,4 +1,4 @@
-"""The audience, client and lifetime claims of Endurain's own tokens (RFC 9068, RFC 8725)."""
+"""The audience, client and lifetime claims of VeloTrace's own tokens (RFC 9068, RFC 8725)."""
 
 import time
 import uuid
@@ -59,16 +59,16 @@ def _sign(claims: dict, token_type) -> str:
 
 class TestAudience:
     def test_an_access_token_is_for_the_resource_server(self, manager, user):
-        assert _claims(manager, user, _ACCESS)["aud"] == core_config.settings.ENDURAIN_HOST
+        assert _claims(manager, user, _ACCESS)["aud"] == core_config.settings.VELOTRACE_HOST
 
     def test_a_refresh_token_is_for_the_refresh_endpoint(self, manager, user):
         assert _claims(manager, user, _REFRESH)["aud"] == (
-            f"{core_config.settings.ENDURAIN_HOST}{core_config.ROOT_PATH}/auth/refresh"
+            f"{core_config.settings.VELOTRACE_HOST}{core_config.ROOT_PATH}/auth/refresh"
         )
 
     def test_both_kinds_have_the_same_issuer(self, manager, user):
         assert _claims(manager, user, _ACCESS)["iss"] == _claims(manager, user, _REFRESH)["iss"]
-        assert _claims(manager, user, _ACCESS)["iss"] == core_config.settings.ENDURAIN_HOST
+        assert _claims(manager, user, _ACCESS)["iss"] == core_config.settings.VELOTRACE_HOST
 
     def test_the_refresh_audience_names_the_refresh_route_of_the_api(self):
         import api
@@ -77,7 +77,7 @@ class TestAudience:
         app.include_router(api.router)
         audience = urlsplit(auth_token_manager.token_audience(_REFRESH))
 
-        assert f"{audience.scheme}://{audience.netloc}" == core_config.settings.ENDURAIN_HOST
+        assert f"{audience.scheme}://{audience.netloc}" == core_config.settings.VELOTRACE_HOST
         assert app.openapi()["paths"][audience.path]["post"]["operationId"] == "refresh_token"
 
     @pytest.mark.parametrize(("token_type", "other"), [(_ACCESS, _REFRESH), (_REFRESH, _ACCESS)])

@@ -6,12 +6,12 @@ import { HttpError } from '@/services/http'
 import { isValidPassword, resolvePasswordMinLength } from '@/utils/validation'
 
 /** Problem types the server answers (HTTP 422) for a password it refuses. */
-const PASSWORD_TOO_SHORT_TYPE = 'urn:endurain:error:password-too-short'
-const PASSWORD_TOO_COMMON_TYPE = 'urn:endurain:error:password-too-common'
-const PASSWORD_BREACHED_TYPE = 'urn:endurain:error:password-breached'
-const PASSWORD_MATCHES_ACCOUNT_TYPE = 'urn:endurain:error:password-matches-account'
-const PASSWORD_BLANK_TYPE = 'urn:endurain:error:password-blank'
-const PASSWORD_UNCHANGED_TYPE = 'urn:endurain:error:password-unchanged'
+const PASSWORD_TOO_SHORT_TYPE = 'urn:velotrace:error:password-too-short'
+const PASSWORD_TOO_COMMON_TYPE = 'urn:velotrace:error:password-too-common'
+const PASSWORD_BREACHED_TYPE = 'urn:velotrace:error:password-breached'
+const PASSWORD_MATCHES_ACCOUNT_TYPE = 'urn:velotrace:error:password-matches-account'
+const PASSWORD_BLANK_TYPE = 'urn:velotrace:error:password-blank'
+const PASSWORD_UNCHANGED_TYPE = 'urn:velotrace:error:password-unchanged'
 
 /**
  * The server's password policy for an account tier, as every password form

@@ -35,7 +35,7 @@
   "restoredTitle": "Enderezo de correo anterior restaurado",
   "restoredBody": "A túa conta usa de novo o seu enderezo de correo anterior, pechouse a súa sesión en todas partes e revogáronse as súas claves de API. Outra persoa pode coñecer o teu contrasinal, así que inicia sesión e cámbiao agora, ou usa a ligazón de contrasinal esquecido.",
   "notRestoredTitle": "Non se puido restaurar o teu enderezo de correo anterior",
-  "notRestoredBody": "O cambio foi denunciado, pechouse a sesión da túa conta en todas partes e revogáronse as súas claves de API. Outra conta usa agora o teu enderezo anterior, así que a túa conta conserva o novo. Contacta co administrador de Endurain e cambia o teu contrasinal.",
+  "notRestoredBody": "O cambio foi denunciado, pechouse a sesión da túa conta en todas partes e revogáronse as súas claves de API. Outra conta usa agora o teu enderezo anterior, así que a túa conta conserva o novo. Contacta co administrador de VeloTrace e cambia o teu contrasinal.",
   "cancelInvalidTitle": "Esta ligazón xa non funciona",
   "cancelInvalidBody": "A ligazón non é válida, caducou ou xa se usou, ou o enderezo de correo cambiouse de novo despois de enviala. Se aínda pensas que outra persoa ten acceso, inicia sesión e cambia o teu contrasinal.",
   "cancelError": "Non puidemos cancelar o cambio. Téntao de novo.",

@@ -76,7 +76,7 @@ class TestToMailSettings:
         assert result.secure is True
         assert result.username == "me@example.com"
         assert result.password == "secret"
-        assert result.from_address == "Endurain <me@example.com>"
+        assert result.from_address == "VeloTrace <me@example.com>"
 
     def test_ssl_maps_to_smtps(self):
         result = core_mail.to_mail_settings(_config(security=core_mail.MailSecurity.SSL, port=465))

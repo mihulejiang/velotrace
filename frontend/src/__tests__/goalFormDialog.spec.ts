@@ -48,7 +48,7 @@ describe('GoalFormDialog', () => {
         422,
         'Unprocessable Content',
         null,
-        'urn:endurain:error:validation-failed',
+        'urn:velotrace:error:validation-failed',
         null,
         [{ field: 'body.goal_distance', message: 'm', type: 'less_than_equal' }],
       ),

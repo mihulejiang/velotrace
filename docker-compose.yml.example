@@ -1,6 +1,6 @@
 services:
-  endurain:
-    container_name: endurain-app
+  velotrace:
+    container_name: velotrace-app
     image: ghcr.io/mihulejiang/velotrace:latest
     env_file:
       - .env
@@ -8,12 +8,12 @@ services:
       # The container runs as a non-root user (default UID 1000).
       # Ensure the bind mount directories exist on the host (see getting-started docs).
       # For Linux, run this once before first start:
-      #   sudo chown -R 1000:1000 /var/opt/endurain/backend
-      # If you set LOCAL_PATH in .env, replace /var/opt/endurain with that path.
+      #   sudo chown -R 1000:1000 /var/opt/velotrace/backend
+      # If you set LOCAL_PATH in .env, replace /var/opt/velotrace with that path.
       # To run with a custom UID, add `user: "<UID>:<GID>"` and chown to match.
-    #  - ${LOCAL_PATH:-/var/opt/endurain}/backend/app:/app/backend:Z # Configure volume if you want to edit the code locally by cloning the repo
-      - ${LOCAL_PATH:-/var/opt/endurain}/backend/data:/app/backend/data:Z # necessary for activity files, user images and server images persistence on container image updates
-      - ${LOCAL_PATH:-/var/opt/endurain}/backend/logs:/app/backend/logs:Z # log files for the backend
+    #  - ${LOCAL_PATH:-/var/opt/velotrace}/backend/app:/app/backend:Z # Configure volume if you want to edit the code locally by cloning the repo
+      - ${LOCAL_PATH:-/var/opt/velotrace}/backend/data:/app/backend/data:Z # necessary for activity files, user images and server images persistence on container image updates
+      - ${LOCAL_PATH:-/var/opt/velotrace}/backend/logs:/app/backend/logs:Z # log files for the backend
     ports:
       - "8080:8080"
     depends_on:
@@ -24,14 +24,14 @@ services:
    # postgres logic
   postgres:
     image: docker.io/postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
-    container_name: endurain-postgres
+    container_name: velotrace-postgres
     env_file:
       - .env
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U endurain"]
+      test: ["CMD-SHELL", "pg_isready -U velotrace"]
       interval: 5s
       timeout: 5s
       retries: 5
     volumes:
-      - ${LOCAL_PATH:-/var/opt/endurain}/postgres:/var/lib/postgresql/data:Z
+      - ${LOCAL_PATH:-/var/opt/velotrace}/postgres:/var/lib/postgresql/data:Z
     restart: unless-stopped

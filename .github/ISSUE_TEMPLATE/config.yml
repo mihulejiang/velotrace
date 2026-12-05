@@ -1,5 +1,2 @@
 blank_issues_enabled: false
-contact_links:
-  - name: 📚 Documentation
-    url: https://docs.endurain.com
-    about: Please check our documentation before creating an issue.
+contact_links: []

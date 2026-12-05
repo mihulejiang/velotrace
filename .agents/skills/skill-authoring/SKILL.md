@@ -3,7 +3,7 @@ name: skill-authoring
 description: How to create or edit skills in this repo. Use when adding, splitting, trimming or reviewing a file under .agents/skills.
 ---
 
-# Authoring skills for Endurain
+# Authoring skills for VeloTrace
 
 Goal: the least text loaded per task that still prevents the mistakes the skill exists for.
 

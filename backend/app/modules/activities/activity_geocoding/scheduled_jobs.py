@@ -41,7 +41,7 @@ def schedule_missing_location_backfill() -> None:
     """Queue one missing-location reconciliation pass."""
     core_scheduler.run_once(
         run_missing_location_backfill,
-        job_id="endurain_backfill_missing_locations_oneshot",
+        job_id="velotrace_backfill_missing_locations_oneshot",
         description="activity-location backfill",
         lock_name=BACKFILL_LOCK_NAME,
     )

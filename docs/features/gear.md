@@ -1,6 +1,6 @@
 # Gear and components
 
-Gear is the equipment you use for activities: a bike, shoes, a wetsuit and so on. Endurain adds up how much each piece has been used, and lets you track the parts fitted to it (a chain, a tire, a string) so you know when to replace them.
+Gear is the equipment you use for activities: a bike, shoes, a wetsuit and so on. VeloTrace adds up how much each piece has been used, and lets you track the parts fitted to it (a chain, a tire, a string) so you know when to replace them.
 
 Manage gear on the **Gear** pages.
 

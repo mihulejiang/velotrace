@@ -31,7 +31,7 @@ IDP_ID = uuid.uuid4()
 OTHER_IDP_ID = uuid.uuid4()
 S1, S2, S3, S4, S5, S6 = (uuid.UUID(f"00000000-0000-4000-8000-00000000000{n}") for n in range(1, 7))
 ISS = "https://idp.example.com"
-CLIENT_ID = "endurain-client"
+CLIENT_ID = "velotrace-client"
 JWKS_URI = "https://idp.example.com/jwks"
 EVENT = "http://schemas.openid.net/event/backchannel-logout"
 

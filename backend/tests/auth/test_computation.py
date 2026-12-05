@@ -329,12 +329,12 @@ class TestHostCookieName:
 
     @pytest.mark.parametrize("environment", ["production", "demo"])
     def test_a_deployed_environment_prefixes_the_name(self, environment):
-        assert token_hashing.host_cookie_name("endurain_refresh_token", environment, desktop_mode=False) == (
-            "__Host-endurain_refresh_token"
+        assert token_hashing.host_cookie_name("velotrace_refresh_token", environment, desktop_mode=False) == (
+            "__Host-velotrace_refresh_token"
         )
 
     def test_development_keeps_the_plain_name(self):
         assert (
-            token_hashing.host_cookie_name("endurain_refresh_token", "development", desktop_mode=False)
-            == "endurain_refresh_token"
+            token_hashing.host_cookie_name("velotrace_refresh_token", "development", desktop_mode=False)
+            == "velotrace_refresh_token"
         )

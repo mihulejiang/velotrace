@@ -410,7 +410,7 @@ class TestShortPasswordIsTyped:
         )
 
         assert response.status_code == 422
-        assert response.json()["type"] == "urn:endurain:error:password-too-short"
+        assert response.json()["type"] == "urn:velotrace:error:password-too-short"
 
     @patch(f"{_SERVICE}.change_user_password", side_effect=credentials_contracts.PasswordTooShortError("short"))
     def test_set_password(self, _change, client):
@@ -419,7 +419,7 @@ class TestShortPasswordIsTyped:
         )
 
         assert response.status_code == 422
-        assert response.json()["type"] == "urn:endurain:error:password-too-short"
+        assert response.json()["type"] == "urn:velotrace:error:password-too-short"
 
 
 class TestUploadUserImage:
@@ -462,7 +462,7 @@ class TestEditUser:
         )
 
         assert response.status_code == 409
-        assert response.json()["type"] == "urn:endurain:error:last-administrator"
+        assert response.json()["type"] == "urn:velotrace:error:last-administrator"
 
     @pytest.mark.parametrize(
         "read_only",
@@ -539,7 +539,7 @@ class TestApproveUser:
         response = client.post(f"/users/{_U1}/approve")
 
         assert response.status_code == 409
-        assert response.json()["type"] == "urn:endurain:error:conflict"
+        assert response.json()["type"] == "urn:velotrace:error:conflict"
 
 
 class TestEditUserPassword:
@@ -677,7 +677,7 @@ class TestDeleteUser:
         response = client.post(f"/users/{_U1}/delete", json={"step_up": _STEP_UP}, headers={"If-Match": '"1"'})
 
         assert response.status_code == 409
-        assert response.json()["type"] == "urn:endurain:error:last-administrator"
+        assert response.json()["type"] == "urn:velotrace:error:last-administrator"
 
     def test_the_delete_verb_is_gone(self, client):
         assert client.delete(f"/users/{_U1}", headers={"If-Match": '"1"'}).status_code == 405

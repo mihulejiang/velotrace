@@ -36,7 +36,7 @@ def _assert_no_store(response) -> None:
 
 
 def test_mfa_setup_is_no_store(mfa_client):
-    read = mfa_schema.MFASetupRead(secret="S", qr_code="Q", app_name="Endurain")
+    read = mfa_schema.MFASetupRead(secret="S", qr_code="Q", app_name="VeloTrace")
     with patch(f"{_WORKFLOW}.setup_mfa", return_value=read):
         response = mfa_client.post("/profile/mfa/setup")
 

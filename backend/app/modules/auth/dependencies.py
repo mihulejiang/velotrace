@@ -111,7 +111,7 @@ def _claim_mfa_enrolment_audit(principal: auth_contracts.Principal, state: State
     Returns:
         True when the refusal is to be audited, False when the credential was audited within the day.
     """
-    key = f"endurain:auth:mfa_enrolment_denied:{core_hashing.sha256_hex(str(principal.credential_id()))}"
+    key = f"velotrace:auth:mfa_enrolment_denied:{core_hashing.sha256_hex(str(principal.credential_id()))}"
     try:
         return state.set_if_absent(key, b"1", _MFA_ENROLMENT_AUDIT_WINDOW_SECONDS)
     except StateBackendUnavailableError as err:

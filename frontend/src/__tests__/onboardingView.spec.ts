@@ -172,7 +172,7 @@ describe('OnboardingView', () => {
     [500, 'internal-error', 'Could not create the administrator'],
   ])('shows a message for a %i response and stays on the page', async (status, code, text) => {
     completeOnboarding.mockRejectedValue(
-      new HttpError(status, 'err', null, `urn:endurain:error:${code}`),
+      new HttpError(status, 'err', null, `urn:velotrace:error:${code}`),
     )
     const wrapper = await mountFilled()
 
@@ -185,7 +185,7 @@ describe('OnboardingView', () => {
 
   it('tells the user how long to wait when onboarding is throttled', async () => {
     completeOnboarding.mockRejectedValue(
-      new HttpError(429, 'err', null, 'urn:endurain:error:too-many-requests', null, [], 30),
+      new HttpError(429, 'err', null, 'urn:velotrace:error:too-many-requests', null, [], 30),
     )
     const wrapper = await mountFilled()
 
@@ -199,7 +199,7 @@ describe('OnboardingView', () => {
 
   it('shows the specific message when the password matches the account details', async () => {
     completeOnboarding.mockRejectedValue(
-      new HttpError(422, 'Unprocessable', null, 'urn:endurain:error:password-matches-account'),
+      new HttpError(422, 'Unprocessable', null, 'urn:velotrace:error:password-matches-account'),
     )
     const wrapper = await mountFilled()
 
@@ -212,7 +212,7 @@ describe('OnboardingView', () => {
 
   it('explains and redirects to login when an account already exists', async () => {
     completeOnboarding.mockRejectedValue(
-      new HttpError(409, 'Conflict', null, 'urn:endurain:error:conflict'),
+      new HttpError(409, 'Conflict', null, 'urn:velotrace:error:conflict'),
     )
     const wrapper = await mountFilled()
 

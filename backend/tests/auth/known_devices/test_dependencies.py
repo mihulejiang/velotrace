@@ -43,9 +43,9 @@ def test_a_malformed_cookie_reads_as_none():
 def test_a_cookie_under_the_plain_name_is_not_read_when_the_name_is_prefixed():
     """The prefix is what stops a cookie planted from a sibling subdomain, so the plain name is ignored."""
     client = _client()
-    client.cookies.set("endurain_device", _DEVICE_ID)
+    client.cookies.set("velotrace_device", _DEVICE_ID)
 
-    expected = _DEVICE_ID if known_devices_dependencies.DEVICE_COOKIE_NAME == "endurain_device" else None
+    expected = _DEVICE_ID if known_devices_dependencies.DEVICE_COOKIE_NAME == "velotrace_device" else None
     assert client.get("/api/v1/auth/probe").json()["device_id"] == expected
 
 
@@ -90,7 +90,7 @@ def test_the_cookie_is_secure_when_deployed():
         known_devices_dependencies.set_device_cookie(response, _DEVICE_ID)
 
     header = response.headers["set-cookie"]
-    assert header.startswith("__Host-endurain_device=")
+    assert header.startswith("__Host-velotrace_device=")
     assert "Secure" in header.removeprefix("__Host-")
     assert "Path=/;" in header or header.endswith("Path=/")
     assert "Domain" not in header
@@ -101,5 +101,5 @@ def test_the_cookie_is_not_secure_in_development():
         response = Response()
         known_devices_dependencies.set_device_cookie(response, _DEVICE_ID)
 
-    assert response.headers["set-cookie"].startswith("endurain_device=")
+    assert response.headers["set-cookie"].startswith("velotrace_device=")
     assert "Secure" not in response.headers["set-cookie"]

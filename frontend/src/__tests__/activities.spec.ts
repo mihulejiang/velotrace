@@ -229,7 +229,7 @@ describe('fetchActivity', () => {
   it('returns null on a 404/422 response', async () => {
     const { HttpError } = await import('@/services/http')
     vi.mocked(apiFetch).mockRejectedValueOnce(
-      new HttpError(404, 'Not Found', null, 'urn:endurain:error:not-found'),
+      new HttpError(404, 'Not Found', null, 'urn:velotrace:error:not-found'),
     )
     expect(await fetchActivity(ACTIVITY_ID)).toBeNull()
   })
@@ -311,7 +311,7 @@ describe('fetchActivityDetail', () => {
   it('returns null on a 404/422 response', async () => {
     const { HttpError } = await import('@/services/http')
     vi.mocked(apiFetch).mockRejectedValueOnce(
-      new HttpError(404, 'Not Found', null, 'urn:endurain:error:not-found'),
+      new HttpError(404, 'Not Found', null, 'urn:velotrace:error:not-found'),
     )
     expect(await fetchActivityDetail(ACTIVITY_ID, { authenticated: true })).toBeNull()
   })

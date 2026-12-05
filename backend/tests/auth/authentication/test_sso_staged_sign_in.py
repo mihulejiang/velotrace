@@ -33,7 +33,7 @@ _SYNCED_NAME = "Name From The Provider"
 _LINK = "auth.identity_link.link"
 _EMAIL_CHANGE = "users.email.change"
 _LOGIN = "auth.session.login"
-_SESSION_ENDED = "urn:endurain:error:session-ended"
+_SESSION_ENDED = "urn:velotrace:error:session-ended"
 _NOTICE = "modules.auth.sign_up_tokens.event_publishers.platform_publisher.publish_on_commit"
 
 pytestmark = pytest.mark.usefixtures("aware_session_expiry")
@@ -51,7 +51,7 @@ def _provider(stack) -> uuid.UUID:
                 name="Keycloak",
                 slug="keycloak",
                 issuer_url="https://idp.example.com",
-                client_id="endurain",
+                client_id="velotrace",
                 client_secret="secret",
                 enabled=True,
                 link_by_email=True,

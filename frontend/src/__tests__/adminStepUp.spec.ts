@@ -166,7 +166,7 @@ describe('UserDeleteDialog', () => {
     await wrapper.get('form').trigger('submit')
     const { onError } = mocks.deleteMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }
 
-    onError(new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'))
+    onError(new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(
       i18n.global.t('settings.security.linked.invalidCredentials'),
@@ -239,7 +239,7 @@ describe('UserIdentityProvidersList unlink', () => {
     await wrapper.get('form').trigger('submit')
     const { onError } = mocks.unlinkMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }
 
-    onError(new HttpError(409, 'Conflict', null, 'urn:endurain:error:last-sign-in-method'))
+    onError(new HttpError(409, 'Conflict', null, 'urn:velotrace:error:last-sign-in-method'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(
       i18n.global.t('settings.users.identityProviders.unlinkLastError'),
@@ -352,7 +352,7 @@ describe('UserSessionsList revoke', () => {
     await wrapper.get('form').trigger('submit')
     const { onError } = mocks.revokeMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }
 
-    onError(new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'))
+    onError(new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(
       i18n.global.t('settings.security.linked.invalidCredentials'),

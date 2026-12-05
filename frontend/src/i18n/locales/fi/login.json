@@ -60,11 +60,11 @@
   "ssoAccountDisabled": "Tämä tili on poistettu käytöstä",
   "ssoAutoCreateDisabled": "Automaattinen tilin luonti on poistettu käytöstä",
   "ssoEmailMissing": "Tunnistuspalvelu ei jakanut sähköpostiosoitetta, joten tiliä ei voitu luoda. Pyydä ylläpitäjääsi tarkistamaan palvelun sähköpostiasetukset.",
-  "ssoEmailUnverified": "Identiteetintarjoaja ei ole vahvistanut sähköpostiosoitettasi, ja Endurain tarvitsee vahvistetun osoitteen kirjauttaakseen sinut sisään. Vahvista sähköpostisi identiteetintarjoajalla ja yritä sitten uudelleen.",
+  "ssoEmailUnverified": "Identiteetintarjoaja ei ole vahvistanut sähköpostiosoitettasi, ja VeloTrace tarvitsee vahvistetun osoitteen kirjauttaakseen sinut sisään. Vahvista sähköpostisi identiteetintarjoajalla ja yritä sitten uudelleen.",
   "ssoLinkByEmailDisabled": "Tällä sähköpostilla on jo tili, eikä tämä identiteetintarjoaja linkitä tilejä sähköpostin perusteella. Kirjaudu sisään salasanallasi ja linkitä tarjoaja sitten kohdasta Asetukset → Tietoturva.",
   "ssoErrorUndefined": "Kertakirjautuminen epäonnistui",
   "noLoginMethods": "Tällä palvelimella ei ole käytössä kirjautumistapoja",
-  "imageAlt": "Endurainin kirjautumiskuvitus",
+  "imageAlt": "VeloTrace-in kirjautumiskuvitus",
   "tagline1": "Seuraa jokaista liikettä",
   "tagline2": "Omista jokainen hetki",
   "accountDeleted": {
@@ -73,7 +73,7 @@
     "backToLogin": "Takaisin kirjautumiseen"
   },
   "onboarding": {
-    "title": "Määritä Endurain",
+    "title": "Määritä VeloTrace",
     "subtitle": "Luo ensimmäinen ylläpitäjän tili. Kopioi asennustunniste palvelimen lokista: etsi rivi, joka sisältää setup_token.",
     "token": "Asennustunniste",
     "name": "Nimi",

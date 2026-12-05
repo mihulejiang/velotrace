@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "E-posta",
-      "description": "Endurain, parola sıfırlama ve kayıt e-postalarını ortamda yapılandırılan SMTP sunucusu üzerinden gönderir.",
+      "description": "VeloTrace, parola sıfırlama ve kayıt e-postalarını ortamda yapılandırılan SMTP sunucusu üzerinden gönderir.",
       "configured": "E-posta yapılandırılmış.",
       "notConfigured": "E-posta yapılandırılmamış:",
       "send": "Test e-postası gönder",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Onaylamak için {phrase} yazın",
     "mfaEnrolment": {
       "title": "İki adımlı kimlik doğrulamayı kurun",
-      "description": "Bu sunucu iki adımlı kimlik doğrulama gerektiriyor. Endurain'i kullanmaya devam etmek için kurulumu yapın veya çıkış yapın.",
+      "description": "Bu sunucu iki adımlı kimlik doğrulama gerektiriyor. VeloTrace'i kullanmaya devam etmek için kurulumu yapın veya çıkış yapın.",
       "done": "İki adımlı kimlik doğrulama kuruldu. Devam edebilirsiniz.",
       "continue": "Devam",
       "signOut": "Çıkış yap"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "İstemci sırrı",
       "connectError": "Strava'ya bağlanılamadı. Lütfen bilgilerinizi kontrol edip tekrar deneyin.",
-      "scopeError": "Strava, Endurain'in ihtiyaç duyduğu tüm izinleri almadı. Yeniden bağlanın ve tüm izinleri işaretli bırakın.",
+      "scopeError": "Strava, VeloTrace'in ihtiyaç duyduğu tüm izinleri almadı. Yeniden bağlanın ve tüm izinleri işaretli bırakın.",
       "completing": "Strava bağlantısı tamamlanıyor…",
       "linkSuccess": "Strava bağlandı",
       "retrieveActivitiesTitle": "Strava etkinliklerini al",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Strava ekipmanınız arka planda alınıyor…",
       "retrieveGearError": "Strava ekipmanını almaya başlanamadı. Lütfen tekrar deneyin.",
       "unlinkTitle": "Strava bağlantısı kesilsin mi?",
-      "unlinkBody": "Endurain Strava'dan içe aktarmayı durdurur ve Strava'dan eşitlenen etkinlikleri ve ekipmanı siler. Yüklenen Strava dışa aktarma dosyaları dahil diğer kaynaklardan gelen etkinlikler korunur.",
+      "unlinkBody": "VeloTrace Strava'dan içe aktarmayı durdurur ve Strava'dan eşitlenen etkinlikleri ve ekipmanı siler. Yüklenen Strava dışa aktarma dosyaları dahil diğer kaynaklardan gelen etkinlikler korunur.",
       "unlinkSuccess": "Strava bağlantısı kesildi",
       "unlinkError": "Strava bağlantısı kesilemedi. Lütfen tekrar deneyin.",
       "revokedNotice": "Strava erişimi {revokedAt} tarihinde sona erdi. Strava ile eşitlenen etkinlikler ve ekipmanlar, yeniden bağlanmazsanız {deletionAt} tarihinde silinecek."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Garmin Connect sağlık verileriniz arka planda alınıyor…",
       "retrieveHealthError": "Garmin Connect sağlık verilerini almaya başlanamadı. Lütfen tekrar deneyin.",
       "unlinkTitle": "Garmin Connect bağlantısı kesilsin mi?",
-      "unlinkBody": "Endurain, Garmin Connect'ten içe aktarmayı durduracak. Mevcut verileriniz korunur.",
+      "unlinkBody": "VeloTrace, Garmin Connect'ten içe aktarmayı durduracak. Mevcut verileriniz korunur.",
       "unlinkSuccess": "Garmin Connect bağlantısı kesildi",
       "unlinkError": "Garmin Connect bağlantısı kesilemedi. Lütfen tekrar deneyin."
     },
@@ -1283,14 +1283,14 @@
         "failed": "İçe aktarım tamamlanmadı: {reason}"
       },
       "failure": {
-        "invalid_file": "arşiv geçerli bir Endurain dışa aktarımı değil. Hiçbir şey içe aktarılmadı.",
+        "invalid_file": "arşiv geçerli bir VeloTrace dışa aktarımı değil. Hiçbir şey içe aktarılmadı.",
         "too_large": "arşiv çok büyük. Hiçbir şey içe aktarılmadı.",
         "too_many_activities": "arşivde çok fazla etkinlik var. Hiçbir şey içe aktarılmadı.",
         "timed_out": "çok uzun sürdü. Hiçbir şey içe aktarılmadı, bu yüzden tekrar deneyebilirsiniz.",
         "files_incomplete": "verileriniz içe aktarıldı ancak bazı dosyalar eksik. Tekrar içe aktarmayın; verileriniz çoğalır.",
         "processing_failed": "bir şeyler ters gitti. Hiçbir şey içe aktarılmadı, bu yüzden tekrar deneyebilirsiniz.",
         "wrong_account": "arşiv farklı bir hesaptan dışa aktarılmış. Hiçbir şey içe aktarılmadı.",
-        "older_version": "arşiv Endurain'in eski bir sürümüyle dışa aktarılmış. Hiçbir şey içe aktarılmadı."
+        "older_version": "arşiv VeloTrace'in eski bir sürümüyle dışa aktarılmış. Hiçbir şey içe aktarılmadı."
       }
     },
     "tabs": {

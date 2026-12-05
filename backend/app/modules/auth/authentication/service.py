@@ -1365,7 +1365,7 @@ def logout(
     The provider and ID token of an identity-provider sign-in are read before the session is deleted, because the
     sign-in is deleted with it. The deletion is committed first; only then is the provider's end-session endpoint
     resolved, which may reach the network for discovery, so no transaction spans it. The user-facing operation has
-    already succeeded by then, so a provider failure there is logged and answers no URL: the Endurain session is
+    already succeeded by then, so a provider failure there is logged and answers no URL: the VeloTrace session is
     ended and the provider session stays.
 
     Args:
@@ -1419,6 +1419,6 @@ def logout(
     if end_session is None:
         return None
     post_logout_redirect_uri = (
-        f"{core_config.settings.ENDURAIN_HOST}/login" if client_type == auth_constants.ClientType.WEB else None
+        f"{core_config.settings.VELOTRACE_HOST}/login" if client_type == auth_constants.ClientType.WEB else None
     )
     return identity_providers_integration.end_session_url(end_session, post_logout_redirect_uri)

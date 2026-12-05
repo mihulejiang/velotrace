@@ -50,7 +50,7 @@ describe('DeleteAccountCard refusals', () => {
   })
 
   it('tells the only administrator to hand over the role first', async () => {
-    await failWith(new HttpError(409, 'Conflict', null, 'urn:endurain:error:last-administrator'))
+    await failWith(new HttpError(409, 'Conflict', null, 'urn:velotrace:error:last-administrator'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(
       i18n.global.t('settings.security.deleteAccount.onlyAdminError'),
@@ -58,7 +58,7 @@ describe('DeleteAccountCard refusals', () => {
   })
 
   it('tells the user a deletion is already in progress for any other conflict', async () => {
-    await failWith(new HttpError(409, 'Conflict', null, 'urn:endurain:error:conflict'))
+    await failWith(new HttpError(409, 'Conflict', null, 'urn:velotrace:error:conflict'))
 
     expect(mocks.toastError).toHaveBeenCalledWith(
       i18n.global.t('settings.security.deleteAccount.pendingError'),

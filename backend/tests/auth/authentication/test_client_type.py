@@ -52,7 +52,7 @@ class TestClientTypeHeader:
         response = client.post("/api/v1/auth/login", data={"username": "alice", "password": "secret"}, headers=headers)
 
         assert response.status_code == 422, response.text
-        assert response.json()["type"] == "urn:endurain:error:validation-failed"
+        assert response.json()["type"] == "urn:velotrace:error:validation-failed"
         assert any("X-Client-Type" in str(error["field"]) for error in response.json()["errors"])
 
     @pytest.mark.parametrize("headers", [{}, {"X-Client-Type": "ios"}])

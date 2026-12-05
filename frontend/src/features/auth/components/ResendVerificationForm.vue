@@ -13,7 +13,7 @@ import { HttpError } from '@/services/http'
 import { isProblem, retryWaitMessage } from '@/services/problems'
 import { compose, email, required } from '@/utils/validators'
 
-const SIGN_UP_DISABLED_TYPE = 'urn:endurain:error:permission-denied'
+const SIGN_UP_DISABLED_TYPE = 'urn:velotrace:error:permission-denied'
 
 /** Form field shape backing the resend form. */
 interface ResendValues {

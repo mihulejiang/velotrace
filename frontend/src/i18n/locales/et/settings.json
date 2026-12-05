@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "E-post",
-      "description": "Endurain saadab parooli lähtestamise ja registreerimise e-kirjad keskkonnas seadistatud SMTP-serveri kaudu.",
+      "description": "VeloTrace saadab parooli lähtestamise ja registreerimise e-kirjad keskkonnas seadistatud SMTP-serveri kaudu.",
       "configured": "E-post on seadistatud.",
       "notConfigured": "E-post ei ole seadistatud:",
       "send": "Saada test-e-kiri",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Kinnitamiseks sisesta {phrase}",
     "mfaEnrolment": {
       "title": "Seadista kaheastmeline autentimine",
-      "description": "See server nõuab kaheastmelist autentimist. Seadista see, et Endurainit edasi kasutada, või logi välja.",
+      "description": "See server nõuab kaheastmelist autentimist. Seadista see, et VeloTrace-it edasi kasutada, või logi välja.",
       "done": "Kaheastmeline autentimine on seadistatud. Võid jätkata.",
       "continue": "Jätka",
       "signOut": "Logi välja"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Kliendi saladus",
       "connectError": "Stravaga ei õnnestunud ühendust luua. Palun kontrolli oma andmeid ja proovi uuesti.",
-      "scopeError": "Strava ei saanud kõiki õigusi, mida Endurain vajab. Ühenda uuesti ja jäta kõik õigused märgituks.",
+      "scopeError": "Strava ei saanud kõiki õigusi, mida VeloTrace vajab. Ühenda uuesti ja jäta kõik õigused märgituks.",
       "completing": "Strava ühenduse lõpetamine…",
       "linkSuccess": "Strava ühendatud",
       "retrieveActivitiesTitle": "Hangi Strava tegevused",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Sinu Strava varustuse hankimine taustal…",
       "retrieveGearError": "Strava varustuse hankimist ei õnnestunud alustada. Palun proovi uuesti.",
       "unlinkTitle": "Kas katkestada Strava ühendus?",
-      "unlinkBody": "Endurain lõpetab Stravast importimise ja kustutab Stravast sünkroonitud tegevused ja varustuse. Teistest allikatest pärit tegevused, sealhulgas üleslaaditud Strava ekspordifailid, jäävad alles.",
+      "unlinkBody": "VeloTrace lõpetab Stravast importimise ja kustutab Stravast sünkroonitud tegevused ja varustuse. Teistest allikatest pärit tegevused, sealhulgas üleslaaditud Strava ekspordifailid, jäävad alles.",
       "unlinkSuccess": "Strava ühendus katkestatud",
       "unlinkError": "Strava ühendust ei õnnestunud katkestada. Palun proovi uuesti.",
       "revokedNotice": "Juurdepääs Stravale lõppes {revokedAt}. Stravaga sünkroonitud tegevused ja varustus kustutatakse {deletionAt}, kui sa uuesti ei ühenda."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Sinu Garmin Connecti terviseandmete hankimine taustal…",
       "retrieveHealthError": "Garmin Connecti terviseandmete hankimist ei õnnestunud alustada. Palun proovi uuesti.",
       "unlinkTitle": "Kas katkestada Garmin Connecti ühendus?",
-      "unlinkBody": "Endurain lõpetab Garmin Connectist importimise. Sinu olemasolevad andmed jäävad alles.",
+      "unlinkBody": "VeloTrace lõpetab Garmin Connectist importimise. Sinu olemasolevad andmed jäävad alles.",
       "unlinkSuccess": "Garmin Connecti ühendus katkestatud",
       "unlinkError": "Garmin Connecti ühendust ei õnnestunud katkestada. Palun proovi uuesti."
     },
@@ -1283,14 +1283,14 @@
         "failed": "Import ei lõppenud: {reason}"
       },
       "failure": {
-        "invalid_file": "arhiiv pole kehtiv Endurain'i eksport. Midagi ei imporditud.",
+        "invalid_file": "arhiiv pole kehtiv VeloTrace'i eksport. Midagi ei imporditud.",
         "too_large": "arhiiv on liiga suur. Midagi ei imporditud.",
         "too_many_activities": "arhiivis on liiga palju tegevusi. Midagi ei imporditud.",
         "timed_out": "see võttis liiga kaua aega. Midagi ei imporditud, nii et võid uuesti proovida.",
         "files_incomplete": "sinu andmed imporditi, kuid mõned failid puuduvad. Ära impordi uuesti, sest see dubleeriks sinu andmed.",
         "processing_failed": "midagi läks valesti. Midagi ei imporditud, nii et võid uuesti proovida.",
         "wrong_account": "arhiiv eksporditi teisest kontost. Midagi ei imporditud.",
-        "older_version": "arhiiv eksporditi Enduraini vanema versiooniga. Midagi ei imporditud."
+        "older_version": "arhiiv eksporditi VeloTrace-i vanema versiooniga. Midagi ei imporditud."
       }
     },
     "tabs": {

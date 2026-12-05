@@ -183,22 +183,22 @@ class TestValidateRedirectUrl:
         Asserts:
             - No exception when the address is in the allowed set
         """
-        validate_redirect_url("endurain://endurain/oauth/callback", {"endurain://endurain/oauth/callback"})
+        validate_redirect_url("velotrace://velotrace/oauth/callback", {"velotrace://velotrace/oauth/callback"})
 
     def test_custom_scheme_case_insensitive(self):
         """The scheme comparison must be case-insensitive.
 
         Asserts:
-            - ENDURAIN:// matches a listed endurain:// address
+            - VELOTRACE:// matches a listed velotrace:// address
         """
-        validate_redirect_url("ENDURAIN://endurain/callback", {"endurain://endurain/callback"})
+        validate_redirect_url("VELOTRACE://velotrace/callback", {"velotrace://velotrace/callback"})
 
     @pytest.mark.parametrize(
-        "redirect", ["com.example.app:/oauth2redirect", "Com.Example.App:/oauth2redirect", "endurain:callback"]
+        "redirect", ["com.example.app:/oauth2redirect", "Com.Example.App:/oauth2redirect", "velotrace:callback"]
     )
     def test_a_custom_scheme_without_an_authority_is_allowed_when_listed(self, redirect):
         """RFC 3986 ends the scheme at the first ':'; the '//' authority is optional (RFC 8252 7.1 callbacks)."""
-        validate_redirect_url(redirect, {"com.example.app:/oauth2redirect", "endurain:callback"})
+        validate_redirect_url(redirect, {"com.example.app:/oauth2redirect", "velotrace:callback"})
 
     def test_a_relative_path_with_a_colon_is_a_path(self):
         """A scheme starts with a letter, so a value starting with '/' never has one."""
@@ -223,7 +223,7 @@ class TestValidateRedirectUrl:
     def test_http_scheme_without_slashes_is_rejected(self, redirect):
         """A browser reads "http:evil.example" as "http://evil.example/", so it is an external redirect too."""
         with pytest.raises(core_exceptions.InvalidInputError) as exc_info:
-            validate_redirect_url(redirect, {"endurain://cb", "http:evil.example"})
+            validate_redirect_url(redirect, {"velotrace://cb", "http:evil.example"})
         assert "External HTTP redirects are not allowed" in exc_info.value.detail
 
     @pytest.mark.parametrize(
@@ -316,7 +316,7 @@ class TestValidateRedirectUrl:
             - HTTPException 400 when no address is configured
         """
         with pytest.raises(core_exceptions.InvalidInputError) as exc_info:
-            validate_redirect_url("endurain://callback", set())
+            validate_redirect_url("velotrace://callback", set())
         assert exc_info.value.status_code == 400
         assert "not allowed" in exc_info.value.detail.lower()
 
@@ -327,7 +327,7 @@ class TestValidateRedirectUrl:
             - HTTPException 400 when only a different address is configured
         """
         with pytest.raises(core_exceptions.InvalidInputError) as exc_info:
-            validate_redirect_url("myapp://callback", {"endurain://callback"})
+            validate_redirect_url("myapp://callback", {"velotrace://callback"})
         assert exc_info.value.status_code == 400
 
     def test_path_traversal_double_dot_is_rejected(self):
@@ -413,9 +413,9 @@ class TestIsNativeRedirect:
         """A custom URI scheme redirect is reported as custom.
 
         Asserts:
-            - True for endurain://callback
+            - True for velotrace://callback
         """
-        assert idp_utils.is_native_redirect("endurain://callback") is True
+        assert idp_utils.is_native_redirect("velotrace://callback") is True
 
     @pytest.mark.parametrize("redirect", ["https://app.example.org/auth/sso/callback", "HTTPS://app.example.org/cb"])
     def test_a_validated_https_address_is_true(self, redirect):
@@ -502,16 +502,16 @@ class TestBuildLoginErrorUrl:
 
     def test_a_native_address_gets_the_error_in_its_query(self):
         assert idp_utils.build_login_error_url(
-            HOST, "com.endurain.endurain:/auth/sso/callback", "sso_account_disabled"
-        ) == ("com.endurain.endurain:/auth/sso/callback?error=sso_account_disabled")
+            HOST, "com.velotrace.velotrace:/auth/sso/callback", "sso_account_disabled"
+        ) == ("com.velotrace.velotrace:/auth/sso/callback?error=sso_account_disabled")
 
 
 class TestBuildRedirectUri:
     """build_redirect_uri builds the public callback URL."""
 
     def test_builds_expected_callback_url(self):
-        uri = idp_utils.build_redirect_uri("https://endurain.example", "my-idp")
-        assert uri == "https://endurain.example/api/v1/public/idp/callback/my-idp"
+        uri = idp_utils.build_redirect_uri("https://velotrace.example", "my-idp")
+        assert uri == "https://velotrace.example/api/v1/public/idp/callback/my-idp"
 
 
 class TestRequiresIdToken:
@@ -555,27 +555,27 @@ class TestNormalizeIssuerUrl:
 class TestValidateRedirectUrlWithExactAddresses:
     """Only the exact addresses in ALLOWED_REDIRECT_URIS are allowed; an empty set allows none."""
 
-    URIS: ClassVar[set[str]] = {"endurain://oauth/callback", "gadgetbridge://auth"}
+    URIS: ClassVar[set[str]] = {"velotrace://oauth/callback", "gadgetbridge://auth"}
 
     def test_an_exact_address_is_allowed(self):
-        validate_redirect_url("endurain://oauth/callback", self.URIS)
+        validate_redirect_url("velotrace://oauth/callback", self.URIS)
         validate_redirect_url("gadgetbridge://auth", self.URIS)
 
     def test_the_scheme_matches_in_any_letter_case(self):
-        validate_redirect_url("ENDURAIN://oauth/callback", self.URIS)
+        validate_redirect_url("VELOTRACE://oauth/callback", self.URIS)
 
     def test_the_rest_of_the_address_matches_exactly(self):
-        validate_redirect_url("endurain://oauth/callback", self.URIS)
+        validate_redirect_url("velotrace://oauth/callback", self.URIS)
         with pytest.raises(core_exceptions.InvalidInputError, match="ALLOWED_REDIRECT_URIS"):
-            validate_redirect_url("endurain://oauth/Callback", self.URIS)
+            validate_redirect_url("velotrace://oauth/Callback", self.URIS)
 
     @pytest.mark.parametrize(
         "redirect",
         [
-            "endurain://other",
-            "endurain://oauth/callback/extra",
-            "endurain://oauth/callback?x=1",
-            "endurain://oauth/callback#frag",
+            "velotrace://other",
+            "velotrace://oauth/callback/extra",
+            "velotrace://oauth/callback?x=1",
+            "velotrace://oauth/callback#frag",
         ],
     )
     def test_another_address_under_a_listed_scheme_is_refused(self, redirect):
@@ -598,4 +598,4 @@ class TestValidateRedirectUrlWithExactAddresses:
 
     def test_without_addresses_a_custom_scheme_is_refused(self):
         with pytest.raises(core_exceptions.InvalidInputError, match="ALLOWED_REDIRECT_URIS"):
-            validate_redirect_url("endurain://anything/at/all", set())
+            validate_redirect_url("velotrace://anything/at/all", set())

@@ -45,7 +45,7 @@ class TestProcessMigration14:
 
         _run(db, state)
 
-        state.delete_prefix.assert_called_once_with("endurain:")
+        state.delete_prefix.assert_called_once_with("velotrace:")
         assert _executed(db) is True
 
     def test_a_failed_clear_leaves_the_migration_pending_and_the_retry_clears_once(self, db: Session):

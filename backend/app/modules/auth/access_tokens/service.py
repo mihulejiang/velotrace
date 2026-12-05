@@ -59,12 +59,12 @@ def token_audience(token_type: TokenType) -> str:
     Returns:
         The audience URL.
     """
-    host = core_config.settings.ENDURAIN_HOST
+    host = core_config.settings.VELOTRACE_HOST
     return host if token_type is TokenType.ACCESS else host + REFRESH_ENDPOINT_PATH
 
 
 class TokenManager:
-    """Issues and validates Endurain's access and refresh tokens.
+    """Issues and validates VeloTrace's access and refresh tokens.
 
     Each kind of token is signed with keys of its own and carries its own ``typ`` header and ``aud`` claim, so one
     kind never verifies as the other. Each kind has a list of keys: the first signs, every one verifies, and a token
@@ -209,7 +209,7 @@ class TokenManager:
                 sid={"essential": True},
                 iss={
                     "essential": True,
-                    "value": core_config.settings.ENDURAIN_HOST,
+                    "value": core_config.settings.VELOTRACE_HOST,
                 },
                 aud={
                     "essential": True,
@@ -343,7 +343,7 @@ class TokenManager:
 
         scope_dict = {
             "sid": str(session_id),
-            "iss": core_config.settings.ENDURAIN_HOST,
+            "iss": core_config.settings.VELOTRACE_HOST,
             "aud": token_audience(token_type),
             "sub": str(user.id),
             "client_type": client_type.value,

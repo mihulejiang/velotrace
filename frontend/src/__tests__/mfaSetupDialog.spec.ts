@@ -38,7 +38,7 @@ describe('MfaSetupDialog', () => {
     vi.mocked(apiFetch).mockImplementation((path) =>
       Promise.resolve(
         path === '/profile/mfa/setup'
-          ? { secret: 'SEC', qr_code: 'data:image/png;base64,AAA', app_name: 'Endurain' }
+          ? { secret: 'SEC', qr_code: 'data:image/png;base64,AAA', app_name: 'VeloTrace' }
           : { codes: ['A'], created_at: '2026-01-01T00:00:00Z' },
       ),
     )

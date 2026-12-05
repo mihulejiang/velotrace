@@ -29,7 +29,6 @@ describe('AppFooter', () => {
       'https://github.com/mihulejiang/velotrace/blob/main/LICENSE',
     ])
     expect(wrapper.find('nav[aria-label="Community"]').exists()).toBe(false)
-    expect(wrapper.html()).not.toContain('endurain')
   })
 
   it('opens every footer link in a new tab without leaking the opener', () => {

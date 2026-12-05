@@ -61,7 +61,7 @@ describe('isNewerVersion', () => {
 describe('fetchBackendVersion', () => {
   it('fetches /about and returns the version string, stripping leading v', async () => {
     const { apiFetch } = await import('@/services/http')
-    vi.mocked(apiFetch).mockResolvedValueOnce({ name: 'Endurain API', version: 'v0.20.0' })
+    vi.mocked(apiFetch).mockResolvedValueOnce({ name: 'VeloTrace API', version: 'v0.20.0' })
 
     const version = await fetchBackendVersion()
     expect(apiFetch).toHaveBeenCalledWith('/about', expect.objectContaining({ auth: false }))
@@ -70,7 +70,7 @@ describe('fetchBackendVersion', () => {
 
   it('returns the version unchanged when there is no leading v', async () => {
     const { apiFetch } = await import('@/services/http')
-    vi.mocked(apiFetch).mockResolvedValueOnce({ name: 'Endurain API', version: '0.20.0' })
+    vi.mocked(apiFetch).mockResolvedValueOnce({ name: 'VeloTrace API', version: '0.20.0' })
 
     const version = await fetchBackendVersion()
     expect(version).toBe('0.20.0')

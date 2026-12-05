@@ -19,5 +19,5 @@
   "errorTooManyAttempts": "Liiga palju katseid. Palun oota enne uuesti proovimist.",
   "errorGeneral": "Registreerumine ebaõnnestus. Palun proovi uuesti.",
   "signupDisabled": "Registreerumine pole selles serveris lubatud",
-  "imageAlt": "Enduraini registreerumise illustratsioon"
+  "imageAlt": "VeloTrace-i registreerumise illustratsioon"
 }

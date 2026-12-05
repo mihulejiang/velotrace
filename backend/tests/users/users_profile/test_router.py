@@ -596,7 +596,7 @@ class TestEditProfilePassword:
         )
 
         assert response.status_code == 422
-        assert response.json()["type"] == "urn:endurain:error:password-too-short"
+        assert response.json()["type"] == "urn:velotrace:error:password-too-short"
 
     def test_step_up_fails(
         self,
@@ -666,7 +666,7 @@ class TestRevokeProfileSessions:
         assert response.status_code == 204
         mock_auth_services.sign_out_everywhere.assert_called_once_with(MOCK_USER_ID)
         mock_auth_services.delete_other_user_sessions.assert_not_called()
-        assert "endurain_refresh_token=" in response.headers["set-cookie"]
+        assert "velotrace_refresh_token=" in response.headers["set-cookie"]
         assert "Max-Age=0" in response.headers["set-cookie"]
 
     def test_keep_current_false_ends_every_session(self, profile_client, mock_auth_services):
@@ -948,7 +948,7 @@ class TestSetupMFA:
         mock_auth_services.setup_mfa.return_value = mfa_schema.MFASetupRead(
             secret="SECRETKEY",
             qr_code="base64qr",
-            app_name="Endurain",
+            app_name="VeloTrace",
         )
 
         response = profile_client.post(PREFIX + "/mfa/setup")
@@ -1017,7 +1017,7 @@ class TestEnableMFA:
         )
 
         assert response.status_code == 409
-        assert response.json()["type"] == "urn:endurain:error:conflict"
+        assert response.json()["type"] == "urn:velotrace:error:conflict"
         assert "No MFA setup in progress" in response.json()["detail"]
 
     def test_get_secret_store_unavailable(self, profile_client, mock_auth_services):
@@ -1043,7 +1043,7 @@ class TestEnableMFA:
         )
 
         assert response.status_code == 400
-        assert response.json()["type"] == "urn:endurain:error:invalid-mfa-code"
+        assert response.json()["type"] == "urn:velotrace:error:invalid-mfa-code"
 
     def test_other_http_exception(self, profile_client, mock_auth_services):
         """Other HTTPException (not wrong code) → re-raised."""
@@ -1155,7 +1155,7 @@ class TestGenerateMFABackupCodes:
         )
 
         assert response.status_code == 409
-        assert response.json()["type"] == "urn:endurain:error:conflict"
+        assert response.json()["type"] == "urn:velotrace:error:conflict"
         assert "MFA must be enabled" in response.json()["detail"]
 
     def test_step_up_fails(self, profile_client, mock_auth_services):
@@ -1371,7 +1371,7 @@ class TestDeleteMyAccount:
         )
 
         assert response.status_code == 409
-        assert response.json()["type"] == "urn:endurain:error:last-administrator"
+        assert response.json()["type"] == "urn:velotrace:error:last-administrator"
 
     @patch("modules.users.users_profile.router.profile_service.delete_account")
     def test_step_up_failure_is_returned(self, mock_delete, profile_client):

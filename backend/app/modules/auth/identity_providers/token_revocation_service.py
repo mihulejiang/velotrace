@@ -51,7 +51,7 @@ class IdpTokenRevocationService:
         self._oidc = oidc
 
     def revoke_ended_sessions(self, *, user_id: uuid.UUID | None = None) -> int:
-        """Revoke and delete the sign-ins whose Endurain session has ended. Blocking; run it on a worker.
+        """Revoke and delete the sign-ins whose VeloTrace session has ended. Blocking; run it on a worker.
 
         Sign-ins are read in short windows that close before any provider is called. A sign-in is deleted once
         its token was revoked, the provider has no revocation endpoint, the provider refused the request for

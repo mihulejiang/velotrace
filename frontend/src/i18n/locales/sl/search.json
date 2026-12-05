@@ -1,6 +1,6 @@
 {
   "title": "Iskanje",
-  "subtitle": "Poišči uporabnike, aktivnosti in opremo v Endurainu.",
+  "subtitle": "Poišči uporabnike, aktivnosti in opremo v VeloTraceu.",
   "placeholder": "Išči…",
   "clear": "Počisti iskanje",
   "scopes": {
@@ -25,7 +25,7 @@
     "skating": "Drsanje"
   },
   "idle": {
-    "title": "Išči v Endurainu",
+    "title": "Išči v VeloTraceu",
     "description": "Izberi, kaj iščeš, nato začni tipkati, da vidiš zadetke.",
     "usersDescription": "Za iskanje uporabnikov vnesite vsaj {min} znake."
   },

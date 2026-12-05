@@ -57,7 +57,7 @@ _TEXT_ID_COLUMNS = (
         "session_id",
         36,
         False,
-        "Endurain session the sign-in created; no foreign key, so the token outlives the session row",
+        "VeloTrace session the sign-in created; no foreign key, so the token outlives the session row",
     ),
     TextIdColumn("password_reset_tokens", "id", 64, False),
     TextIdColumn("sign_up_tokens", "id", 64, False),

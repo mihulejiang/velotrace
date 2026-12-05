@@ -294,7 +294,7 @@ class TestRateLimitExceededHandler:
 
         assert response.status_code == 429
         problem = json.loads(response.body)
-        assert problem["type"] == "urn:endurain:error:too-many-requests"
+        assert problem["type"] == "urn:velotrace:error:too-many-requests"
         assert problem["scope"] == "requests"
         assert response.headers["Retry-After"] == "60"
         assert response.headers["X-RateLimit-Limit"] == "30"

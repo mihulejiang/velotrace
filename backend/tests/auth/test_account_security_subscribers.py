@@ -21,7 +21,7 @@ SERVICE = "modules.auth.account_security.account_security_service"
 SUBSCRIBERS = "modules.auth.account_security.subscribers"
 USER_ID = uuid.UUID(int=4)
 IDP_ID = uuid.UUID(int=7)
-HOST = "https://endurain.example.com"
+HOST = "https://velotrace.example.com"
 
 
 def _user(active=True):
@@ -112,7 +112,7 @@ class TestSecurityChangedHandler:
             USER_ID,
             "identity_provider_unlinked",
             IDP_ID,
-            account_security_subscribers.core_config.settings.ENDURAIN_HOST,
+            account_security_subscribers.core_config.settings.VELOTRACE_HOST,
             db,
             access_type=None,
         )
@@ -160,7 +160,7 @@ class TestIdpLinkedHandler:
             USER_ID,
             "identity_provider_linked",
             IDP_ID,
-            account_security_subscribers.core_config.settings.ENDURAIN_HOST,
+            account_security_subscribers.core_config.settings.VELOTRACE_HOST,
             db,
         )
         send_email.assert_called_once_with(get_platform.return_value.mail, *prepare.return_value)
@@ -181,7 +181,7 @@ class TestPasswordResetCompletedHandler:
         account_security_subscribers.send_password_reset_completed_email_for_event(event)
 
         prepare.assert_called_once_with(
-            USER_ID, "password_reset", None, account_security_subscribers.core_config.settings.ENDURAIN_HOST, db
+            USER_ID, "password_reset", None, account_security_subscribers.core_config.settings.VELOTRACE_HOST, db
         )
         send_email.assert_called_once_with(get_platform.return_value.mail, *prepare.return_value)
 
@@ -214,7 +214,7 @@ class TestAccountLockedHandler:
         account_security_subscribers.send_account_locked_email_for_event(event)
 
         prepare.assert_called_once_with(
-            USER_ID, "account_locked", None, account_security_subscribers.core_config.settings.ENDURAIN_HOST, db
+            USER_ID, "account_locked", None, account_security_subscribers.core_config.settings.VELOTRACE_HOST, db
         )
         send_email.assert_called_once_with(get_platform.return_value.mail, *prepare.return_value)
 
@@ -248,7 +248,7 @@ class TestMfaLockedHandler:
         account_security_subscribers.send_mfa_locked_email_for_event(event)
 
         prepare.assert_called_once_with(
-            USER_ID, "mfa_locked", None, account_security_subscribers.core_config.settings.ENDURAIN_HOST, db
+            USER_ID, "mfa_locked", None, account_security_subscribers.core_config.settings.VELOTRACE_HOST, db
         )
         send_email.assert_called_once_with(get_platform.return_value.mail, *prepare.return_value)
 
@@ -301,7 +301,7 @@ class TestStepUpHandlers:
         getattr(account_security_subscribers, handler)(event)
 
         prepare.assert_called_once_with(
-            USER_ID, change, None, account_security_subscribers.core_config.settings.ENDURAIN_HOST, db
+            USER_ID, change, None, account_security_subscribers.core_config.settings.VELOTRACE_HOST, db
         )
         send_email.assert_called_once_with(get_platform.return_value.mail, *prepare.return_value)
         events = MagicMock()
@@ -420,7 +420,7 @@ class TestNewDeviceSignInHandler:
             "203.0.113.7",
             "identity_provider",
             _SIGNED_IN_AT,
-            account_security_subscribers.core_config.settings.ENDURAIN_HOST,
+            account_security_subscribers.core_config.settings.VELOTRACE_HOST,
             db,
         )
         session_local.return_value.__exit__.assert_called_once()

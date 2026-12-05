@@ -63,7 +63,7 @@ def _is_stadia_url(url: str) -> bool:
     return host == "stadiamaps.com" or host.endswith(".stadiamaps.com")
 
 
-DEFAULT_USER_AGENT = "Endurain - StaticMap backend thumbnail generator"
+DEFAULT_USER_AGENT = "VeloTrace - StaticMap backend thumbnail generator"
 
 
 def render_activity_thumbnail(

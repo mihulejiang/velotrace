@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "E-post",
-      "description": "Endurain skickar e-post för återställning av lösenord och registrering via den SMTP-server som är konfigurerad i miljön.",
+      "description": "VeloTrace skickar e-post för återställning av lösenord och registrering via den SMTP-server som är konfigurerad i miljön.",
       "configured": "E-post är konfigurerad.",
       "notConfigured": "E-post är inte konfigurerad:",
       "send": "Skicka test-e-post",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Skriv {phrase} för att bekräfta",
     "mfaEnrolment": {
       "title": "Ställ in tvåfaktorsautentisering",
-      "description": "Den här servern kräver tvåfaktorsautentisering. Ställ in den för att fortsätta använda Endurain, eller logga ut.",
+      "description": "Den här servern kräver tvåfaktorsautentisering. Ställ in den för att fortsätta använda VeloTrace, eller logga ut.",
       "done": "Tvåfaktorsautentisering är inställd. Du kan fortsätta.",
       "continue": "Fortsätt",
       "signOut": "Logga ut"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Klienthemlighet",
       "connectError": "Kunde inte ansluta till Strava. Kontrollera dina uppgifter och försök igen.",
-      "scopeError": "Strava fick inte alla behörigheter som Endurain behöver. Anslut igen och lämna alla behörigheter ikryssade.",
+      "scopeError": "Strava fick inte alla behörigheter som VeloTrace behöver. Anslut igen och lämna alla behörigheter ikryssade.",
       "completing": "Slutför Strava-anslutningen…",
       "linkSuccess": "Strava ansluten",
       "retrieveActivitiesTitle": "Hämta Strava-aktiviteter",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Hämtar din Strava-utrustning i bakgrunden…",
       "retrieveGearError": "Kunde inte starta hämtning av Strava-utrustning. Försök igen.",
       "unlinkTitle": "Koppla bort Strava?",
-      "unlinkBody": "Endurain slutar importera från Strava och raderar aktiviteter och utrustning som synkroniserats från Strava. Aktiviteter från andra källor, även uppladdade Strava-exportfiler, behålls.",
+      "unlinkBody": "VeloTrace slutar importera från Strava och raderar aktiviteter och utrustning som synkroniserats från Strava. Aktiviteter från andra källor, även uppladdade Strava-exportfiler, behålls.",
       "unlinkSuccess": "Strava bortkopplad",
       "unlinkError": "Kunde inte koppla bort Strava. Försök igen.",
       "revokedNotice": "Åtkomsten till Strava upphörde den {revokedAt}. Aktiviteter och utrustning som synkroniserats med Strava raderas den {deletionAt} om du inte ansluter igen."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Hämtar din Garmin Connect-hälsodata i bakgrunden…",
       "retrieveHealthError": "Kunde inte starta hämtning av Garmin Connect-hälsodata. Försök igen.",
       "unlinkTitle": "Koppla bort Garmin Connect?",
-      "unlinkBody": "Endurain slutar importera från Garmin Connect. Dina befintliga data behålls.",
+      "unlinkBody": "VeloTrace slutar importera från Garmin Connect. Dina befintliga data behålls.",
       "unlinkSuccess": "Garmin Connect bortkopplad",
       "unlinkError": "Kunde inte koppla bort Garmin Connect. Försök igen."
     },
@@ -1283,14 +1283,14 @@
         "failed": "Importen slutfördes inte: {reason}"
       },
       "failure": {
-        "invalid_file": "arkivet är inte en giltig Endurain-export. Inget importerades.",
+        "invalid_file": "arkivet är inte en giltig VeloTrace-export. Inget importerades.",
         "too_large": "arkivet är för stort. Inget importerades.",
         "too_many_activities": "arkivet innehåller för många aktiviteter. Inget importerades.",
         "timed_out": "den tog för lång tid. Inget importerades, så du kan försöka igen.",
         "files_incomplete": "dina data importerades men vissa filer saknas. Importera inte igen; det skulle duplicera dina data.",
         "processing_failed": "något gick fel. Inget importerades, så du kan försöka igen.",
         "wrong_account": "arkivet exporterades från ett annat konto. Inget importerades.",
-        "older_version": "arkivet exporterades av en äldre Endurain-version. Inget importerades."
+        "older_version": "arkivet exporterades av en äldre VeloTrace-version. Inget importerades."
       }
     },
     "tabs": {

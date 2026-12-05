@@ -1,6 +1,6 @@
 # Reverse proxy
 
-A reverse proxy gives Endurain a domain name and an HTTPS certificate. Point your DNS provider at your external IP and open ports 80 and 443 on your firewall first. Then set `ENDURAIN_HOST` (for example `https://endurain.yourdomain.com`), `BEHIND_PROXY=true` and `TRUSTED_PROXIES` (your proxy address, CIDR or hostname; see [Advanced setup](advanced-setup.md#trusted_proxies-examples)) in `.env`, and run `sudo docker compose up -d`.
+A reverse proxy gives VeloTrace a domain name and an HTTPS certificate. Point your DNS provider at your external IP and open ports 80 and 443 on your firewall first. Then set `VELOTRACE_HOST` (for example `https://velotrace.yourdomain.com`), `BEHIND_PROXY=true` and `TRUSTED_PROXIES` (your proxy address, CIDR or hostname; see [Advanced setup](advanced-setup.md#trusted_proxies-examples)) in `.env`, and run `sudo docker compose up -d`.
 
 ## Caddy
 
@@ -17,7 +17,7 @@ sudo apt install caddy -y
 Open `/etc/caddy/Caddyfile`, delete the default content and paste:
 
 ```conf
-endurain.yourdomain.com {
+velotrace.yourdomain.com {
         reverse_proxy localhost:8080
 }
 ```
@@ -38,7 +38,7 @@ Below is an example for the **Advanced** tab of the proxy host. The section labe
 
 ```conf
 # ------------------------------------------------------------
-# endurain.yourdomain.com
+# velotrace.yourdomain.com
 # ------------------------------------------------------------
 
 map $scheme $hsts_header {
@@ -56,7 +56,7 @@ server {
     listen 443 ssl;
     listen [::]:443 ssl;
 
-    server_name endurain.yourdomain.com;
+    server_name velotrace.yourdomain.com;
 
     http2 on;
     # Let's Encrypt SSL
@@ -105,8 +105,8 @@ server {
 ```
 
 !!! note
-    The `preload` in the example `Strict-Transport-Security` header only takes effect after you submit your domain to [hstspreload.org](https://hstspreload.org), and removal from the preload list takes months. Endurain sends its own `Strict-Transport-Security` header in deployed environments and adds `preload` only when `HSTS_PRELOAD` is `true` (see [Advanced setup](advanced-setup.md)); keep the two consistent.
+    The `preload` in the example `Strict-Transport-Security` header only takes effect after you submit your domain to [hstspreload.org](https://hstspreload.org), and removal from the preload list takes months. VeloTrace sends its own `Strict-Transport-Security` header in deployed environments and adds `preload` only when `HSTS_PRELOAD` is `true` (see [Advanced setup](advanced-setup.md)); keep the two consistent.
 
 ## Access your instance
 
-Open `https://endurain.yourdomain.com`. On a new installation, complete the onboarding with the setup token from the server log, as described in [First sign-in](quick-start.md#first-sign-in). Afterwards, sign in with the administrator account you created.
+Open `https://velotrace.yourdomain.com`. On a new installation, complete the onboarding with the setup token from the server log, as described in [First sign-in](quick-start.md#first-sign-in). Afterwards, sign in with the administrator account you created.

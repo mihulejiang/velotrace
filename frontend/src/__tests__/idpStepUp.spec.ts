@@ -162,7 +162,7 @@ describe('useIdpStepUp.start', () => {
 
 describe('isIdpReauthRequired', () => {
   it('matches the problem type, not the status', () => {
-    const type = 'urn:endurain:error:idp-reauth-required'
+    const type = 'urn:velotrace:error:idp-reauth-required'
     expect(isIdpReauthRequired(new HttpError(401, 'Unauthorized', null, type))).toBe(true)
     expect(isIdpReauthRequired(new HttpError(401, 'Unauthorized'))).toBe(false)
     expect(isIdpReauthRequired(new Error('x'))).toBe(false)
@@ -171,7 +171,7 @@ describe('isIdpReauthRequired', () => {
 
 describe('isStepUpFailed', () => {
   it('matches the problem type, not the status', () => {
-    const type = 'urn:endurain:error:step-up-failed'
+    const type = 'urn:velotrace:error:step-up-failed'
     expect(isStepUpFailed(new HttpError(403, 'Forbidden', null, type))).toBe(true)
     expect(isStepUpFailed(new HttpError(403, 'Forbidden'))).toBe(false)
     expect(isStepUpFailed(new Error('x'))).toBe(false)
@@ -184,7 +184,7 @@ describe('isStepUpLocked', () => {
       429,
       'Too Many Requests',
       null,
-      'urn:endurain:error:too-many-requests',
+      'urn:velotrace:error:too-many-requests',
     )
     expect(isStepUpLocked(lockout)).toBe(true)
     expect(isStepUpLocked(new HttpError(403, 'Forbidden'))).toBe(false)

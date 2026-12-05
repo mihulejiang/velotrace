@@ -122,13 +122,13 @@ def _is_webp(data: bytes) -> bool:
 
 
 def _build_security_config(max_files_same_type: int = _MAX_FILES_SAME_TYPE) -> FileSecurityConfig:
-    """Build a :class:`FileSecurityConfig` with the Endurain-specific limits.
+    """Build a :class:`FileSecurityConfig` with the VeloTrace-specific limits.
 
     Args:
         max_files_same_type: Most entries of one extension an archive may hold.
 
     Returns:
-        Configured instance with Endurain-specific limits applied.
+        Configured instance with VeloTrace-specific limits applied.
     """
     limits = SecurityLimits(
         max_image_size=_MAX_IMAGE_BYTES,

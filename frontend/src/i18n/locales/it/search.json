@@ -1,6 +1,6 @@
 {
   "title": "Ricerca",
-  "subtitle": "Trova utenti, attività e attrezzatura su Endurain.",
+  "subtitle": "Trova utenti, attività e attrezzatura su VeloTrace.",
   "placeholder": "Cerca…",
   "clear": "Cancella ricerca",
   "scopes": {
@@ -25,7 +25,7 @@
     "skating": "Pattinaggio"
   },
   "idle": {
-    "title": "Cerca su Endurain",
+    "title": "Cerca su VeloTrace",
     "description": "Scegli cosa cercare, poi inizia a digitare per vedere i risultati.",
     "usersDescription": "Digita almeno {min} caratteri per cercare gli utenti."
   },

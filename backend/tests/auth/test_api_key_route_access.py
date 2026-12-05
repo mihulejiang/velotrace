@@ -62,14 +62,14 @@ def client() -> TestClient:
 class TestApiKeyReachesItsScopes:
     def test_a_key_holding_the_routes_scope_is_served_as_its_owner(self, client):
         with patch(_RESOLVE_KEY, return_value=_key({"gears:read"})):
-            response = client.get("/gears", headers={"X-API-Key": "endurain_key"})
+            response = client.get("/gears", headers={"X-API-Key": "velotrace_key"})
 
         assert response.status_code == 200
         assert response.json() == {"user_id": str(MOCK_USER_ID), "scopes": ["gears:read"]}
 
     def test_a_key_without_the_routes_scope_is_403_insufficient_scope(self, client):
         with patch(_RESOLVE_KEY, return_value=_key({"health:read"})):
-            response = client.get("/gears", headers={"X-API-Key": "endurain_key"})
+            response = client.get("/gears", headers={"X-API-Key": "velotrace_key"})
 
         assert response.status_code == 403
         assert 'error="insufficient_scope"' in response.headers["WWW-Authenticate"]
@@ -83,7 +83,7 @@ class TestApiKeyReachesItsScopes:
 
     def test_a_bearer_token_wins_over_an_api_key(self, client):
         with patch(_RESOLVE_TOKEN, return_value=_token({"gears:read"})), patch(_RESOLVE_KEY) as resolve_key:
-            response = client.get("/gears", headers={"Authorization": "Bearer token", "X-API-Key": "endurain_key"})
+            response = client.get("/gears", headers={"Authorization": "Bearer token", "X-API-Key": "velotrace_key"})
 
         assert response.status_code == 200
         resolve_key.assert_not_called()
@@ -95,7 +95,7 @@ class TestApiKeyReachesItsScopes:
 
     def test_the_credential_is_resolved_once_per_request(self, client):
         with patch(_RESOLVE_KEY, return_value=_key({"gears:read"})) as resolve_key:
-            client.get("/gears", headers={"X-API-Key": "endurain_key"})
+            client.get("/gears", headers={"X-API-Key": "velotrace_key"})
 
         resolve_key.assert_called_once()
 
@@ -103,7 +103,7 @@ class TestApiKeyReachesItsScopes:
 class TestSessionOnlyRoutes:
     def test_a_key_is_refused_with_403_where_a_signed_in_session_is_needed(self, client):
         with patch(_RESOLVE_KEY, return_value=_key({"notifications:read"})):
-            response = client.get("/ticket", headers={"X-API-Key": "endurain_key"})
+            response = client.get("/ticket", headers={"X-API-Key": "velotrace_key"})
 
         assert response.status_code == 403
         assert "signed-in session" in response.json()["detail"]

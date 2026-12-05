@@ -8,10 +8,10 @@ means a client writes one error path.
 Why the members are what they are
 ---------------------------------
 ``type`` is the machine-readable discriminator, and it is a **URN**
-(``urn:endurain:error:not-found``) rather than a documentation URL. That is a
+(``urn:velotrace:error:not-found``) rather than a documentation URL. That is a
 deliberate trade: RFC 9457 §3.1.1 permits a non-dereferenceable URI, and a URN
 does not promise a page that does not exist yet. It is also a one-way door —
-clients will match on this string, so switching to ``https://docs.endurain.com/…``
+clients will match on this string, so switching to a documentation URL
 later would break them. Stability beats dereferenceability here.
 
 ``detail`` is kept, and kept first-class, because the existing clients already
@@ -39,7 +39,7 @@ PROBLEM_CONTENT_TYPE = "application/problem+json"
 
 # Namespace for the ``type`` member. Values under it must stay stable: clients
 # match on them.
-_TYPE_PREFIX = "urn:endurain:error"
+_TYPE_PREFIX = "urn:velotrace:error"
 
 # Used when nothing more specific applies. RFC 9457 §4.2.1 defines "about:blank"
 # as "the status code is the whole story".
@@ -53,7 +53,7 @@ def problem_type(code: str) -> str:
         code: Stable slug, e.g. ``"not-found"``.
 
     Returns:
-        The URN, e.g. ``"urn:endurain:error:not-found"``.
+        The URN, e.g. ``"urn:velotrace:error:not-found"``.
     """
     return f"{_TYPE_PREFIX}:{code}"
 

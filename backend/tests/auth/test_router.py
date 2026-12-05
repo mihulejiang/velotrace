@@ -317,7 +317,7 @@ class TestLoginEndpoint:
 
         assert response.status_code == 429
         assert "locked" in response.json()["detail"].lower()
-        assert response.json()["type"] == "urn:endurain:error:too-many-requests"
+        assert response.json()["type"] == "urn:velotrace:error:too-many-requests"
         assert response.json()["scope"] == "sign-in"
         assert int(response.headers["Retry-After"]) > 0
 
@@ -649,7 +649,7 @@ class TestMFAVerifyEndpoint:
         )
 
         assert response.status_code == 400
-        assert response.json()["type"] == "urn:endurain:error:invalid-mfa-code"
+        assert response.json()["type"] == "urn:velotrace:error:invalid-mfa-code"
         assert "Invalid MFA code" in response.json()["detail"]
 
     @patch("modules.auth.authentication.service.complete_login")
@@ -764,7 +764,7 @@ class TestMFAVerifyEndpoint:
         )
 
         assert response.status_code == 429
-        assert response.json()["type"] == "urn:endurain:error:too-many-requests"
+        assert response.json()["type"] == "urn:velotrace:error:too-many-requests"
         assert response.json()["scope"] == "mfa"
         assert int(response.headers["Retry-After"]) > 0
 
@@ -1041,8 +1041,8 @@ class TestRefreshEndpoint:
         response = auth_client.post("/auth/refresh")
 
         assert response.status_code == 401
-        assert response.json()["type"] == "urn:endurain:error:session-ended"
-        assert any("endurain_refresh_token=" in cookie for cookie in response.headers.get_list("set-cookie"))
+        assert response.json()["type"] == "urn:velotrace:error:session-ended"
+        assert any("velotrace_refresh_token=" in cookie for cookie in response.headers.get_list("set-cookie"))
 
     @patch("modules.auth.authentication.service.sessions_integration.validate_session_timeout")
     @patch("modules.auth.authentication.service.sessions_integration.lock_live_session")
@@ -1071,8 +1071,8 @@ class TestRefreshEndpoint:
 
         assert response.status_code == 401
         assert response.json()["detail"] == "Invalid refresh token"
-        assert response.json()["type"] == "urn:endurain:error:session-ended"
-        assert any("endurain_refresh_token=" in cookie for cookie in response.headers.get_list("set-cookie"))
+        assert response.json()["type"] == "urn:velotrace:error:session-ended"
+        assert any("velotrace_refresh_token=" in cookie for cookie in response.headers.get_list("set-cookie"))
         # The owner check must short-circuit before session-timeout validation.
         mock_validate_timeout.assert_not_called()
 
@@ -1103,8 +1103,8 @@ class TestRefreshEndpoint:
 
         assert response.status_code == 401
         assert response.json()["detail"] == "Invalid refresh token"
-        assert response.json()["type"] == "urn:endurain:error:session-ended"
-        assert any("endurain_refresh_token=" in cookie for cookie in response.headers.get_list("set-cookie"))
+        assert response.json()["type"] == "urn:velotrace:error:session-ended"
+        assert any("velotrace_refresh_token=" in cookie for cookie in response.headers.get_list("set-cookie"))
         mock_validate_timeout.assert_not_called()
 
     @patch("modules.auth.authentication.service.sessions_integration.invalidate_token_family")
@@ -1143,7 +1143,7 @@ class TestRefreshEndpoint:
         assert response.status_code == 401
         assert "reuse" in response.json()["detail"].lower()
         assert "all sessions" not in response.json()["detail"].lower()
-        assert any("endurain_refresh_token=" in cookie for cookie in response.headers.get_list("set-cookie"))
+        assert any("velotrace_refresh_token=" in cookie for cookie in response.headers.get_list("set-cookie"))
         mock_invalidate.assert_called_once()
 
     @patch("modules.auth.authentication.service.sessions_integration.validate_session_timeout")
@@ -1963,7 +1963,7 @@ class TestLogoutEndpoint:
         assert response.headers["cache-control"] == "no-store"
         assert mock_read.call_args.args[0] == _SID_SID_IDP
         assert mock_url.call_args.args[0] == "end-session-request"
-        assert mock_url.call_args.args[1] == f"{core_config.settings.ENDURAIN_HOST}/login"
+        assert mock_url.call_args.args[1] == f"{core_config.settings.VELOTRACE_HOST}/login"
 
     @patch("modules.auth.authentication.service.identity_providers_integration.end_session_url")
     @patch("modules.auth.authentication.service.identity_providers_integration.read_end_session")
@@ -2191,7 +2191,7 @@ class TestRefreshTokenSource:
         response = auth_client.post("/auth/refresh")
 
         assert response.status_code == 401
-        assert response.json()["type"] == "urn:endurain:error:session-ended"
+        assert response.json()["type"] == "urn:velotrace:error:session-ended"
         assert response.json()["detail"] == "Refresh token missing from request body"
 
     def test_mobile_refresh_ignores_a_refresh_token_in_the_authorization_header(

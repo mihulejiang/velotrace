@@ -34,7 +34,7 @@ vi.mock('@/features/config/composables/usePublicServerSettings', () => ({
 }))
 
 vi.mock('@/features/config/composables/useAppConfig', () => ({
-  useAppConfig: () => ({ config: ref({ branding: { appName: 'Endurain' } }) }),
+  useAppConfig: () => ({ config: ref({ branding: { appName: 'VeloTrace' } }) }),
 }))
 
 vi.mock('@/features/auth/composables/useSsoLogin', () => ({
@@ -90,7 +90,7 @@ const SSO_MFA_STEP = {
   result: { status: 'mfa-required', challenge: 'sso-chal' },
 }
 
-const SESSION_ENDED = new HttpError(401, 'Unauthorized', null, 'urn:endurain:error:session-ended')
+const SESSION_ENDED = new HttpError(401, 'Unauthorized', null, 'urn:velotrace:error:session-ended')
 
 async function submitCode(wrapper: Wrapper, code: string): Promise<void> {
   await wrapper.find('input[name="mfaCode"]').setValue(code)
@@ -142,7 +142,7 @@ describe('LoginView MFA step', () => {
 
   it('reports a validation failure from the MFA step as a generic error', async () => {
     auth.verifyMfa.mockRejectedValue(
-      new HttpError(422, 'Unprocessable Content', null, 'urn:endurain:error:validation-failed'),
+      new HttpError(422, 'Unprocessable Content', null, 'urn:velotrace:error:validation-failed'),
     )
     const wrapper = mountView()
     await toMfaStep(wrapper)
@@ -155,7 +155,7 @@ describe('LoginView MFA step', () => {
 
   it('keeps the MFA step and reports an invalid code on an invalid-mfa-code', async () => {
     auth.verifyMfa.mockRejectedValue(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-mfa-code'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-mfa-code'),
     )
     const wrapper = mountView()
     await toMfaStep(wrapper)
@@ -182,7 +182,7 @@ describe('LoginView MFA step', () => {
   it('keeps a wrong code on the SSO MFA step an invalid code', async () => {
     sso.processSsoCallback.mockResolvedValue(SSO_MFA_STEP)
     auth.verifyMfa.mockRejectedValue(
-      new HttpError(400, 'Bad Request', null, 'urn:endurain:error:invalid-mfa-code'),
+      new HttpError(400, 'Bad Request', null, 'urn:velotrace:error:invalid-mfa-code'),
     )
     const wrapper = mountView()
     await flushPromises()
@@ -238,7 +238,7 @@ describe('LoginView password step errors', () => {
 
   async function submitPassword(status: number) {
     auth.login.mockRejectedValue(
-      new HttpError(status, 'Refused', null, `urn:endurain:error:${TYPE_BY_STATUS[status]}`),
+      new HttpError(status, 'Refused', null, `urn:velotrace:error:${TYPE_BY_STATUS[status]}`),
     )
     const wrapper = mountView()
     await wrapper.find('input[name="username"]').setValue('user')
@@ -260,7 +260,7 @@ describe('LoginView password step errors', () => {
     [503, 'service-unavailable', 'app.retryAfter.unavailable'],
   ])('tells the user how long to wait after a %i %s', async (status, code, key) => {
     auth.login.mockRejectedValue(
-      new HttpError(status, 'Refused', null, `urn:endurain:error:${code}`, null, [], 42),
+      new HttpError(status, 'Refused', null, `urn:velotrace:error:${code}`, null, [], 42),
     )
     const wrapper = mountView()
     await wrapper.find('input[name="username"]').setValue('user')

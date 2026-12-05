@@ -338,7 +338,7 @@ def send_test_email(admin_id: uuid.UUID, mail: platform_providers.MailProvider, 
     subject, html_content, text_content = server_settings_email_messages.get_test_email(
         admin.name,
         f"{config.host}:{config.port}",
-        core_config.settings.ENDURAIN_HOST,
+        core_config.settings.VELOTRACE_HOST,
         core_i18n.normalize_locale(admin.preferred_language),
     )
     message = platform_providers.MailMessage(to=[admin.email], subject=subject, text=text_content, html=html_content)

@@ -1,9 +1,9 @@
 ---
 name: conventional-commits
-description: Write commit messages, commit titles and pull request titles/descriptions for Endurain following Conventional Commits. Use whenever creating a git commit, amending or squashing commits, naming a branch's PR, or opening/updating a pull request.
+description: Write commit messages, commit titles and pull request titles/descriptions for VeloTrace following Conventional Commits. Use whenever creating a git commit, amending or squashing commits, naming a branch's PR, or opening/updating a pull request.
 ---
 
-# Conventional Commits for Endurain
+# Conventional Commits for VeloTrace
 
 Every commit subject and every PR title is validated in CI by `.github/workflows/conventional-commits.yml`
 (script: `.github/scripts/check_conventional_commits.py`). A non-compliant title blocks the PR, so get it

@@ -1,4 +1,4 @@
-"""Tests for the Endurain settings -> JasilSettings translation."""
+"""Tests for the VeloTrace settings -> JasilSettings translation."""
 
 import jasil.profile as jasil_profile
 import jasil.settings as jasil_settings
@@ -39,10 +39,10 @@ class TestDeploymentShape:
         assert result.events_uri is None
         assert result.lock_uri is None
 
-    def test_the_realtime_channel_is_endurain_s_own(self):
+    def test_the_realtime_channel_is_velotrace_s_own(self):
         # Pub/Sub channels are server-wide: jasil's shared default would cross hints with
         # any other jasil application on the same Redis server.
-        assert _build(core_config.Settings(_env_file=None)).realtime_channel == "endurain:realtime"
+        assert _build(core_config.Settings(_env_file=None)).realtime_channel == "velotrace:realtime"
 
     def test_realtime_follows_the_events_uri(self):
         result = _build(_distributed())
@@ -57,9 +57,9 @@ class TestDeploymentShape:
         assert result.web_workers == 4
 
     def test_data_dir_carried_over(self):
-        result = _build(core_config.Settings(_env_file=None, DATA_DIR="/srv/endurain"))
+        result = _build(core_config.Settings(_env_file=None, DATA_DIR="/srv/velotrace"))
 
-        assert result.data_dir == "/srv/endurain"
+        assert result.data_dir == "/srv/velotrace"
 
     def test_consistency_enforcement_stays_on(self):
         result = _build(core_config.Settings(_env_file=None))
@@ -114,7 +114,7 @@ class TestLockUri:
 
     def test_multi_worker_local_defaults_to_advisory_lock(self):
         # JASIL would default the whole local profile to noop:// and then reject
-        # it for a multi-worker topology; Endurain resolves it instead so a
+        # it for a multi-worker topology; VeloTrace resolves it instead so a
         # multi-worker deployment needs no extra configuration.
         settings = core_config.Settings(
             _env_file=None,
@@ -341,19 +341,19 @@ class TestAuditSettings:
         assert result.legal_hold is False
         assert result.signing_key is None
         assert result.external_sink_uri is None
-        assert result.app_name == "endurain"
+        assert result.app_name == "velotrace"
         assert result.app_version == core_config.API_VERSION
 
     def test_overrides_mapped(self, monkeypatch):
         # A valid Ed25519 private key: base64 of 32 bytes.
         signing_key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
         monkeypatch.setenv("AUDIT_SIGNING_KEY", signing_key)
-        settings = core_config.Settings(_env_file=None, AUDIT_EXTERNAL_SINK_URI="file:///var/lib/endurain-audit")
+        settings = core_config.Settings(_env_file=None, AUDIT_EXTERNAL_SINK_URI="file:///var/lib/velotrace-audit")
 
         result = _build(settings).audit
 
         assert result.signing_key == signing_key
-        assert result.external_sink_uri == "file:///var/lib/endurain-audit"
+        assert result.external_sink_uri == "file:///var/lib/velotrace-audit"
 
     def test_retention_is_not_read_from_the_environment(self, monkeypatch):
         """``AUDIT_RETENTION_DAYS`` is not mapped: the substrate default stands."""

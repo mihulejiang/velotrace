@@ -1,12 +1,12 @@
 # Setup a dev environment
 
-Below are the steps to create a dev environment. Examples below will use Endurain repo, but you should adapt those for your scenario (forked repo, etc).
+Below are the steps to create a dev environment. Examples below will use VeloTrace repo, but you should adapt those for your scenario (forked repo, etc).
 
 - Clone the repo to your dev machine:
 
 ```bash
 cd <folder_to_store_code>
-git clone https://github.com/endurain-project/endurain.git # this will clone the repo structure to the previous folder inside a folder called endurain
+git clone https://github.com/mihulejiang/velotrace.git # this will clone the repo structure to the previous folder inside a folder called velotrace
 ```
 
 ## Docker image and backend logic
@@ -22,17 +22,17 @@ docker build -f docker/Dockerfile -t unified-image .
 
 ```conf
 services:
-    endurain:
-        container_name: endurain
+    velotrace:
+        container_name: velotrace
         image: unified-image # based on image that will be created above
         environment:
-            - TZ=Europe/Lisbon # change if needed. Default is UTC
+            - TZ=Asia/Shanghai # change if needed. Default is UTC
             - DB_HOST=postgres
             - DB_PORT=5432
             - DB_PASSWORD=changeme
             - SECRET_KEY=replace-with-at-least-32-random-characters # openssl rand -hex 32 or use the Tools page Secret Generators
             - FERNET_KEY=changeme # openssl rand -base64 32 or use the Tools page Secret Generators
-            - ENDURAIN_HOST=http://localhost:8080 # change if needed
+            - VELOTRACE_HOST=http://localhost:8080 # change if needed
             - BEHIND_PROXY=false
             - ENVIRONMENT=development
             - LOG_LEVEL=debug # change log level if needed. Supported levels: critical, error, warning, info, debug, trace
@@ -50,18 +50,18 @@ services:
         container_name: postgres
         environment:
             - POSTGRES_PASSWORD=changeme
-            - POSTGRES_DB=endurain
-            - POSTGRES_USER=endurain
+            - POSTGRES_DB=velotrace
+            - POSTGRES_USER=velotrace
             - PGDATA=/var/lib/postgresql/data/pgdata
         ports:
             - "5432:5432"
         healthcheck:
-            test: ["CMD-SHELL", "pg_isready -U endurain"]
+            test: ["CMD-SHELL", "pg_isready -U velotrace"]
             interval: 5s
             timeout: 5s
             retries: 5
         volumes:
-            - ${LOCAL_PATH:-/var/opt/endurain}/postgres:/var/lib/postgresql/data
+            - ${LOCAL_PATH:-/var/opt/velotrace}/postgres:/var/lib/postgresql/data
         restart: unless-stopped
 
     adminer:
@@ -79,10 +79,10 @@ services:
 - In the same folder, create a `.env` file that sets the data storage location:
 
 ```conf
-LOCAL_PATH=./endurain_data
+LOCAL_PATH=./velotrace_data
 ```
 
-This keeps postgres data inside your project folder. The `endurain_data/` directory is already gitignored.
+This keeps postgres data inside your project folder. The `velotrace_data/` directory is already gitignored.
 
 - Start your project based on the docker compose file created before:
 
@@ -126,7 +126,7 @@ cd frontend
 npm install
 ```
 
-- The frontend reads the backend address from `frontend/public/env.js`, which sets `ENDURAIN_HOST` to `http://localhost:8080`. Edit that value if your docker compose publishes the backend on another address.
+- The frontend reads the backend address from `frontend/public/env.js`, which sets `VELOTRACE_HOST` to `http://localhost:8080`. Edit that value if your docker compose publishes the backend on another address.
 
 - After the dependencies are installed run the frontend:
 
@@ -134,9 +134,7 @@ npm install
 npm run dev
 ```
 
-- After the frontend starts running, it should be available in the port `5173`. You should now be able to access the dev environment at `http://localhost:5173`. Screenshot below shows the output from the `npm run dev`. Adapt the port based on the command output.
-
-![Frontend running](../assets/developer-guide/npm_run_dev.png)
+- After the frontend starts running, it should be available in the port `5173`. You should now be able to access the dev environment at `http://localhost:5173`. Adapt the port based on the `npm run dev` output.
 
 - Some processes, like token refresh may redirect your dev env from port `5173` to `8080` (or other, depending on your compose file). If this happens simply navigate again to `5173`.
 

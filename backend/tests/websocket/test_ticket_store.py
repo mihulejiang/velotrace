@@ -80,7 +80,7 @@ class TestWsTicketStore:
     def test_state_key_holds_hash_not_raw_ticket(self):
         state = MemoryState()
         ticket = WsTicketStore(state, FixedClock()).create_ticket(user_id=USER, session_id=SESSION_1)
-        keys = list(state.iter_keys("endurain:websocket:ticket"))
+        keys = list(state.iter_keys("velotrace:websocket:ticket"))
         assert len(keys) == 1
         assert ticket not in keys[0]
         assert keys[0] == core_attempt_state.key("websocket", "ticket", core_hashing.sha256_hex(ticket))
@@ -108,7 +108,7 @@ class TestWsTicketStore:
         assert len(mock_log.method_calls) == 1
         warning_msg = mock_log.warning.call_args.args[0]
         assert "secret-ticket-abc" not in warning_msg
-        assert "endurain:websocket:ticket" not in warning_msg
+        assert "velotrace:websocket:ticket" not in warning_msg
 
 
 class TestHandshakeLimit:

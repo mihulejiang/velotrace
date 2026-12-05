@@ -5,7 +5,7 @@ The steps run in this order.
 Require the v0.20 data migrations to have finished
 --------------------------------------------------
 
-Endurain v0.21 upgrades only from a v0.20.x install whose data migrations have all run. The v0.20 data migrations
+VeloTrace v0.21 upgrades only from a v0.20.x install whose data migrations have all run. The v0.20 data migrations
 (1-6 and 8-10) rewrite user-owned rows (activities, streams, laps, media, photos, weights and users); their handlers
 are gone from this release, so a row they would have rewritten stays as it is. The upgrade therefore refuses to
 start while an install that holds users has a data migration pending, before the first commit of the v0.21 chain, so
@@ -57,7 +57,7 @@ def upgrade_require_v0_20_data_migrations() -> None:
     if missing:
         raise RuntimeError(
             f"Data migrations {', '.join(str(migration_id) for migration_id in missing)} have not finished. "
-            "Endurain v0.21 upgrades only from a v0.20.x install whose data migrations have all finished. Start "
+            "VeloTrace v0.21 upgrades only from a v0.20.x install whose data migrations have all finished. Start "
             "the latest v0.20.x release, let it run until every data migration is done, then upgrade again."
         )
 
@@ -85,7 +85,7 @@ def upgrade_reserved_identity_provider_slugs() -> None:
             "Cannot upgrade: identity provider slugs cannot be the words the sign-in routes use "
             f"({', '.join(_RESERVED_SLUGS)}). Providers using one: {', '.join(used)}. Change the slug of each "
             "of them, register the new callback URL "
-            "(<ENDURAIN_HOST>/api/v1/public/idp/callback/<slug>) at the provider, then upgrade again."
+            "(<VELOTRACE_HOST>/api/v1/public/idp/callback/<slug>) at the provider, then upgrade again."
         )
 
 

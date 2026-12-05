@@ -1,3 +1,3 @@
 window.env = {
-  ENDURAIN_HOST: 'http://localhost:8080',
+  VELOTRACE_HOST: 'http://localhost:8080',
 }

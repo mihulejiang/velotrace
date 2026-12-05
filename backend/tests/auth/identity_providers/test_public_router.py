@@ -111,7 +111,7 @@ class TestInitiateLogin:
             response = self._login(client)
 
         cookie = response.headers["set-cookie"]
-        assert cookie.startswith("__Host-endurain_idp_binding=login-secret")
+        assert cookie.startswith("__Host-velotrace_idp_binding=login-secret")
         assert "Secure" in cookie
         assert "Path=/;" in cookie or cookie.endswith("Path=/")
         assert "Domain" not in cookie

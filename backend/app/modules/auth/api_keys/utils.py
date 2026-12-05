@@ -10,7 +10,7 @@ import modules.auth.computation as token_hashing
 def generate_api_key() -> str:
     """Generate a new raw API key.
 
-    Keys have the format ``endurain_<token>`` where
+    Keys have the format ``velotrace_<token>`` where
     ``<token>`` is 32 cryptographically random bytes
     encoded as base64url (43 characters). Total entropy
     is 256 bits.
@@ -18,7 +18,7 @@ def generate_api_key() -> str:
     Returns:
         A new raw API key string.
     """
-    return f"endurain_{secrets.token_urlsafe(32)}"
+    return f"velotrace_{secrets.token_urlsafe(32)}"
 
 
 def hash_api_key(raw_key: str) -> str:

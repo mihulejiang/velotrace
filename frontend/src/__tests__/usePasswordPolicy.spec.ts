@@ -84,7 +84,7 @@ describe('usePasswordConfirmation', () => {
 
 describe('usePasswordPolicy policyError', () => {
   const problem = (code: string, status = 422) =>
-    new HttpError(status, 'Unprocessable', null, `urn:endurain:error:${code}`)
+    new HttpError(status, 'Unprocessable', null, `urn:velotrace:error:${code}`)
 
   it('names the minimum of the account tier for a password that is too short', () => {
     const policy = withSetup(() => usePasswordPolicy('admin'))

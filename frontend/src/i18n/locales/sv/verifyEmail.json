@@ -35,7 +35,7 @@
   "restoredTitle": "Den tidigare e-postadressen har återställts",
   "restoredBody": "Ditt konto använder sin tidigare e-postadress igen, loggades ut överallt och dess API-nycklar återkallades. Någon annan kan känna till ditt lösenord, så logga in och byt det nu, eller använd länken för glömt lösenord.",
   "notRestoredTitle": "Din tidigare e-postadress kunde inte återställas",
-  "notRestoredBody": "Ändringen rapporterades, ditt konto loggades ut överallt och dess API-nycklar återkallades. Ett annat konto använder nu din tidigare adress, så ditt konto behåller den nya. Kontakta din Endurain-administratör och byt ditt lösenord.",
+  "notRestoredBody": "Ändringen rapporterades, ditt konto loggades ut överallt och dess API-nycklar återkallades. Ett annat konto använder nu din tidigare adress, så ditt konto behåller den nya. Kontakta din VeloTrace-administratör och byt ditt lösenord.",
   "cancelInvalidTitle": "Den här länken fungerar inte längre",
   "cancelInvalidBody": "Länken är ogiltig, har gått ut eller redan använts, eller så ändrades e-postadressen igen efter att den skickades. Om du fortfarande tror att någon annan har åtkomst, logga in och byt ditt lösenord.",
   "cancelError": "Vi kunde inte avbryta ändringen. Försök igen.",

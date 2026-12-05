@@ -118,7 +118,7 @@ describe('fetchPublicUser', () => {
 
   it('returns null when the user is not found', async () => {
     vi.mocked(apiFetch).mockRejectedValueOnce(
-      new HttpError(404, 'Not Found', null, 'urn:endurain:error:not-found'),
+      new HttpError(404, 'Not Found', null, 'urn:velotrace:error:not-found'),
     )
     expect(await fetchPublicUser('00000000-0000-4000-8000-000000000007')).toBeNull()
   })

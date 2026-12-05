@@ -15,7 +15,7 @@ import modules.auth.identity_providers.constants as idp_constants
 
 logger = core_logger.get_logger(__name__)
 
-_CLAIM_KEY = "endurain:idp:token-refresh:{session_id}"
+_CLAIM_KEY = "velotrace:idp:token-refresh:{session_id}"
 
 
 class IdpRefreshClaimStore:

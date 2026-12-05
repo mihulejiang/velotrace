@@ -1,6 +1,6 @@
 # Importing data
 
-Endurain lets you upload single files from the web interface. To import many files at once there are two bulk options:
+VeloTrace lets you upload single files from the web interface. To import many files at once there are two bulk options:
 
 - *Generic bulk import* - activity files such as .fit, .tcx, .gpx and .gz.
 - *Importing from a Strava bulk export* - activities, activity metadata (name, description, gear) and photos from a Strava export, plus bikes and shoes.
@@ -16,7 +16,7 @@ Both start a background import and show its progress on the page (files imported
 
 ## Duplicate detection
 
-Endurain checks every imported activity, whatever the source (upload, bulk import, Garmin Connect or Strava), so importing the same data twice is safe.
+VeloTrace checks every imported activity, whatever the source (upload, bulk import, Garmin Connect or Strava), so importing the same data twice is safe.
 
 - **Same activity again:** an activity you already have is skipped and nothing new is created. It is recognised by its Strava or Garmin Connect activity id, or, for plain files, by the file's content plus the activity's start time. Re-running a bulk import, or uploading the same file twice, does not create duplicates. A multi-activity `.fit` file is handled per activity.
 - **Same activity from another source:** a file that has no provider id cannot be matched to an activity that came from Garmin Connect or Strava. If its start time matches an existing activity, it is still stored but hidden, and you get a notification about the duplicate. You can unhide it from the activity's edit dialog (see [Sharing, privacy and followers](sharing-and-privacy.md)).
@@ -39,7 +39,7 @@ Files with the extensions .fit, .tcx, .gpx and .gz are imported; other files are
 
 A file that could not be imported does not stop the others: it is counted as failed, and its bytes are kept in the `bulk_import_errors` storage area under `<user id>/<import id>/<file name>`. They are deleted after the job retention (`JOBS_RETENTION_DAYS`, 90 days by default). A finished import with failed files still shows as completed, with the failure count.
 
-Elevation is smoothed on import (a median filter of 9 samples followed by a 21-sample moving average, over the whole activity) for .fit, .gpx and .tcx files and for Strava sync. The elevation graph uses the smoothed series, and elevation gain/loss that Endurain derives from the elevation data uses the same series. Gain/loss totals recorded by the device in a .fit file are kept as they are and can differ from the graph. Activities that already exist keep their raw elevation: importing them again is skipped as a duplicate and does not replace them.
+Elevation is smoothed on import (a median filter of 9 samples followed by a 21-sample moving average, over the whole activity) for .fit, .gpx and .tcx files and for Strava sync. The elevation graph uses the smoothed series, and elevation gain/loss that VeloTrace derives from the elevation data uses the same series. Gain/loss totals recorded by the device in a .fit file are kept as they are and can differ from the graph. Activities that already exist keep their raw elevation: importing them again is skipped as a duplicate and does not replace them.
 
 Reverse geocoding services may rate limit large imports; locations that could not be resolved are filled in by a scheduled job later.
 
@@ -60,7 +60,7 @@ In the settings "Import" page, choose "Import bikes" or "Import shoes" and uploa
 - Gear is screened for duplicates by nickname, case-insensitively and across bikes and shoes, so existing gear with the same nickname prevents the import of that item.
 - All gear is imported as active.
 - `+` characters are replaced with spaces and surrounding spaces are removed.
-- Strava allows shoes with no name, Endurain does not: they are named "Unnamed Shoe N".
+- Strava allows shoes with no name, VeloTrace does not: they are named "Unnamed Shoe N".
 - Gear that is already present because you linked Strava is not imported again.
 
 ### Activities and photos
@@ -84,7 +84,7 @@ To do a small test import, put only a few files into `activities/`, together wit
 
 Large exports take a while: each file is parsed, enriched and stored, and the import works through them in batches. You can follow the count on the page.
 
-Comments on media are not imported (Endurain does not have comments on media).
+Comments on media are not imported (VeloTrace does not have comments on media).
 
 If you had unnamed shoes in Strava, the gear import renames them, so activities that refer to them by their Strava name are not linked. Edit `activities.csv` to use the new name before importing, using the format Strava writes: `{brand} {model} {name}`.
 

@@ -130,7 +130,7 @@ describe('useJobQuery', () => {
   it('stops polling a job that answers 404', async () => {
     vi.useFakeTimers()
     vi.mocked(fetchJob).mockRejectedValue(
-      new HttpError(404, 'Not Found', null, 'urn:endurain:error:not-found'),
+      new HttpError(404, 'Not Found', null, 'urn:velotrace:error:not-found'),
     )
     mountHook(() => useJobQuery('00000000-0000-4000-8000-0000000000a1', { intervalMs: 1_000 }))
     await vi.advanceTimersByTimeAsync(0)

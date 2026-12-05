@@ -41,7 +41,7 @@ function unprocessable(errors: FieldError[]): HttpError {
     422,
     'Unprocessable Content',
     'The request could not be validated.',
-    'urn:endurain:error:validation-failed',
+    'urn:velotrace:error:validation-failed',
     null,
     errors,
   )
@@ -308,7 +308,7 @@ describe('GearFormDialog 409 handling', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     vi.mocked(apiFetch).mockRejectedValue(
-      new HttpError(409, 'Conflict', null, `urn:endurain:error:${code}`),
+      new HttpError(409, 'Conflict', null, `urn:velotrace:error:${code}`),
     )
     const wrapper = mountDialog(GearFormDialog, { gear, units: 'metric', currency: 'euro' })
     await wrapper.setProps({ open: true })

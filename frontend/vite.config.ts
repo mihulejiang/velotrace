@@ -16,7 +16,7 @@ import { VitePWA } from 'vite-plugin-pwa'
  * `connect-src` ships as the tight same-origin default `'self'`. The exact
  * backend API/WebSocket origin is not known at build time (it is resolved at
  * runtime from `/env.js`), so for split-origin deployments `docker/start.sh`
- * pins it into this meta tag at container start from `ENDURAIN_HOST`. The
+ * pins it into this meta tag at container start from `VELOTRACE_HOST`. The
  * backend response-header CSP remains authoritative wherever it serves the SPA
  * and additionally covers header-only directives such as HSTS.
  */
@@ -42,7 +42,7 @@ const CONTENT_SECURITY_POLICY = [
   // release-update check (features/core/services/updateCheck.ts), a direct browser
   // fetch. MapLibre GL fetches basemap and 3D DEM tiles directly from the allowed tile hosts.
   // Split-origin deployments additionally get their exact backend origin
-  // pinned here at container start by docker/start.sh (from ENDURAIN_HOST), which
+  // pinned here at container start by docker/start.sh (from VELOTRACE_HOST), which
   // rewrites this directive by matching to the end of the meta `content` attribute
   // — so connect-src MUST stay the LAST directive in this list.
   // The desktop build (VELOTRACE_DESKTOP=1) also reaches VeloCut, whose loopback port is only known at run time.

@@ -145,7 +145,7 @@ class TestSubscriber:
         sign_up_subscribers.send_admin_invitation_email_for_event(event)
 
         prepare.assert_called_once_with(
-            _USER_4, event.event_id, sign_up_subscribers.core_config.settings.ENDURAIN_HOST, database
+            _USER_4, event.event_id, sign_up_subscribers.core_config.settings.VELOTRACE_HOST, database
         )
         send_email.assert_called_once_with(get_platform.return_value.mail, *prepare.return_value)
 

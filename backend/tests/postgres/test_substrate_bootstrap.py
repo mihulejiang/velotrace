@@ -1,6 +1,6 @@
 """The substrate schema bootstrap against a real PostgreSQL database.
 
-Endurain's own Alembic history creates the JASIL tables in the shape of JASIL's
+VeloTrace's own Alembic history creates the JASIL tables in the shape of JASIL's
 first revision, with no version table. The startup bootstrap has to adopt that
 schema where it stands and let JASIL's own revisions bring it to head; the SQLite
 variant in ``tests/migrations`` cannot see PostgreSQL's index and comment handling.
@@ -45,7 +45,7 @@ def engine(pg_factory):
 
 
 def _reset_to_legacy_baseline(engine) -> None:
-    """Leave the unprefixed baseline tables Endurain's history created, with no version table."""
+    """Leave the unprefixed baseline tables VeloTrace's history created, with no version table."""
     _drop_jasil_tables(engine)
     jasil_migrations.upgrade(engine, "rev0001")
     with engine.begin() as connection:

@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "Sähköposti",
-      "description": "Endurain lähettää salasanan palautus- ja rekisteröitymisviestit ympäristössä määritetyn SMTP-palvelimen kautta.",
+      "description": "VeloTrace lähettää salasanan palautus- ja rekisteröitymisviestit ympäristössä määritetyn SMTP-palvelimen kautta.",
       "configured": "Sähköposti on määritetty.",
       "notConfigured": "Sähköpostia ei ole määritetty:",
       "send": "Lähetä testisähköposti",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Vahvista kirjoittamalla {phrase}",
     "mfaEnrolment": {
       "title": "Ota kaksivaiheinen todennus käyttöön",
-      "description": "Tämä palvelin vaatii kaksivaiheisen todennuksen. Ota se käyttöön jatkaaksesi Endurainin käyttöä tai kirjaudu ulos.",
+      "description": "Tämä palvelin vaatii kaksivaiheisen todennuksen. Ota se käyttöön jatkaaksesi VeloTrace-in käyttöä tai kirjaudu ulos.",
       "done": "Kaksivaiheinen todennus on otettu käyttöön. Voit jatkaa.",
       "continue": "Jatka",
       "signOut": "Kirjaudu ulos"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Asiakassalaisuus",
       "connectError": "Stravaan ei voitu yhdistää. Tarkista tietosi ja yritä uudelleen.",
-      "scopeError": "Strava ei saanut kaikkia Endurainin tarvitsemia oikeuksia. Yhdistä uudelleen ja jätä kaikki oikeudet valituiksi.",
+      "scopeError": "Strava ei saanut kaikkia VeloTrace-in tarvitsemia oikeuksia. Yhdistä uudelleen ja jätä kaikki oikeudet valituiksi.",
       "completing": "Viimeistellään Strava-yhteyttä…",
       "linkSuccess": "Strava yhdistetty",
       "retrieveActivitiesTitle": "Hae Strava-aktiviteetit",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Haetaan Strava-varusteitasi taustalla…",
       "retrieveGearError": "Strava-varusteiden hakemista ei voitu aloittaa. Yritä uudelleen.",
       "unlinkTitle": "Katkaistaanko Strava-yhteys?",
-      "unlinkBody": "Endurain lopettaa tuonnin Stravasta ja poistaa Stravasta synkronoidut aktiviteetit ja varusteet. Muista lähteistä tulleet aktiviteetit, myös ladatut Strava-vientitiedostot, säilyvät.",
+      "unlinkBody": "VeloTrace lopettaa tuonnin Stravasta ja poistaa Stravasta synkronoidut aktiviteetit ja varusteet. Muista lähteistä tulleet aktiviteetit, myös ladatut Strava-vientitiedostot, säilyvät.",
       "unlinkSuccess": "Strava-yhteys katkaistu",
       "unlinkError": "Strava-yhteyttä ei voitu katkaista. Yritä uudelleen.",
       "revokedNotice": "Stravan käyttöoikeus päättyi {revokedAt}. Stravan kanssa synkronoidut aktiviteetit ja varusteet poistetaan {deletionAt}, ellet yhdistä uudelleen."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Haetaan Garmin Connect -terveystietojasi taustalla…",
       "retrieveHealthError": "Garmin Connect -terveystietojen hakemista ei voitu aloittaa. Yritä uudelleen.",
       "unlinkTitle": "Katkaistaanko Garmin Connect -yhteys?",
-      "unlinkBody": "Endurain lopettaa tuonnin Garmin Connectista. Olemassa olevat tietosi säilytetään.",
+      "unlinkBody": "VeloTrace lopettaa tuonnin Garmin Connectista. Olemassa olevat tietosi säilytetään.",
       "unlinkSuccess": "Garmin Connect -yhteys katkaistu",
       "unlinkError": "Garmin Connect -yhteyttä ei voitu katkaista. Yritä uudelleen."
     },
@@ -1283,14 +1283,14 @@
         "failed": "Tuonti ei valmistunut: {reason}"
       },
       "failure": {
-        "invalid_file": "arkisto ei ole kelvollinen Endurain-vienti. Mitään ei tuotu.",
+        "invalid_file": "arkisto ei ole kelvollinen VeloTrace-vienti. Mitään ei tuotu.",
         "too_large": "arkisto on liian suuri. Mitään ei tuotu.",
         "too_many_activities": "arkistossa on liian monta aktiviteettia. Mitään ei tuotu.",
         "timed_out": "se kesti liian kauan. Mitään ei tuotu, joten voit yrittää uudelleen.",
         "files_incomplete": "tietosi tuotiin, mutta joitakin tiedostoja puuttuu. Älä tuo uudelleen, koska se kaksinkertaistaisi tietosi.",
         "processing_failed": "jokin meni pieleen. Mitään ei tuotu, joten voit yrittää uudelleen.",
         "wrong_account": "arkisto vietiin toiselta tililtä. Mitään ei tuotu.",
-        "older_version": "arkisto vietiin Endurainin vanhemmalla versiolla. Mitään ei tuotu."
+        "older_version": "arkisto vietiin VeloTrace-in vanhemmalla versiolla. Mitään ei tuotu."
       }
     },
     "tabs": {

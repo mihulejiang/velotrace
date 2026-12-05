@@ -122,7 +122,7 @@ class TestStageStepUp:
             "https://evil.example.com/",
             "HTTPS://app.example.org/auth/sso/callback",
             "//evil.example.com",
-            "endurain://callback",
+            "velotrace://callback",
             "settings",
             "/../x",
             "   ",

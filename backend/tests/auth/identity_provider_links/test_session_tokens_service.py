@@ -54,7 +54,7 @@ def _live(*session_ids):
 
 
 class TestOrphanedSessionTokens:
-    """A sign-in is an orphan once its Endurain session no longer exists."""
+    """A sign-in is an orphan once its VeloTrace session no longer exists."""
 
     def test_the_sign_ins_without_a_session_are_returned_with_the_windows_last_id(self, db):
         with _alive(S1, S3):

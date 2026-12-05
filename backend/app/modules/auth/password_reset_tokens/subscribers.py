@@ -23,7 +23,7 @@ def send_password_reset_email_for_event(event: Event) -> None:
     payload = platform_event_versioning.parse_payload(password_reset_events.PasswordResetRequestedPayload, event)
     mail = platform_runtime.get_active_platform().mail
     state = platform_runtime.get_state()
-    frontend_host = core_config.settings.ENDURAIN_HOST
+    frontend_host = core_config.settings.VELOTRACE_HOST
     with core_database.SessionLocal() as db:
         message = password_reset_service.prepare_password_reset_email(payload, event.event_id, frontend_host, state, db)
     if message is None:

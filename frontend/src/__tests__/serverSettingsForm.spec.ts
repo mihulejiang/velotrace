@@ -171,7 +171,7 @@ describe('a 422 from the server', () => {
         422,
         'Unprocessable Content',
         null,
-        'urn:endurain:error:validation-failed',
+        'urn:velotrace:error:validation-failed',
         null,
         [{ field: 'body.geocoding_rate_limit', message: 'm', type: 'less_than_equal' }],
       ),

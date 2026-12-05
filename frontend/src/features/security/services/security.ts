@@ -37,7 +37,7 @@ import { apiFetch } from '@/services/http'
 import { fetchAllPages } from '@/services/pagination'
 
 /** Problem type of a change refused because it would leave the server without an administrator. */
-export const LAST_ADMINISTRATOR_TYPE = 'urn:endurain:error:last-administrator'
+export const LAST_ADMINISTRATOR_TYPE = 'urn:velotrace:error:last-administrator'
 
 /**
  * Starts an API key expiry at midnight of the chosen day in the viewer's timezone.
@@ -87,7 +87,7 @@ const API_KEY_SCOPE_GROUP: Record<ApiKeyScope, (typeof API_KEY_SCOPE_GROUPS)[num
 }
 
 /** Problem type of a create refused because the account already holds the most active API keys. */
-export const API_KEY_LIMIT_TYPE = 'urn:endurain:error:api-key-limit'
+export const API_KEY_LIMIT_TYPE = 'urn:velotrace:error:api-key-limit'
 
 /** The scopes an API key can be granted, in display order. */
 export const API_KEY_SCOPES = Object.keys(API_KEY_SCOPE_GROUP) as ApiKeyScope[]

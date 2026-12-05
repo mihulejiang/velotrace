@@ -125,7 +125,7 @@ class Cluster:
             FRONTEND_DIR=str(frontend),
             BACKEND_DIR=str(_BACKEND_DIR),
             ENVIRONMENT="production",
-            ENDURAIN_HOST=f"http://localhost:{port}",
+            VELOTRACE_HOST=f"http://localhost:{port}",
             PYTHONUNBUFFERED="1",
             REDIS_URL=self._config.redis_url,
             JOBS_ENABLED="true",

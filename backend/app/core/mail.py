@@ -93,7 +93,7 @@ def to_mail_settings(config: MailConfig | None) -> jasil_settings.MailSettings:
     # A bare address gets the product name as display name; "Name <addr>" is kept.
     from_address = config.from_address
     if from_address and "<" not in from_address:
-        from_address = f"Endurain <{from_address}>"
+        from_address = f"VeloTrace <{from_address}>"
     return jasil_settings.MailSettings(
         uri=f"{scheme}://{host}:{config.port}",
         from_address=from_address,

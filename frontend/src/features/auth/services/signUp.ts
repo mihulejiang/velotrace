@@ -30,7 +30,7 @@ export function requestSignUp(request: SignUpRequest): Promise<SignUpResponse> {
  *
  * @param request - The emailed token and the password the user chose.
  * @returns The backend response; `next_step` is `sign_in` or `await_approval`.
- * @throws {HttpError} 403 (`urn:endurain:error:email-verification-disabled`) when verification is
+ * @throws {HttpError} 403 (`urn:velotrace:error:email-verification-disabled`) when verification is
  *   disabled, 400 when the token is unknown, used, expired or not a sign-up token, 404 when no
  *   matching user exists, 422 when the password fails the policy.
  */

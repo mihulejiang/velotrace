@@ -48,7 +48,7 @@ def test_only_a_digest_of_the_token_is_kept_and_it_expires_in_a_day():
 
     key = state.set.call_args.args[0]
     assert token not in key
-    assert key == f"endurain:auth:onboarding:token:{core_hashing.sha256_hex(token)}"
+    assert key == f"velotrace:auth:onboarding:token:{core_hashing.sha256_hex(token)}"
     assert state.set.call_args.kwargs == {"ttl_seconds": 24 * 60 * 60}
     assert onboarding_token_store.TOKEN_TTL_SECONDS == 24 * 60 * 60
 

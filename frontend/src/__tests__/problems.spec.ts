@@ -10,7 +10,7 @@ function problem(status: number, code: string | null, retryAfter: number | null 
     status,
     'x',
     null,
-    code === null ? null : `urn:endurain:error:${code}`,
+    code === null ? null : `urn:velotrace:error:${code}`,
     null,
     [],
     retryAfter,

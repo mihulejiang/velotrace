@@ -4,7 +4,7 @@ Revision ID: e3b7a91c4d62
 Revises: d8f4a2c6e901
 Create Date: 2026-09-04 00:00:00.000000
 
-Endurain created the PostgreSQL GIN index before JASIL owned its migration
+VeloTrace created the PostgreSQL GIN index before JASIL owned its migration
 history. JASIL 0.5 validates the physical schema before adopting unversioned
 tables and uses ``idx_event_log_metadata_gin`` as the canonical index name.
 Rename the equivalent legacy index and normalize host-specific column comments

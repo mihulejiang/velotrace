@@ -159,7 +159,7 @@ describe('DataTransferCard', () => {
     const onError = (exportMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }).onError
 
     challenge.mockReturnValue(false)
-    onError(new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'))
+    onError(new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'))
     onError(new Error('boom'))
 
     expect(toastError.mock.calls.map((call) => call[0])).toEqual([
@@ -179,7 +179,7 @@ describe('DataTransferCard', () => {
     const onError = (exportMutate.mock.calls[0]![1] as { onError: (e: unknown) => void }).onError
 
     challenge.mockReturnValue(true)
-    onError(new HttpError(403, 'Forbidden', null, 'urn:endurain:error:step-up-failed'))
+    onError(new HttpError(403, 'Forbidden', null, 'urn:velotrace:error:step-up-failed'))
 
     expect(toastError).not.toHaveBeenCalled()
   })

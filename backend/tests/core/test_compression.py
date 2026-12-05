@@ -17,7 +17,7 @@ _BIG = {"waypoints": [{"lat": 38.7223, "lon": -9.1393, "t": index} for index in 
 def client(tmp_path: Path) -> TestClient:
     """A one-route app wired as ``create_app`` wires it: request id first, compression outermost."""
     asset = tmp_path / "bundle.js"
-    asset.write_text("console.log('endurain');\n" * 500)
+    asset.write_text("console.log('velotrace');\n" * 500)
     app = FastAPI()
 
     @app.get("/big")
@@ -61,7 +61,7 @@ class TestCompression:
         response = client.get("/asset", headers={"Accept-Encoding": "gzip"})
 
         assert response.headers["Content-Encoding"] == "gzip"
-        assert response.text.startswith("console.log('endurain');")
+        assert response.text.startswith("console.log('velotrace');")
 
     def test_the_request_id_survives_compression(self, client):
         response = client.get("/big", headers={"Accept-Encoding": "gzip"})

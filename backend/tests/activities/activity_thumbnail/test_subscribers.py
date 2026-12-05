@@ -265,7 +265,7 @@ class TestTileSettingsRegeneration:
 
         mock_run_once.assert_called_once()
         assert mock_run_once.call_args.args[0] is scheduled_jobs.regenerate_all_thumbnails
-        assert mock_run_once.call_args.kwargs["job_id"] == "endurain_regenerate_all_thumbnails"
+        assert mock_run_once.call_args.kwargs["job_id"] == "velotrace_regenerate_all_thumbnails"
 
     @patch("modules.activities.activity_thumbnail.subscribers.core_scheduler.run_once")
     def test_skips_when_not_requested(self, mock_run_once):

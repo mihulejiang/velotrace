@@ -1,9 +1,9 @@
 # Compatibility between releases
 
-The rules a client can rely on when the server is upgraded. They hold for the Endurain web and mobile apps and for other clients that use [API keys](api-keys.md). A change that breaks one of them is announced as a breaking change in the release notes.
+The rules a client can rely on when the server is upgraded. They hold for the VeloTrace web and mobile apps and for other clients that use [API keys](api-keys.md). A change that breaks one of them is announced as a breaking change in the release notes.
 
 !!! warning "First-party sign-in"
-    The `/auth` sign-in routes (login, MFA verification, password change, token exchange and refresh) and the SSO hand-off through `ALLOWED_REDIRECT_URIS` are first-party protocols for Endurain's own web and mobile apps. Other applications use API keys today and the OAuth endpoints, reserved under `/oauth/*`, when they exist, and may be refused on the first-party routes then.
+    The `/auth` sign-in routes (login, MFA verification, password change, token exchange and refresh) and the SSO hand-off through `ALLOWED_REDIRECT_URIS` are first-party protocols for VeloTrace's own web and mobile apps. Other applications use API keys today and the OAuth endpoints, reserved under `/oauth/*`, when they exist, and may be refused on the first-party routes then.
 
 ## Responses gain members
 
@@ -23,7 +23,7 @@ These values are open: a release can add one. Handle a value you do not know as 
 | `scope` of a `429` problem document | `requests`, `sign-in`, `mfa`, `step-up`, `provider`, `follow-request` | Wait for `Retry-After` and try again, whatever the scope. |
 | A problem document's `type` | The [error types](errors-and-limits.md#error-types) | Act on the `status`. |
 | The `error` query parameter of a failed SSO sign-in (`/login?error=<code>`) | The codes in [SSO failures](oauth-sso-pkce.md#sso-failures) | Show a general sign-in failure. |
-| The `type` of a step-up challenge (a `401` with `WWW-Authenticate: Bearer error="insufficient_user_authentication"`) | `urn:endurain:error:idp-reauth-required`. See [Step-up Refusal](account-security.md#step-up-refusal) | The client does not support that method. Stop, keep no partial state and tell the user to make the change in a client that does. |
+| The `type` of a step-up challenge (a `401` with `WWW-Authenticate: Bearer error="insufficient_user_authentication"`) | `urn:velotrace:error:idp-reauth-required`. See [Step-up Refusal](account-security.md#step-up-refusal) | The client does not support that method. Stop, keep no partial state and tell the user to make the change in a client that does. |
 | `provider_type` of an identity provider | `oidc`, `oauth2` | Show the provider as it is named and do not assume the protocol it speaks. |
 | `require_mfa` of the server settings | `off`, `administrators`, `everyone` | Treat the account as one that may be required to have MFA, and send the user to the web app to set it up. |
 | `access_type` of a user | `regular`, `admin` | Treat the user as a regular user and rely on the scopes of the token for what it may do. |
@@ -44,13 +44,13 @@ A new way to authenticate, such as passkeys, arrives as new optional request fie
 
 Access tokens, refresh tokens, MFA and password-change challenges, tickets and API keys are opaque strings. Do not parse them, read their claims or assume a length or format: they can change in any release. Read lifetimes from the response fields (`expires_in`, `refresh_token_expires_in`), not from the token.
 
-The access and refresh tokens are JWTs, but a client must not depend on that. The claim that names the kind of client is `client_type` (`web` or `mobile`). The tokens carry no `client_id`: that name is reserved for the registered application of a future OAuth client, and the values `endurain-web` and `endurain-mobile` are reserved for Endurain's own apps. An application that uses the first-party sign-in routes is a `mobile` or `web` client; it has no application id of its own.
+The access and refresh tokens are JWTs, but a client must not depend on that. The claim that names the kind of client is `client_type` (`web` or `mobile`). The tokens carry no `client_id`: that name is reserved for the registered application of a future OAuth client, and the values `velotrace-web` and `velotrace-mobile` are reserved for VeloTrace's own apps. An application that uses the first-party sign-in routes is a `mobile` or `web` client; it has no application id of its own.
 
 Every response that carries a token or another secret is sent with `Cache-Control: no-store` and `Pragma: no-cache`, so no browser or proxy cache keeps it. The list is in [Responses that carry a secret](account-security.md#responses-that-carry-a-secret).
 
 ## Reserved paths
 
-These paths are reserved for planned features, such as third-party OAuth clients and passkeys. Endurain will not use them for anything else, and a client must not expect them to exist yet:
+These paths are reserved for planned features, such as third-party OAuth clients and passkeys. VeloTrace will not use them for anything else, and a client must not expect them to exist yet:
 
 - Under the API root `/api/v1`: `/oauth/`, `/auth/webauthn/`, `/profile/passkeys`, `/profile/grants` and `/oauth-clients`.
 - At the server root: `/.well-known/`, as [RFC 8615](https://www.rfc-editor.org/rfc/rfc8615) defines.
@@ -60,4 +60,4 @@ These paths are reserved for planned features, such as third-party OAuth clients
 - `/api/v1` stays served. It appears in the callback and back-channel URLs registered at identity providers, in the cookie names and in the refresh token audience, so a new API version keeps answering these paths.
 - A future `/oauth/token` will answer errors in the JSON format of [RFC 6749 section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) (`error`, `error_description`) on that path only, as an exception to the problem documents every other route returns.
 - The administrator scopes (`users:write`, `server-settings:*`, `identity-providers:*`, `sessions:*` and the like) will never be offered to a third-party application for consent. An application gets narrower scopes of its own, which arrive as new names.
-- `client_id` is the identifier of a registered OAuth client. The values `endurain-web` and `endurain-mobile` are reserved for Endurain's own applications.
+- `client_id` is the identifier of a registered OAuth client. The values `velotrace-web` and `velotrace-mobile` are reserved for VeloTrace's own applications.

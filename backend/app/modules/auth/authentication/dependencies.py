@@ -23,7 +23,7 @@ import modules.auth.constants as auth_constants
 import modules.auth.credentials.contracts as credentials_contracts
 import modules.auth.known_devices.dependencies as known_devices_dependencies
 
-_REFRESH_TOKEN_COOKIE_BASE_NAME = "endurain_refresh_token"
+_REFRESH_TOKEN_COOKIE_BASE_NAME = "velotrace_refresh_token"
 #: The name the browser sends the refresh cookie back under, fixed when the server starts.
 REFRESH_TOKEN_COOKIE_NAME = auth_computation.host_cookie_name(
     _REFRESH_TOKEN_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT, desktop_mode=core_config.settings.DESKTOP_MODE

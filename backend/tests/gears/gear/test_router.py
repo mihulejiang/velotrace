@@ -173,7 +173,7 @@ class TestWrites:
         response = client.patch(_PATH, json={"gear_type": "shoes"}, headers={**_HEADERS, "If-Match": '"1"'})
 
         assert response.status_code == 409
-        assert response.json()["type"] == "urn:endurain:error:components-outside-gear-type"
+        assert response.json()["type"] == "urn:velotrace:error:components-outside-gear-type"
 
     def test_an_edit_cannot_clear_a_required_field_or_set_a_provider_id(self, client):
         assert client.patch(_PATH, json={"nickname": None}, headers={**_HEADERS, "If-Match": '"1"'}).status_code == 422

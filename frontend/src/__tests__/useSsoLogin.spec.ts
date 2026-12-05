@@ -36,12 +36,12 @@ vi.mock('@/composables/useSafeRedirect', () => ({
     getSafeRedirect: (value: unknown) =>
       typeof value === 'string' &&
       (value.startsWith('/') ||
-        value.startsWith('endurain:') ||
+        value.startsWith('velotrace:') ||
         value.startsWith('https://app.example.org/'))
         ? value
         : '/',
     isNativeRedirect: (value: string) =>
-      value.startsWith('endurain:') || value.startsWith('https://app.example.org/'),
+      value.startsWith('velotrace:') || value.startsWith('https://app.example.org/'),
     getSsoRedirect: () => '',
     navigateAfterLogin: mocks.navigateAfterLogin,
   }),
@@ -229,7 +229,7 @@ describe('processSsoCallback', () => {
         sso: 'success',
         session_id: '00000000-0000-4000-8000-0000000000f2',
         external_redirect: 'true',
-        redirect: 'endurain://native-callback',
+        redirect: 'velotrace://native-callback',
       }
 
       const { processSsoCallback } = useSsoLogin()
@@ -237,7 +237,7 @@ describe('processSsoCallback', () => {
 
       expect(result).toEqual({
         status: 'app-handoff',
-        target: 'endurain://native-callback?session_id=00000000-0000-4000-8000-0000000000f2',
+        target: 'velotrace://native-callback?session_id=00000000-0000-4000-8000-0000000000f2',
       })
       expect(window.location.href).toBe('')
       expect(mocks.exchangeSsoSession).not.toHaveBeenCalled()
@@ -246,16 +246,16 @@ describe('processSsoCallback', () => {
 
     it('navigates to the custom-scheme target only when the user continues', async () => {
       const { continueAppHandoff } = useSsoLogin()
-      await continueAppHandoff('endurain://native-callback?session_id=abc')
+      await continueAppHandoff('velotrace://native-callback?session_id=abc')
 
-      expect(window.location.href).toBe('endurain://native-callback?session_id=abc')
+      expect(window.location.href).toBe('velotrace://native-callback?session_id=abc')
       expect(mocks.routerReplace).not.toHaveBeenCalled()
     })
 
     it('falls back to the dashboard after continuing when the browser is authenticated', async () => {
       mocks.isAuthenticated = true
       const { continueAppHandoff } = useSsoLogin()
-      await continueAppHandoff('endurain://native-callback?session_id=abc')
+      await continueAppHandoff('velotrace://native-callback?session_id=abc')
 
       expect(mocks.routerReplace).toHaveBeenCalledWith({ name: 'home' })
     })
@@ -280,21 +280,24 @@ describe('processSsoCallback', () => {
 
     it.each([
       [
-        'endurain://native-callback',
-        'endurain://native-callback?session_id=00000000-0000-4000-8000-0000000000f2',
+        'velotrace://native-callback',
+        'velotrace://native-callback?session_id=00000000-0000-4000-8000-0000000000f2',
       ],
-      ['endurain://cb?a=1', 'endurain://cb?a=1&session_id=00000000-0000-4000-8000-0000000000f2'],
-      ['endurain://cb#frag', 'endurain://cb?session_id=00000000-0000-4000-8000-0000000000f2#frag'],
+      ['velotrace://cb?a=1', 'velotrace://cb?a=1&session_id=00000000-0000-4000-8000-0000000000f2'],
       [
-        'endurain://cb?a=1#frag',
-        'endurain://cb?a=1&session_id=00000000-0000-4000-8000-0000000000f2#frag',
+        'velotrace://cb#frag',
+        'velotrace://cb?session_id=00000000-0000-4000-8000-0000000000f2#frag',
       ],
       [
-        'endurain://cb#frag?x=1',
-        'endurain://cb?session_id=00000000-0000-4000-8000-0000000000f2#frag?x=1',
+        'velotrace://cb?a=1#frag',
+        'velotrace://cb?a=1&session_id=00000000-0000-4000-8000-0000000000f2#frag',
       ],
-      ['endurain:/cb', 'endurain:/cb?session_id=00000000-0000-4000-8000-0000000000f2'],
-      ['endurain:cb#frag', 'endurain:cb?session_id=00000000-0000-4000-8000-0000000000f2#frag'],
+      [
+        'velotrace://cb#frag?x=1',
+        'velotrace://cb?session_id=00000000-0000-4000-8000-0000000000f2#frag?x=1',
+      ],
+      ['velotrace:/cb', 'velotrace:/cb?session_id=00000000-0000-4000-8000-0000000000f2'],
+      ['velotrace:cb#frag', 'velotrace:cb?session_id=00000000-0000-4000-8000-0000000000f2#frag'],
     ])(
       'puts the session_id of %s in the query, before any fragment',
       async (redirect, expected) => {

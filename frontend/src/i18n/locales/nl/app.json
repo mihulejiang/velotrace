@@ -1,5 +1,5 @@
 {
-  "logoAlt": "Endurain-logo",
+  "logoAlt": "VeloTrace-logo",
   "notFound": {
     "title": "Pagina niet gevonden",
     "message": "De pagina die je zoekt bestaat niet of is verplaatst",
@@ -13,9 +13,9 @@
   },
   "configError": {
     "title": "Configuratiefout",
-    "message": "De app kon de Endurain-backend niet bereiken. Dit komt meestal door een ontbrekende of verkeerd geconfigureerde ENDURAIN_HOST-omgevingsvariabele, of doordat de backend niet draait.",
+    "message": "De app kon de VeloTrace-backend niet bereiken. Dit komt meestal door een ontbrekende of verkeerd geconfigureerde VELOTRACE_HOST-omgevingsvariabele, of doordat de backend niet draait.",
     "notSet": "(niet ingesteld)",
-    "help": "Controleer of ENDURAIN_HOST verwijst naar de URL waar je Endurain-instantie bereikbaar is (bijvoorbeeld https://endurain.example.com) en dat de backend draait, en herlaad daarna de pagina.",
+    "help": "Controleer of VELOTRACE_HOST verwijst naar de URL waar je VeloTrace-instantie bereikbaar is (bijvoorbeeld https://velotrace.example.com) en dat de backend draait, en herlaad daarna de pagina.",
     "reload": "Opnieuw laden"
   },
   "staleError": "Dit is ergens anders gewijzigd terwijl je ernaar keek, dus er is niets opgeslagen. De huidige versie is geladen. Bekijk deze en probeer het opnieuw.",

@@ -60,11 +60,11 @@
   "ssoAccountDisabled": "Ta račun je onemogočen",
   "ssoAutoCreateDisabled": "Samodejno ustvarjanje računov je onemogočeno",
   "ssoEmailMissing": "Ponudnik identitete ni posredoval e-poštnega naslova, zato računa ni bilo mogoče ustvariti. Prosi skrbnika, naj preveri e-poštne nastavitve ponudnika.",
-  "ssoEmailUnverified": "Ponudnik identitete ni preveril tvojega e-poštnega naslova, Endurain pa za prijavo potrebuje preverjen naslov. Preveri e-pošto pri ponudniku identitete in poskusi znova.",
+  "ssoEmailUnverified": "Ponudnik identitete ni preveril tvojega e-poštnega naslova, VeloTrace pa za prijavo potrebuje preverjen naslov. Preveri e-pošto pri ponudniku identitete in poskusi znova.",
   "ssoLinkByEmailDisabled": "Račun s to e-pošto že obstaja, ta ponudnik identitete pa računov ne povezuje prek e-pošte. Prijavi se z geslom, nato poveži ponudnika v Nastavitve → Varnost.",
   "ssoErrorUndefined": "Enotna prijava ni uspela",
   "noLoginMethods": "Na tem strežniku ni omogočen noben način prijave",
-  "imageAlt": "Endurain ilustracija prijave",
+  "imageAlt": "VeloTrace ilustracija prijave",
   "tagline1": "Sledi vsakemu koraku",
   "tagline2": "Osvoji vsak trenutek",
   "accountDeleted": {
@@ -73,7 +73,7 @@
     "backToLogin": "Nazaj na prijavo"
   },
   "onboarding": {
-    "title": "Nastavi Endurain",
+    "title": "Nastavi VeloTrace",
     "subtitle": "Ustvari prvi skrbniški račun. Kopiraj namestitveni žeton iz dnevnika strežnika: poišči vrstico, ki vsebuje setup_token.",
     "token": "Namestitveni žeton",
     "name": "Ime",

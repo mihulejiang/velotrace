@@ -15,7 +15,7 @@ import modules.auth.authentication.events as authentication_events
 import modules.auth.mfa_backup_codes.events as backup_codes_events
 import modules.users.users.events as users_events
 
-HOST = "https://endurain.example.com"
+HOST = "https://velotrace.example.com"
 SERVICE = "modules.auth.account_security.account_security_service"
 SUBSCRIBERS = "modules.auth.account_security.subscribers"
 USER_ID = uuid.UUID(int=4)
@@ -100,7 +100,7 @@ class TestAdministratorChangeEmails:
 
         assert f"to {word}" in html_body
         assert f"to {word}" in text_body
-        assert "contact your Endurain administrator" in html_body
+        assert "contact your VeloTrace administrator" in html_body
 
     def test_a_deactivation_says_the_account_cannot_sign_in(self):
         _, html_body, _ = email_messages.get_account_security_changed_email(
@@ -108,7 +108,7 @@ class TestAdministratorChangeEmails:
         )
 
         assert "deactivated" in html_body
-        assert "contact your Endurain administrator" in html_body
+        assert "contact your VeloTrace administrator" in html_body
 
     def test_a_deletion_request_says_what_really_happens(self):
         _, html_body, text_body = email_messages.get_account_security_changed_email(
@@ -258,7 +258,7 @@ class TestHandlers:
             USER_ID,
             _Change.BACKUP_CODE_USED.value,
             None,
-            account_security_subscribers.core_config.settings.ENDURAIN_HOST,
+            account_security_subscribers.core_config.settings.VELOTRACE_HOST,
             db,
             backup_codes_remaining=2,
         )
@@ -280,7 +280,7 @@ class TestHandlers:
             USER_ID,
             _Change.REFRESH_TOKEN_REUSE_DETECTED.value,
             None,
-            account_security_subscribers.core_config.settings.ENDURAIN_HOST,
+            account_security_subscribers.core_config.settings.VELOTRACE_HOST,
             db,
         )
         send_email.assert_called_once()
@@ -301,7 +301,7 @@ class TestHandlers:
             USER_ID,
             "role_changed_by_admin",
             None,
-            account_security_subscribers.core_config.settings.ENDURAIN_HOST,
+            account_security_subscribers.core_config.settings.VELOTRACE_HOST,
             db,
             access_type="admin",
         )
@@ -319,7 +319,7 @@ class TestHandlers:
 
         db = session_local.return_value.__enter__.return_value
         prepare.assert_called_once_with(
-            PROMOTED_ID, ADMIN_ID, account_security_subscribers.core_config.settings.ENDURAIN_HOST, db
+            PROMOTED_ID, ADMIN_ID, account_security_subscribers.core_config.settings.VELOTRACE_HOST, db
         )
         send_email.assert_called_once()
 

@@ -12,7 +12,7 @@ import core.hashing as core_hashing
 import modules.auth.constants as auth_constants
 import modules.auth.lockout.contracts as lockout_contracts
 
-_PENDING_CHANGE_KEY_PREFIX = "endurain:auth:password_change:pending"
+_PENDING_CHANGE_KEY_PREFIX = "velotrace:auth:password_change:pending"
 _PENDING_CHANGE_TTL_SECONDS = 600
 
 AuthSecurityStoreUnavailableError = lockout_contracts.AuthSecurityStoreUnavailableError

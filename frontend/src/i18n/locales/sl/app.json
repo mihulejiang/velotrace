@@ -1,5 +1,5 @@
 {
-  "logoAlt": "Endurain logotip",
+  "logoAlt": "VeloTrace logotip",
   "notFound": {
     "title": "Stran ni najdena",
     "message": "Stran, ki jo iščeš, ne obstaja ali je bila premaknjena",
@@ -13,9 +13,9 @@
   },
   "configError": {
     "title": "Napaka konfiguracije",
-    "message": "Aplikacija ni mogla doseči zaledja Endurain. To je običajno posledica manjkajoče ali napačno nastavljene okoljske spremenljivke ENDURAIN_HOST ali pa zaledje ne deluje.",
+    "message": "Aplikacija ni mogla doseči zaledja VeloTrace. To je običajno posledica manjkajoče ali napačno nastavljene okoljske spremenljivke VELOTRACE_HOST ali pa zaledje ne deluje.",
     "notSet": "(ni nastavljeno)",
-    "help": "Preverite, ali ENDURAIN_HOST kaže na URL, kjer je vaša instanca Endurain dosegljiva (na primer https://endurain.example.com), in ali zaledje deluje, nato pa znova naložite stran.",
+    "help": "Preverite, ali VELOTRACE_HOST kaže na URL, kjer je vaša instanca VeloTrace dosegljiva (na primer https://velotrace.example.com), in ali zaledje deluje, nato pa znova naložite stran.",
     "reload": "Znova naloži"
   },
   "staleError": "To je bilo spremenjeno drugje, medtem ko ste si to ogledovali, zato ničesar ni bilo shranjeno. Naložena je trenutna različica. Preglejte jo in poskusite znova.",

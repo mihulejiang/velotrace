@@ -58,7 +58,7 @@ def send_verification_email_for_event(event: Event) -> None:
         message = sign_up_service.prepare_sign_up_verification_email(
             payload.user_id,
             event.event_id,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
         )
     _deliver_email(mail, message, "verification")
@@ -73,7 +73,7 @@ def send_admin_invitation_email_for_event(event: Event) -> None:
         message = sign_up_service.prepare_admin_invitation_email(
             payload.user_id,
             event.event_id,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
         )
     _deliver_email(mail, message, "admin-invitation")
@@ -88,7 +88,7 @@ def send_email_change_verification_email_for_event(event: Event) -> None:
         message = sign_up_service.prepare_email_change_verification_email(
             payload.user_id,
             event.event_id,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
         )
     _deliver_email(mail, message, "email-change-verification")
@@ -102,7 +102,7 @@ def send_email_change_requested_email_for_event(event: Event) -> None:
     with core_database.SessionLocal() as db:
         message = sign_up_service.prepare_email_change_requested_email(
             payload.user_id,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
         )
     _deliver_email(mail, message, "email-change-requested")
@@ -117,7 +117,7 @@ def send_email_changed_email_for_event(event: Event) -> None:
         message = sign_up_service.prepare_email_changed_email(
             payload.user_id,
             payload.token_id,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
         )
     _deliver_email(mail, message, "email-changed")
@@ -132,7 +132,7 @@ def send_approval_request_email_for_event(event: Event) -> None:
         message = sign_up_service.prepare_sign_up_approval_request_email(
             payload.user_id,
             payload.admin_user_id,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
         )
     _deliver_email(mail, message, "approval-request")
@@ -146,7 +146,7 @@ def send_approved_email_for_event(event: Event) -> None:
     with core_database.SessionLocal() as db:
         message = sign_up_service.prepare_sign_up_approved_email(
             payload.user_id,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
         )
     _deliver_email(mail, message, "approved")
@@ -160,7 +160,7 @@ def send_existing_account_email_for_event(event: Event) -> None:
     with core_database.SessionLocal() as db:
         message = sign_up_service.prepare_sign_up_existing_account_email(
             payload.user_id,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
         )
     _deliver_email(mail, message, "existing-account")
@@ -174,7 +174,7 @@ def send_email_change_address_taken_email_for_event(event: Event) -> None:
     with core_database.SessionLocal() as db:
         message = sign_up_service.prepare_email_change_address_taken_email(
             payload.user_id,
-            core_config.settings.ENDURAIN_HOST,
+            core_config.settings.VELOTRACE_HOST,
             db,
         )
     _deliver_email(mail, message, "email-change-address-taken")

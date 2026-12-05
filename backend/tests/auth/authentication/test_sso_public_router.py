@@ -324,7 +324,7 @@ class TestTokenExchangeMfa:
         response = self._post(mock_db, store)
 
         assert response.status_code == 400
-        assert response.json()["type"] == "urn:endurain:error:invalid-input"
+        assert response.json()["type"] == "urn:velotrace:error:invalid-input"
         store.add_pending_login.assert_not_called()
 
     def test_a_store_outage_answers_503_and_issues_nothing(self, mock_db, exchange):

@@ -627,8 +627,8 @@ class TestSsoUsernameDerivation:
         assert _signed_up_username("abc", claims) == "jane.doe"
 
     def test_invalid_characters_are_replaced_by_a_single_underscore_per_run(self):
-        claims = {"sub": "abc", "preferred_username": "  Jöse +Silva  ", "email": "j@example.com"}
-        assert _signed_up_username("abc", claims) == "J_se_Silva"
+        claims = {"sub": "abc", "preferred_username": "  Jöse +Rider  ", "email": "j@example.com"}
+        assert _signed_up_username("abc", claims) == "J_se_Rider"
 
     def test_a_claim_with_nothing_usable_falls_back_to_the_subject(self):
         claims = {"sub": "abcdefghijkl", "preferred_username": "+++ ö", "email": "j@example.com"}

@@ -16,11 +16,11 @@ import { apiFetch } from '@/services/http'
 import { getRuntimeBackendHost } from '@/services/runtime'
 import { toStepUpWire } from '@/features/security/services/security'
 
-/** The OAuth scopes Endurain requests from Strava (read-only access). */
+/** The OAuth scopes VeloTrace requests from Strava (read-only access). */
 const STRAVA_SCOPE = 'read,profile:read_all,activity:read_all'
 
 /** The problem type the server answers a link with when Strava granted fewer scopes than requested. */
-export const STRAVA_SCOPE_INSUFFICIENT_TYPE = 'urn:endurain:error:provider-scope-insufficient'
+export const STRAVA_SCOPE_INSUFFICIENT_TYPE = 'urn:velotrace:error:provider-scope-insufficient'
 
 /** How often the status of a queued Strava link or unlink is read. */
 const STRAVA_SYNC_POLL_MS = 1_000

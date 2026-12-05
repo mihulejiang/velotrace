@@ -40,7 +40,7 @@ describe('sessionChannel', () => {
     const handler = vi.fn<() => void>()
     onSessionEndedElsewhere(handler)
 
-    new FakeBroadcastChannel('endurain:session').postMessage('session-ended')
+    new FakeBroadcastChannel('velotrace:session').postMessage('session-ended')
 
     expect(handler).toHaveBeenCalledOnce()
   })
@@ -51,7 +51,7 @@ describe('sessionChannel', () => {
     const here = vi.fn<() => void>()
     const elsewhere = vi.fn<() => void>()
     onSessionEndedElsewhere(here)
-    const otherTab = new FakeBroadcastChannel('endurain:session')
+    const otherTab = new FakeBroadcastChannel('velotrace:session')
     otherTab.onmessage = elsewhere
 
     broadcastSessionEnded()
@@ -66,7 +66,7 @@ describe('sessionChannel', () => {
     const handler = vi.fn<() => void>()
     onSessionEndedElsewhere(handler)
 
-    new FakeBroadcastChannel('endurain:session').postMessage('something-else')
+    new FakeBroadcastChannel('velotrace:session').postMessage('something-else')
 
     expect(handler).not.toHaveBeenCalled()
   })

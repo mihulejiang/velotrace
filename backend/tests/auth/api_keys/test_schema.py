@@ -237,7 +237,7 @@ class TestUsersApiKeyRead:
             created_at=datetime.now(UTC),
             is_active=True,
         )
-        created = users_api_keys_schema.UserApiKeyCreatedRead(**read.model_dump(), key="endurain_x")
+        created = users_api_keys_schema.UserApiKeyCreatedRead(**read.model_dump(), key="velotrace_x")
         assert created.scopes == ["activities:upload"]
 
     def test_read_schema_no_key_field(self):
@@ -299,9 +299,9 @@ class TestUsersApiKeyCreated:
             last_used_at=None,
             created_at=now,
             is_active=True,
-            key="endurain_secrettoken",
+            key="velotrace_secrettoken",
         )
-        assert data.key == "endurain_secrettoken"
+        assert data.key == "velotrace_secrettoken"
 
     def test_created_schema_id_not_a_uuid_fails(self):
         """Test that an id that is not a UUID fails validation."""
@@ -317,7 +317,7 @@ class TestUsersApiKeyCreated:
                 last_used_at=None,
                 created_at=now,
                 is_active=True,
-                key="endurain_secrettoken",
+                key="velotrace_secrettoken",
             )
 
     def test_created_schema_extra_forbid(self):
@@ -334,7 +334,7 @@ class TestUsersApiKeyCreated:
                 last_used_at=None,
                 created_at=now,
                 is_active=True,
-                key="endurain_secrettoken",
+                key="velotrace_secrettoken",
                 unexpected_field="bad",
             )
 

@@ -24,7 +24,7 @@ const input: IdentityProviderInput = {
   providerType: 'oidc',
   enabled: true,
   issuerUrl: 'https://idp.test',
-  clientId: 'endurain',
+  clientId: 'velotrace',
   clientSecret: null,
   scopes: 'openid profile email',
   icon: null,

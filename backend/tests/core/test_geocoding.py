@@ -55,7 +55,7 @@ class TestToGeocodingSettings:
         assert result.uri == "geocode://"
         assert result.api_key == "k"
 
-    def test_user_agent_identifies_endurain(self):
+    def test_user_agent_identifies_velotrace(self):
         result = core_geocoding.to_geocoding_settings(_config())
 
         assert result.user_agent == f"VeloTrace/{core_config.API_VERSION} (ReverseGeocoding)"

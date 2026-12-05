@@ -25,7 +25,7 @@ logger = core_logger.get_logger(__name__)
 
 
 class BackchannelLogoutService:
-    """Verify a provider's logout token and end the Endurain sessions it names."""
+    """Verify a provider's logout token and end the VeloTrace sessions it names."""
 
     def __init__(self, oidc: oidc_client_service.OidcClientService, state: StateProvider) -> None:
         """Initialize the service with the client that reaches the providers and the state that records used tokens."""

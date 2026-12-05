@@ -8,7 +8,7 @@ import pytest
 import modules.auth.account_security.email_messages as email_messages
 import modules.auth.account_security.events as account_security_events
 
-HOST = "https://endurain.example.com"
+HOST = "https://velotrace.example.com"
 CHANGES = [change.value for change in account_security_events.AccountSecurityChange] + [
     email_messages.IDENTITY_PROVIDER_LINKED
 ]
@@ -21,7 +21,7 @@ class TestGetAccountSecurityChangedEmail:
             "Alice", change, "Authentik", HOST, "en"
         )
 
-        assert subject.startswith("Endurain - ")
+        assert subject.startswith("VeloTrace - ")
         assert "account_security_changed." not in subject + html_body + text_body
         assert "Hi Alice," in html_body
         assert "Hi Alice," in text_body
@@ -55,7 +55,7 @@ class TestGetAccountSecurityChangedEmail:
         _, html_body, _ = email_messages.get_account_security_changed_email("Alice", change, None, HOST, "en")
 
         assert "administrator" in html_body
-        assert "contact your Endurain administrator" in html_body
+        assert "contact your VeloTrace administrator" in html_body
         assert "reset your password" not in html_body
 
     @pytest.mark.parametrize("change", ["password_reset", "password_set_by_admin"])
@@ -88,7 +88,7 @@ class TestGetAccountSecurityChangedEmail:
             "Alice", "mfa_locked", None, HOST, "en"
         )
 
-        assert subject == "Endurain - Two-step verification sign-in was locked"
+        assert subject == "VeloTrace - Two-step verification sign-in was locked"
         assert "Two-step verification sign-in was locked" in html_body
         for body in (html_body, text_body):
             assert "100 wrong two-step verification codes in a row" in body
@@ -104,7 +104,7 @@ class TestGetAccountSecurityChangedEmail:
             "Alice", "step_up_session_ended", None, HOST, "en"
         )
 
-        assert subject == "Endurain - A session was signed out after wrong confirmations"
+        assert subject == "VeloTrace - A session was signed out after wrong confirmations"
         assert "A session was signed out after wrong confirmations" in html_body
         for body in (html_body, text_body):
             assert "15 wrong password or two-step verification codes" in body
@@ -117,7 +117,7 @@ class TestGetAccountSecurityChangedEmail:
             "Alice", "step_up_locked", None, HOST, "en"
         )
 
-        assert subject == "Endurain - Confirming sensitive actions was locked"
+        assert subject == "VeloTrace - Confirming sensitive actions was locked"
         assert "Confirming sensitive actions was locked" in html_body
         for body in (html_body, text_body):
             assert "100 wrong confirmations" in body
@@ -174,7 +174,7 @@ class TestGetNewDeviceSignInEmail:
     def test_says_when_from_what_browser_and_address_and_how(self):
         subject, html_body, text_body = self._build()
 
-        assert subject.startswith("Endurain - ")
+        assert subject.startswith("VeloTrace - ")
         for body in (html_body, text_body):
             assert "Hi Alice," in body
             assert "2026-11-01 13:05 WET" in body

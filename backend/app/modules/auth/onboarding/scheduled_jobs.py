@@ -26,7 +26,7 @@ def issue_onboarding_token_if_needed() -> str | None:
         return None
     token = onboarding_token_store.OnboardingTokenStore(platform_runtime.get_state()).issue()
     logger.warning(
-        "First-run onboarding required: no account exists yet. Open Endurain in a browser and enter the setup token",
+        "First-run onboarding required: no account exists yet. Open VeloTrace in a browser and enter the setup token",
         extra=core_logger.context(console=True, setup_token=token),
     )
     return token

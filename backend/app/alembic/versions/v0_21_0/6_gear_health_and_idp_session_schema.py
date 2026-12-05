@@ -40,7 +40,7 @@ user relinks first.
 Keep identity-provider tokens per session
 -----------------------------------------
 
-Each Endurain session that signed in through an identity provider now has a row in ``idp_session_tokens``,
+Each VeloTrace session that signed in through an identity provider now has a row in ``idp_session_tokens``,
 holding the refresh token that sign-in was issued, so a session is refreshed and revoked at the provider on
 its own. The link's three token columns are dropped: a token stored there cannot be tied to a session and is
 discarded, and the sessions open today keep working until they expire, without identity-provider refresh. The
@@ -271,7 +271,7 @@ def upgrade_idp_session_tokens() -> None:
             "session_id",
             sa.String(length=36),
             nullable=False,
-            comment="Endurain session the sign-in created; no foreign key, so the token outlives the session row",
+            comment="VeloTrace session the sign-in created; no foreign key, so the token outlives the session row",
         ),
         sa.Column("user_id", sa.Integer(), nullable=False, comment="User ID"),
         sa.Column("idp_id", sa.Integer(), nullable=False, comment="Identity Provider ID"),

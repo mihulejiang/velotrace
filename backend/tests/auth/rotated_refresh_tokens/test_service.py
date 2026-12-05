@@ -12,7 +12,7 @@ import modules.auth.rotated_refresh_tokens.service as rotated_token_utils
 
 _FAMILY_ID = uuid.UUID("00000000-0000-4000-8000-0000000000f1")
 _IP = "203.0.113.7"
-_UA = "Endurain/1.0"
+_UA = "VeloTrace/1.0"
 _FINGERPRINT = hashing.sha256_hex(f"{_IP}\n{_UA}")
 
 
@@ -331,7 +331,7 @@ class TestClientBinding:
     def _fingerprint_of(self, ip, ua):
         return hashing.sha256_hex(f"{network.client_network(ip)}\n{ua}")
 
-    def _present(self, ip, ua, *, stored_ip="203.0.113.7", stored_ua="Endurain/1.0"):
+    def _present(self, ip, ua, *, stored_ip="203.0.113.7", stored_ua="VeloTrace/1.0"):
         self.crud.get_rotated_token_by_hashes.return_value = _record(
             client_fingerprint=self._fingerprint_of(stored_ip, stored_ua)
         )
@@ -340,7 +340,7 @@ class TestClientBinding:
         return reuse, replay
 
     def test_the_same_client_is_in_grace_and_gets_the_replay(self):
-        reuse, replay = self._present("203.0.113.7", "Endurain/1.0")
+        reuse, replay = self._present("203.0.113.7", "VeloTrace/1.0")
 
         assert reuse == (True, True)
         assert replay is not None and replay[0] == "decrypted-replacement"
@@ -348,8 +348,8 @@ class TestClientBinding:
     @pytest.mark.parametrize(
         ("ip", "ua"),
         [
-            ("203.0.113.8", "Endurain/1.0"),
-            ("203.0.113.7", "Endurain/1.1"),
+            ("203.0.113.8", "VeloTrace/1.0"),
+            ("203.0.113.7", "VeloTrace/1.1"),
         ],
     )
     def test_another_ipv4_address_or_user_agent_is_theft(self, ip, ua):
@@ -360,7 +360,7 @@ class TestClientBinding:
 
     def test_another_ipv6_64_is_theft(self):
         reuse, replay = self._present(
-            "2001:db8:0:2::1", "Endurain/1.0", stored_ip="2001:db8:0:1::1", stored_ua="Endurain/1.0"
+            "2001:db8:0:2::1", "VeloTrace/1.0", stored_ip="2001:db8:0:1::1", stored_ua="VeloTrace/1.0"
         )
 
         assert reuse == (True, False)
@@ -368,7 +368,7 @@ class TestClientBinding:
 
     def test_the_same_ipv6_64_with_another_host_part_matches(self):
         reuse, replay = self._present(
-            "2001:db8:0:1::ffff", "Endurain/1.0", stored_ip="2001:db8:0:1::1", stored_ua="Endurain/1.0"
+            "2001:db8:0:1::ffff", "VeloTrace/1.0", stored_ip="2001:db8:0:1::1", stored_ua="VeloTrace/1.0"
         )
 
         assert reuse == (True, True)

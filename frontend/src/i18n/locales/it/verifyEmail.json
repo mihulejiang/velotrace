@@ -35,7 +35,7 @@
   "restoredTitle": "Indirizzo email precedente ripristinato",
   "restoredBody": "Il tuo account usa di nuovo il suo indirizzo email precedente, è stato disconnesso ovunque e le sue chiavi API sono state revocate. Qualcun altro potrebbe conoscere la tua password, quindi accedi e cambiala ora, oppure usa il link per la password dimenticata.",
   "notRestoredTitle": "Impossibile ripristinare il tuo indirizzo email precedente",
-  "notRestoredBody": "La modifica è stata segnalata, il tuo account è stato disconnesso ovunque e le sue chiavi API sono state revocate. Un altro account usa ora il tuo indirizzo precedente, quindi il tuo account mantiene quello nuovo. Contatta l'amministratore di Endurain e cambia la tua password.",
+  "notRestoredBody": "La modifica è stata segnalata, il tuo account è stato disconnesso ovunque e le sue chiavi API sono state revocate. Un altro account usa ora il tuo indirizzo precedente, quindi il tuo account mantiene quello nuovo. Contatta l'amministratore di VeloTrace e cambia la tua password.",
   "cancelInvalidTitle": "Questo link non funziona più",
   "cancelInvalidBody": "Il link non è valido, è scaduto o è già stato usato, oppure l'indirizzo email è stato cambiato di nuovo dopo l'invio. Se pensi ancora che qualcun altro abbia accesso, accedi e cambia la tua password.",
   "cancelError": "Impossibile annullare la modifica. Riprova.",

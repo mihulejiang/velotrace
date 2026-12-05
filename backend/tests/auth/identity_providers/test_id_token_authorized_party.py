@@ -11,7 +11,7 @@ import modules.auth.identity_providers.id_token_service as id_token_service
 
 KID = "azp-test-key"
 ISSUER = "https://idp.example.com"
-CLIENT_ID = "endurain"
+CLIENT_ID = "velotrace"
 
 
 @pytest.fixture(scope="module")

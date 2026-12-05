@@ -7,7 +7,7 @@ This gives us typed access, declarative validation,
 tests.
 
 Module-level constants are kept (``LOG_LEVEL``,
-``ENDURAIN_HOST``, ``DATA_DIR``, …) as thin aliases to
+``VELOTRACE_HOST``, ``DATA_DIR``, …) as thin aliases to
 ``settings.X`` so that existing call sites
 (``core_config.LOG_LEVEL``, etc.) and existing test
 mocks (``mock.patch("...core_config.ATTR")``) keep
@@ -54,12 +54,12 @@ MIN_SECRET_KEY_DISTINCT_CHARACTERS = 10
 # refuses it. Each maps to the command that generates a replacement.
 PUBLISHED_EXAMPLE_SECRETS: dict[str, tuple[frozenset[str], str]] = {
     "SECRET_KEY": (
-        frozenset({"69b85208190c96821050d4ba980a8a95d928ab7e0ebf1a40b8ef6d09fd8367d3"}),
+        frozenset({"7debb6cca91965085bde0882f5c52c8b6394793715dc65774e114b627645d9ab"}),
         "openssl rand -hex 32",
     ),
-    "FERNET_KEY": (frozenset({"7NfMMRSCWcoNDSjqBX8WoYH9nTFk1VdQOdZY13po53Y="}), "openssl rand -base64 32"),
+    "FERNET_KEY": (frozenset({"vr5pH38o1b9UAJdTInbdftdUWkM3s1obSKJtFgWr+Ac="}), "openssl rand -base64 32"),
     "DB_PASSWORD": (
-        frozenset({"aee5c0d342f5a88dfe657bff3d21ddb31643cdbedd21177e20ec8524b15e3648"}),
+        frozenset({"50d11a3f4e2f3524aa384f4121eb841d8e2d8123129e48d88e539e45d3bacfef"}),
         "openssl rand -hex 32",
     ),
 }
@@ -96,7 +96,7 @@ class Settings(BaseSettings):
     """Environment-driven configuration values.
 
     Field names mirror their environment variable names
-    so the existing ``ENDURAIN_HOST``, ``LOG_LEVEL``, …
+    so the existing ``VELOTRACE_HOST``, ``LOG_LEVEL``, …
     contract is preserved end-to-end.
     """
 
@@ -140,16 +140,15 @@ class Settings(BaseSettings):
     # DB pool-checkout wait time and threadpool saturation before tuning either.
 
     # --- Host / redirects ---
-    ENDURAIN_HOST: str = "http://localhost:8080"
+    VELOTRACE_HOST: str = "http://localhost:8080"
     # NoDecode disables the default JSON pre-parsing for
     # complex types so the validators below see the raw
     # comma-separated env value (e.g. "a,b,c") rather than
     # JSON. Without this pydantic-settings would attempt
     # ``json.loads`` first and raise on plain strings.
     # Exact redirect addresses native apps may use (custom-scheme or claimed-https); any other redirect that carries a
-    # scheme is refused. The default is the Endurain mobile app's callback, its applicationId in reverse-DNS form
-    # (RFC 8252 7.1).
-    ALLOWED_REDIRECT_URIS: Annotated[set[str], NoDecode] = {"com.endurain.endurain:/auth/sso/callback"}
+    # scheme is refused. Empty by default: no native app is trusted until an administrator lists one.
+    ALLOWED_REDIRECT_URIS: Annotated[set[str], NoDecode] = set()
     TRUSTED_PROXIES: Annotated[list[str], NoDecode] = []
     # Narrow SSRF exception list for admin-configured
     # outbound calls (currently OIDC discovery / JWKS).
@@ -160,7 +159,7 @@ class Settings(BaseSettings):
     # accidental neutering of the SSRF guard.
     SSRF_ALLOWED_HOSTS: Annotated[list[str], NoDecode] = []
     # Extra origins appended to the Content-Security-Policy
-    # ``connect-src`` directive. Needed when Endurain runs
+    # ``connect-src`` directive. Needed when VeloTrace runs
     # behind a forward-auth reverse proxy (e.g. Pangolin)
     # that redirects API calls to its own domain for session
     # validation; without its origin here the browser blocks
@@ -402,9 +401,9 @@ class Settings(BaseSettings):
             return "starttls"
         return normalised
 
-    @field_validator("ENDURAIN_HOST")
+    @field_validator("VELOTRACE_HOST")
     @classmethod
-    def _validate_endurain_host(cls, v: str) -> str:
+    def _validate_velotrace_host(cls, v: str) -> str:
         """Require the public address to be an origin: ``http(s)://host[:port]``, and return it in canonical form.
 
         The canonical form is the one a browser sends as ``Origin`` (RFC 6454): lower-case scheme and host, the default
@@ -417,7 +416,7 @@ class Settings(BaseSettings):
             ValueError: If the value has no scheme or host, a scheme other than http or https, user info, a path
                 (a trailing slash included), a query or a fragment, or an invalid port.
         """
-        message = f"ENDURAIN_HOST '{v}' must look like https://host[:port], with no user info, path, query or fragment"
+        message = f"VELOTRACE_HOST '{v}' must look like https://host[:port], with no user info, path, query or fragment"
         if any(char.isspace() or char in "\\?#@" for char in v):
             raise ValueError(message)
         try:
@@ -857,7 +856,7 @@ class Settings(BaseSettings):
     def substrate_lock_uri(self) -> str | None:
         """``lock_uri`` as handed to the substrate.
 
-        Keeps Endurain's multi-process default rather than leaving it unset: the
+        Keeps VeloTrace's multi-process default rather than leaving it unset: the
         substrate defaults the lock to ``noop://`` for the whole ``local``
         profile, but a multi-worker deployment has scheduled jobs to coordinate.
         """
@@ -1204,7 +1203,7 @@ def check_required_env_vars() -> None:
 
     # Non-secret required vars that must be set directly
     required_env_vars = [
-        "ENDURAIN_HOST",
+        "VELOTRACE_HOST",
     ]
 
     # Check secret variables. Direct env var or _FILE must be present.
@@ -1273,13 +1272,13 @@ LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
 def warn_unsafe_settings() -> None:
     """Log the startup settings that are accepted but unwise, or that no longer take effect.
 
-    Plain ``http`` for ``ENDURAIN_HOST`` is allowed except on a loopback host, and a leftover ``ALGORITHM`` (or
+    Plain ``http`` for ``VELOTRACE_HOST`` is allowed except on a loopback host, and a leftover ``ALGORITHM`` (or
     ``ALGORITHM_FILE``) is ignored because the signing algorithm is fixed.
     """
-    parts = urlsplit(settings.ENDURAIN_HOST)
+    parts = urlsplit(settings.VELOTRACE_HOST)
     if parts.scheme == "http" and parts.hostname not in LOOPBACK_HOSTS:
         logger.warning(
-            "ENDURAIN_HOST uses plain http: tokens, cookies and links travel unencrypted. Serve Endurain over https.",
+            "VELOTRACE_HOST uses plain http: tokens, cookies and links travel unencrypted. Serve VeloTrace over https.",
             extra=core_logger.context(console=True),
         )
     for name in ("ALGORITHM", "ALGORITHM_FILE"):
@@ -1329,7 +1328,7 @@ DEPRECATED_ENV_VARS: dict[str, str] = {
     # would leave the operator believing it still limits them.
     "ALLOWED_REDIRECT_SCHEMES": (
         "removed. List the exact redirect addresses in ALLOWED_REDIRECT_URIS instead, for example "
-        "ALLOWED_REDIRECT_URIS=com.endurain.endurain:/auth/sso/callback."
+        "ALLOWED_REDIRECT_URIS=com.example.app:/auth/sso/callback."
     ),
 }
 
@@ -1353,7 +1352,7 @@ def check_deprecated_env_vars() -> None:
         return
 
     logger.error(
-        "Deprecated environment variable(s) detected. Endurain will not start "
+        "Deprecated environment variable(s) detected. VeloTrace will not start "
         "until they are removed from your configuration:",
         extra=core_logger.context(console=True),
     )
@@ -1363,7 +1362,7 @@ def check_deprecated_env_vars() -> None:
     message = (
         f"Deprecated environment variable(s) in use: {', '.join(found)}. "
         "Remove them and restart. See "
-        "https://docs.endurain.com/getting-started/advanced-setup/"
+        "https://github.com/mihulejiang/velotrace/blob/main/docs/getting-started/advanced-setup.md"
         "#supported-environment-variables"
     )
     raise OSError(message)

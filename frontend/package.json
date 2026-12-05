@@ -20,7 +20,7 @@
     "lint:check:eslint": "eslint . --cache",
     "format": "prettier --write --experimental-cli src/",
     "format:check": "prettier --check --experimental-cli src/",
-    "gen:api": "npx -y openapi-typescript@7.13.0 \"${ENDURAIN_OPENAPI_SOURCE:-openapi.json}\" --output src/types/api.generated.ts",
+    "gen:api": "npx -y openapi-typescript@7.13.0 \"${VELOTRACE_OPENAPI_SOURCE:-openapi.json}\" --output src/types/api.generated.ts",
     "check": "run-s type-check lint:check format:check test"
   },
   "dependencies": {

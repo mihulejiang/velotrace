@@ -100,7 +100,7 @@ class TestGenerateQRCode:
     @patch("modules.auth.mfa.service.pyotp.TOTP")
     def test_generates_qr_code(self, mock_totp_class, mock_qr_class):
         mock_totp = MagicMock()
-        mock_totp.provisioning_uri.return_value = "otpauth://totp/Endurain:testuser?secret=SECRET"
+        mock_totp.provisioning_uri.return_value = "otpauth://totp/VeloTrace:testuser?secret=SECRET"
         mock_totp_class.return_value = mock_totp
 
         mock_qr = MagicMock()
@@ -121,8 +121,8 @@ class TestGenerateQRCode:
                 result = mfa_service.generate_qr_code("SECRET", "testuser")
 
         assert result == "data:image/png;base64,cG5nX2RhdGE="
-        mock_totp.provisioning_uri.assert_called_once_with(name="testuser", issuer_name="Endurain")
-        mock_qr.add_data.assert_called_once_with("otpauth://totp/Endurain:testuser?secret=SECRET")
+        mock_totp.provisioning_uri.assert_called_once_with(name="testuser", issuer_name="VeloTrace")
+        mock_qr.add_data.assert_called_once_with("otpauth://totp/VeloTrace:testuser?secret=SECRET")
         mock_qr.make.assert_called_once_with(fit=True)
 
     @patch("modules.auth.mfa.service.pyotp.TOTP")
@@ -169,7 +169,7 @@ class TestSetupUserMFA:
 
         assert result.secret == "NEWSECRET"
         assert result.qr_code == "data:image/png;base64,QRCODE"
-        assert result.app_name == "Endurain"
+        assert result.app_name == "VeloTrace"
         mock_gen_qr.assert_called_once_with("NEWSECRET", "testuser")
 
     @patch("modules.auth.mfa.service.users_integration.require_user")

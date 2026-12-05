@@ -5,7 +5,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import i18n from '@/i18n'
 import LoginView from '@/features/auth/views/LoginView.vue'
 
-const target = 'endurain://native-callback?session_id=00000000-0000-4000-8000-0000000000f2'
+const target = 'velotrace://native-callback?session_id=00000000-0000-4000-8000-0000000000f2'
 const continueAppHandoff = vi.hoisted(() => vi.fn<(target: string) => Promise<void>>())
 
 vi.mock('@/features/config/composables/usePublicServerSettings', () => ({
@@ -20,7 +20,7 @@ vi.mock('@/features/config/composables/usePublicServerSettings', () => ({
 }))
 
 vi.mock('@/features/config/composables/useAppConfig', () => ({
-  useAppConfig: () => ({ config: ref({ branding: { appName: 'Endurain' } }) }),
+  useAppConfig: () => ({ config: ref({ branding: { appName: 'VeloTrace' } }) }),
 }))
 
 vi.mock('@/features/auth/composables/useSsoLogin', () => ({
@@ -67,7 +67,7 @@ describe('LoginView native app hand-off', () => {
     const wrapper = mountLogin()
     await flushPromises()
 
-    expect(wrapper.find('[role="alertdialog"]').text()).toContain('endurain://native-callback')
+    expect(wrapper.find('[role="alertdialog"]').text()).toContain('velotrace://native-callback')
     expect(wrapper.find('form').exists()).toBe(false)
     expect(continueAppHandoff).not.toHaveBeenCalled()
 

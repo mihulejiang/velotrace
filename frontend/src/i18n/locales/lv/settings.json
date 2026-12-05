@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "E-pasts",
-      "description": "Endurain paroles atiestatīšanas un reģistrācijas e-pastus sūta, izmantojot vidē konfigurēto SMTP serveri.",
+      "description": "VeloTrace paroles atiestatīšanas un reģistrācijas e-pastus sūta, izmantojot vidē konfigurēto SMTP serveri.",
       "configured": "E-pasts ir konfigurēts.",
       "notConfigured": "E-pasts nav konfigurēts:",
       "send": "Nosūtīt testa e-pastu",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Lai apstiprinātu, ierakstiet {phrase}",
     "mfaEnrolment": {
       "title": "Iestatiet divfaktoru autentifikāciju",
-      "description": "Šis serveris pieprasa divfaktoru autentifikāciju. Iestatiet to, lai turpinātu lietot Endurain, vai izrakstieties.",
+      "description": "Šis serveris pieprasa divfaktoru autentifikāciju. Iestatiet to, lai turpinātu lietot VeloTrace, vai izrakstieties.",
       "done": "Divfaktoru autentifikācija ir iestatīta. Varat turpināt.",
       "continue": "Turpināt",
       "signOut": "Izrakstīties"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Klienta noslēpums",
       "connectError": "Neizdevās savienoties ar Strava. Lūdzu, pārbaudiet savus datus un mēģiniet vēlreiz.",
-      "scopeError": "Strava nesaņēma visas Endurain nepieciešamās atļaujas. Pievienojieties vēlreiz un atstājiet visas atļaujas atzīmētas.",
+      "scopeError": "Strava nesaņēma visas VeloTrace nepieciešamās atļaujas. Pievienojieties vēlreiz un atstājiet visas atļaujas atzīmētas.",
       "completing": "Notiek Strava savienojuma pabeigšana…",
       "linkSuccess": "Strava savienots",
       "retrieveActivitiesTitle": "Iegūt Strava aktivitātes",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Notiek jūsu Strava inventāra iegūšana fonā…",
       "retrieveGearError": "Neizdevās sākt Strava inventāra iegūšanu. Lūdzu, mēģiniet vēlreiz.",
       "unlinkTitle": "Atvienot Strava?",
-      "unlinkBody": "Endurain pārtrauks importēšanu no Strava un izdzēsīs no Strava sinhronizētās aktivitātes un aprīkojumu. Aktivitātes no citiem avotiem, tostarp augšupielādētie Strava eksporta faili, tiks saglabātas.",
+      "unlinkBody": "VeloTrace pārtrauks importēšanu no Strava un izdzēsīs no Strava sinhronizētās aktivitātes un aprīkojumu. Aktivitātes no citiem avotiem, tostarp augšupielādētie Strava eksporta faili, tiks saglabātas.",
       "unlinkSuccess": "Strava atvienots",
       "unlinkError": "Neizdevās atvienot Strava. Lūdzu, mēģiniet vēlreiz.",
       "revokedNotice": "Piekļuve Strava beidzās {revokedAt}. Ar Strava sinhronizētās aktivitātes un aprīkojums tiks dzēsti {deletionAt}, ja nepievienosies atkārtoti."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Notiek jūsu Garmin Connect veselības datu iegūšana fonā…",
       "retrieveHealthError": "Neizdevās sākt Garmin Connect veselības datu iegūšanu. Lūdzu, mēģiniet vēlreiz.",
       "unlinkTitle": "Atvienot Garmin Connect?",
-      "unlinkBody": "Endurain pārtrauks importēšanu no Garmin Connect. Jūsu esošie dati tiek saglabāti.",
+      "unlinkBody": "VeloTrace pārtrauks importēšanu no Garmin Connect. Jūsu esošie dati tiek saglabāti.",
       "unlinkSuccess": "Garmin Connect atvienots",
       "unlinkError": "Neizdevās atvienot Garmin Connect. Lūdzu, mēģiniet vēlreiz."
     },
@@ -1283,14 +1283,14 @@
         "failed": "Imports netika pabeigts: {reason}"
       },
       "failure": {
-        "invalid_file": "arhīvs nav derīgs Endurain eksports. Nekas netika importēts.",
+        "invalid_file": "arhīvs nav derīgs VeloTrace eksports. Nekas netika importēts.",
         "too_large": "arhīvs ir pārāk liels. Nekas netika importēts.",
         "too_many_activities": "arhīvā ir pārāk daudz aktivitāšu. Nekas netika importēts.",
         "timed_out": "tas aizņēma pārāk ilgu laiku. Nekas netika importēts, tāpēc varat mēģināt vēlreiz.",
         "files_incomplete": "jūsu dati tika importēti, bet daži faili trūkst. Neimportējiet tos vēlreiz, jo dati dublēsies.",
         "processing_failed": "radās kļūda. Nekas netika importēts, tāpēc varat mēģināt vēlreiz.",
         "wrong_account": "arhīvs tika eksportēts no cita konta. Nekas netika importēts.",
-        "older_version": "arhīvs tika eksportēts ar vecāku Endurain versiju. Nekas netika importēts."
+        "older_version": "arhīvs tika eksportēts ar vecāku VeloTrace versiju. Nekas netika importēts."
       }
     },
     "tabs": {

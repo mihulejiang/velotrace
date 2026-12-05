@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "Correo electrónico",
-      "description": "Endurain envía los correos de restablecimiento de contraseña y de registro a través del servidor SMTP configurado en el entorno.",
+      "description": "VeloTrace envía los correos de restablecimiento de contraseña y de registro a través del servidor SMTP configurado en el entorno.",
       "configured": "El correo electrónico está configurado.",
       "notConfigured": "El correo electrónico no está configurado:",
       "send": "Enviar correo de prueba",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Escribe {phrase} para confirmar",
     "mfaEnrolment": {
       "title": "Configurar la verificación en dos pasos",
-      "description": "Este servidor exige la verificación en dos pasos. Configúrala para seguir usando Endurain, o cierra sesión.",
+      "description": "Este servidor exige la verificación en dos pasos. Configúrala para seguir usando VeloTrace, o cierra sesión.",
       "done": "La verificación en dos pasos está configurada. Puedes continuar.",
       "continue": "Continuar",
       "signOut": "Cerrar sesión"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Secreto del cliente",
       "connectError": "No se pudo conectar con Strava. Comprueba tus datos e inténtalo de nuevo.",
-      "scopeError": "Strava no recibió todos los permisos que Endurain necesita. Vuelve a conectar y deja todos los permisos marcados.",
+      "scopeError": "Strava no recibió todos los permisos que VeloTrace necesita. Vuelve a conectar y deja todos los permisos marcados.",
       "completing": "Finalizando la conexión con Strava…",
       "linkSuccess": "Strava conectado",
       "retrieveActivitiesTitle": "Recuperar actividades de Strava",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Recuperando tu equipamiento de Strava en segundo plano…",
       "retrieveGearError": "No se pudo iniciar la recuperación de equipamiento de Strava. Inténtalo de nuevo.",
       "unlinkTitle": "¿Desconectar Strava?",
-      "unlinkBody": "Endurain dejará de importar desde Strava y eliminará las actividades y el equipamiento sincronizados desde Strava. Las actividades de otras fuentes, incluidos los archivos de exportación de Strava subidos, se conservan.",
+      "unlinkBody": "VeloTrace dejará de importar desde Strava y eliminará las actividades y el equipamiento sincronizados desde Strava. Las actividades de otras fuentes, incluidos los archivos de exportación de Strava subidos, se conservan.",
       "unlinkSuccess": "Strava desconectado",
       "unlinkError": "No se pudo desconectar Strava. Inténtalo de nuevo.",
       "revokedNotice": "El acceso a Strava terminó el {revokedAt}. Las actividades y el equipamiento sincronizados con Strava se eliminarán el {deletionAt} si no te vuelves a conectar."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Recuperando tus datos de salud de Garmin Connect en segundo plano…",
       "retrieveHealthError": "No se pudo iniciar la recuperación de datos de salud de Garmin Connect. Inténtalo de nuevo.",
       "unlinkTitle": "¿Desconectar Garmin Connect?",
-      "unlinkBody": "Endurain dejará de importar desde Garmin Connect. Tus datos existentes se conservan.",
+      "unlinkBody": "VeloTrace dejará de importar desde Garmin Connect. Tus datos existentes se conservan.",
       "unlinkSuccess": "Garmin Connect desconectado",
       "unlinkError": "No se pudo desconectar Garmin Connect. Inténtalo de nuevo."
     },
@@ -1283,14 +1283,14 @@
         "failed": "La importación no se completó: {reason}"
       },
       "failure": {
-        "invalid_file": "el archivo no es una exportación válida de Endurain. No se importó nada.",
+        "invalid_file": "el archivo no es una exportación válida de VeloTrace. No se importó nada.",
         "too_large": "el archivo es demasiado grande. No se importó nada.",
         "too_many_activities": "el archivo tiene demasiadas actividades. No se importó nada.",
         "timed_out": "tardó demasiado. No se importó nada, así que puedes intentarlo de nuevo.",
         "files_incomplete": "tus datos se importaron pero faltan algunos archivos. No lo importes de nuevo; duplicaría tus datos.",
         "processing_failed": "algo salió mal. No se importó nada, así que puedes intentarlo de nuevo.",
         "wrong_account": "el archivo se exportó desde otra cuenta. No se importó nada.",
-        "older_version": "el archivo se exportó con una versión anterior de Endurain. No se importó nada."
+        "older_version": "el archivo se exportó con una versión anterior de VeloTrace. No se importó nada."
       }
     },
     "tabs": {

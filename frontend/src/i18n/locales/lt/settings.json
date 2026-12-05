@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "El. paštas",
-      "description": "Endurain slaptažodžio atkūrimo ir registracijos laiškus siunčia per aplinkoje sukonfigūruotą SMTP serverį.",
+      "description": "VeloTrace slaptažodžio atkūrimo ir registracijos laiškus siunčia per aplinkoje sukonfigūruotą SMTP serverį.",
       "configured": "El. paštas sukonfigūruotas.",
       "notConfigured": "El. paštas nesukonfigūruotas:",
       "send": "Siųsti bandomąjį laišką",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Įveskite {phrase}, kad patvirtintumėte",
     "mfaEnrolment": {
       "title": "Nustatykite dviejų veiksnių autentifikavimą",
-      "description": "Šis serveris reikalauja dviejų veiksnių autentifikavimo. Nustatykite jį, kad galėtumėte toliau naudotis Endurain, arba atsijunkite.",
+      "description": "Šis serveris reikalauja dviejų veiksnių autentifikavimo. Nustatykite jį, kad galėtumėte toliau naudotis VeloTrace, arba atsijunkite.",
       "done": "Dviejų veiksnių autentifikavimas nustatytas. Galite tęsti.",
       "continue": "Tęsti",
       "signOut": "Atsijungti"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Kliento paslaptis",
       "connectError": "Nepavyko prisijungti prie Strava. Patikrinkite duomenis ir bandykite dar kartą.",
-      "scopeError": "Strava negavo visų Endurain reikalingų leidimų. Prisijunkite iš naujo ir palikite visus leidimus pažymėtus.",
+      "scopeError": "Strava negavo visų VeloTrace reikalingų leidimų. Prisijunkite iš naujo ir palikite visus leidimus pažymėtus.",
       "completing": "Baigiamas Strava prijungimas…",
       "linkSuccess": "Strava prijungta",
       "retrieveActivitiesTitle": "Gauti Strava veiklas",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Jūsų Strava įranga gaunama fone…",
       "retrieveGearError": "Nepavyko pradėti gauti Strava įrangos. Bandykite dar kartą.",
       "unlinkTitle": "Atjungti Strava?",
-      "unlinkBody": "Endurain nustos importuoti iš Strava ir ištrins iš Strava sinchronizuotas veiklas ir įrangą. Veiklos iš kitų šaltinių, įskaitant įkeltus Strava eksporto failus, bus išsaugotos.",
+      "unlinkBody": "VeloTrace nustos importuoti iš Strava ir ištrins iš Strava sinchronizuotas veiklas ir įrangą. Veiklos iš kitų šaltinių, įskaitant įkeltus Strava eksporto failus, bus išsaugotos.",
       "unlinkSuccess": "Strava atjungta",
       "unlinkError": "Nepavyko atjungti Strava. Bandykite dar kartą.",
       "revokedNotice": "Prieiga prie Strava baigėsi {revokedAt}. Su Strava sinchronizuotos veiklos ir įranga bus ištrintos {deletionAt}, jei neprisijungsite iš naujo."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Jūsų Garmin Connect sveikatos duomenys gaunami fone…",
       "retrieveHealthError": "Nepavyko pradėti gauti Garmin Connect sveikatos duomenų. Bandykite dar kartą.",
       "unlinkTitle": "Atjungti Garmin Connect?",
-      "unlinkBody": "Endurain nustos importuoti iš Garmin Connect. Jūsų esami duomenys išsaugomi.",
+      "unlinkBody": "VeloTrace nustos importuoti iš Garmin Connect. Jūsų esami duomenys išsaugomi.",
       "unlinkSuccess": "Garmin Connect atjungta",
       "unlinkError": "Nepavyko atjungti Garmin Connect. Bandykite dar kartą."
     },
@@ -1283,14 +1283,14 @@
         "failed": "Importo užbaigti nepavyko: {reason}"
       },
       "failure": {
-        "invalid_file": "archyvas nėra tinkamas Endurain eksportas. Nieko neimportuota.",
+        "invalid_file": "archyvas nėra tinkamas VeloTrace eksportas. Nieko neimportuota.",
         "too_large": "archyvas per didelis. Nieko neimportuota.",
         "too_many_activities": "archyve per daug veiklų. Nieko neimportuota.",
         "timed_out": "tai truko per ilgai. Nieko neimportuota, todėl galite bandyti dar kartą.",
         "files_incomplete": "jūsų duomenys importuoti, bet kai kurių failų trūksta. Neimportuokite iš naujo, nes duomenys dubliuotųsi.",
         "processing_failed": "kažkas nepavyko. Nieko neimportuota, todėl galite bandyti dar kartą.",
         "wrong_account": "archyvas buvo eksportuotas iš kitos paskyros. Nieko neimportuota.",
-        "older_version": "archyvas buvo eksportuotas senesne Endurain versija. Nieko neimportuota."
+        "older_version": "archyvas buvo eksportuotas senesne VeloTrace versija. Nieko neimportuota."
       }
     },
     "tabs": {

@@ -1,6 +1,6 @@
 # Goals
 
-A goal is a target for a period, such as "run 40 km every week" or "ride 4 times a month". Endurain measures it against your activities and shows how far along you are. Manage goals under **Settings → My goals**; progress also appears on your profile page.
+A goal is a target for a period, such as "run 40 km every week" or "ride 4 times a month". VeloTrace measures it against your activities and shows how far along you are. Manage goals under **Settings → My goals**; progress also appears on your profile page.
 
 ## What a goal is made of
 
@@ -26,7 +26,7 @@ Each group counts a set of [activity types](../integrate/supported-types.md):
 | Strength | General workout and strength training |
 | Cardio | Crossfit, cardio training, HIIT and jump rope |
 
-An activity you [hid from everyone](activities.md#visibility-and-hiding-details), including one Endurain hid because it looked like a duplicate import, does not count. This keeps a file imported twice from counting twice.
+An activity you [hid from everyone](activities.md#visibility-and-hiding-details), including one VeloTrace hid because it looked like a duplicate import, does not count. This keeps a file imported twice from counting twice.
 
 ## How progress is measured
 

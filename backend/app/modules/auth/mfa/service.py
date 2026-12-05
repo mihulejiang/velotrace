@@ -58,7 +58,7 @@ def generate_totp_secret() -> str:
     return pyotp.random_base32()
 
 
-def generate_qr_code(secret: str, username: str, app_name: str = "Endurain") -> str:
+def generate_qr_code(secret: str, username: str, app_name: str = "VeloTrace") -> str:
     """Generate QR code for MFA setup.
 
     Args:
@@ -117,7 +117,7 @@ def setup_user_mfa(user_id: uuid.UUID, db: Session) -> mfa_schema.MFASetupRead:
     secret = generate_totp_secret()
     qr_code = generate_qr_code(secret, user.username)
 
-    return mfa_schema.MFASetupRead(secret=secret, qr_code=qr_code, app_name="Endurain")
+    return mfa_schema.MFASetupRead(secret=secret, qr_code=qr_code, app_name="VeloTrace")
 
 
 def enable_user_mfa(

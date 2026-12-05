@@ -254,7 +254,7 @@ class TestCompleteLogin:
         assert isinstance(result["expires_in"], int)
 
         # Check that refresh token cookie was set
-        assert "endurain_refresh_token" in response.headers.get("set-cookie", "")
+        assert "velotrace_refresh_token" in response.headers.get("set-cookie", "")
 
     def test_a_mobile_token_body_carries_every_token_and_no_csrf_token(self):
         """The mobile body, as the token exchange and a refresh answer it, holds the refresh token."""
@@ -411,7 +411,7 @@ class TestCompleteLogin:
         # Assert
         set_cookie_header = response.headers.get("set-cookie", "")
         assert "secure" in set_cookie_header.lower().removeprefix("__host-")
-        assert "__Host-endurain_refresh_token=" in set_cookie_header
+        assert "__Host-velotrace_refresh_token=" in set_cookie_header
 
     def test_complete_login_omits_secure_cookie_for_development(
         self, password_hasher, token_manager, mock_db, sample_user_read, mock_request
@@ -443,7 +443,7 @@ class TestCompleteLogin:
         # Assert
         set_cookie_header = response.headers.get("set-cookie", "")
         assert "secure" not in set_cookie_header.lower()
-        assert "endurain_refresh_token=" in set_cookie_header
+        assert "velotrace_refresh_token=" in set_cookie_header
 
     def test_complete_login_cookie_attributes(
         self, password_hasher, token_manager, mock_db, sample_user_read, mock_request
@@ -471,7 +471,7 @@ class TestCompleteLogin:
 
         # Assert
         set_cookie_header = _set_cookie_headers(response)[-1]
-        assert "endurain_refresh_token" in set_cookie_header
+        assert "velotrace_refresh_token" in set_cookie_header
         assert "httponly" in set_cookie_header.lower()
         assert "samesite=strict" in set_cookie_header.lower()
         assert "path=/;" in f"{set_cookie_header.lower()};"
@@ -487,10 +487,10 @@ class TestCompleteLogin:
 
         set_cookie_headers = [header.lower() for header in _set_cookie_headers(response)]
         assert any(
-            "endurain_refresh_token" in header and "max-age=0" in header and "path=/;" in header
+            "velotrace_refresh_token" in header and "max-age=0" in header and "path=/;" in header
             for header in set_cookie_headers
         )
-        assert set_cookie_headers[-1].startswith("endurain_refresh_token=new-refresh-token")
+        assert set_cookie_headers[-1].startswith("velotrace_refresh_token=new-refresh-token")
         assert "path=/;" in set_cookie_headers[-1]
 
     @pytest.mark.parametrize("environment", ["production", "demo"])
@@ -505,7 +505,7 @@ class TestCompleteLogin:
         host_headers = [header for header in _set_cookie_headers(response) if header.startswith("__Host-")]
         assert host_headers
         for header in host_headers:
-            assert header.startswith("__Host-endurain_refresh_token=")
+            assert header.startswith("__Host-velotrace_refresh_token=")
             attributes = [part.strip().lower() for part in header.split(";")[1:]]
             assert "secure" in attributes
             assert "path=/" in attributes
@@ -528,7 +528,7 @@ class TestCompleteLogin:
         assert response.status_code == 401
         assert response.headers["www-authenticate"] == "Session"
         assert response.headers["content-type"].startswith("application/problem+json")
-        assert b"urn:endurain:error:session-ended" in response.body
+        assert b"urn:velotrace:error:session-ended" in response.body
         assert any("max-age=0" in h and "path=/;" in h for h in set_cookie_headers)
 
     def test_complete_login_returns_different_tokens_on_each_call(
@@ -627,7 +627,7 @@ class TestClearRefreshTokenCookies:
         path = auth_transport_dependencies.REFRESH_TOKEN_COOKIE_PATH
         set_cookie_headers = [v.decode().lower() for k, v in response.raw_headers if k == b"set-cookie"]
         assert any(
-            "endurain_refresh_token" in h and "max-age=0" in h and f"path={path};" in h for h in set_cookie_headers
+            "velotrace_refresh_token" in h and "max-age=0" in h and f"path={path};" in h for h in set_cookie_headers
         )
 
     def test_uses_secure_httponly_samesite_attributes(self):

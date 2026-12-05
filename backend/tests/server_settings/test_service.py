@@ -1475,7 +1475,7 @@ class TestSendTestEmail:
 
     @patch("modules.server_settings.service.core_config.settings")
     def test_sends_to_the_admin_only(self, mock_settings, mail_env):
-        mock_settings.ENDURAIN_HOST = "https://endurain.example.com"
+        mock_settings.VELOTRACE_HOST = "https://velotrace.example.com"
         mail = MagicMock()
 
         server_settings_mail_service.send_test_email(_ADMIN_ID, mail, MagicMock())
@@ -1487,7 +1487,7 @@ class TestSendTestEmail:
 
     @patch("modules.server_settings.service.core_config.settings")
     def test_mail_error_becomes_502_with_status_code(self, mock_settings, mail_env):
-        mock_settings.ENDURAIN_HOST = "https://endurain.example.com"
+        mock_settings.VELOTRACE_HOST = "https://velotrace.example.com"
         mail = MagicMock()
         mail.send.side_effect = platform_providers.MailError("SMTP authentication failed (status 535)", status=535)
 
@@ -1683,11 +1683,11 @@ class TestGetServerSettingsForPublic:
     def test_reflects_configured_uris_sorted(self, mock_get, mock_config, mock_db):
         """Test the redirect addresses mirror ALLOWED_REDIRECT_URIS, sorted."""
         mock_get.return_value = self._stored_settings()
-        mock_config.ALLOWED_REDIRECT_URIS = {"gadgetbridge://auth", "endurain://cb"}
+        mock_config.ALLOWED_REDIRECT_URIS = {"gadgetbridge://auth", "velotrace://cb"}
 
         result = server_settings_service.get_server_settings_for_public(mock_db)
 
-        assert result.allowed_redirect_uris == ["endurain://cb", "gadgetbridge://auth"]
+        assert result.allowed_redirect_uris == ["gadgetbridge://auth", "velotrace://cb"]
 
     @patch("modules.server_settings.service.server_settings_crud.get_server_settings")
     def test_excludes_admin_only_fields(self, mock_get, mock_db):

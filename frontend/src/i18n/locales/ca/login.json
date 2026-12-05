@@ -60,11 +60,11 @@
   "ssoAccountDisabled": "Aquest compte està desactivat",
   "ssoAutoCreateDisabled": "La creació automàtica de comptes està desactivada",
   "ssoEmailMissing": "El proveïdor d'identitat no ha compartit cap adreça de correu, així que no s'ha pogut crear el compte. Demana a l'administrador que revisi la configuració de correu del proveïdor.",
-  "ssoEmailUnverified": "El proveïdor d'identitat no ha verificat la teva adreça electrònica, i Endurain necessita una adreça verificada per iniciar-te la sessió. Verifica el teu correu amb el proveïdor d'identitat i torna-ho a intentar.",
+  "ssoEmailUnverified": "El proveïdor d'identitat no ha verificat la teva adreça electrònica, i VeloTrace necessita una adreça verificada per iniciar-te la sessió. Verifica el teu correu amb el proveïdor d'identitat i torna-ho a intentar.",
   "ssoLinkByEmailDisabled": "Ja existeix un compte amb aquest correu, i aquest proveïdor d'identitat no vincula comptes per correu. Inicia sessió amb la contrasenya i després vincula el proveïdor des de Configuració → Seguretat.",
   "ssoErrorUndefined": "L'inici de sessió únic ha fallat",
   "noLoginMethods": "No hi ha cap mètode d'inici de sessió activat en aquest servidor",
-  "imageAlt": "Il·lustració d'inici de sessió d'Endurain",
+  "imageAlt": "Il·lustració d'inici de sessió d'VeloTrace",
   "tagline1": "Segueix cada moviment",
   "tagline2": "Viu cada moment",
   "accountDeleted": {
@@ -73,7 +73,7 @@
     "backToLogin": "Torna a l'inici de sessió"
   },
   "onboarding": {
-    "title": "Configura Endurain",
+    "title": "Configura VeloTrace",
     "subtitle": "Crea el primer compte d'administrador. Copia el token de configuració del registre del servidor: busca la línia que conté setup_token.",
     "token": "Token de configuració",
     "name": "Nom",

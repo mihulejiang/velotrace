@@ -485,7 +485,7 @@ class TestLoginRoute:
         ):
             response = self._post(_login_app(mock_db, "web"))
 
-        cookie = next(h for h in response.headers.get_list("set-cookie") if h.startswith("__Host-endurain_device="))
+        cookie = next(h for h in response.headers.get_list("set-cookie") if h.startswith("__Host-velotrace_device="))
         assert "Secure" in cookie
         assert "Path=/;" in cookie or cookie.endswith("Path=/")
         assert "Domain" not in cookie

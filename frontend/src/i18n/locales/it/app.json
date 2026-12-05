@@ -1,5 +1,5 @@
 {
-  "logoAlt": "Logo Endurain",
+  "logoAlt": "Logo VeloTrace",
   "notFound": {
     "title": "Pagina non trovata",
     "message": "La pagina che stai cercando non esiste o è stata spostata",
@@ -13,9 +13,9 @@
   },
   "configError": {
     "title": "Errore di configurazione",
-    "message": "L'app non è riuscita a raggiungere il backend di Endurain. Di solito ciò è causato da una variabile d'ambiente ENDURAIN_HOST mancante o configurata in modo errato, oppure dal fatto che il backend non è in esecuzione.",
+    "message": "L'app non è riuscita a raggiungere il backend di VeloTrace. Di solito ciò è causato da una variabile d'ambiente VELOTRACE_HOST mancante o configurata in modo errato, oppure dal fatto che il backend non è in esecuzione.",
     "notSet": "(non impostato)",
-    "help": "Verifica che ENDURAIN_HOST punti all'URL in cui la tua istanza di Endurain è raggiungibile (ad esempio https://endurain.example.com) e che il backend sia in esecuzione, poi ricarica la pagina.",
+    "help": "Verifica che VELOTRACE_HOST punti all'URL in cui la tua istanza di VeloTrace è raggiungibile (ad esempio https://velotrace.example.com) e che il backend sia in esecuzione, poi ricarica la pagina.",
     "reload": "Ricarica"
   },
   "staleError": "Questo è stato modificato altrove mentre lo stavi visualizzando, quindi non è stato salvato nulla. È stata caricata la versione attuale. Controllala e riprova.",

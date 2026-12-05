@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "E-mail",
-      "description": "Endurain verstuurt e-mails voor het opnieuw instellen van het wachtwoord en voor registratie via de SMTP-server die in de omgeving is geconfigureerd.",
+      "description": "VeloTrace verstuurt e-mails voor het opnieuw instellen van het wachtwoord en voor registratie via de SMTP-server die in de omgeving is geconfigureerd.",
       "configured": "E-mail is geconfigureerd.",
       "notConfigured": "E-mail is niet geconfigureerd:",
       "send": "Test-e-mail verzenden",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Typ {phrase} om te bevestigen",
     "mfaEnrolment": {
       "title": "Tweefactorauthenticatie instellen",
-      "description": "Deze server vereist tweefactorauthenticatie. Stel die in om Endurain te blijven gebruiken, of log uit.",
+      "description": "Deze server vereist tweefactorauthenticatie. Stel die in om VeloTrace te blijven gebruiken, of log uit.",
       "done": "Tweefactorauthenticatie is ingesteld. Je kunt doorgaan.",
       "continue": "Doorgaan",
       "signOut": "Uitloggen"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Client-secret",
       "connectError": "Kon geen verbinding maken met Strava. Controleer je gegevens en probeer het opnieuw.",
-      "scopeError": "Strava heeft niet alle rechten gekregen die Endurain nodig heeft. Verbind opnieuw en laat alle rechten aangevinkt.",
+      "scopeError": "Strava heeft niet alle rechten gekregen die VeloTrace nodig heeft. Verbind opnieuw en laat alle rechten aangevinkt.",
       "completing": "Strava-verbinding voltooien…",
       "linkSuccess": "Strava verbonden",
       "retrieveActivitiesTitle": "Strava-activiteiten ophalen",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Je Strava-uitrusting wordt op de achtergrond opgehaald…",
       "retrieveGearError": "Strava-uitrusting ophalen kon niet worden gestart. Probeer het opnieuw.",
       "unlinkTitle": "Strava verbreken?",
-      "unlinkBody": "Endurain stopt met importeren vanuit Strava en verwijdert de activiteiten en uitrusting die uit Strava zijn gesynchroniseerd. Activiteiten uit andere bronnen, ook geüploade Strava-exportbestanden, blijven behouden.",
+      "unlinkBody": "VeloTrace stopt met importeren vanuit Strava en verwijdert de activiteiten en uitrusting die uit Strava zijn gesynchroniseerd. Activiteiten uit andere bronnen, ook geüploade Strava-exportbestanden, blijven behouden.",
       "unlinkSuccess": "Strava verbroken",
       "unlinkError": "Strava kon niet worden verbroken. Probeer het opnieuw.",
       "revokedNotice": "De toegang tot Strava is beëindigd op {revokedAt}. Met Strava gesynchroniseerde activiteiten en uitrusting worden op {deletionAt} verwijderd, tenzij je opnieuw verbindt."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Je Garmin Connect-gezondheidsgegevens worden op de achtergrond opgehaald…",
       "retrieveHealthError": "Garmin Connect-gezondheidsgegevens ophalen kon niet worden gestart. Probeer het opnieuw.",
       "unlinkTitle": "Garmin Connect verbreken?",
-      "unlinkBody": "Endurain stopt met importeren van Garmin Connect. Je bestaande gegevens blijven bewaard.",
+      "unlinkBody": "VeloTrace stopt met importeren van Garmin Connect. Je bestaande gegevens blijven bewaard.",
       "unlinkSuccess": "Garmin Connect verbroken",
       "unlinkError": "Garmin Connect kon niet worden verbroken. Probeer het opnieuw."
     },
@@ -1283,14 +1283,14 @@
         "failed": "De import is niet voltooid: {reason}"
       },
       "failure": {
-        "invalid_file": "het archief is geen geldige Endurain-export. Er is niets geïmporteerd.",
+        "invalid_file": "het archief is geen geldige VeloTrace-export. Er is niets geïmporteerd.",
         "too_large": "het archief is te groot. Er is niets geïmporteerd.",
         "too_many_activities": "het archief bevat te veel activiteiten. Er is niets geïmporteerd.",
         "timed_out": "het duurde te lang. Er is niets geïmporteerd, dus je kunt het opnieuw proberen.",
         "files_incomplete": "je gegevens zijn geïmporteerd, maar sommige bestanden ontbreken. Importeer ze niet opnieuw; dat zou je gegevens dupliceren.",
         "processing_failed": "er ging iets mis. Er is niets geïmporteerd, dus je kunt het opnieuw proberen.",
         "wrong_account": "het archief is geëxporteerd vanaf een ander account. Er is niets geïmporteerd.",
-        "older_version": "het archief is geëxporteerd door een oudere Endurain-versie. Er is niets geïmporteerd."
+        "older_version": "het archief is geëxporteerd door een oudere VeloTrace-versie. Er is niets geïmporteerd."
       }
     },
     "tabs": {

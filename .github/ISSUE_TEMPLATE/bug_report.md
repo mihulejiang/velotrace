@@ -9,7 +9,7 @@ assignees: ''
 ## Checklist
 
 - [ ] I have searched **existing issues** to make sure this bug hasn't already been reported.
-- [ ] I have checked the **documentation** at [https://docs.endurain.com](https://docs.endurain.com) and didn't find a solution.
+- [ ] I have checked the **documentation** in the repository's `docs/` folder and didn't find a solution.
 
 ## Description
 
@@ -28,7 +28,7 @@ What did you expect to happen?
 
 ## Screenshots, logs or files
 
-If applicable, add screenshots, logs (Docker logs and logs available on app.log file) or files to help explain your problem. If you do not wish to upload sensitive information to the issue you can send that info to [joao@endurain.com](joao@endurain.com).
+If applicable, add screenshots, logs (Docker logs and logs available on app.log file) or files to help explain your problem.  Remove secrets and personal data before uploading.
 
 ## Additional Context
 

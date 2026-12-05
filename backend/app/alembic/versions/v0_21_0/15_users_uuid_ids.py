@@ -29,7 +29,7 @@ which this revision registers as not executed again, renames the files and rewri
 new id is recorded in ``uuid_migration_ids`` for it, and migration 13 drops the table afterwards. The ``created_at`` of
 ``followers``, ``follower_blocks`` and ``users_goals`` is untouched: revision 11 already keeps their order.
 
-Data migration 14, which this revision registers, clears the ``endurain:`` state namespace once (its keys embed
+Data migration 14, which this revision registers, clears the ``velotrace:`` state namespace once (its keys embed
 integer user ids; every account lockout is lifted). It is a migration of its own so that a retry of migration 13 never
 clears the state written after the upgrade.
 
@@ -576,7 +576,7 @@ def upgrade() -> None:
 
 
 def _schedule_state_clear() -> None:
-    """Register data migration 14, which clears the ``endurain:`` state namespace once, as not executed."""
+    """Register data migration 14, which clears the ``velotrace:`` state namespace once, as not executed."""
     op.execute(
         sa.text(
             "INSERT INTO migrations (id, name, description, executed) VALUES "

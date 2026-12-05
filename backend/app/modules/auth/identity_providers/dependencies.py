@@ -20,7 +20,7 @@ import modules.auth.oauth_state.constants as oauth_state_constants
 #: The cookie that binds a login, link or step-up to the browser that started it. Lax rather than Strict because the
 #: callback, the one place that reads it, is a top-level navigation back from the provider.
 #: A browser holds one at a time, so of two flows started together only the later can finish.
-_BINDING_COOKIE_BASE_NAME = "endurain_idp_binding"
+_BINDING_COOKIE_BASE_NAME = "velotrace_idp_binding"
 #: The name the browser sends the cookie back under, fixed when the server starts.
 BINDING_COOKIE_NAME = auth_computation.host_cookie_name(
     _BINDING_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT, desktop_mode=core_config.settings.DESKTOP_MODE
@@ -39,7 +39,7 @@ OidcClientService = Annotated[oidc_client_service.OidcClientService, Depends(get
 
 def get_authorization_service(oidc: OidcClientService) -> authorization_service.AuthorizationService:
     """Build the service that starts SSO flows for this request."""
-    return authorization_service.AuthorizationService(oidc, core_config.settings.ENDURAIN_HOST)
+    return authorization_service.AuthorizationService(oidc, core_config.settings.VELOTRACE_HOST)
 
 
 def get_callback_service(
@@ -51,7 +51,7 @@ def get_callback_service(
         token_service.IdpTokenService(oidc),
         step_up_ticket_store.StepUpTicketStore(state),
         staged_sign_in_store.StagedSignInStore(state),
-        core_config.settings.ENDURAIN_HOST,
+        core_config.settings.VELOTRACE_HOST,
     )
 
 

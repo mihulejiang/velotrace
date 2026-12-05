@@ -62,14 +62,14 @@ class IdentityLink(Base):
 
 
 class IdpSessionToken(Base):
-    """The identity-provider sign-in behind one Endurain session, with the refresh token it was issued.
+    """The identity-provider sign-in behind one VeloTrace session, with the refresh token it was issued.
 
     There is no foreign key to the sessions table: the row outlives the session long enough for its token to be
     revoked at the provider.
 
     Attributes:
         id: Primary key, a random UUID.
-        session_id: The Endurain session the user signed in with.
+        session_id: The VeloTrace session the user signed in with.
         user_id: Foreign key to users table.
         idp_id: Foreign key to identity_providers table.
         refresh_token: Encrypted refresh token; ``None`` when the provider issued none.
@@ -89,7 +89,7 @@ class IdpSessionToken(Base):
     session_id: Mapped[uuid.UUID] = mapped_column(
         nullable=False,
         unique=True,
-        comment="Endurain session the sign-in created; no foreign key, so the token outlives the session row",
+        comment="VeloTrace session the sign-in created; no foreign key, so the token outlives the session row",
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),

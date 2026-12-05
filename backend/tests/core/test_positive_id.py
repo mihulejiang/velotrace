@@ -38,7 +38,7 @@ def test_a_malformed_uuid_is_a_validation_failure(client, thing_id):
     response = client.get(f"/uuid-things/{thing_id}")
 
     assert response.status_code == 422
-    assert response.json()["type"] == "urn:endurain:error:validation-failed"
+    assert response.json()["type"] == "urn:velotrace:error:validation-failed"
 
 
 def test_a_uuid_path_parameter_is_published_as_a_uuid_string(app):

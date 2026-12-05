@@ -1,6 +1,6 @@
 # Sharing, privacy and followers
 
-Endurain is private by default: new activities are Private until you choose otherwise. There is no public profile page. Other people on your server see only your name, username, city and photo, plus the activities you made visible to them, in the ways described here.
+VeloTrace is private by default: new activities are Private until you choose otherwise. There is no public profile page. Other people on your server see only your name, username, city and photo, plus the activities you made visible to them, in the ways described here.
 
 ## Who can see an activity
 
@@ -20,7 +20,7 @@ For activities that others can see, you can hide individual details: start time,
 
 Hidden details are removed from what followers and public viewers receive. Hiding the start time also hides the activity's end time and its created and updated times, which would place the start within minutes. Hiding the location also hides the activity's time zone, so times are then shown in the viewer's own zone. Ids that tie an activity to a provider account (Garmin Connect, Strava) and the record of how it was imported are never shown to others, whatever you hide. You always see your own activities in full.
 
-An activity can also be hidden from everyone with **Hide this activity from everyone**. Endurain uses this itself when an import looks like a duplicate (see [Duplicate detection](importing.md#duplicate-detection)); you can switch it off in the activity's edit dialog if the activity is not a duplicate.
+An activity can also be hidden from everyone with **Hide this activity from everyone**. VeloTrace uses this itself when an import looks like a duplicate (see [Duplicate detection](importing.md#duplicate-detection)); you can switch it off in the activity's edit dialog if the activity is not a duplicate.
 
 ## Finding people
 
@@ -33,7 +33,7 @@ Public links are controlled by an administrator in **Settings → Server setting
 - **Enable public shareable links:** off by default. When on, anyone with the link to a *public* activity can view it without signing in.
 - **Show user info on public links:** when on, the link also shows the owner's name and profile photo.
 
-An activity is served to anonymous visitors only if all of these hold: public links are enabled, the activity's visibility is public, and the activity is not hidden. Its laps, sets, streams and workout steps are served only if those details are not hidden. For anyone who may not see an activity, Endurain answers as if it did not exist, so nobody can find out which activity ids exist. A shared link names the activity by a random id that cannot be guessed.
+An activity is served to anonymous visitors only if all of these hold: public links are enabled, the activity's visibility is public, and the activity is not hidden. Its laps, sets, streams and workout steps are served only if those details are not hidden. For anyone who may not see an activity, VeloTrace answers as if it did not exist, so nobody can find out which activity ids exist. A shared link names the activity by a random id that cannot be guessed.
 
 !!! warning
     Anyone who has a public link can open it and pass it on. Treat a public activity as published.

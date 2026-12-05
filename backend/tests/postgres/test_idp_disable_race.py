@@ -45,7 +45,7 @@ def provider(pg_factory):
         name="Keycloak",
         slug="keycloak",
         issuer_url="https://idp.example.com",
-        client_id="endurain",
+        client_id="velotrace",
         client_secret="secret",
         enabled=True,
     )

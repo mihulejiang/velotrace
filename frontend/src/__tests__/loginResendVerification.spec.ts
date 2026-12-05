@@ -19,7 +19,7 @@ vi.mock('@/features/config/composables/usePublicServerSettings', () => ({
 }))
 
 vi.mock('@/features/config/composables/useAppConfig', () => ({
-  useAppConfig: () => ({ config: ref({ branding: { appName: 'Endurain' } }) }),
+  useAppConfig: () => ({ config: ref({ branding: { appName: 'VeloTrace' } }) }),
 }))
 
 vi.mock('@/features/auth/composables/useSsoLogin', () => ({

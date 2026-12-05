@@ -98,7 +98,7 @@ def test_build_ride_package_summarizes_the_ride_and_links_back(monkeypatch) -> N
         "get_stream_for_derivation",
         lambda _id, stream_type, _db: streams.get(stream_type),
     )
-    monkeypatch.setattr(service.core_config.settings, "ENDURAIN_HOST", "https://ride.example.test/")
+    monkeypatch.setattr(service.core_config.settings, "VELOTRACE_HOST", "https://ride.example.test/")
 
     package = service.build_ride_package(ride, uuid.uuid4(), db=None)  # type: ignore[arg-type]
 

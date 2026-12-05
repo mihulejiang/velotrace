@@ -508,7 +508,7 @@
     },
     "email": {
       "title": "E-mail",
-      "description": "Endurain trimite e-mailurile de resetare a parolei și de înregistrare prin serverul SMTP configurat în mediu.",
+      "description": "VeloTrace trimite e-mailurile de resetare a parolei și de înregistrare prin serverul SMTP configurat în mediu.",
       "configured": "E-mailul este configurat.",
       "notConfigured": "E-mailul nu este configurat:",
       "send": "Trimite e-mail de test",
@@ -737,7 +737,7 @@
     "confirmPhrase": "Scrie {phrase} pentru a confirma",
     "mfaEnrolment": {
       "title": "Configurează autentificarea în doi pași",
-      "description": "Acest server cere autentificarea în doi pași. Configureaz-o pentru a continua să folosești Endurain sau deconectează-te.",
+      "description": "Acest server cere autentificarea în doi pași. Configureaz-o pentru a continua să folosești VeloTrace sau deconectează-te.",
       "done": "Autentificarea în doi pași este configurată. Poți continua.",
       "continue": "Continuă",
       "signOut": "Deconectează-te"
@@ -1049,7 +1049,7 @@
       "clientIdPlaceholder": "123456",
       "clientSecret": "Secret client",
       "connectError": "Nu am putut conecta la Strava. Te rugăm să-ți verifici detaliile și să încerci din nou.",
-      "scopeError": "Strava nu a primit toate permisiunile de care are nevoie Endurain. Conectează-te din nou și lasă toate permisiunile bifate.",
+      "scopeError": "Strava nu a primit toate permisiunile de care are nevoie VeloTrace. Conectează-te din nou și lasă toate permisiunile bifate.",
       "completing": "Se finalizează conexiunea Strava…",
       "linkSuccess": "Strava conectat",
       "retrieveActivitiesTitle": "Preia activitățile Strava",
@@ -1058,7 +1058,7 @@
       "retrievingGear": "Se preia echipamentul tău Strava în fundal…",
       "retrieveGearError": "Nu am putut începe preluarea echipamentului Strava. Te rugăm să încerci din nou.",
       "unlinkTitle": "Deconectezi Strava?",
-      "unlinkBody": "Endurain va înceta importul din Strava și va șterge activitățile și echipamentul sincronizate din Strava. Activitățile din alte surse, inclusiv fișierele de export Strava încărcate, sunt păstrate.",
+      "unlinkBody": "VeloTrace va înceta importul din Strava și va șterge activitățile și echipamentul sincronizate din Strava. Activitățile din alte surse, inclusiv fișierele de export Strava încărcate, sunt păstrate.",
       "unlinkSuccess": "Strava deconectat",
       "unlinkError": "Nu am putut deconecta Strava. Te rugăm să încerci din nou.",
       "revokedNotice": "Accesul la Strava a luat sfârșit la {revokedAt}. Activitățile și echipamentul sincronizate cu Strava vor fi șterse la {deletionAt}, dacă nu te reconectezi."
@@ -1089,7 +1089,7 @@
       "retrievingHealth": "Se preiau datele tale de sănătate Garmin Connect în fundal…",
       "retrieveHealthError": "Nu am putut începe preluarea datelor de sănătate Garmin Connect. Te rugăm să încerci din nou.",
       "unlinkTitle": "Deconectezi Garmin Connect?",
-      "unlinkBody": "Endurain va înceta să importe din Garmin Connect. Datele tale existente sunt păstrate.",
+      "unlinkBody": "VeloTrace va înceta să importe din Garmin Connect. Datele tale existente sunt păstrate.",
       "unlinkSuccess": "Garmin Connect deconectat",
       "unlinkError": "Nu am putut deconecta Garmin Connect. Te rugăm să încerci din nou."
     },
@@ -1283,14 +1283,14 @@
         "failed": "Importul nu s-a finalizat: {reason}"
       },
       "failure": {
-        "invalid_file": "arhiva nu este un export Endurain valid. Nu s-a importat nimic.",
+        "invalid_file": "arhiva nu este un export VeloTrace valid. Nu s-a importat nimic.",
         "too_large": "arhiva este prea mare. Nu s-a importat nimic.",
         "too_many_activities": "arhiva conține prea multe activități. Nu s-a importat nimic.",
         "timed_out": "a durat prea mult. Nu s-a importat nimic, deci poți încerca din nou.",
         "files_incomplete": "datele tale au fost importate, dar lipsesc unele fișiere. Nu le importa din nou; ți-ar duplica datele.",
         "processing_failed": "ceva nu a mers bine. Nu s-a importat nimic, deci poți încerca din nou.",
         "wrong_account": "arhiva a fost exportată dintr-un alt cont. Nu s-a importat nimic.",
-        "older_version": "arhiva a fost exportată de o versiune mai veche de Endurain. Nu s-a importat nimic."
+        "older_version": "arhiva a fost exportată de o versiune mai veche de VeloTrace. Nu s-a importat nimic."
       }
     },
     "tabs": {

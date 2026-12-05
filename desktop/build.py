@@ -206,8 +206,8 @@ def fetch_libmagic(vendor: Path) -> None:
 
 
 def make_icons(python: Path, desktop_out: Path) -> None:
-    """Render the app icon (.icns on macOS, .ico on Windows) from the brand logo with the bundled Pillow."""
-    logo = ROOT / "logo" / "brand_logo_light_theme.png"
+    """Render the app icon (.icns on macOS, .ico on Windows) from ``desktop/icon.png`` with the bundled Pillow."""
+    logo = ROOT / "desktop" / "icon.png"
     script = (
         "import sys; from PIL import Image\n"
         "img = Image.open(sys.argv[1]).convert('RGBA')\n"

@@ -352,7 +352,7 @@ def _send_deletion_notice(user_id: uuid.UUID, mail: platform_providers.MailProvi
         if users_crud.get_deletion_attempts(user_id, db) != 0 or not server_settings_integration.is_mail_configured(db):
             return
         message = account_security_integration.prepare_account_deletion_email(
-            user_id, core_config.settings.ENDURAIN_HOST, db
+            user_id, core_config.settings.VELOTRACE_HOST, db
         )
     if message is None:
         return

@@ -2909,7 +2909,7 @@ export interface paths {
          *     account without one, ``idp_reauth``), and an MFA code when MFA is enabled. The browser then follows
          *     ``authorization_url``, signs in at the provider, and the callback returns to ``redirect``. For a web client the
          *     response sets a cookie that binds the link to this browser. For a native-app ``redirect`` the app opens
-         *     ``authorization_url`` in the system browser, which is not the app's HTTP client: the URL is an Endurain address
+         *     ``authorization_url`` in the system browser, which is not the app's HTTP client: the URL is a VeloTrace address
          *     with a single-use ticket that lives two minutes, and the browser that opens it receives the binding cookie and is
          *     redirected to the provider. The callback then returns to ``redirect`` with ``idp_link=success`` or
          *     ``idp_link=error``.
@@ -3652,7 +3652,7 @@ export interface paths {
          * @description Receive an OpenID Connect Back-Channel Logout request from an identity provider.
          *
          *     Register this URL at the provider as its back-channel logout URI. The provider posts a signed `logout_token`
-         *     (`application/x-www-form-urlencoded`) when the user signs out there; Endurain verifies it against the provider's
+         *     (`application/x-www-form-urlencoded`) when the user signs out there; VeloTrace verifies it against the provider's
          *     signing keys and ends the sessions it names: those signed in under its `sid`, only the user's when a `sub` is
          *     named too, or every session the user signed in to through the provider when only a `sub` is named. A token is
          *     accepted once. The answer is 200 with no body when the sessions ended or none was signed in, and 400 when the
@@ -4214,7 +4214,7 @@ export interface paths {
          *
          *     Send the ``state``, ``code`` and ``scope`` Strava put on the callback. ``scope`` is the comma-separated
          *     list of permissions the user granted; a link whose grant lacks ``read``, ``profile:read_all`` or
-         *     ``activity:read_all`` is refused with 400 and ``urn:endurain:error:provider-scope-insufficient`` before
+         *     ``activity:read_all`` is refused with 400 and ``urn:velotrace:error:provider-scope-insufficient`` before
          *     the code is exchanged. Poll ``GET /jobs/{job_id}`` for the outcome. A second request while one is
          *     pending is answered 409.
          */
@@ -4288,7 +4288,7 @@ export interface paths {
          *     to some record types (repeat the parameter); without it, every type the caller's scopes can read is walked:
          *     `activities:read` for activities, `health:read` for health records, `health-targets:read` for the targets and
          *     `gears:read` for gear and components. A type asked for without its scope is `403`. A cursor older than
-         *     90 days is `410` with `urn:endurain:error:sync-expired`: discard the local copy and sync from the start.
+         *     90 days is `410` with `urn:velotrace:error:sync-expired`: discard the local copy and sync from the start.
          *     Changes appear about two minutes after they happen.
          */
         get: operations["read_sync"];
@@ -11279,7 +11279,7 @@ export interface components {
             /**
              * App Name
              * @description Application name for MFA
-             * @default Endurain
+             * @default VeloTrace
              */
             app_name: string;
             /**

@@ -32,7 +32,7 @@ from tests.auth.authentication.conftest import (
 
 _WRONG = "000000"
 _LOGIN = "auth.session.login"
-_SESSION_ENDED = "urn:endurain:error:session-ended"
+_SESSION_ENDED = "urn:velotrace:error:session-ended"
 
 pytestmark = pytest.mark.usefixtures("aware_session_expiry")
 
@@ -170,7 +170,7 @@ class TestExchange:
 
         assert response.status_code == 200
         assert response.json()["next_step"] == "tokens"
-        assert "endurain_refresh_token" in response.headers["set-cookie"]
+        assert "velotrace_refresh_token" in response.headers["set-cookie"]
         row = _session(plain_signin, session_id)
         assert row.tokens_exchanged is True
         assert row.amr == ["fed"]
@@ -193,8 +193,8 @@ class TestVerifyCompletesTheSession:
         assert body["session_id"] == str(session_id)
         assert "refresh_token" not in body
         cookies = response.headers.get_list("set-cookie")
-        assert any("endurain_refresh_token" in cookie for cookie in cookies)
-        assert any("endurain_device" in cookie for cookie in cookies)
+        assert any("velotrace_refresh_token" in cookie for cookie in cookies)
+        assert any("velotrace_device" in cookie for cookie in cookies)
         row = _session(mfa_plain_signin, session_id)
         assert row.tokens_exchanged is True
         assert row.oauth_state_id is None
@@ -287,7 +287,7 @@ class TestWrongCodes:
             response = _verify(mfa_plain_signin, challenge, _WRONG)
 
         assert response.status_code == 400
-        assert response.json()["type"] == "urn:endurain:error:invalid-mfa-code"
+        assert response.json()["type"] == "urn:velotrace:error:invalid-mfa-code"
         record_failed.assert_called_once_with(USERNAME, "testclient", user_id=USER_ID)
         _refusal(audit, "invalid_mfa_code")
         _assert_unclaimed(mfa_plain_signin, session_id)

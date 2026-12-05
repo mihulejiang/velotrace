@@ -165,7 +165,7 @@ class TestAccountDetails:
     def test_application_name_is_refused(self):
         with pytest.raises(credentials_contracts.PasswordMatchesAccountError):
             credentials_service.validate_and_hash_password_for_user(
-                _settings(8, 8), "regular", "EnDuRain", username="jd", email="jd@example.com"
+                _settings(8, 8), "regular", "VeLoTrAcE", username="jd", email="jd@example.com"
             )
 
     def test_username_is_refused_case_insensitively(self):
@@ -194,7 +194,7 @@ class TestAccountDetails:
         )
 
     def test_application_name_substring_is_accepted(self):
-        assert _validate("my-ENDURAIN-rocks-hard", username="jd")
+        assert _validate("my-VELOTRACE-rocks-hard", username="jd")
 
     def test_nfc_equivalent_substring_is_accepted(self):
         assert _validate("xx-" + _DECOMPOSED + "-xx", username=_COMPOSED)

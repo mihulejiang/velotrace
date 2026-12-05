@@ -109,7 +109,7 @@ def build_ride_package(
         stream = activity_streams_integration.get_stream_for_derivation(activity_id, stream_type, db)
         if stream is not None:
             waypoints_by_type[stream_type] = stream.stream_waypoints
-    host = core_config.settings.ENDURAIN_HOST.rstrip("/")
+    host = core_config.settings.VELOTRACE_HOST.rstrip("/")
     return ride_package_schema.RidePackage(
         web_url=f"{host}/activity/{activity_id}",
         activity=ride_package_schema.RidePackageActivity(

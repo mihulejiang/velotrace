@@ -6,7 +6,7 @@ live here, not in the router, so the same rule applies however this module is
 reached.
 
 A user's follow graph is visible only to the user and their accepted followers.
-Endurain has no public-profile concept: profiles are never public, and only
+VeloTrace has no public-profile concept: profiles are never public, and only
 individual activities can be shared (via server-level public links), so no
 "public" tier applies to the follow graph.
 
@@ -42,7 +42,7 @@ def _requester_may_view_network(target_user_id: uuid.UUID, requester_user_id: uu
 
     A user's social graph is visible only to the user themselves and to their
     **accepted** followers. There is no public-profile tier: profiles are never
-    public in Endurain (only individual activities can be shared, via server-level
+    public in VeloTrace (only individual activities can be shared, via server-level
     public links), so no other authenticated user can enumerate the graph.
 
     Args:

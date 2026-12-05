@@ -1,6 +1,6 @@
 # Sleep Scoring Guide
 
-Endurain uses a sleep scoring system to help you understand the quality of your sleep. This guide explains how your sleep is evaluated and what the scores mean.
+VeloTrace uses a sleep scoring system to help you understand the quality of your sleep. This guide explains how your sleep is evaluated and what the scores mean.
 
 ## What is Sleep Scoring?
 

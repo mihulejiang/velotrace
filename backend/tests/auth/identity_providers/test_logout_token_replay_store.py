@@ -35,8 +35,8 @@ class TestClaimLogoutToken:
         logout_token_replay_store.claim_logout_token(state, IDP_A, "jti:with/odd chars", 95)
 
         key, value, ttl = state.set_if_absent.call_args.args
-        assert key.startswith(f"endurain:idp:logout-jti:{IDP_A}:")
-        assert "jti" not in key.removeprefix(f"endurain:idp:logout-jti:{IDP_A}:")
+        assert key.startswith(f"velotrace:idp:logout-jti:{IDP_A}:")
+        assert "jti" not in key.removeprefix(f"velotrace:idp:logout-jti:{IDP_A}:")
         assert (value, ttl) == (b"1", 95)
 
     def test_an_unreachable_store_fails_closed_as_unavailable(self):

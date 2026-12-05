@@ -35,7 +35,7 @@ def test_keys_are_namespaced_by_feature_and_kind():
 
     assert state.get(core_attempt_state.key("feature", "job:state", "1")) is not None
     assert state.get(core_attempt_state.key("feature", "job:claim", "1")) is not None
-    assert core_attempt_state.key("garmin", "link:state", "1") == "endurain:garmin:link:state:1"
+    assert core_attempt_state.key("garmin", "link:state", "1") == "velotrace:garmin:link:state:1"
 
 
 def test_begin_starts_a_job_with_its_own_id_and_indexes_it():
@@ -499,8 +499,8 @@ class TestSyncStateStore:
         state = MemoryState()
         _queue(_syncs(state), MOCK_USER_ID, _Kind.GEAR)
 
-        assert state.get(f"endurain:feature:sync:state:{MOCK_USER_ID}:gear") is not None
-        assert state.get(f"endurain:feature:sync:claim:{MOCK_USER_ID}:gear") is not None
+        assert state.get(f"velotrace:feature:sync:state:{MOCK_USER_ID}:gear") is not None
+        assert state.get(f"velotrace:feature:sync:claim:{MOCK_USER_ID}:gear") is not None
 
     def test_no_sync_reads_as_none(self):
         assert _syncs().get(uuid.uuid4(), _Kind.GEAR) is None
@@ -528,7 +528,7 @@ class TestSyncStateStore:
         state = MemoryState()
         syncs = _syncs(state)
         first = _queue(syncs, MOCK_USER_ID, _Kind.GEAR)
-        state.delete(f"endurain:feature:sync:claim:{MOCK_USER_ID}:gear")
+        state.delete(f"velotrace:feature:sync:claim:{MOCK_USER_ID}:gear")
         second = _queue(syncs, MOCK_USER_ID, _Kind.GEAR)
 
         syncs.set_status(MOCK_USER_ID, _Kind.GEAR, Status.SUCCEEDED, job_id=first.id)

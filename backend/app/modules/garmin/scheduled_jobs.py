@@ -47,7 +47,7 @@ def schedule_recent_health() -> None:
     """
     core_scheduler.run_once(
         sync_recent_health,
-        job_id="endurain_garmin_recent_health_oneshot",
+        job_id="velotrace_garmin_recent_health_oneshot",
         description="recent Garmin Connect health pull",
         lock_name=HEALTH_SYNC_LOCK,
     )

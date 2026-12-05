@@ -19,5 +19,5 @@
   "errorTooManyAttempts": "Liian monta yritystä. Odota ennen kuin yrität uudelleen.",
   "errorGeneral": "Rekisteröityminen epäonnistui. Yritä uudelleen.",
   "signupDisabled": "Rekisteröityminen ei ole käytössä tällä palvelimella",
-  "imageAlt": "Endurainin rekisteröitymiskuvitus"
+  "imageAlt": "VeloTrace-in rekisteröitymiskuvitus"
 }

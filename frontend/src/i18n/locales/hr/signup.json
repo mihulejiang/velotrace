@@ -19,5 +19,5 @@
   "errorTooManyAttempts": "Previše pokušaja. Pričekajte prije ponovnog pokušaja.",
   "errorGeneral": "Registracija nije uspjela. Pokušajte ponovno.",
   "signupDisabled": "Registracija nije omogućena na ovom poslužitelju",
-  "imageAlt": "Endurain ilustracija za registraciju"
+  "imageAlt": "VeloTrace ilustracija za registraciju"
 }

@@ -19,7 +19,7 @@ const apiKeyDto: ApiKeyDto = {
   id: '00000000-0000-4000-8000-0000000000d1',
   user_id: '00000000-0000-4000-8000-000000000005',
   name: 'CI upload',
-  key_prefix: 'endurain',
+  key_prefix: 'velotrace',
   scopes: ['activities:upload'],
   expires_at: '2026-12-31T00:00:00Z',
   last_used_at: '2026-06-01T00:00:00Z',
@@ -32,7 +32,7 @@ describe('mapApiKey', () => {
     expect(mapApiKey(apiKeyDto)).toEqual({
       id: '00000000-0000-4000-8000-0000000000d1',
       name: 'CI upload',
-      keyPrefix: 'endurain',
+      keyPrefix: 'velotrace',
       scopes: ['activities:upload'],
       expiresAt: '2026-12-31T00:00:00Z',
       lastUsedAt: '2026-06-01T00:00:00Z',
@@ -76,7 +76,7 @@ describe('api key service', () => {
   })
 
   it('createApiKey POSTs the body and returns the one-time raw key', async () => {
-    const created: ApiKeyCreatedDto = { ...apiKeyDto, key: 'endurain_rawsecret' }
+    const created: ApiKeyCreatedDto = { ...apiKeyDto, key: 'velotrace_rawsecret' }
     vi.mocked(apiFetch).mockResolvedValue(created)
 
     const rawKey = await createApiKey({
@@ -87,7 +87,7 @@ describe('api key service', () => {
       mfaCode: '123456',
     })
 
-    expect(rawKey).toBe('endurain_rawsecret')
+    expect(rawKey).toBe('velotrace_rawsecret')
     expect(apiFetch).toHaveBeenCalledWith('/profile/api-keys', {
       method: 'POST',
       body: JSON.stringify({

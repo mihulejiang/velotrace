@@ -14,7 +14,7 @@ def _request() -> RouteMapRenderRequest:
         coordinates=((-9.0, 38.0), (-9.1, 38.1)),
         tile_url="https://tiles.example.com/{z}/{x}/{y}.png",
         background_color="#ffffff",
-        headers={"User-Agent": "Endurain"},
+        headers={"User-Agent": "VeloTrace"},
         width=1200,
         height=400,
         line_color="#00aa00",

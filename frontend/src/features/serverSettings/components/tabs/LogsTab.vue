@@ -89,7 +89,7 @@ function applySearch(): void {
 /** Saves the current log file to disk. */
 function handleDownload(): void {
   downloadMutation.mutate(undefined, {
-    onSuccess: (blob) => downloadBlob(blob, 'endurain-app.log'),
+    onSuccess: (blob) => downloadBlob(blob, 'velotrace-app.log'),
     onError: () => toasts.error(t('settings.server.logs.downloadError')),
   })
 }

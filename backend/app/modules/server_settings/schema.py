@@ -50,7 +50,7 @@ class Currency(Enum):
 class ServerSettingsBase(BaseModel):
     """Pydantic model for server settings configuration.
 
-    This model defines all configurable server settings for the Endurain application,
+    This model defines all configurable server settings for the VeloTrace application,
     including units, currency, authentication methods, map configuration, and password policies.
 
     Attributes:

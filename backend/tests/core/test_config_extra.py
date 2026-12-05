@@ -51,7 +51,7 @@ class TestSettings:
         assert s.LOG_WEBSOCKET_FRAMES is False
         assert s.ENVIRONMENT == "production"
         assert s.TZ == "UTC"
-        assert s.ENDURAIN_HOST == "http://localhost:8080"
+        assert s.VELOTRACE_HOST == "http://localhost:8080"
 
     def test_log_level_lowercased(self):
         from core.config import Settings
@@ -72,18 +72,18 @@ class TestSettings:
         assert s.PHOTON_API_HOST == "photon.example.com"
         assert s.NOMINATIM_API_HOST == "nominatim.example.org"
 
-    def test_allowed_redirect_uris_default_is_the_mobile_app_callback(self):
+    def test_allowed_redirect_uris_default_is_empty(self):
         s = Settings(_env_file=None)
-        assert {"com.endurain.endurain:/auth/sso/callback"} == s.ALLOWED_REDIRECT_URIS
+        assert set() == s.ALLOWED_REDIRECT_URIS
 
     def test_allowed_redirect_uris_comma_separated_with_lowercased_scheme(self):
-        s = Settings(_env_file=None, ALLOWED_REDIRECT_URIS="Endurain://oauth/Callback, gadgetbridge://auth ,")
-        assert {"endurain://oauth/Callback", "gadgetbridge://auth"} == s.ALLOWED_REDIRECT_URIS
+        s = Settings(_env_file=None, ALLOWED_REDIRECT_URIS="VeloTrace://oauth/Callback, gadgetbridge://auth ,")
+        assert {"velotrace://oauth/Callback", "gadgetbridge://auth"} == s.ALLOWED_REDIRECT_URIS
 
     def test_allowed_redirect_uris_accepts_an_address_without_an_authority(self):
         """RFC 3986 ends the scheme at the first ':'; only the scheme is lower-cased (RFC 8252 7.1 callbacks)."""
-        s = Settings(_env_file=None, ALLOWED_REDIRECT_URIS="Com.Example.App:/OAuth2Redirect,endurain:Callback")
-        assert {"com.example.app:/OAuth2Redirect", "endurain:Callback"} == s.ALLOWED_REDIRECT_URIS
+        s = Settings(_env_file=None, ALLOWED_REDIRECT_URIS="Com.Example.App:/OAuth2Redirect,velotrace:Callback")
+        assert {"com.example.app:/OAuth2Redirect", "velotrace:Callback"} == s.ALLOWED_REDIRECT_URIS
 
     @pytest.mark.parametrize("value", ["", None])
     def test_allowed_redirect_uris_empty(self, value):
@@ -106,7 +106,7 @@ class TestSettings:
     )
     def test_allowed_redirect_uris_refuses_unsafe_scheme(self, uri):
         with pytest.raises(ValidationError, match="unsafe scheme"):
-            Settings(_env_file=None, ALLOWED_REDIRECT_URIS=f"endurain://cb,{uri}")
+            Settings(_env_file=None, ALLOWED_REDIRECT_URIS=f"velotrace://cb,{uri}")
 
     def test_allowed_redirect_uris_accepts_an_exact_https_address(self):
         s = Settings(
@@ -137,10 +137,10 @@ class TestSettings:
     )
     def test_allowed_redirect_uris_refuses_a_malformed_https_address(self, uri):
         with pytest.raises(ValidationError, match="ALLOWED_REDIRECT_URIS"):
-            Settings(_env_file=None, ALLOWED_REDIRECT_URIS=f"endurain://cb,{uri}")
+            Settings(_env_file=None, ALLOWED_REDIRECT_URIS=f"velotrace://cb,{uri}")
 
     @pytest.mark.parametrize(
-        "uri", ["/relative", "cb", "endurain:", "1app://cb", "my app://cb", "my_app:/cb", "endurain://"]
+        "uri", ["/relative", "cb", "velotrace:", "1app://cb", "my app://cb", "my_app:/cb", "velotrace://"]
     )
     def test_allowed_redirect_uris_refuses_an_address_that_is_not_scheme_and_target(self, uri):
         with pytest.raises(ValidationError, match="ALLOWED_REDIRECT_URIS"):
@@ -149,7 +149,7 @@ class TestSettings:
     @pytest.mark.parametrize("char", ["\n", "\t", "\x00", "\x7f"])
     def test_allowed_redirect_uris_refuses_control_characters(self, char):
         with pytest.raises(ValidationError, match="control characters"):
-            Settings(_env_file=None, ALLOWED_REDIRECT_URIS=f"endurain://cb{char}x")
+            Settings(_env_file=None, ALLOWED_REDIRECT_URIS=f"velotrace://cb{char}x")
 
     def test_trusted_proxies_comma_separated(self):
         from core.config import Settings
@@ -806,7 +806,7 @@ class TestCheckRequiredEnvVars:
             "DB_PASSWORD": "dbpass",
             "SECRET_KEY": _VARIED_KEY,
             "FERNET_KEY": Fernet.generate_key().decode(),
-            "ENDURAIN_HOST": "http://localhost:8080",
+            "VELOTRACE_HOST": "http://localhost:8080",
         }
         env.update(overrides)
         return env
@@ -831,14 +831,14 @@ class TestCheckRequiredEnvVars:
         ):
             check_required_env_vars()
 
-    def test_missing_enduraint_host_raises(self):
+    def test_missing_velotracet_host_raises(self):
         from core.config import check_required_env_vars
 
         env = self._minimal_env()
-        env.pop("ENDURAIN_HOST", None)
+        env.pop("VELOTRACE_HOST", None)
         with (
             patch.dict(os.environ, env, clear=True),
-            pytest.raises(OSError, match="Missing required environment variable: ENDURAIN_HOST"),
+            pytest.raises(OSError, match="Missing required environment variable: VELOTRACE_HOST"),
         ):
             check_required_env_vars()
 
@@ -1019,7 +1019,7 @@ class TestCheckDeprecatedEnvVars:
         # One header line plus one line per offending variable.
         assert len(mock_log.method_calls) == 4
 
-    @patch.dict(os.environ, {"ALLOWED_REDIRECT_SCHEMES": "endurain"}, clear=True)
+    @patch.dict(os.environ, {"ALLOWED_REDIRECT_SCHEMES": "velotrace"}, clear=True)
     def test_allowed_redirect_schemes_aborts_pointing_to_allowed_redirect_uris(self):
         from core.config import check_deprecated_env_vars
 
@@ -1228,9 +1228,9 @@ class TestSecretKeyVariety:
 class TestPublishedExampleSecrets:
     """The secrets shipped in .env.example are public, so a deployment that keeps one must not start."""
 
-    _SECRET_KEY = "69b85208190c96821050d4ba980a8a95d928ab7e0ebf1a40b8ef6d09fd8367d3"
-    _FERNET_KEY = "7NfMMRSCWcoNDSjqBX8WoYH9nTFk1VdQOdZY13po53Y="
-    _DB_PASSWORD = "aee5c0d342f5a88dfe657bff3d21ddb31643cdbedd21177e20ec8524b15e3648"
+    _SECRET_KEY = "7debb6cca91965085bde0882f5c52c8b6394793715dc65774e114b627645d9ab"
+    _FERNET_KEY = "vr5pH38o1b9UAJdTInbdftdUWkM3s1obSKJtFgWr+Ac="
+    _DB_PASSWORD = "50d11a3f4e2f3524aa384f4121eb841d8e2d8123129e48d88e539e45d3bacfef"
 
     @pytest.mark.parametrize(
         ("name", "value", "hint"),

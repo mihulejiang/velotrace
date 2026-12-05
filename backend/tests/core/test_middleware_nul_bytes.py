@@ -57,7 +57,7 @@ def _refused(response, field):
     assert response.status_code == 422
     assert response.headers["content-type"].startswith("application/problem+json")
     body = response.json()
-    assert body["type"] == "urn:endurain:error:validation-failed"
+    assert body["type"] == "urn:velotrace:error:validation-failed"
     assert body["errors"][0]["field"] == field
 
 

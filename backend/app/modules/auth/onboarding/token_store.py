@@ -8,7 +8,7 @@ from jasil.providers import StateBackendUnavailableError, StateProvider
 import core.exceptions as core_exceptions
 import core.hashing as core_hashing
 
-_KEY_PREFIX = "endurain:auth:onboarding:token"
+_KEY_PREFIX = "velotrace:auth:onboarding:token"
 
 #: How long a setup token stays valid; a restart prints a fresh one.
 TOKEN_TTL_SECONDS = 24 * 60 * 60

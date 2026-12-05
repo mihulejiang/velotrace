@@ -53,7 +53,7 @@ function mountCard(
 ) {
   const wrapper = mount(ChangeEmailCard, {
     props: {
-      email: 'joao@example.com',
+      email: 'rider@example.com',
       ...pending,
       hasLocalPassword: false,
       mfaEnabled: false,
@@ -108,7 +108,7 @@ describe('ChangeEmailCard', () => {
       pending: {},
     })
     await nextTick()
-    await wrapper.find('#security-new-email').setValue(' Joao@Example.com ')
+    await wrapper.find('#security-new-email').setValue(' Rider@Example.com ')
     expect(wrapper.text()).toContain('This is already your email address.')
     expect(wrapper.find<HTMLButtonElement>('button[type="submit"]').element.disabled).toBe(true)
 

@@ -17,13 +17,13 @@ export const API_BASE_URL = getApiBaseUrl()
 const REFRESH_PATH = '/auth/refresh'
 
 /** Problem type of a 401 caused by the access token of a resource route (missing, expired, malformed): refresh once and replay. */
-const INVALID_TOKEN_PROBLEM = 'urn:endurain:error:invalid-token'
+const INVALID_TOKEN_PROBLEM = 'urn:velotrace:error:invalid-token'
 
 /** Problem type of a 401 saying the sign-in or the refresh credential is final: sign in again, never retry. */
-const SESSION_ENDED_PROBLEM = 'urn:endurain:error:session-ended'
+const SESSION_ENDED_PROBLEM = 'urn:velotrace:error:session-ended'
 
 /** Problem type of a 403 saying the server requires MFA of this account, which has none yet. */
-const MFA_ENROLMENT_REQUIRED_PROBLEM = 'urn:endurain:error:mfa-enrolment-required'
+const MFA_ENROLMENT_REQUIRED_PROBLEM = 'urn:velotrace:error:mfa-enrolment-required'
 
 /**
  * Default per-request timeout. Caps a hung backend so requests fail fast
@@ -48,7 +48,7 @@ export class HttpError extends Error {
    * @param status - The HTTP status code of the failed response.
    * @param statusText - The HTTP status text.
    * @param detail - Backend-provided error detail, when available.
-   * @param type - RFC 9457 problem type URN, e.g. `urn:endurain:error:conflict`.
+   * @param type - RFC 9457 problem type URN, e.g. `urn:velotrace:error:conflict`.
    *   This is the member to branch on; `status` alone cannot distinguish two
    *   different 409s.
    * @param requestId - The backend's `X-Request-ID` for this failure. Quoting it
@@ -313,12 +313,12 @@ async function rawApiFetch<T>(path: string, init: ApiFetchOptions = {}): Promise
  * auth cookies travel with the request, and throws {@link HttpError} on
  * non-2xx responses.
  *
- * A 401 whose problem type is `urn:endurain:error:invalid-token` (the access token of a resource route
+ * A 401 whose problem type is `urn:velotrace:error:invalid-token` (the access token of a resource route
  * is missing, expired or malformed) refreshes the tokens once and replays the
  * request. Any other 401, such as a wrong step-up password, is thrown as-is. Opt out with
  * `auth: false` or `retryOnUnauthorized: false`; `/auth/refresh` never retries.
  *
- * A 403 whose problem type is `urn:endurain:error:mfa-enrolment-required` (the server requires MFA of this
+ * A 403 whose problem type is `urn:velotrace:error:mfa-enrolment-required` (the server requires MFA of this
  * account, which has none) signals the handler registered with `onMfaEnrolmentRequired`, then is thrown as-is.
  *
  * @typeParam T - Expected shape of the parsed JSON response.

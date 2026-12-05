@@ -154,15 +154,15 @@ describe('StepUpDialog', () => {
     const wrapper = mountDialog({
       requirePassword: false,
       requireMfa: false,
-      confirmPhrase: 'joao',
+      confirmPhrase: 'rider',
       pendingContext: { type: 'x' },
     })
-    await wrapper.find('#stepup-confirm-phrase').setValue('joao')
+    await wrapper.find('#stepup-confirm-phrase').setValue('rider')
     const buttons = wrapper.findAll('button[type="button"]')
     await buttons.find((button) => button.text() === 'Continue with Keycloak')!.trigger('click')
     expect(start).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000011', 'mfa_disable', {
       type: 'x',
-      typedPhrase: 'joao',
+      typedPhrase: 'rider',
     })
   })
 
@@ -170,12 +170,12 @@ describe('StepUpDialog', () => {
     const wrapper = mountDialog({
       requirePassword: false,
       requireMfa: false,
-      confirmPhrase: 'joao',
+      confirmPhrase: 'rider',
       reauth: { ticket: 't', codeVerifier: 'v' },
-      restoredContext: { typedPhrase: 'joao' },
+      restoredContext: { typedPhrase: 'rider' },
     })
     const phrase = wrapper.find<HTMLInputElement>('#stepup-confirm-phrase')
-    expect(phrase.element.value).toBe('joao')
+    expect(phrase.element.value).toBe('rider')
     expect(wrapper.find('button[type="submit"]').attributes('disabled')).toBeUndefined()
 
     await wrapper.setProps({ open: false })

@@ -435,7 +435,7 @@ class TestActivityBlobsOnS3:
 
     @pytest.fixture
     def storage(self, client: _FakeS3Client) -> S3Storage:
-        return S3Storage(client, "bucket", "endurain")
+        return S3Storage(client, "bucket", "velotrace")
 
     def test_renames_the_files_thumbnails_and_media_and_rewrites_their_columns(self, storage: S3Storage, db: Session):
         _save_activity_blobs(storage)
@@ -583,7 +583,7 @@ class TestUserBlobs:
         _assert_user_blobs_renamed(storage, db)
 
     def test_renames_the_blobs_on_s3(self, db: Session):
-        storage = S3Storage(_FakeS3Client(), "bucket", "endurain")
+        storage = S3Storage(_FakeS3Client(), "bucket", "velotrace")
         _save_user_blobs(storage)
 
         _run(storage, db)

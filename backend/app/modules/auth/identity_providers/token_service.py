@@ -299,7 +299,7 @@ class IdpTokenService:
 
         Security Notes:
             - Refresh token is decrypted only in memory, never logged
-            - If the provider refuses the token (``invalid_grant``), the Endurain session ends, unless another
+            - If the provider refuses the token (``invalid_grant``), the VeloTrace session ends, unless another
               refresh replaced the token meanwhile
             - If the token cannot be decrypted, the stored token is cleared and the session lives on
             - The new token is stored only over the token this refresh read
@@ -515,7 +515,7 @@ class IdpTokenService:
     def _end_refused_session(
         self, session_id: uuid.UUID, user_id: uuid.UUID, idp_id: uuid.UUID, expected_refresh_token: str
     ) -> None:
-        """End the Endurain session whose refresh token the provider refused, and audit it.
+        """End the VeloTrace session whose refresh token the provider refused, and audit it.
 
         The rejected token is cleared first, which fails when another refresh replaced it meanwhile; the session
         then lives on. The session ends through the sessions surface, which publishes the revocation.
