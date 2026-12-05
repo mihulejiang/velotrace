@@ -130,6 +130,7 @@ def copy_app(app: Path, app_version: str) -> None:
     shutil.copytree(ROOT / "frontend" / "dist", app / "frontend" / "dist", ignore=ignore)
     (app / "desktop").mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "desktop" / "launcher.py", app / "desktop" / "launcher.py")
+    shutil.copy2(ROOT / "desktop" / "icon.png", app / "desktop" / "icon.png")
     (app / "desktop" / "VERSION").write_text(app_version + "\n", encoding="utf-8")
     shutil.copy2(ROOT / "LICENSE", app / "LICENSE")
 

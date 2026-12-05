@@ -283,14 +283,11 @@ def install_signal_handlers(stop: threading.Event) -> None:
 def run_tray(url: str, data_dir: Path, stop: threading.Event) -> bool:
     try:
         import pystray
-        from PIL import Image, ImageDraw
+        from PIL import Image
     except ImportError:  # no tray backend on this system; run without it
         return False
 
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle((4, 4, 60, 60), radius=14, fill=(37, 99, 235, 255))
-    draw.line([(14, 46), (26, 26), (38, 38), (50, 16)], fill=(255, 255, 255, 255), width=6)
+    img = Image.open(Path(__file__).with_name("icon.png")).convert("RGBA").resize((64, 64), Image.LANCZOS)
 
     def _quit(icon: Any, _item: Any) -> None:
         stop.set()
