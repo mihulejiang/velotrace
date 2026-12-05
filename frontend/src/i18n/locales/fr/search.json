@@ -1,6 +1,7 @@
 {
   "title": "Recherche",
   "subtitle": "Recherchez des utilisateurs, des activités et des équipements dans VeloTrace.",
+  "subtitleDesktop": "Recherchez des activités et des équipements dans VeloTrace.",
   "placeholder": "Rechercher…",
   "clear": "Effacer la recherche",
   "scopes": {

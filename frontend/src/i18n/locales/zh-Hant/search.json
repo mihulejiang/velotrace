@@ -1,6 +1,7 @@
 {
   "title": "搜尋",
   "subtitle": "在 VeloTrace 中尋找使用者、活動和裝備。",
+  "subtitleDesktop": "在 VeloTrace 中尋找活動和裝備。",
   "placeholder": "搜尋…",
   "clear": "清除搜尋",
   "scopes": {

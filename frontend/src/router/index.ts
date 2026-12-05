@@ -17,6 +17,7 @@ import { accessibleSettingsZones } from '@/features/settings/settingsNav'
 import { queryClient } from '@/plugins/vueQuery'
 import { fetchOnboardingStatus } from '@/features/auth/services/onboarding'
 import { queryKeys } from '@/services/queryKeys'
+import { isDesktopApp } from '@/services/runtime'
 import { isChunkLoadError, reloadForStaleChunk } from '@/lib/staleChunkReload'
 
 declare module 'vue-router' {
@@ -30,6 +31,8 @@ declare module 'vue-router' {
     cardless?: boolean
     /** Restrict the route to administrators; enforced by the global guard. */
     requiresAdmin?: boolean
+    /** Manages accounts or sign-in, which the desktop app has none of; the guard sends it home there. */
+    accountManagement?: boolean
   }
 }
 
@@ -75,31 +78,31 @@ const router = createRouter({
       path: '/reset-password',
       name: 'reset-password',
       component: () => import('@/features/auth/views/ResetPasswordView.vue'),
-      meta: { requiresAuth: false, bare: true },
+      meta: { requiresAuth: false, bare: true, accountManagement: true },
     },
     {
       path: '/account-deleted',
       name: 'account-deleted',
       component: () => import('@/features/auth/views/AccountDeletedView.vue'),
-      meta: { requiresAuth: false, bare: true },
+      meta: { requiresAuth: false, bare: true, accountManagement: true },
     },
     {
       path: '/signup/confirm',
       name: 'sign-up-confirm',
       component: () => import('@/features/auth/views/SignUpConfirmView.vue'),
-      meta: { requiresAuth: false, bare: true },
+      meta: { requiresAuth: false, bare: true, accountManagement: true },
     },
     {
       path: '/confirm-email-change',
       name: 'confirm-email-change',
       component: () => import('@/features/auth/views/ConfirmEmailChangeView.vue'),
-      meta: { requiresAuth: false, bare: true },
+      meta: { requiresAuth: false, bare: true, accountManagement: true },
     },
     {
       path: '/cancel-email-change',
       name: 'cancel-email-change',
       component: () => import('@/features/auth/views/CancelEmailChangeView.vue'),
-      meta: { requiresAuth: false, bare: true },
+      meta: { requiresAuth: false, bare: true, accountManagement: true },
     },
     {
       path: '/mfa-enrolment',
@@ -277,6 +280,7 @@ const router = createRouter({
           path: 'security',
           name: 'settings-security',
           component: () => import('@/features/security/views/SecuritySettingsView.vue'),
+          meta: { accountManagement: true },
         },
         {
           path: 'integrations',
@@ -292,20 +296,20 @@ const router = createRouter({
           path: 'users',
           name: 'settings-users',
           component: () => import('@/features/users/views/UsersSettingsView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresAdmin: true, accountManagement: true },
         },
         {
           path: 'users/:id',
           name: 'settings-user-detail',
           component: () => import('@/features/users/views/UserDetailView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresAdmin: true, accountManagement: true },
         },
         {
           path: 'identity-providers',
           name: 'settings-idp',
           component: () =>
             import('@/features/identityProviders/views/IdentityProvidersSettingsView.vue'),
-          meta: { requiresAdmin: true },
+          meta: { requiresAdmin: true, accountManagement: true },
         },
         {
           path: 'server',
@@ -371,7 +375,8 @@ async function isOnboardingRequired(): Promise<boolean> {
  * Global navigation guard. Restores the session on first navigation, sends visitors to
  * first-run onboarding while no account exists, keeps an account the server requires MFA of on the
  * enrolment page until it has enrolled, enforces
- * feature-flag gating, and applies auth/guest-only access rules.
+ * feature-flag gating, and applies auth/guest-only access rules. In the desktop app it signs the
+ * only account in by itself and keeps the account-management pages out of reach.
  *
  * @param to - The target route being navigated to.
  * @returns `true` to allow, or a redirect location to block.
@@ -387,6 +392,11 @@ export async function authGuard(to: RouteLocationNormalized) {
   // The session could not be checked (App.vue shows a retry), so neither onboarding nor login applies.
   if (auth.restoreFailed) {
     return true
+  }
+
+  // The desktop app has no sign-in: a session that ended (an expiry, say) is replaced at once.
+  if (!auth.isAuthenticated && isDesktopApp()) {
+    await auth.signInLocally()
   }
 
   // An authenticated session proves an account exists, so only visitors are checked.
@@ -406,6 +416,10 @@ export async function authGuard(to: RouteLocationNormalized) {
   }
 
   if (to.meta.feature && !isEnabled(to.meta.feature)) {
+    return { name: 'home' }
+  }
+
+  if (to.meta.accountManagement && isDesktopApp()) {
     return { name: 'home' }
   }
 

@@ -1,6 +1,7 @@
 {
   "title": "Paieška",
   "subtitle": "Raskite naudotojus, veiklas ir įrangą visame VeloTrace.",
+  "subtitleDesktop": "Raskite veiklas ir įrangą „VeloTrace“.",
   "placeholder": "Ieškoti…",
   "clear": "Išvalyti paiešką",
   "scopes": {

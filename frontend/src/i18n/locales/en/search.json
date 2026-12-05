@@ -1,6 +1,7 @@
 {
   "title": "Search",
   "subtitle": "Find users, activities, and gear across VeloTrace.",
+  "subtitleDesktop": "Find activities and gear across VeloTrace.",
   "placeholder": "Search…",
   "clear": "Clear search",
   "scopes": {

@@ -1,6 +1,7 @@
 {
   "title": "Iskanje",
   "subtitle": "Poišči uporabnike, aktivnosti in opremo v VeloTraceu.",
+  "subtitleDesktop": "Poiščite dejavnosti in opremo v VeloTrace.",
   "placeholder": "Išči…",
   "clear": "Počisti iskanje",
   "scopes": {

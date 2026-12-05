@@ -10,6 +10,8 @@ import {
   type LucideIcon,
 } from '@lucide/vue'
 
+import { isDesktopApp } from '@/services/runtime'
+
 /**
  * One entry in the settings sidebar. Each zone is a nested child route under
  * `/settings`, so the sidebar, the index redirect, and the route table all read
@@ -19,12 +21,14 @@ import {
  * @property labelKey - i18n key for the sidebar label.
  * @property icon - Lucide icon component.
  * @property adminOnly - Whether the zone is restricted to administrators.
+ * @property accountManagement - Whether the zone manages accounts or sign-in, which the desktop app has none of.
  */
 export interface SettingsZone {
   name: string
   labelKey: string
   icon: LucideIcon
   adminOnly: boolean
+  accountManagement?: boolean
 }
 
 /**
@@ -33,8 +37,20 @@ export interface SettingsZone {
  * up automatically.
  */
 export const SETTINGS_ZONES: readonly SettingsZone[] = [
-  { name: 'settings-users', labelKey: 'settings.nav.users', icon: Users, adminOnly: true },
-  { name: 'settings-idp', labelKey: 'settings.nav.idp', icon: KeyRound, adminOnly: true },
+  {
+    name: 'settings-users',
+    labelKey: 'settings.nav.users',
+    icon: Users,
+    adminOnly: true,
+    accountManagement: true,
+  },
+  {
+    name: 'settings-idp',
+    labelKey: 'settings.nav.idp',
+    icon: KeyRound,
+    adminOnly: true,
+    accountManagement: true,
+  },
   { name: 'settings-server', labelKey: 'settings.nav.server', icon: ServerCog, adminOnly: true },
   { name: 'settings-profile', labelKey: 'settings.nav.profile', icon: User, adminOnly: false },
   { name: 'settings-goals', labelKey: 'settings.nav.goals', icon: Target, adminOnly: false },
@@ -43,6 +59,7 @@ export const SETTINGS_ZONES: readonly SettingsZone[] = [
     labelKey: 'settings.nav.security',
     icon: ShieldCheck,
     adminOnly: false,
+    accountManagement: true,
   },
   {
     name: 'settings-integrations',
@@ -59,11 +76,15 @@ export const SETTINGS_ZONES: readonly SettingsZone[] = [
 ]
 
 /**
- * Returns the zones a user may open, filtering admin-only zones for non-admins.
+ * Returns the zones a user may open, filtering admin-only zones for non-admins and, in the desktop
+ * app, the zones that manage accounts or sign-in.
  *
  * @param isAdmin - Whether the current user is an administrator.
  * @returns The accessible settings zones, in sidebar order.
  */
 export function accessibleSettingsZones(isAdmin: boolean): SettingsZone[] {
-  return SETTINGS_ZONES.filter((zone) => !zone.adminOnly || isAdmin)
+  const desktop = isDesktopApp()
+  return SETTINGS_ZONES.filter(
+    (zone) => (!zone.adminOnly || isAdmin) && !(desktop && zone.accountManagement),
+  )
 }

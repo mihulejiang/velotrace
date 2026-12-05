@@ -14,8 +14,11 @@ Data directory, in order: ``VELOTRACE_DATA_DIR``; ``data_dir`` in ``<app data>/V
 from __future__ import annotations
 
 import base64
+import getpass
 import json
+import locale
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -245,6 +248,54 @@ def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str) -> None:
     state_file.write_text(json.dumps({"version": version}), encoding="utf-8")
 
 
+# --------------------------------------------------------------------------- local account
+
+
+def local_identity() -> tuple[str, str]:
+    """Return the display name and username of the desktop account, taken from the computer's user."""
+    login = getpass.getuser()
+    username = re.sub(r"[^a-zA-Z0-9._-]", "", login)[:250] or "rider"
+    name = login
+    if sys.platform != "win32":
+        import pwd
+
+        try:
+            name = pwd.getpwnam(login).pw_gecos.split(",")[0].strip() or login
+        except KeyError:
+            pass
+    return name[:250], username
+
+
+def system_language() -> str:
+    """Return the computer's preferred language as a VeloTrace language tag (unknown tags fall back to English)."""
+    tag = ""
+    if sys.platform == "darwin":
+        result = subprocess.run(
+            ["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True, check=False
+        )
+        match = re.search(r'"?([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)"?', result.stdout.strip().lstrip("("))
+        tag = match.group(1) if match else ""
+    else:
+        tag = (locale.getlocale()[0] or "").replace("_", "-")
+    lowered = tag.lower()
+    if lowered.startswith("zh"):
+        return "zh-Hant" if any(part in lowered for part in ("hant", "-tw", "-hk", "-mo")) else "zh-Hans"
+    if lowered.startswith("pt"):
+        return "pt-PT"
+    return lowered.split("-")[0] or "en"
+
+
+def system_timezone() -> str | None:
+    """Return the computer's IANA timezone, or None when it cannot be read."""
+    if sys.platform == "win32":
+        return None
+    try:
+        target = os.readlink("/etc/localtime")
+    except OSError:
+        return None
+    return target.split("zoneinfo/", 1)[1] if "zoneinfo/" in target else None
+
+
 # --------------------------------------------------------------------------- tray and process lifecycle
 
 
@@ -385,7 +436,16 @@ def main(argv: list[str] | None = None) -> int:
         )
         import modules.auth.onboarding.scheduled_jobs as onboarding_scheduled_jobs
 
-        # First run: open the setup page with a fresh setup token instead of making the user read it from the log.
+        # First run: the desktop app has no setup or sign-in, so create its only account from this computer's user.
+        try:
+            name, username = local_identity()
+            if onboarding_scheduled_jobs.create_desktop_owner_if_needed(
+                name, username, system_language(), system_timezone()
+            ):
+                print("First run: created the local account", flush=True)
+        except Exception as err:  # noqa: BLE001 - the setup page below is the way out, so start anyway
+            print(f"First run: could not create the local account ({err}); opening the setup page", flush=True)
+        # Fallback should the account still be missing: the setup page, with a fresh token filled in.
         setup_token = onboarding_scheduled_jobs.issue_onboarding_token_if_needed()
         start_url = f"{url}/onboarding?token={urllib.parse.quote(setup_token)}" if setup_token else url
         if setup_token:

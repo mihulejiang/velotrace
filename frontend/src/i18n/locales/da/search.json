@@ -1,6 +1,7 @@
 {
   "title": "Søg",
   "subtitle": "Find brugere, aktiviteter og udstyr på tværs af VeloTrace.",
+  "subtitleDesktop": "Find aktiviteter og udstyr i VeloTrace.",
   "placeholder": "Søg…",
   "clear": "Ryd søgning",
   "scopes": {

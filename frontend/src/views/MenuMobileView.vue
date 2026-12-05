@@ -14,12 +14,15 @@ import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { useSignOut } from '@/features/auth/composables/useSignOut'
 import { useUpdateCheck } from '@/features/core/composables/useUpdateCheck'
+import { isDesktopApp } from '@/services/runtime'
 
 const { t } = useI18n()
 const auth = useAuthStore()
 const { signOut } = useSignOut()
 const { data: currentUser } = useCurrentUser()
 const { updateAvailable, latestVersion } = useUpdateCheck()
+// The desktop app has no sign-in, so there is nothing to sign out of.
+const canSignOut = !isDesktopApp()
 
 /**
  * The current user's public profile page. Falls back to profile settings while
@@ -145,7 +148,7 @@ const profileRoute = computed<RouteLocationRaw>(() =>
       </div>
 
       <!-- Session -->
-      <Button variant="destructive" class="w-full" @click="signOut">
+      <Button v-if="canSignOut" variant="destructive" class="w-full" @click="signOut">
         <LogOut class="size-4" />
         <span>{{ t('nav.logout') }}</span>
       </Button>

@@ -11,6 +11,7 @@ import { FormDialog } from '@/components/ui/form-dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { normalizeMfaCode } from '@/features/auth/utils/mfaCode'
+import { isDesktopApp } from '@/services/runtime'
 
 const open = defineModel<boolean>('open', { required: true })
 // The identity-provider sign-in proof, used when the account has no password.
@@ -59,6 +60,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
+// The desktop app's only account is signed in by being on this computer and its password is never shown,
+// so the server asks no proof there: the dialog only confirms the action.
+const proofRequired = !isDesktopApp()
+
 const password = ref('')
 const mfaCode = ref('')
 const typedPhrase = ref('')
@@ -67,9 +72,10 @@ const canSubmit = computed(
   () =>
     props.extraValid &&
     (props.confirmPhrase === undefined || typedPhrase.value === props.confirmPhrase) &&
-    (!props.requirePassword || password.value.length > 0) &&
-    (props.requirePassword || reauth.value !== null) &&
-    (!props.requireMfa || mfaCode.value.trim().length > 0),
+    (!proofRequired ||
+      ((!props.requirePassword || password.value.length > 0) &&
+        (props.requirePassword || reauth.value !== null) &&
+        (!props.requireMfa || mfaCode.value.trim().length > 0))),
 )
 
 // The confirmation phrase is not a secret, so the user does not retype it after signing in again with the
@@ -98,6 +104,10 @@ watch(
 
 /** Emits the collected step-up credentials; the parent runs the action. */
 function onSubmit(): void {
+  if (!proofRequired) {
+    emit('confirm', { currentPassword: null, mfaCode: null, idpReauth: null })
+    return
+  }
   emit('confirm', {
     currentPassword: props.requirePassword ? password.value : null,
     mfaCode: props.requireMfa ? normalizeMfaCode(mfaCode.value) : null,
@@ -136,13 +146,13 @@ function onSubmit(): void {
         />
       </div>
       <IdpStepUpSection
-        v-if="!requirePassword"
+        v-if="proofRequired && !requirePassword"
         v-model:reauth="reauth"
         :action="action"
         :pending-context="sectionContext"
         :disabled="pending"
       />
-      <div v-if="requirePassword" class="flex flex-col gap-1.5">
+      <div v-if="proofRequired && requirePassword" class="flex flex-col gap-1.5">
         <Label for="stepup-password">{{ t('settings.security.stepUp.passwordLabel') }}</Label>
         <PasswordInput
           id="stepup-password"
@@ -154,7 +164,10 @@ function onSubmit(): void {
           {{ t('settings.security.stepUp.passwordHint') }}
         </p>
       </div>
-      <div v-if="requireMfa && (requirePassword || reauth)" class="flex flex-col gap-1.5">
+      <div
+        v-if="proofRequired && requireMfa && (requirePassword || reauth)"
+        class="flex flex-col gap-1.5"
+      >
         <Label for="stepup-mfa">{{ t('settings.security.mfaCode') }}</Label>
         <Input
           id="stepup-mfa"

@@ -165,12 +165,14 @@ function normalize(text: string): string {
  * @param query - What the user typed.
  * @param translate - Resolves an i18n key to its text.
  * @param tabLabel - Resolves a tab to its display name.
+ * @param tabs - The tabs the page shows; settings on other tabs are left out. Every tab when omitted.
  * @returns The matches, best first, capped at a handful.
  */
 export function searchSettings(
   query: string,
   translate: (key: string) => string,
   tabLabel: (tab: SettingsTab) => string,
+  tabs?: readonly SettingsTab[],
 ): SettingsSearchResult[] {
   const normalizedQuery = normalize(query).trim()
   if (!normalizedQuery) {
@@ -183,6 +185,9 @@ export function searchSettings(
 
   const ranked: { result: SettingsSearchResult; rank: number }[] = []
   for (const entry of SETTINGS_SEARCH_ENTRIES) {
+    if (tabs && !tabs.includes(entry.tab)) {
+      continue
+    }
     const label = translate(entry.labelKey)
     const section = entry.sectionId ? (sectionTitles.get(entry.sectionId) ?? null) : null
     const tab = tabLabel(entry.tab)

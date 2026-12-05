@@ -1,6 +1,7 @@
 {
   "title": "Ara",
   "subtitle": "VeloTrace genelinde kullanıcı, etkinlik ve ekipman bulun.",
+  "subtitleDesktop": "VeloTrace içinde etkinlik ve ekipman bulun.",
   "placeholder": "Ara…",
   "clear": "Aramayı temizle",
   "scopes": {

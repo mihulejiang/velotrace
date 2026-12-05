@@ -21,6 +21,16 @@ export function getRuntimeBackendHost(): string | null {
 }
 
 /**
+ * Tells whether the page is served by the desktop app, which signs its only account in by itself and
+ * so shows no sign-in, sign-out or account management.
+ *
+ * @returns `true` in the desktop app.
+ */
+export function isDesktopApp(): boolean {
+  return window.env?.DESKTOP === '1'
+}
+
+/**
  * Returns the VeloCut (vlog editor) origin, from `/env.js` first, then the build.
  *
  * @returns The origin without a trailing slash, or `null` when unset or not an http(s) URL.

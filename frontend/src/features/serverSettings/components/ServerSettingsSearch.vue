@@ -4,9 +4,15 @@ import { useI18n } from 'vue-i18n'
 import { Search } from '@lucide/vue'
 
 import type { SettingsSearchResult } from '@/features/serverSettings/searchIndex'
+import type { SettingsTab } from '@/features/serverSettings/settingsTabs'
 
 import { Input } from '@/components/ui/input'
 import { searchSettings } from '@/features/serverSettings/searchIndex'
+
+const props = defineProps<{
+  /** The tabs the page shows; settings on other tabs are not offered. */
+  tabs: readonly SettingsTab[]
+}>()
 
 const emit = defineEmits<{
   /** The user picked a setting to jump to. */
@@ -26,6 +32,7 @@ const results = computed(() =>
     query.value,
     (key) => t(key),
     (tab) => t(`settings.server.tabs.${tab}`),
+    props.tabs,
   ),
 )
 const showList = computed(() => isOpen.value && query.value.trim() !== '')

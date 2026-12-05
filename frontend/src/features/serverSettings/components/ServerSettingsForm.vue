@@ -32,6 +32,7 @@ import {
   SETTINGS_TABS,
   type SettingsTab,
 } from '@/features/serverSettings/settingsTabs'
+import { isDesktopApp } from '@/services/runtime'
 
 const props = defineProps<{
   /** The loaded server settings; seeds the form (the parent mounts this only after load). */
@@ -76,9 +77,17 @@ const returnedForLogs = useLogsStepUpResume().value !== null
 const mailDirty = ref(false)
 const hasUnsaved = computed(() => isDirty.value || mailDirty.value)
 
+// The access and email tabs set up sign-in, sign-up and account mail, which the desktop app has none of.
+const ACCOUNT_TABS: readonly SettingsTab[] = ['access', 'email']
+const desktop = isDesktopApp()
+
 // The logs tab exists only where the backend offers the viewer.
 const visibleTabs = computed(() =>
-  SETTINGS_TABS.filter((tab) => tab !== 'logs' || props.settings.logsViewerEnabled),
+  SETTINGS_TABS.filter(
+    (tab) =>
+      (tab !== 'logs' || props.settings.logsViewerEnabled) &&
+      !(desktop && ACCOUNT_TABS.includes(tab)),
+  ),
 )
 
 const activeTab = computed(() => {
@@ -209,7 +218,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
           :unsaved-label="t('settings.server.tabs.unsaved')"
           @update:model-value="selectTab"
         />
-        <ServerSettingsSearch @select="jumpTo" />
+        <ServerSettingsSearch :tabs="visibleTabs" @select="jumpTo" />
       </div>
 
       <!-- Every panel stays mounted so the Email form keeps its edits while another tab is open. -->

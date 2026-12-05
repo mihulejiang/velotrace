@@ -1,6 +1,7 @@
 {
   "title": "Cerca",
   "subtitle": "Troba usuaris, activitats i equipament a VeloTrace.",
+  "subtitleDesktop": "Cerca activitats i equipament a VeloTrace.",
   "placeholder": "Cerca…",
   "clear": "Esborra la cerca",
   "scopes": {

@@ -1,6 +1,7 @@
 {
   "title": "Hledat",
   "subtitle": "Najděte uživatele, aktivity a vybavení napříč VeloTrace.",
+  "subtitleDesktop": "Najděte aktivity a vybavení ve VeloTrace.",
   "placeholder": "Hledat…",
   "clear": "Vymazat hledání",
   "scopes": {

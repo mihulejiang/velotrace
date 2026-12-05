@@ -384,6 +384,7 @@ export const useAuthStore = defineStore('auth', () => {
     exchangeSsoSession,
     changePassword,
     restoreSession,
+    signInLocally,
     handleSessionExpired,
     expireSession,
     clearLocalSession,

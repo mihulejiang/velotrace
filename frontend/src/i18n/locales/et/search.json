@@ -1,6 +1,7 @@
 {
   "title": "Otsing",
   "subtitle": "Leia kasutajaid, tegevusi ja varustust kogu VeloTrace-ist.",
+  "subtitleDesktop": "Leia VeloTrace’ist tegevusi ja varustust.",
   "placeholder": "Otsi…",
   "clear": "Tühjenda otsing",
   "scopes": {

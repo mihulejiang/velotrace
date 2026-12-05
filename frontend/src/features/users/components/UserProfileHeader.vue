@@ -5,11 +5,15 @@ import type { PublicUser } from '@/features/users/types'
 
 import { Card } from '@/components/ui/card'
 import UserAvatar from '@/components/UserAvatar.vue'
+import { isDesktopApp } from '@/services/runtime'
 
 defineProps<{
   /** The public user whose identity to render. */
   user: PublicUser
 }>()
+
+// The desktop app sets its account up by itself: the username is not the user's to see.
+const showUsername = !isDesktopApp()
 </script>
 
 <template>
@@ -19,7 +23,7 @@ defineProps<{
       <p class="truncate text-card-heading">
         <bdi>{{ user.name }}</bdi>
       </p>
-      <p class="truncate text-caption">@{{ user.username }}</p>
+      <p v-if="showUsername" class="truncate text-caption">@{{ user.username }}</p>
       <p v-if="user.city" class="mt-1 flex items-center justify-center gap-1 text-hint">
         <MapPin class="size-3.5 shrink-0" aria-hidden="true" />
         <span class="truncate">{{ user.city }}</span>

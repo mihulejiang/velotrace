@@ -1,6 +1,7 @@
 {
   "title": "Пошук",
   "subtitle": "Знаходьте користувачів, активності та спорядження в VeloTrace.",
+  "subtitleDesktop": "Знаходьте активності та спорядження у VeloTrace.",
   "placeholder": "Пошук…",
   "clear": "Очистити пошук",
   "scopes": {

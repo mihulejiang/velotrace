@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToasts } from '@/composables/useToasts'
+import { isDesktopApp } from '@/services/runtime'
 import { formatMediumDate } from '@/utils/datetime'
 import { cmToFeetInches } from '@/utils/units'
 import {
@@ -32,6 +33,8 @@ const deleteMutation = useDeleteProfilePhotoMutation()
 const fileInput = ref<HTMLInputElement | null>(null)
 const isEditOpen = ref(false)
 const isDeletePhotoOpen = ref(false)
+// The desktop app's account is set up by the app itself: its username and email are not the user's to see.
+const showAccountIdentity = !isDesktopApp()
 
 /** Formatted height respecting the user's unit system, or `null` when unset. */
 const heightDisplay = computed<string | null>(() => {
@@ -47,7 +50,9 @@ const heightDisplay = computed<string | null>(() => {
 
 /** The read-only profile fields, in display order, pre-formatted. */
 const fields = computed<{ label: string; value: string | null }[]>(() => [
-  { label: t('settings.users.form.email'), value: props.profile.email },
+  ...(showAccountIdentity
+    ? [{ label: t('settings.users.form.email'), value: props.profile.email }]
+    : []),
   { label: t('settings.users.form.city'), value: props.profile.city },
   {
     label: t('settings.users.form.birthdate'),
@@ -159,7 +164,7 @@ function confirmDeletePhoto(): void {
           <p class="font-medium text-foreground">
             <bdi>{{ profile.name }}</bdi>
           </p>
-          <p class="text-hint">@{{ profile.username }}</p>
+          <p v-if="showAccountIdentity" class="text-hint">@{{ profile.username }}</p>
         </div>
       </div>
 

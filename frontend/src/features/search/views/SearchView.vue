@@ -16,6 +16,7 @@ import { ListPanel } from '@/components/ui/list-panel'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSearch } from '@/features/search/composables/useSearch'
+import { isDesktopApp } from '@/services/runtime'
 
 const { t } = useI18n()
 
@@ -35,12 +36,12 @@ const {
   refetchActive,
 } = useSearch()
 
-/** The scope tab options, in display order. */
+/** The scope tab options, in display order; the desktop app's single account has no users to search. */
 const SCOPE_OPTIONS: ReadonlyArray<{ value: SearchScope; labelKey: string; icon: LucideIcon }> = [
-  { value: 'users', labelKey: 'search.scopes.users', icon: UsersIcon },
-  { value: 'activities', labelKey: 'search.scopes.activities', icon: ActivityIcon },
-  { value: 'gears', labelKey: 'search.scopes.gears', icon: Wrench },
-]
+  { value: 'users' as const, labelKey: 'search.scopes.users', icon: UsersIcon },
+  { value: 'activities' as const, labelKey: 'search.scopes.activities', icon: ActivityIcon },
+  { value: 'gears' as const, labelKey: 'search.scopes.gears', icon: Wrench },
+].filter((option) => !(isDesktopApp() && option.value === 'users'))
 
 /**
  * String proxy for the Tabs primitive (its model is a plain `string`), keeping
@@ -62,13 +63,19 @@ const scopeModel = computed<string>({
   <section class="mx-auto flex w-full max-w-2xl flex-col gap-3">
     <header class="flex flex-col gap-1">
       <h1 class="text-page-title">{{ t('search.title') }}</h1>
-      <p class="text-body">{{ t('search.subtitle') }}</p>
+      <p class="text-body">
+        {{ t(SCOPE_OPTIONS.length === 3 ? 'search.subtitle' : 'search.subtitleDesktop') }}
+      </p>
     </header>
 
     <!-- Controls: scope tab options + the debounced search box. -->
     <Card class="flex flex-col gap-3">
       <Tabs v-model="scopeModel">
-        <TabsList class="grid w-full grid-cols-3" :aria-label="t('search.title')">
+        <TabsList
+          class="grid w-full"
+          :class="SCOPE_OPTIONS.length === 3 ? 'grid-cols-3' : 'grid-cols-2'"
+          :aria-label="t('search.title')"
+        >
           <TabsTrigger
             v-for="option in SCOPE_OPTIONS"
             :key="option.value"

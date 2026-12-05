@@ -1,6 +1,7 @@
 {
   "title": "Keresés",
   "subtitle": "Felhasználók, tevékenységek és felszerelések keresése az VeloTrace-ben.",
+  "subtitleDesktop": "Keress tevékenységeket és felszerelést a VeloTrace-ben.",
   "placeholder": "Keresés…",
   "clear": "Keresés törlése",
   "scopes": {

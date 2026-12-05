@@ -22,6 +22,7 @@ import { useSignOut } from '@/features/auth/composables/useSignOut'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { useUpdateCheck } from '@/features/core/composables/useUpdateCheck'
 import { cn } from '@/lib/utils'
+import { isDesktopApp } from '@/services/runtime'
 
 const { t } = useI18n()
 const { config } = useAppConfig()
@@ -31,6 +32,8 @@ const { signOut } = useSignOut()
 const { data: currentUser } = useCurrentUser()
 const route = useRoute()
 const { updateAvailable, latestVersion } = useUpdateCheck()
+// The desktop app has no sign-in, so there is nothing to sign out of.
+const canSignOut = !isDesktopApp()
 
 /**
  * Whether a nav entry maps to the active route, so its trigger/link can show
@@ -167,11 +170,13 @@ const profileRoute = computed<RouteLocationRaw>(() =>
                 </Badge>
               </RouterLink>
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem @select="signOut">
-              <LogOut class="size-4" />
-              <span>{{ t('nav.logout') }}</span>
-            </DropdownMenuItem>
+            <template v-if="canSignOut">
+              <DropdownMenuSeparator />
+              <DropdownMenuItem @select="signOut">
+                <LogOut class="size-4" />
+                <span>{{ t('nav.logout') }}</span>
+              </DropdownMenuItem>
+            </template>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

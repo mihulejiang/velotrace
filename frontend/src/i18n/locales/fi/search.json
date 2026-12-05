@@ -1,6 +1,7 @@
 {
   "title": "Haku",
   "subtitle": "Etsi käyttäjiä, aktiviteetteja ja varusteita VeloTrace-ista.",
+  "subtitleDesktop": "Etsi suorituksia ja varusteita VeloTracesta.",
   "placeholder": "Hae…",
   "clear": "Tyhjennä haku",
   "scopes": {

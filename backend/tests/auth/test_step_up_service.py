@@ -158,6 +158,27 @@ class TestVerifyStepUpCredentials:
             )
 
     # ----------------------------------------------------------------
+    # Desktop app
+    # ----------------------------------------------------------------
+
+    def test_the_desktop_app_asks_no_proof(self):
+        store = FakeStepUpStore()
+        user = MagicMock(has_local_password=True, password="hash")
+
+        with patch.object(step_up_service.core_config.settings, "DESKTOP_MODE", True):
+            self._call(
+                current_password=None, password_valid=False, mfa_enabled=True, step_up_store=store, mock_user=user
+            )
+
+        assert store._attempts == {}
+
+    def test_a_server_still_asks_for_the_password(self):
+        user = MagicMock(has_local_password=True, password="hash")
+
+        with pytest.raises(core_exceptions.StepUpFailedError):
+            self._call(current_password=None, mock_user=user)
+
+    # ----------------------------------------------------------------
     # Lockout enforcement
     # ----------------------------------------------------------------
 

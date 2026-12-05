@@ -115,7 +115,7 @@ class TestRoutes:
 
         assert response.headers["cache-control"] == "no-store"
         assert response.headers["content-type"].startswith("application/javascript")
-        assert response.text == 'window.env = {"VELOCUT_URL": "http://127.0.0.1:8766"};\n'
+        assert response.text == 'window.env = {"DESKTOP": "1", "VELOCUT_URL": "http://127.0.0.1:8766"};\n'
 
     def test_an_explicit_setting_wins_over_the_registry(self, client):
         with (
@@ -124,7 +124,7 @@ class TestRoutes:
         ):
             response = client.get("/env.js")
 
-        assert response.text == 'window.env = {"VELOCUT_URL": "http://127.0.0.1:9000"};\n'
+        assert response.text == 'window.env = {"DESKTOP": "1", "VELOCUT_URL": "http://127.0.0.1:9000"};\n'
         read_instance.assert_not_called()
 
     def test_env_js_without_velocut_leaves_out_the_backend_host(self, client):
@@ -134,7 +134,7 @@ class TestRoutes:
         ):
             response = client.get("/env.js")
 
-        assert response.text == "window.env = {};\n"
+        assert response.text == 'window.env = {"DESKTOP": "1"};\n'
 
 
 class TestHostCheck:

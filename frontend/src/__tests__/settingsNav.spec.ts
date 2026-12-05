@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { isAdminUser } from '@/features/auth/composables/useCurrentUser'
 import { accessibleSettingsZones } from '@/features/settings/settingsNav'
@@ -39,5 +39,22 @@ describe('accessibleSettingsZones', () => {
     expect(accessibleSettingsZones(false)[0]?.name).toBe('settings-profile')
     // Admins see admin zones first (admin-first order), so they land there.
     expect(accessibleSettingsZones(true)[0]?.adminOnly).toBe(true)
+  })
+
+  describe('in the desktop app', () => {
+    afterEach(() => {
+      window.env = undefined
+    })
+
+    it('leaves out the zones that manage accounts or sign-in', () => {
+      window.env = { DESKTOP: '1' }
+      const names = accessibleSettingsZones(true).map((zone) => zone.name)
+      expect(names).not.toContain('settings-users')
+      expect(names).not.toContain('settings-idp')
+      expect(names).not.toContain('settings-security')
+      expect(names).toContain('settings-server')
+      expect(names).toContain('settings-profile')
+      expect(names).toContain('settings-integrations')
+    })
   })
 })

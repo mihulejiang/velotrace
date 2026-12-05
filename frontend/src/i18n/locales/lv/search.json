@@ -1,6 +1,7 @@
 {
   "title": "Meklēt",
   "subtitle": "Atrodiet lietotājus, aktivitātes un inventāru visā VeloTrace.",
+  "subtitleDesktop": "Atrodiet aktivitātes un aprīkojumu VeloTrace.",
   "placeholder": "Meklēt…",
   "clear": "Notīrīt meklēšanu",
   "scopes": {

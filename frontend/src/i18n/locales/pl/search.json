@@ -1,6 +1,7 @@
 {
   "title": "Szukaj",
   "subtitle": "Znajdź użytkowników, aktywności i sprzęt w całym VeloTrace.",
+  "subtitleDesktop": "Znajdź aktywności i sprzęt w VeloTrace.",
   "placeholder": "Szukaj…",
   "clear": "Wyczyść wyszukiwanie",
   "scopes": {

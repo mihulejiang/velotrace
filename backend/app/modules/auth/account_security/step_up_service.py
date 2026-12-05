@@ -8,6 +8,7 @@ from typing import NoReturn
 import jasil.audit as jasil_audit
 from sqlalchemy.orm import Session
 
+import core.config as core_config
 import core.exceptions as core_exceptions
 import core.logger as core_logger
 import modules.auth.account_security.audit_actions as account_security_audit_actions
@@ -267,6 +268,12 @@ def verify_step_up_credentials(
         StepUpFailedError: If the password, the ticket or the MFA code is missing or wrong; the answer is the
             same whichever it was.
     """
+    if core_config.settings.DESKTOP_MODE:
+        # The desktop app has no sign-in: its only account is signed in by being on this computer, and the
+        # random password created with it is never shown, so there is nothing further to prove.
+        users_integration.require_user(user_id, db)
+        return
+
     key = _step_up_key(user_id, session_id)
 
     _raise_if_locked_out(step_up_store, key, user_id, login_audit_actions.StepUpMethod.UNSPECIFIED)

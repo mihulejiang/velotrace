@@ -15,6 +15,7 @@ import { Select } from '@/components/ui/select'
 import { useForm } from '@/composables/useForm'
 import { applyServerFieldErrors } from '@/services/fieldErrors'
 import { isStaleWrite } from '@/services/ifMatch'
+import { isDesktopApp } from '@/services/runtime'
 import { toNumberOrNull } from '@/utils/number'
 import { cmToFeetInches } from '@/utils/units'
 import { compose, maxLength, required } from '@/utils/validators'
@@ -93,15 +94,22 @@ function detectBrowserTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 }
 
-/** The read-only identity fields, each with the hint that points to where it is changed. */
-const managedFields = computed(() => [
-  {
-    name: 'username',
-    value: props.profile.username,
-    hintKey: 'settings.profile.usernameManagedIn',
-  },
-  { name: 'email', value: props.profile.email, hintKey: 'settings.profile.emailManagedIn' },
-])
+/**
+ * The read-only identity fields, each with the hint that points to where it is changed. The desktop
+ * app has none: it sets its account up by itself.
+ */
+const managedFields = computed(() =>
+  isDesktopApp()
+    ? []
+    : [
+        {
+          name: 'username',
+          value: props.profile.username,
+          hintKey: 'settings.profile.usernameManagedIn',
+        },
+        { name: 'email', value: props.profile.email, hintKey: 'settings.profile.emailManagedIn' },
+      ],
+)
 
 /**
  * Persists the profile, emitting the outcome to the parent and closing on

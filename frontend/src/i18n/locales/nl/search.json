@@ -1,6 +1,7 @@
 {
   "title": "Zoeken",
   "subtitle": "Zoek gebruikers, activiteiten en uitrusting in VeloTrace.",
+  "subtitleDesktop": "Vind activiteiten en uitrusting in VeloTrace.",
   "placeholder": "Zoeken…",
   "clear": "Zoekterm wissen",
   "scopes": {

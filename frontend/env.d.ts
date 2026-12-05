@@ -20,6 +20,8 @@ interface Window {
     VELOTRACE_HOST?: string
     /** Runtime VeloCut (vlog editor) origin injected by `/env.js`; the vlog entry is hidden without it. */
     VELOCUT_URL?: string
+    /** `'1'` when served by the desktop app, which has no sign-in and no accounts to manage. */
+    DESKTOP?: string
   }
 }
 

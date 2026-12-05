@@ -26,17 +26,21 @@ def install_host_check(app: FastAPI) -> None:
 def runtime_env() -> dict[str, str]:
     """Return the ``window.env`` the desktop SPA loads from ``/env.js``.
 
-    ``VELOTRACE_HOST`` is left out so the SPA calls the API on the origin it was opened from (``127.0.0.1`` or
-    ``localhost``). An explicit ``VELOCUT_URL`` setting wins; otherwise the running VeloCut is taken from the registry.
+    ``DESKTOP`` tells the SPA it runs in the desktop app, which has no accounts to manage. ``VELOTRACE_HOST`` is
+    left out so the SPA calls the API on the origin it was opened from (``127.0.0.1`` or ``localhost``). An explicit
+    ``VELOCUT_URL`` setting wins; otherwise the running VeloCut is taken from the registry.
 
     Returns:
         The variables.
     """
+    env = {"DESKTOP": "1"}
     velocut_url = core_config.settings.VELOCUT_URL
     if not velocut_url:
         instance = core_instance_registry.read_instance("velocut")
         velocut_url = str(instance["url"]) if instance else None
-    return {"VELOCUT_URL": velocut_url} if velocut_url else {}
+    if velocut_url:
+        env["VELOCUT_URL"] = velocut_url
+    return env
 
 
 # Included only when DESKTOP_MODE is on (see ``api.py``).
