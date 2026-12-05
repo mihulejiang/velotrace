@@ -13,7 +13,8 @@ VeloTrace（骑迹）是基于开源自托管运动追踪平台 [Endurain](https
 
 ### 2. 热力图与探索（`/heatmap`）
 - **后端接口**：`GET /api/v1/activities/heatmap` 按当前用户隔离，支持日期区间、运动大类与具体类型筛选；默认返回全部有效原始 GPS 点，只有显式传 `max_points_per_track` 时才抽稀。
-- **渲染**：「足迹点」（默认）与「发光轨迹」两种模式，可调不透明度和点大小；底部时间轴可拖动或播放回放；筛选、底图和模式写入 URL。
+- **渲染**：「足迹点」（默认）、「发光轨迹」与「3D 轨迹」三种模式，可调不透明度和点大小；底部时间轴可拖动或播放回放（3D 轨迹模式下隐藏）；筛选、底图和模式写入 URL；滚轮直接缩放地图。
+- **3D 轨迹**（`mode=lines3d`）：轨迹贴在 3D 地形上，按每段被多少次不同骑行经过着色（紫色到暖白），经过次数较多的路段加发光；次数按当前缩放层级的六边形网格统计，同一次骑行在同一格只计一次。
 - **探索格**：`GET /api/v1/activities/heatmap/explorer` 按 14 级地图瓦片统计骑过的格子，给出已探索格数、最大连通区和最大正方形。
 - **骑行途中照片**：在浏览器内读取照片 EXIF 的位置与拍摄时间，只保留骑行期间拍的照片，压缩后上传并标在地图上。
 
@@ -49,6 +50,12 @@ VeloTrace（骑迹）是基于开源自托管运动追踪平台 [Endurain](https
 | 图表 | Chart.js（统计、训练）+ uPlot（详情页剖面与指标图） |
 | 影片 | Canvas 渲染 + Mediabunny（浏览器内视频解码与 MP4 导出） |
 | 后端 | Python 3.13 + FastAPI + SQLAlchemy 2 + Alembic + PostgreSQL 18 |
+
+---
+
+## 桌面版（macOS / Windows）
+
+单人本机使用可以不装 Docker：桌面版自带 PostgreSQL，只监听 `127.0.0.1`，数据都留在本机，并能自动发现同机运行的 VeloCut 桌面版。安装、首次启动与数据位置见 [docs/getting-started/desktop-app.md](docs/getting-started/desktop-app.md)。安装包未做代码签名；Windows 端尚未实测。
 
 ---
 
@@ -141,7 +148,7 @@ backend/
 
 frontend/src/features/
 ├── home/                                             # 首页轨迹墙与侧栏卡片
-├── heatmap/                                          # /heatmap：足迹点、探索格、时间轴、照片导入
+├── heatmap/                                          # /heatmap：足迹点、3D 轨迹、探索格、时间轴、照片导入
 ├── activities/                                       # 详情页地图、剖面、指标联动、坡度 / 功率区间
 ├── summary/                                          # /summary：统计看板、年度日历、Eddington
 ├── training/                                         # /training：训练负荷、功率曲线、个人纪录
