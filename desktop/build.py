@@ -131,8 +131,7 @@ def copy_app(app: Path, app_version: str) -> None:
     (app / "desktop").mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "desktop" / "launcher.py", app / "desktop" / "launcher.py")
     (app / "desktop" / "VERSION").write_text(app_version + "\n", encoding="utf-8")
-    for name in ("LICENSE", "TRADEMARK.md"):
-        shutil.copy2(ROOT / name, app / name)
+    shutil.copy2(ROOT / "LICENSE", app / "LICENSE")
 
 
 def fetch_postgres(vendor: Path) -> None:
