@@ -225,13 +225,9 @@ def package_mac(stage: Path, app_version: str) -> Path:
     (contents / "MacOS").mkdir(parents=True)
     shutil.move(str(stage), contents / "Resources")
     make_icons(contents / "Resources" / "python" / "bin" / "python3", contents / "Resources")
+    # A native executable: macOS cannot tell a shell script's architecture and would ask for Rosetta.
     launcher = contents / "MacOS" / "VeloTrace"
-    launcher.write_text(
-        '#!/bin/sh\nDIR="$(cd "$(dirname "$0")/../Resources" && pwd)"\n'
-        'exec "$DIR/python/bin/python3" -I "$DIR/app/desktop/launcher.py" "$@"\n',
-        encoding="utf-8",
-    )
-    launcher.chmod(0o755)
+    run("clang", "-O2", "-arch", arch(), "-mmacosx-version-min=14.0", "-o", launcher, ROOT / "desktop" / "macos_launcher.c")
     (contents / "Info.plist").write_text(
         f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
