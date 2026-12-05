@@ -14,7 +14,9 @@ import modules.auth.known_devices.constants as known_devices_constants
 #: same-site request from the web app.
 _DEVICE_COOKIE_BASE_NAME = "endurain_device"
 #: The name the browser sends the cookie back under, fixed when the server starts.
-DEVICE_COOKIE_NAME = auth_computation.host_cookie_name(_DEVICE_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT)
+DEVICE_COOKIE_NAME = auth_computation.host_cookie_name(
+    _DEVICE_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT, desktop_mode=core_config.settings.DESKTOP_MODE
+)
 #: The header the mobile app, which keeps no cookies, sends its device id in.
 DEVICE_HEADER_NAME = "X-Device-Id"
 #: The ``__Host-`` prefix requires ``Path=/``; the cookie is set without a ``Domain`` attribute.
@@ -65,11 +67,15 @@ def set_device_cookie(response: Response, device_id: str) -> None:
         device_id: The device id the sign-in recorded.
     """
     response.set_cookie(
-        key=auth_computation.host_cookie_name(_DEVICE_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT),
+        key=auth_computation.host_cookie_name(
+            _DEVICE_COOKIE_BASE_NAME, core_config.settings.ENVIRONMENT, desktop_mode=core_config.settings.DESKTOP_MODE
+        ),
         value=device_id,
         max_age=_DEVICE_COOKIE_MAX_AGE_SECONDS,
         path=DEVICE_COOKIE_PATH,
         httponly=True,
-        secure=auth_computation.secure_cookie(core_config.settings.ENVIRONMENT),
+        secure=auth_computation.secure_cookie(
+            core_config.settings.ENVIRONMENT, desktop_mode=core_config.settings.DESKTOP_MODE
+        ),
         samesite="strict",
     )

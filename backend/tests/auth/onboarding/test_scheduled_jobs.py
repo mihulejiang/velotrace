@@ -29,7 +29,7 @@ def test_with_no_account_it_mints_a_valid_token_and_tells_the_operator(users, st
     users.any_user_exists.return_value = False
 
     with caplog.at_level(logging.WARNING, logger=core_logger.get_logger(onboarding_scheduled_jobs.__name__).name):
-        onboarding_scheduled_jobs.issue_onboarding_token_if_needed()
+        token = onboarding_scheduled_jobs.issue_onboarding_token_if_needed()
 
     records = [r for r in caplog.records if hasattr(r, "setup_token")]
     assert len(records) == 1
@@ -38,6 +38,7 @@ def test_with_no_account_it_mints_a_valid_token_and_tells_the_operator(users, st
     assert record.console is True
     assert "setup_token" not in record.getMessage() and record.setup_token not in record.getMessage()
     assert onboarding_token_store.OnboardingTokenStore(state).exists(record.setup_token)
+    assert token == record.setup_token
 
 
 @patch(_USERS)
@@ -45,7 +46,7 @@ def test_with_an_account_it_mints_and_logs_nothing(users, state, caplog):
     users.any_user_exists.return_value = True
 
     with caplog.at_level(logging.DEBUG):
-        onboarding_scheduled_jobs.issue_onboarding_token_if_needed()
+        assert onboarding_scheduled_jobs.issue_onboarding_token_if_needed() is None
 
     assert not [r for r in caplog.records if r.name.endswith("onboarding.scheduled_jobs")]
     assert list(state.iter_keys("endurain:auth:onboarding:")) == []

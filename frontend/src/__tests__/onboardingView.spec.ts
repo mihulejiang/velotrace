@@ -7,14 +7,18 @@ import i18n from '@/i18n'
 import OnboardingView from '@/features/auth/views/OnboardingView.vue'
 import { HttpError } from '@/services/http'
 
-const { replace, completeOnboarding, toastError, login } = vi.hoisted(() => ({
+const { replace, completeOnboarding, toastError, login, routeQuery } = vi.hoisted(() => ({
+  routeQuery: {} as Record<string, unknown>,
   replace: vi.fn<(to: unknown) => Promise<void>>(() => Promise.resolve()),
   login: vi.fn<(username: string, password: string) => Promise<unknown>>(),
   completeOnboarding: vi.fn<(request: unknown) => Promise<void>>(),
   toastError: vi.fn<(message: string) => void>(),
 }))
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ replace }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ replace }),
+  useRoute: () => ({ query: routeQuery }),
+}))
 vi.mock('@/features/auth/services/onboarding', () => ({ completeOnboarding }))
 vi.mock('@/features/auth/stores/auth', () => ({ useAuthStore: () => ({ login }) }))
 vi.mock('@/composables/useToasts', () => ({ useToasts: () => ({ error: toastError }) }))
@@ -67,6 +71,19 @@ describe('OnboardingView', () => {
     login.mockReset()
     login.mockResolvedValue({ status: 'authenticated' })
     toastError.mockClear()
+    for (const key of Object.keys(routeQuery)) delete routeQuery[key]
+  })
+
+  it('fills in the setup token the desktop app passes in the URL', async () => {
+    routeQuery.token = 'desk-tok'
+    const wrapper = mount(OnboardingView, {
+      global: {
+        plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]],
+        stubs: { MfaSetupDialog: true, BackupCodesDialog: true },
+      },
+    })
+
+    expect((wrapper.get('input[name="setup-token"]').element as HTMLInputElement).value).toBe('desk-tok')
   })
 
   it('keeps submit disabled until the admin password policy is met and confirmed', async () => {

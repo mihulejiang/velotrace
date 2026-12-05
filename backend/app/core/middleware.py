@@ -147,11 +147,14 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             # to its own domain (see CSP_ADDITIONAL_CONNECT_SRC),
             # the VeloCut origin whose bridge API the SPA calls, and the tile domains.
             velocut_origin = core_config.settings.VELOCUT_URL
+            # The desktop build finds VeloCut at run time on whichever loopback port it took.
+            desktop_origins = ["http://127.0.0.1:*", "http://localhost:*"] if core_config.settings.DESKTOP_MODE else []
             connect_src = " ".join(
                 [
                     "'self' https://api.github.com",
                     *core_config.settings.CSP_ADDITIONAL_CONNECT_SRC,
                     *([velocut_origin] if velocut_origin else []),
+                    *desktop_origins,
                     *allowed_tile_domains,
                 ]
             )

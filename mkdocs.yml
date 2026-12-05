@@ -89,6 +89,7 @@ nav:
   - Home: index.md
   - Getting started:
     - Quick start: getting-started/quick-start.md
+    - Desktop app (macOS and Windows): getting-started/desktop-app.md
     - Reverse proxy: getting-started/reverse-proxy.md
     - Updates and backups: getting-started/operations.md
     - Storage layout and restore: getting-started/storage-and-backups.md

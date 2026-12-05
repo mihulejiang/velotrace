@@ -1,0 +1,415 @@
+"""VeloTrace desktop launcher: runs a private PostgreSQL and the API on loopback, registers the instance, opens the
+browser and offers Open / Quit in the system tray.
+
+Source run (after a frontend build with ``VELOTRACE_DESKTOP=1``; PostgreSQL and libmagic come from
+``desktop/vendor/`` or from ``VELOTRACE_PG_DIR`` / ``VELOTRACE_LIBMAGIC_DIR``)::
+
+    backend/.venv/bin/python desktop/launcher.py
+
+Data directory, in order: ``VELOTRACE_DATA_DIR``; ``data_dir`` in ``<app data>/VeloTrace/launcher.json``;
+``<app data>/VeloTrace`` (``~/Library/Application Support`` on macOS, ``%LOCALAPPDATA%`` on Windows). It holds
+``pgdata/`` (the database), ``data/`` (activity files and media), ``logs/``, ``backups/`` and ``secrets.json``.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import webbrowser
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+BACKEND_APP = APP_ROOT / "backend" / "app"
+FRONTEND_DIST = APP_ROOT / "frontend" / "dist"
+VENDOR_DIR = APP_ROOT / "desktop" / "vendor"
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8080
+DEFAULT_PG_PORT = 54329
+PORT_SEARCH = 20
+DB_USER = "endurain"
+DB_NAME = "endurain"
+BACKUPS_KEPT = 3
+EXE = ".exe" if os.name == "nt" else ""
+
+_TRAY: dict[str, Any] = {"icon": None}
+
+
+# --------------------------------------------------------------------------- paths and settings
+
+
+def platform_data_root() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support"
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+
+
+def resolve_data_dir() -> Path:
+    env = (os.environ.get("VELOTRACE_DATA_DIR") or "").strip()
+    if env:
+        return Path(env).expanduser().resolve()
+    settings_dir = platform_data_root() / "VeloTrace"
+    try:
+        configured = json.loads((settings_dir / "launcher.json").read_text(encoding="utf-8")).get("data_dir")
+    except (OSError, ValueError, AttributeError):
+        configured = None
+    return Path(str(configured)).expanduser().resolve() if configured else settings_dir.resolve()
+
+
+def app_version() -> str:
+    """Read the version from ``backend/pyproject.toml`` (source run) or the bundled ``VERSION`` file."""
+    version_file = APP_ROOT / "desktop" / "VERSION"
+    if version_file.is_file():
+        return version_file.read_text(encoding="utf-8").strip()
+    import tomllib
+
+    with (APP_ROOT / "backend" / "pyproject.toml").open("rb") as fh:
+        return str(tomllib.load(fh)["project"]["version"])
+
+
+def pick_port(preferred: int) -> int:
+    for port in range(preferred, preferred + PORT_SEARCH):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind((HOST, port))
+            except OSError:
+                continue
+            return port
+    raise RuntimeError(f"Ports {preferred}-{preferred + PORT_SEARCH - 1} are all taken")
+
+
+def load_or_create_secrets(path: Path) -> dict[str, str]:
+    """Per-install secrets, generated once and readable by the current user only."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if all(isinstance(data.get(k), str) and data[k] for k in ("SECRET_KEY", "FERNET_KEY", "DB_PASSWORD")):
+            return data
+    except (OSError, ValueError):
+        pass
+    data = {
+        "SECRET_KEY": secrets.token_hex(32),
+        "FERNET_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"),
+        "DB_PASSWORD": secrets.token_hex(32),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+    os.replace(tmp, path)
+    return data
+
+
+# --------------------------------------------------------------------------- bundled native pieces
+
+
+def pg_bin_dir() -> Path:
+    override = (os.environ.get("VELOTRACE_PG_DIR") or "").strip()
+    return (Path(override) if override else VENDOR_DIR / "pgsql") / "bin"
+
+
+def configure_libmagic() -> None:
+    """Point python-magic at the bundled libmagic and its database before the backend imports it."""
+    override = (os.environ.get("VELOTRACE_LIBMAGIC_DIR") or "").strip()
+    root = Path(override) if override else VENDOR_DIR / "libmagic"
+    lib_dir = root / ("bin" if os.name == "nt" else "lib")
+    if not lib_dir.is_dir():
+        return  # 源码运行且系统已装 libmagic 时走系统库
+    mgc = root / "share" / "misc" / "magic.mgc"
+    if mgc.is_file():
+        os.environ.setdefault("MAGIC", str(mgc))
+    var = "PATH" if os.name == "nt" else ("DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH")
+    os.environ[var] = os.pathsep.join(p for p in (str(lib_dir), os.environ.get(var, "")) if p)
+    if os.name == "nt":
+        os.add_dll_directory(str(lib_dir))
+
+
+# --------------------------------------------------------------------------- PostgreSQL
+
+
+class Postgres:
+    """A private PostgreSQL cluster in ``<data>/pgdata``, listening on loopback only."""
+
+    def __init__(self, data_dir: Path, password: str, log_dir: Path) -> None:
+        self.bin = pg_bin_dir()
+        self.pgdata = data_dir / "pgdata"
+        self.password = password
+        self.log_file = log_dir / "postgres.log"
+        self.port = 0
+
+    def _run(self, *args: str, timeout: float = 120.0) -> None:
+        kwargs: dict[str, Any] = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        subprocess.run(args, check=True, timeout=timeout, capture_output=True, **kwargs)
+
+    def exists(self) -> bool:
+        return (self.pgdata / "PG_VERSION").is_file()
+
+    def init(self) -> None:
+        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as pw:
+            pw.write(self.password)
+        try:
+            self._run(
+                str(self.bin / f"initdb{EXE}"),
+                "-D",
+                str(self.pgdata),
+                "-U",
+                DB_USER,
+                "--pwfile",
+                pw.name,
+                "-A",
+                "scram-sha-256",
+                "-E",
+                "UTF8",
+                "--no-locale",
+            )
+        finally:
+            os.unlink(pw.name)
+        with (self.pgdata / "postgresql.conf").open("a", encoding="utf-8") as conf:
+            conf.write(
+                "\n# VeloTrace desktop: loopback TCP only\n"
+                "listen_addresses = '127.0.0.1'\n"
+                "unix_socket_directories = ''\n"
+            )
+
+    def start(self) -> None:
+        self.port = pick_port(DEFAULT_PG_PORT)
+        self.log_file.parent.mkdir(parents=True, exist_ok=True)
+        self._run(
+            str(self.bin / f"pg_ctl{EXE}"),
+            "-D",
+            str(self.pgdata),
+            "-l",
+            str(self.log_file),
+            "-o",
+            f"-p {self.port}",
+            "-w",
+            "-t",
+            "60",
+            "start",
+        )
+
+    def stop(self) -> None:
+        if self.exists():
+            try:
+                self._run(
+                    str(self.bin / f"pg_ctl{EXE}"), "-D", str(self.pgdata), "-m", "fast", "-w", "stop", timeout=60
+                )
+            except (subprocess.SubprocessError, OSError):
+                pass
+
+    def stop_stale(self) -> None:
+        """A crash can leave the cluster running; stop it so the backup and the new start see a closed cluster."""
+        if (self.pgdata / "postmaster.pid").exists():
+            self.stop()
+
+    def ensure_database(self) -> None:
+        import psycopg
+
+        conninfo = {"host": HOST, "port": self.port, "user": DB_USER, "password": self.password}
+        with psycopg.connect(dbname="postgres", autocommit=True, **conninfo) as conn:
+            if conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (DB_NAME,)).fetchone() is None:
+                conn.execute(f'CREATE DATABASE "{DB_NAME}"')
+
+
+def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str) -> None:
+    """Copy the closed cluster before a new version starts (its migrations run at API start)."""
+    state_file = data_dir / "launcher-state.json"
+    try:
+        last = json.loads(state_file.read_text(encoding="utf-8")).get("version")
+    except (OSError, ValueError, AttributeError):
+        last = None
+    if last and last != version and (pgdata / "PG_VERSION").is_file():
+        backups = data_dir / "backups"
+        backups.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        shutil.copytree(pgdata, backups / f"pgdata-{last}-{stamp}")
+        for old in sorted(p for p in backups.iterdir() if p.name.startswith("pgdata-"))[:-BACKUPS_KEPT]:
+            shutil.rmtree(old, ignore_errors=True)
+    state_file.write_text(json.dumps({"version": version}), encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- tray and process lifecycle
+
+
+def open_folder(path: Path) -> None:
+    if sys.platform == "darwin":
+        subprocess.run(["open", str(path)], check=False)
+    elif os.name == "nt":
+        os.startfile(str(path))
+    else:
+        subprocess.run(["xdg-open", str(path)], check=False)
+
+
+def redirect_output(log_dir: Path) -> None:
+    if sys.stdout is not None and sys.stderr is not None and sys.stdout.isatty():
+        return
+    log_dir.mkdir(parents=True, exist_ok=True)
+    # Kept open for the life of the process: it replaces stdout / stderr.
+    stream = (log_dir / "launcher.log").open("a", encoding="utf-8", buffering=1)
+    sys.stdout = stream
+    sys.stderr = stream
+
+
+def install_signal_handlers(stop: threading.Event) -> None:
+    def _handler(_signum: int, _frame: Any) -> None:
+        stop.set()
+        if _TRAY["icon"] is not None:
+            _TRAY["icon"].stop()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _handler)
+        except (ValueError, OSError):
+            pass
+
+
+def run_tray(url: str, data_dir: Path, stop: threading.Event) -> bool:
+    try:
+        import pystray
+        from PIL import Image, ImageDraw
+    except ImportError:  # no tray backend on this system; run without it
+        return False
+
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle((4, 4, 60, 60), radius=14, fill=(37, 99, 235, 255))
+    draw.line([(14, 46), (26, 26), (38, 38), (50, 16)], fill=(255, 255, 255, 255), width=6)
+
+    def _quit(icon: Any, _item: Any) -> None:
+        stop.set()
+        icon.stop()
+
+    icon = pystray.Icon(
+        "VeloTrace",
+        img,
+        "VeloTrace 骑迹",
+        menu=pystray.Menu(
+            pystray.MenuItem("打开骑迹", lambda *_: webbrowser.open(url), default=True),
+            pystray.MenuItem("打开数据目录", lambda *_: open_folder(data_dir)),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("退出", _quit),
+        ),
+    )
+    _TRAY["icon"] = icon
+    icon.run()
+    return True
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    no_browser = "--no-browser" in args
+    no_tray = "--no-tray" in args
+
+    sys.path.insert(0, str(BACKEND_APP))
+    import core.instance_registry as core_instance_registry  # reads no settings: env is not ready yet
+
+    existing = core_instance_registry.read_instance("velotrace")
+    if existing:
+        if not no_browser:
+            webbrowser.open(existing["url"])
+        return 0
+
+    data_dir = resolve_data_dir()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    log_dir = data_dir / "logs"
+    redirect_output(log_dir)
+    version = app_version()
+    secret_values = load_or_create_secrets(data_dir / "secrets.json")
+
+    pg = Postgres(data_dir, secret_values["DB_PASSWORD"], log_dir)
+    pg.stop_stale()
+    backup_before_upgrade(data_dir, pg.pgdata, version)
+    if not pg.exists():
+        pg.init()
+    pg.start()
+    try:
+        pg.ensure_database()
+        port = pick_port(int(os.environ.get("VELOTRACE_PORT") or DEFAULT_PORT))
+        url = f"http://{HOST}:{port}"
+        os.environ.update(
+            {
+                "DESKTOP_MODE": "true",
+                "ENVIRONMENT": "production",
+                "ENDURAIN_HOST": url,
+                "DB_HOST": HOST,
+                "DB_PORT": str(pg.port),
+                "DB_USER": DB_USER,
+                "DB_PASSWORD": secret_values["DB_PASSWORD"],
+                "DB_DATABASE": DB_NAME,
+                "SECRET_KEY": secret_values["SECRET_KEY"],
+                "FERNET_KEY": secret_values["FERNET_KEY"],
+                "BACKEND_DIR": str(BACKEND_APP),
+                "FRONTEND_DIR": str(FRONTEND_DIST),
+                "DATA_DIR": str(data_dir / "data"),
+                "LOGS_DIR": str(log_dir),
+            }
+        )
+        configure_libmagic()
+        os.chdir(BACKEND_APP)  # alembic.ini and migrations resolve relative to the backend folder
+
+        import uvicorn
+
+        import main as backend_main
+
+        server = uvicorn.Server(
+            uvicorn.Config(backend_main.app, host=HOST, port=port, log_level="info", access_log=False)
+        )
+        worker = threading.Thread(target=server.run, name="velotrace-api", daemon=True)
+        worker.start()
+        while not server.started:
+            if not worker.is_alive():
+                raise RuntimeError("VeloTrace API failed to start; see logs/launcher.log")
+            time.sleep(0.2)
+
+        print(f"VeloTrace {version} listening on {url} (data: {data_dir})", flush=True)
+        core_instance_registry.write_instance(
+            "velotrace",
+            url=url,
+            health_url=f"{url}/api/v1/desktop/status",
+            version=version,
+            started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+        )
+        import modules.auth.onboarding.scheduled_jobs as onboarding_scheduled_jobs
+
+        # First run: open the setup page with a fresh setup token instead of making the user read it from the log.
+        setup_token = onboarding_scheduled_jobs.issue_onboarding_token_if_needed()
+        start_url = f"{url}/onboarding?token={urllib.parse.quote(setup_token)}" if setup_token else url
+        if setup_token:
+            print(f"First run: finish setup at {start_url}", flush=True)
+
+        stop = threading.Event()
+        install_signal_handlers(stop)
+        try:
+            if not no_browser:
+                webbrowser.open(start_url)
+            if no_tray or not run_tray(url, data_dir, stop):
+                while not stop.wait(0.5) and worker.is_alive():
+                    pass
+        finally:
+            core_instance_registry.remove_instance("velotrace")
+            server.should_exit = True
+            worker.join(timeout=30)
+    finally:
+        pg.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

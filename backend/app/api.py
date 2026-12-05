@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, Security
 
 import core.config as core_config
+import core.desktop as core_desktop
 import core.router as core_router
 
 # Alphabetized router imports
@@ -604,6 +605,9 @@ router.include_router(
     prefix=core_config.ROOT_PATH + "/public/server-settings",
     tags=["public_server_settings"],
 )
+if core_config.settings.DESKTOP_MODE:
+    # Before the core router, whose frontend fallback would otherwise answer /env.js from the bundle.
+    router.include_router(core_desktop.router, tags=["core"])
 router.include_router(
     core_router.router,
     tags=["core"],

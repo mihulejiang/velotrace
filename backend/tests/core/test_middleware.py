@@ -539,6 +539,32 @@ class TestSecurityHeadersMiddleware:
         csp = response.headers["Content-Security-Policy"]
         assert "connect-src 'self' https://api.github.com https://auth.example.com http://127.0.0.1:8765;" in csp
 
+    def test_connect_src_allows_loopback_ports_in_desktop_mode(self):
+        from fastapi import FastAPI
+        from fastapi.responses import HTMLResponse
+        from fastapi.testclient import TestClient
+
+        from core.middleware import SecurityHeadersMiddleware
+
+        app = FastAPI()
+        app.add_middleware(SecurityHeadersMiddleware)
+
+        @app.get("/html")
+        async def html_endpoint():
+            return HTMLResponse("<html><body>Hello</body></html>")
+
+        client = TestClient(app)
+
+        with (
+            patch("core.middleware.core_config.settings.CSP_ADDITIONAL_CONNECT_SRC", []),
+            patch("core.middleware.core_config.settings.VELOCUT_URL", None),
+            patch("core.middleware.core_config.settings.DESKTOP_MODE", True),
+        ):
+            response = client.get("/html")
+
+        csp = response.headers["Content-Security-Policy"]
+        assert "connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:*;" in csp
+
 
 class TestAllowedTileDomainsRefresh:
     """Each process re-reads the CSP tile domains, so an edit made elsewhere reaches it."""

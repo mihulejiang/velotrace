@@ -24,6 +24,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import core.async_bridge as core_async_bridge
 import core.config as core_config
 import core.database as core_database
+import core.desktop as core_desktop
 import core.docs_pages as core_docs_pages
 import core.exceptions as core_exceptions
 import core.logger as core_logger
@@ -447,6 +448,10 @@ def create_app() -> FastAPI:
     fastapi_app.add_middleware(
         core_middleware_request_id.RequestIdMiddleware,
     )
+
+    # The desktop app signs its only account in without a password, so it answers loopback host names only.
+    if core_config.settings.DESKTOP_MODE:
+        core_desktop.install_host_check(fastapi_app)
 
     # Compression wraps everything above, so it is installed last: the API's JSON and the built
     # frontend bundle go out gzipped, with the headers every inner layer added.

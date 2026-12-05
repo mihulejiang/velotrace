@@ -128,6 +128,19 @@ def get_user_by_email(email: str, db: Session) -> users_schema.UserRead | None:
     return users_crud.get_user_by_email(email, db)
 
 
+def get_sole_active_user(db: Session) -> users_schema.UserRead | None:
+    """Return the only active user, or ``None`` when there is none or more than one.
+
+    Args:
+        db: Database session.
+
+    Returns:
+        The user record, or ``None``.
+    """
+    users = users_crud.get_users_with_pagination(db, 1, 2, active=True)
+    return users[0] if len(users) == 1 else None
+
+
 def get_user_by_username(username: str, db: Session) -> users_schema.UserRead | None:
     """Return a user by exact username, or ``None`` when no user has it.
 
