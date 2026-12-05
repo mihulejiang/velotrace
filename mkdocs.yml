@@ -1,165 +1,33 @@
-site_name: VeloTrace 文档
+site_name: VeloTrace
+site_url: https://mihulejiang.github.io/velotrace/
 repo_url: https://github.com/mihulejiang/velotrace
+repo_name: mihulejiang/velotrace
+docs_dir: site_docs
 theme:
   name: material
-  logo: assets/brand_logo_light_theme.png
+  language: zh
+  logo: assets/logo.svg
   favicon: assets/favicon.ico
-  font:
-    text: Inter
-  icon:
-    admonition:
-      alert: material/alert
-      note: material/information
-      tip: material/lightbulb-on
   palette:
-    # Palette toggle for light mode
     - media: "(prefers-color-scheme: light)"
       scheme: default
       primary: teal
       toggle:
         icon: material/brightness-7
-        name: Switch to dark mode
-
-    # Palette toggle for dark mode
+        name: 切换到深色模式
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
       primary: teal
       toggle:
         icon: material/brightness-4
-        name: Switch to light mode
+        name: 切换到浅色模式
 markdown_extensions:
   - admonition
-  - pymdownx.details
-  - pymdownx.superfences:
-      custom_fences:
-        - name: mermaid
-          class: mermaid
-          format: !!python/name:pymdownx.superfences.fence_code_format
-  - pymdownx.snippets:
-      base_path: ["docs"]
-hooks:
-  - mkdocs_hooks/auth_docs.py
-extra_css:
-  - stylesheets/extra.css
-extra_javascript:
-  - assets/javascripts/secret-tools.js
+  - tables
 plugins:
-  - blog
   - search
-  - swagger-ui-tag:
-      supportedSubmitMethods: []
-  - redirects:
-      redirect_maps:
-        getting-started/getting-started.md: getting-started/quick-start.md
-        getting-started/advanced-started.md: getting-started/advanced-setup.md
-        integrations/3rd-party-apps.md: features/integrations.md
-        integrations/3rd-party-services.md: features/integrations.md
-        developer-guide/authentication.md: integrate/authentication.md
-        developer-guide/supported-types.md: integrate/supported-types.md
-        developer-guide/import-dev-notes.md: features/importing.md
-        reference/server_settings.md: reference/server-settings.md
-        reference/activities/activity_streams.md: reference/activities.md
-        reference/activities/activity_summary.md: reference/activities.md
-        reference/activities/activity_workout_steps.md: reference/activities.md
-        reference/activities/activity_file_import.md: reference/activities.md
-        reference/authentication/password_reset_tokens.md: reference/authentication.md
-        reference/authentication/sign_up_tokens.md: reference/authentication.md
-        reference/gears/gears.md: reference/gears.md
-        reference/gears/gear_components.md: reference/gears.md
-        reference/health/health_sleep.md: reference/health.md
-        reference/health/health_steps.md: reference/health.md
-        reference/health/health_targets.md: reference/health.md
-        reference/health/health_water.md: reference/health.md
-        reference/health/health_weight.md: reference/health.md
-        reference/health/health_poop.md: reference/health.md
-        reference/users/users.md: reference/users.md
-        reference/users/users_profile.md: reference/users.md
-        reference/users/users_goals.md: reference/users.md
-        reference/users/users_default_gear.md: reference/users.md
-        reference/users/users_integrations.md: reference/users.md
-        reference/users/users_privacy_settings.md: reference/users.md
-  - mkdocstrings:
-      handlers:
-        python:
-          options:
-            docstring_style: google
-            show_source: true
-            separate_signature: true
 nav:
-  - Home: index.md
-  - Getting started:
-    - Quick start: getting-started/quick-start.md
-    - Desktop app (macOS and Windows): getting-started/desktop-app.md
-    - Reverse proxy: getting-started/reverse-proxy.md
-    - Updates and backups: getting-started/operations.md
-    - Storage layout and restore: getting-started/storage-and-backups.md
-    - Monitoring: getting-started/monitoring.md
-    - Troubleshooting: getting-started/troubleshooting.md
-    - Advanced setup: getting-started/advanced-setup.md
-    - Scaling and background jobs: getting-started/scaling-and-background-jobs.md
-    - Background work and failure handling: getting-started/background-work-by-module.md
-    - Bare-metal installation: getting-started/bare-metal.md
-    - Proxmox community script: https://community-scripts.github.io/ProxmoxVE/scripts?id=endurain&category=Gaming+%26+Leisure
-  - User guide:
-    - Accounts, sign-up and password reset: features/accounts-and-sign-in.md
-    - Activities: features/activities.md
-    - Health tracking: features/health.md
-    - Gear and components: features/gear.md
-    - Goals: features/goals.md
-    - Notifications: features/notifications.md
-    - Importing data: features/importing.md
-    - Sharing, privacy and followers: features/sharing-and-privacy.md
-    - Exporting and importing your data: features/export-import.md
-    - Single Sign-On (SSO): features/single-sign-on.md
-    - Server settings: features/server-settings.md
-    - User management: features/user-management.md
-    - Sleep scoring: features/sleep-scoring.md
-    - Integrations: features/integrations.md
-    - Gallery: gallery.md
-    - Tools: tools.md
-  - Integrate:
-    - Authentication: integrate/authentication.md
-    - Account security: integrate/account-security.md
-    - API keys: integrate/api-keys.md
-    - OAuth/SSO and PKCE: integrate/oauth-sso-pkce.md
-    - Configuration, scopes and best practices: integrate/auth-reference.md
-    - Errors, concurrency and rate limits: integrate/errors-and-limits.md
-    - Compatibility between releases: integrate/compatibility.md
-    - Changes from v0.20 to v0.21: integrate/changes-v0.20-to-v0.21.md
-    - Public endpoints: integrate/public-endpoints.md
-    - Health data and activity streams: integrate/health-and-streams.md
-    - Ride package (outside editing tools): integrate/ride-package.md
-    - VeloCut highlight clips and browser bridge: integrate/velocut-bridge.md
-    - Data conventions: integrate/data-conventions.md
-    - Background operations: integrate/background-operations.md
-    - Keeping a local copy in sync: integrate/sync.md
-    - Realtime updates: integrate/realtime.md
-    - Supported types: integrate/supported-types.md
-    - API reference (OpenAPI): integrate/api-reference.md
-  - Contributing:
-    - Setup a development environment: developer-guide/setup-dev-env.md
-    - Module structure: developer-guide/module-structure.md
-    - Activity ingestion: developer-guide/activity-ingestion.md
-    - Events and subscribers: developer-guide/events-and-subscribers.md
-    - HTTP API conventions: developer-guide/http-api.md
-    - Versioned writes (ETag and If-Match): developer-guide/optimistic-concurrency.md
-    - Auth boundary: developer-guide/auth-boundary.md
-    - Audit trail: developer-guide/audit-trail.md
-    - Brand & UX guidelines: developer-guide/brand-and-ux-guidelines.md
-    - Suggesting a login photo: developer-guide/login-photos.md
-    - Writing the documentation: developer-guide/writing-docs.md
-  - Backend reference:
-    - Activities: reference/activities.md
-    - Authentication: reference/authentication.md
-    - Followers: reference/followers.md
-    - Garmin Connect: reference/garmin.md
-    - Gears: reference/gears.md
-    - Health: reference/health.md
-    - Users: reference/users.md
-    - Migrations: reference/migrations.md
-    - Notifications: reference/notifications.md
-    - Server settings: reference/server-settings.md
-    - Strava: reference/strava.md
-    - WebSocket: reference/websocket.md
-  - Blog: blog/index.md
-  - Privacy policy: privacy/mobile-app-privacy-policy.md
+  - 首页: index.md
+  - 桌面版: desktop.md
+  - Docker 部署: docker.md
+  - 与 VeloCut 互通: velocut.md

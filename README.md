@@ -55,7 +55,7 @@ VeloTrace 是基于开源自托管运动追踪平台 [Endurain](https://github.c
 
 ## 桌面版（macOS / Windows）
 
-单人本机使用可以不装 Docker：桌面版自带 PostgreSQL，只监听 `127.0.0.1`，数据都留在本机，并能自动发现同机运行的 VeloCut 桌面版。安装、首次启动与数据位置见 [docs/getting-started/desktop-app.md](docs/getting-started/desktop-app.md)。安装包未做代码签名；Windows 端尚未实测。
+单人本机使用可以不装 Docker：桌面版自带 PostgreSQL，只监听 `127.0.0.1`，数据都留在本机，并能自动发现同机运行的 VeloCut 桌面版。安装、首次启动与数据位置见 [文档站 · 桌面版](https://mihulejiang.github.io/velotrace/desktop/)。安装包未做代码签名；Windows 端尚未实测。
 
 ---
 

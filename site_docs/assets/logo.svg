@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="vt-bg-light" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1d9e75" />
+      <stop offset="100%" stop-color="#0f6e56" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#vt-bg-light)" />
+  <path
+    d="M 10 47 Q 25 36 37 44 T 54 39"
+    stroke="#ffffff"
+    stroke-width="2.5"
+    stroke-linecap="round"
+    opacity="0.22"
+  />
+  <path
+    d="M 15 23 L 29 45 L 46 19"
+    stroke="#ffffff"
+    stroke-width="6.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="47" cy="18" r="4.5" fill="#fbbf24" />
+</svg>
