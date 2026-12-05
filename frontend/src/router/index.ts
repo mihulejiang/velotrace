@@ -17,6 +17,7 @@ import { accessibleSettingsZones } from '@/features/settings/settingsNav'
 import { queryClient } from '@/plugins/vueQuery'
 import { fetchOnboardingStatus } from '@/features/auth/services/onboarding'
 import { queryKeys } from '@/services/queryKeys'
+import { isChunkLoadError, reloadForStaleChunk } from '@/lib/staleChunkReload'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -444,6 +445,14 @@ export async function authGuard(to: RouteLocationNormalized) {
 }
 
 router.beforeEach(authGuard)
+
+// A view chunk removed by a rebuild or redeploy aborts the navigation silently; load the target as
+// a full page so the current build answers instead of the click doing nothing.
+router.onError((error, to) => {
+  if (isChunkLoadError(error)) {
+    reloadForStaleChunk(router.resolve(to).href)
+  }
+})
 
 // Page-view analytics. The no-op telemetry adapter makes this free on
 // self-hosted instances; hosted deployments register a real adapter. Only the
