@@ -1,33 +1,39 @@
 # VeloTrace · 骑迹
 
-VeloTrace（骑迹）是基于开源自托管运动追踪平台 [Endurain](https://github.com/endurain-project/endurain)（v0.21.0）二次开发的骑行轨迹 3D 可视化与多维分析平台：原生支持 Strava / Garmin Connect 自动同步与 GPX / FIT / TCX 上传，并新增**骑行轨迹热力图**、**3D 地形与动态路线回放**、**多维度遥测与统计图表**。
+VeloTrace（骑迹）是基于开源自托管运动追踪平台 [Endurain](https://github.com/endurain-project/endurain)（v0.21.0）二次开发的个人骑行平台。保留 Strava / Garmin Connect 同步与 GPX / FIT / TCX 上传，界面以骑行为中心重排，新增**热力图与探索**、**活动详情三向联动分析**、**训练负荷**、**骑行海报与骑行影片**，并可与 VeloCut 互通。社交与通知功能已移除。
 
 ---
 
 ## 核心功能
 
-### 1. 骑行轨迹热力图（`/heatmap`）
-- **后端聚合接口**：新增 `GET /api/v1/activities/heatmap`，按当前用户权限隔离，支持按日期区间、运动大类（骑行 / 跑步 / 徒步）和具体活动类型筛选，并自动按单条轨迹抽稀以兼顾多轨迹渲染性能。
-- **WebGL 渲染**：基于 MapLibre GL JS，支持「热力 + 轨迹 / 纯热力图 / 发光轨迹」切换、热力强度与半径实时调节。
-- **3D 与多底图**：一键切换 2D / 3D 地形，内置 4 套免 API Key 底图（骑行图 CyclOSM、标准 Esri Topo、暗黑 Esri Dark Gray、卫星 Esri World Imagery）。
-- **交互钻取**：点击任意轨迹或下方列表，高亮路线并弹出摘要卡片，一键进入该次骑行的 3D 回放与多维图表页。
+### 1. 首页与导航
+- **首页「骑行动态」**：按月分组的轨迹墙，里程领衔，右侧是带底图的路线预览；侧栏有本周 / 本月对比上期、年度概览与目标。
+- **导航**：主导航为热力图、统计、训练、装备、搜索；活动列表（搜索、筛选、排序、批量修正运动类型）从首页「筛选与管理」进入。
+- **单用户本地免登录**：设置 `LOCAL_AUTO_SIGN_IN_USERNAME` 后打开即登录（默认关闭）。开启期间任何能访问端口的人都会以该用户身份登录，只适合本机使用。
 
-### 2. 3D 地形与动态路线动画（`/activity/:id`）
-- **免 Key 3D 地形**：集成 AWS Open Data Terrarium RGB DEM 与山体阴影，支持 2D / 3D 切换及垂直夸张倍率（`1×` / `1.5×` / `2.2×`）。
-- **多指标轨迹着色**：轨迹线可按 **坡度 / 海拔 / 速度 / 心率 / 功率 / 单色** 动态分段着色，并附实时图例。
-- **Relive 风格动态回放**：支持播放 / 暂停 / 重置、进度条拖拽、`1×`–`25×` 倍速、3 种镜头模式（`3D 飞越` / `跟随` / `自由`）以及实时遥测 HUD（距离、海拔、坡度、速度、心率、功率、踏频）。
+### 2. 热力图与探索（`/heatmap`）
+- **后端接口**：`GET /api/v1/activities/heatmap` 按当前用户隔离，支持日期区间、运动大类与具体类型筛选；默认返回全部有效原始 GPS 点，只有显式传 `max_points_per_track` 时才抽稀。
+- **渲染**：「足迹点」（默认）与「发光轨迹」两种模式，可调不透明度和点大小；底部时间轴可拖动或播放回放；筛选、底图和模式写入 URL。
+- **探索格**：`GET /api/v1/activities/heatmap/explorer` 按 14 级地图瓦片统计骑过的格子，给出已探索格数、最大连通区和最大正方形。
+- **骑行途中照片**：在浏览器内读取照片 EXIF 的位置与拍摄时间，只保留骑行期间拍的照片，压缩后上传并标在地图上。
 
-### 3. 多维度图表分析
-- **单次活动详情页（`/activity/:id`）**
-  - **多维度遥测联动图**：同图叠加海拔、坡度、速度、心率、功率、踏频，支持滚轮缩放 / 拖拽，并与上方 3D 地图光标双向联动。
-  - **坡度分布分析**：自动统计爬坡 / 平路 / 下坡距离占比、最陡坡度与平均爬坡坡度。
-  - **Coggan 功率区间（Z1–Z7）**：基于活动或用户 FTP 计算 7 个功率区间的时长与占比分布。
-- **周期汇总统计页（`/summary`）**
-  - **周期多维趋势图**：按周 / 月 / 年 / 全部切换，查看距离、爬升、时长、卡路里、活动数的柱状 / 折线趋势。
-  - **运动类型对比**：横向柱状图对比各运动类型贡献。
-  - **单次表现走势**：双轴展示每次活动的距离与平均速度 / 心率 / 功率变化。
+### 3. 活动详情（`/activity/:id`）
+- **布局**：桌面端左侧地图 + 海拔剖面固定，右侧为核心指标和「分析 / 分段 / 装备」标签页；移动端地图与剖面在顶部。
+- **三向联动**：海拔剖面与速度、心率、功率、踏频、坡度小图共享光标，悬停地图路线驱动图表标记；拖选区段后地图高亮并缩放到该段，显示距离、爬升、下降、平均坡度及均速 / 心率 / 功率。
+- **地图**：底图为卫星（默认）、标准（Esri Topo）、暗黑（Esri Dark Gray）；2D / 3D 地形（AWS Terrarium DEM，垂直夸张 `1×` / `1.5×` / `2.2×`）；轨迹可按坡度、海拔、速度、心率、功率或单色着色；路线回放按真实时间推进（`30×`–`600×`），镜头有飞越、跟随、自由三种。
+- **分析卡**：坡度分布、心率区间、Coggan 功率区间（用户 FTP）、训练卡（本次负荷、IF、功率曲线并叠加近 90 天最佳）。
+- **隐私**：按活动的隐私设置先清空隐藏指标，再进入地图和图表。
 
-### 4. 数据同步与导入（Endurain 原生能力）
+### 4. 统计与训练
+- **统计页（`/summary`）**：周 / 月 / 年 / 累计视图；指标卡与环比、里程走势、本期排行与之最、出发时段表盘、年度活动日历与累计曲线、运动类型对比；累计视图含 Eddington 数（公里与英里）。
+- **训练页（`/training`）**：训练负荷与状态（体能 CTL 42 天、疲劳 ATL 7 天、状态 TSB），有功率时按 NP 与 FTP 计算 TSS，没有功率时按心率 TRIMP 估算；个人纪录与功率曲线（导入时计算各时长最佳功率，历史活动由定时任务补算）。
+
+### 5. 骑行海报与影片
+- **骑行海报（`/activity/:id/poster`）**：`4:5` / `1:1` / `9:16` / `16:9`；背景可选风格化地图、活动照片、本地照片或纯色；18 个可选数据字段与经典 / 爬坡 / 训练 / 极简模板；照片上可叠加 2D / 3D 轨迹；导出 PNG。**海报组图**（`/activity/:id/share-set`）一键生成 4 张 1080×1440 图片。
+- **骑行实况（`/activity/:id/film`）**：根据轨迹、遥测和途中照片自动生成剪辑脚本，3D 卫星地形镜头，在浏览器内导出 MP4（30 / 60 帧）；纪录片 / 卡点快剪 / 爬坡专题模板、时间轴编辑、本机配乐卡点、沿途地名；可按录制时间融合运动相机实拍片段（含 VeloCut 导出的高光）。视频与配乐只在浏览器内处理，不上传。
+- **同路线对比（`/activity/:id/compare`）与回顾影片（`/film/recap`）**：对比影片自动选出同路线的另一次骑行同场竞速；回顾影片支持年度、时间范围和多日旅行三种模式。
+
+### 6. 数据同步与导入（Endurain 原生能力）
 - **Strava 自动同步**（OAuth2 授权）
 - **Garmin Connect 同步**
 - **手动批量上传**：支持 `.gpx`、`.fit`、`.tcx` 轨迹文件
@@ -38,9 +44,10 @@ VeloTrace（骑迹）是基于开源自托管运动追踪平台 [Endurain](https
 
 | 层级 | 技术选型 |
 | --- | --- |
-| 前端 | Vue 3.5 + TypeScript + Vite + Tailwind CSS v4 + shadcn-vue + TanStack Query + Pinia |
-| 地图与 3D | MapLibre GL JS（WebGL 热力图 / 3D 地形 / 动画）+ AWS Terrarium DEM + CyclOSM / Esri 底图 |
-| 图表 | Chart.js + chartjs-plugin-zoom |
+| 前端 | Vue 3.5 + TypeScript + Vite + Tailwind CSS v4 + shadcn-vue + TanStack Query + Pinia + motion-v |
+| 地图与 3D | MapLibre GL JS（WebGL 热力图 / 3D 地形 / 回放）+ AWS Terrarium DEM + Esri 底图（卫星 / Topo / Dark Gray） |
+| 图表 | Chart.js（统计、训练）+ uPlot（详情页剖面与指标图） |
+| 影片 | Canvas 渲染 + Mediabunny（浏览器内视频解码与 MP4 导出） |
 | 后端 | Python 3.13 + FastAPI + SQLAlchemy 2 + Alembic + PostgreSQL 18 |
 
 ---
@@ -121,28 +128,25 @@ VeloCut 是独立仓库的骑行 vlog 剪辑工具。两边只通过 HTTP 通信
 
 ```text
 backend/
-├── app/api.py                                        # 注册 /api/v1/activities/heatmap 路由
-├── app/core/middleware.py                            # CSP 放行 MapLibre Worker 与底图/DEM 域名
-├── app/modules/server_settings/constants.py          # 瓦片域名白名单（CyclOSM / Esri / Terrarium）
-├── app/modules/activities/activity/
-│   ├── heatmap_router.py                             # GET /api/v1/activities/heatmap
-│   ├── heatmap_service.py                            # 坐标过滤与等距抽稀聚合
-│   ├── heatmap_crud.py                               # 用户范围活动查询
-│   └── heatmap_schema.py                             # Pydantic 响应模型
-└── tests/activities/test_heatmap.py                  # 热力图抽稀与接口测试
+├── app/core/middleware.py                            # CSP：MapLibre Worker、底图 / DEM 域名、VELOCUT_URL 源
+├── app/modules/server_settings/constants.py          # 瓦片域名白名单
+├── app/modules/activities/
+│   ├── activity/heatmap_*.py                         # 热力图、路线预览接口
+│   ├── activity/explorer_*.py                        # 探索格统计
+│   ├── activity/eddington_*.py                       # Eddington 数
+│   ├── activity_power_bests/                         # 各时长最佳功率、功率曲线、定时补算
+│   └── activity_ride_package/                        # 给 VeloCut 的骑行数据包接口
+├── app/alembic/versions/velotrace/                   # 本 fork 独有迁移（18–21），合并上游前先读其 README
+└── tests/activities/                                 # 热力图、ride-package 等测试
 
-frontend/
-├── vite.config.ts                                    # 生产构建 fallback CSP
-└── src/
-    ├── features/heatmap/                             # /heatmap 页面、查询与服务封装
-    ├── features/activities/
-    │   ├── components/Activity3DMap.vue              # 3D 地形 + 着色 + 动态回放 + HUD
-    │   ├── components/ActivityMultiMetricChart.vue   # 多指标叠加缩放与地图联动图
-    │   ├── components/ActivityGradeCard.vue          # 爬坡/平路/下坡分段统计
-    │   ├── components/ActivityPowerZones.vue         # Coggan Z1–Z7 功率区间
-    │   └── utils/{map3d.ts,trackTelemetry.ts}        # MapLibre 加载器、底图预设与遥测计算
-    ├── features/summary/components/SummaryAnalyticsCharts.vue  # 周期多维统计图表
-    └── i18n/locales/{en,zh-Hans}/                    # 中英文界面文案
+frontend/src/features/
+├── home/                                             # 首页轨迹墙与侧栏卡片
+├── heatmap/                                          # /heatmap：足迹点、探索格、时间轴、照片导入
+├── activities/                                       # 详情页地图、剖面、指标联动、坡度 / 功率区间
+├── summary/                                          # /summary：统计看板、年度日历、Eddington
+├── training/                                         # /training：训练负荷、功率曲线、个人纪录
+├── poster/                                           # 骑行海报与海报组图
+└── film/                                             # 骑行实况、对比、回顾影片与 VeloCut 桥接
 ```
 
 ### 常用研发命令
@@ -157,15 +161,14 @@ npm run build-only
 # 后端接口变更后，从运行中的服务重新生成前端 OpenAPI TypeScript 类型
 ENDURAIN_OPENAPI_SOURCE=http://localhost:8080/openapi.json npm run gen:api
 
-# 后端单元测试（需 Python 3.13 环境或容器内运行）
+# 后端单元测试（需 Python 3.13；python-magic 依赖系统库 libmagic，宿主机缺失时在容器内运行）
 cd backend
 uv run pytest tests/activities/test_heatmap.py
 ```
 
 ### 地图底图与 CSP 说明
 - 所有内置底图与 3D DEM 均为免 API Key 公共服务：
-  - `CyclOSM`：`https://{a,b,c}.tile-cyclosm.openstreetmap.fr`
-  - `Esri Topo / Dark Gray / World Imagery`：`https://server.arcgisonline.com`
+  - `Esri World Imagery / Topo / Dark Gray`：`https://server.arcgisonline.com`
   - `AWS Terrarium DEM`：`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`
 - 如需接入自建瓦片服务或其它第三方地图源，需同步更新 `backend/app/modules/server_settings/constants.py`、`docker/start.sh` 及 `frontend/vite.config.ts` 中的 `connect-src` 白名单。
 
