@@ -222,7 +222,7 @@ def package_mac(stage: Path, app_version: str) -> Path:
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>VeloTrace</string>
-  <key>CFBundleDisplayName</key><string>VeloTrace 骑迹</string>
+  <key>CFBundleDisplayName</key><string>VeloTrace</string>
   <key>CFBundleIdentifier</key><string>io.github.velotrace.desktop</string>
   <key>CFBundleVersion</key><string>{app_version}</string>
   <key>CFBundleShortVersionString</key><string>{app_version}</string>

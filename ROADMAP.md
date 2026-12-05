@@ -1,6 +1,6 @@
 # 路线图
 
-VeloTrace（骑迹）是 [Endurain](https://github.com/endurain-project/endurain) 的个人骑行向分支。这里只列本分支的方向，不是排期；没有写日期的条目都不代表承诺时间。
+VeloTrace 是 [Endurain](https://github.com/endurain-project/endurain) 的个人骑行向分支。这里只列本分支的方向，不是排期；没有写日期的条目都不代表承诺时间。
 
 ## 已实现
 

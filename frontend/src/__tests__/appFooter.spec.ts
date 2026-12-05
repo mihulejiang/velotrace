@@ -13,8 +13,8 @@ describe('AppFooter', () => {
   it('displays the VeloTrace brand name and 2026 copyright', () => {
     const text = mountFooter().text()
 
-    expect(text).toContain('VeloTrace · 骑迹')
-    expect(text).toContain('© 2026 VeloTrace · 骑迹')
+    expect(text).toContain('VeloTrace')
+    expect(text).toContain('© 2026 VeloTrace')
   })
 
   it('links only to upstream attribution pages without endurain.com or community links', () => {

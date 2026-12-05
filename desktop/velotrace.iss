@@ -7,7 +7,7 @@
 
 [Setup]
 AppId={{6C1C6A52-2E3C-4C38-9E0B-7A1B6E1F2D10}
-AppName=VeloTrace 骑迹
+AppName=VeloTrace
 AppVersion={#AppVersion}
 AppPublisher=VeloTrace
 DefaultDirName={localappdata}\Programs\VeloTrace
@@ -37,12 +37,12 @@ Name: "autostart"; Description: "Start VeloTrace when I sign in to Windows"; Fla
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\VeloTrace 骑迹"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\velotrace.ico"
-Name: "{autodesktop}\VeloTrace 骑迹"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\velotrace.ico"; Tasks: desktopicon
-Name: "{userstartup}\VeloTrace 骑迹"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"" --no-browser"; WorkingDir: "{app}"; IconFilename: "{app}\velotrace.ico"; Tasks: autostart
+Name: "{group}\VeloTrace"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\velotrace.ico"
+Name: "{autodesktop}\VeloTrace"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\velotrace.ico"; Tasks: desktopicon
+Name: "{userstartup}\VeloTrace"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"" --no-browser"; WorkingDir: "{app}"; IconFilename: "{app}\velotrace.ico"; Tasks: autostart
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,VeloTrace 骑迹}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,VeloTrace}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\python"

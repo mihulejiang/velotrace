@@ -13,7 +13,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     garmin: true,
   },
   branding: {
-    appName: 'VeloTrace · 骑迹',
+    appName: 'VeloTrace',
   },
   map: DEFAULT_MAP_CONFIG,
   enabledLocales: null,

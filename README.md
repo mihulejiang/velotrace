@@ -1,6 +1,6 @@
-# VeloTrace · 骑迹
+# VeloTrace
 
-VeloTrace（骑迹）是基于开源自托管运动追踪平台 [Endurain](https://github.com/endurain-project/endurain)（v0.21.0）二次开发的个人骑行平台。保留 Strava / Garmin Connect 同步与 GPX / FIT / TCX 上传，界面以骑行为中心重排，新增**热力图与探索**、**活动详情三向联动分析**、**训练负荷**、**骑行海报与骑行影片**，并可与 VeloCut 互通。社交与通知功能已移除。
+VeloTrace 是基于开源自托管运动追踪平台 [Endurain](https://github.com/endurain-project/endurain)（v0.21.0）二次开发的个人骑行平台。保留 Strava / Garmin Connect 同步与 GPX / FIT / TCX 上传，界面以骑行为中心重排，新增**热力图与探索**、**活动详情三向联动分析**、**训练负荷**、**骑行海报与骑行影片**，并可与 VeloCut 互通。社交与通知功能已移除。
 
 ---
 
@@ -61,7 +61,7 @@ VeloTrace（骑迹）是基于开源自托管运动追踪平台 [Endurain](https
 
 ## 快速启动（Docker）
 
-镜像 `ghcr.io/mihulejiang/velotrace` 由本仓库的 `docker-publish.yml` 构建，已包含前后端全部骑迹改动，无需在本地构建前端或挂载代码。
+镜像 `ghcr.io/mihulejiang/velotrace` 由本仓库的 `docker-publish.yml` 构建，已包含前后端全部 VeloTrace 改动，无需在本地构建前端或挂载代码。
 
 ### 1. 准备环境变量
 
@@ -106,7 +106,7 @@ docker compose up -d
 
 1. 前往 [Strava API Settings](https://www.strava.com/settings/api) 创建应用。
 2. 将 **Authorization Callback Domain** 设为你的访问域名（本地使用填 `localhost`）。
-3. 登录 VeloTrace（骑迹）→ 右上角账号菜单 → **设置 → 集成（Integrations）→ Strava**，填入 `Client ID` 与 `Client Secret` 并完成 OAuth 授权。
+3. 登录 VeloTrace→ 右上角账号菜单 → **设置 → 集成（Integrations）→ Strava**，填入 `Client ID` 与 `Client Secret` 并完成 OAuth 授权。
 4. 授权后可在集成页面开启自动同步或手动触发历史活动拉取。
 
 > **说明**：如果受 Strava 订阅或 API 限制，也可在同一菜单接入 **Garmin Connect**，或在首页直接拖拽上传 `.gpx` / `.fit` / `.tcx` 文件。

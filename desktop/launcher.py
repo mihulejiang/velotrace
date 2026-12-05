@@ -299,9 +299,9 @@ def run_tray(url: str, data_dir: Path, stop: threading.Event) -> bool:
     icon = pystray.Icon(
         "VeloTrace",
         img,
-        "VeloTrace 骑迹",
+        "VeloTrace",
         menu=pystray.Menu(
-            pystray.MenuItem("打开骑迹", lambda *_: webbrowser.open(url), default=True),
+            pystray.MenuItem("打开 VeloTrace", lambda *_: webbrowser.open(url), default=True),
             pystray.MenuItem("打开数据目录", lambda *_: open_folder(data_dir)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("退出", _quit),
