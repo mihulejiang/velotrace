@@ -83,7 +83,9 @@ describe('OnboardingView', () => {
       },
     })
 
-    expect((wrapper.get('input[name="setup-token"]').element as HTMLInputElement).value).toBe('desk-tok')
+    expect((wrapper.get('input[name="setup-token"]').element as HTMLInputElement).value).toBe(
+      'desk-tok',
+    )
   })
 
   it('keeps submit disabled until the admin password policy is met and confirmed', async () => {

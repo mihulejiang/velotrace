@@ -223,7 +223,7 @@ class StartupTask:
 
     name: str
     description: str
-    func: Callable[[], None]
+    func: Callable[[], object]
     lock_name: str | None = None
 
     def run(self) -> None:

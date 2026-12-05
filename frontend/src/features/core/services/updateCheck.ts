@@ -5,8 +5,7 @@ import type { Schemas } from '@/types'
 const LATEST_RELEASE_URL = 'https://api.github.com/repos/mihulejiang/velotrace/releases/latest'
 
 /** The GitHub API endpoint listing recent releases (includes pre-releases). */
-const RELEASES_LIST_URL =
-  'https://api.github.com/repos/mihulejiang/velotrace/releases?per_page=10'
+const RELEASES_LIST_URL = 'https://api.github.com/repos/mihulejiang/velotrace/releases?per_page=10'
 
 /** The backend `/about` payload. */
 export type AboutResponse = Schemas['AboutResponse']
