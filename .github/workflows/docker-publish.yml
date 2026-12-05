@@ -141,5 +141,6 @@ jobs:
           set -eu
           docker buildx imagetools create \
             --tag "${IMAGE_NAME}:${DEVELOPMENT_TAG}" \
+            --tag "${IMAGE_NAME}:latest" \
             "${IMAGE_NAME}:${DEVELOPMENT_TAG}-amd64" \
             "${IMAGE_NAME}:${DEVELOPMENT_TAG}-arm64"

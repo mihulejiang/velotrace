@@ -61,33 +61,26 @@ VeloTrace（骑迹）是基于开源自托管运动追踪平台 [Endurain](https
 
 ## 快速启动（Docker）
 
-### 1. 准备环境变量与前端产物
+镜像 `ghcr.io/mihulejiang/velotrace` 由本仓库的 `docker-publish.yml` 构建，已包含前后端全部骑迹改动，无需在本地构建前端或挂载代码。
+
+### 1. 准备环境变量
 
 ```bash
-# 1) 复制环境变量模板并按需修改数据库密码、SECRET_KEY 与 ENDURAIN_HOST
+# 复制环境变量模板并按需修改数据库密码、SECRET_KEY 与 ENDURAIN_HOST
 cp .env.example .env
-
-# 2) 安装并构建前端（包含 MapLibre Worker 与最新热力图/3D/图表界面）
-cd frontend
-npm ci
-npm run build-only
-cd ..
 ```
 
 ### 2. 使用 Docker Compose 启动
 
-可直接参考仓库自带的 [docker-compose.yml.example](./docker-compose.yml.example)，在 `velotrace` 服务的 `volumes` 中挂载本地代码与构建产物即可运行本分支改动：
+可直接参考仓库自带的 [docker-compose.yml.example](./docker-compose.yml.example)，核心配置如下：
 
 ```yaml
 services:
   velotrace:
-    image: ghcr.io/endurain-project/endurain:latest
+    image: ghcr.io/mihulejiang/velotrace:latest
     env_file:
       - .env
     volumes:
-      - ./backend/app:/app/backend
-      - ./frontend/dist:/app/frontend/dist:ro
-      - ./docker/start.sh:/docker-entrypoint.d/start.sh:ro
       - ./backend/data:/app/backend/data
       - ./backend/logs:/app/backend/logs
     ports:
@@ -105,7 +98,7 @@ docker compose up -d
 ```
 
 > 首次访问 `http://localhost:8080` 会进入初始化向导，创建你的管理员账号即可开始使用。  
-> 修改前端代码后，重新执行 `npm run build-only` 并 `docker compose restart velotrace` 即可生效。
+> 本地改代码调试时，可额外挂载 `./backend/app:/app/backend` 与 `./frontend/dist:/app/frontend/dist:ro`（先在 `frontend/` 执行 `npm run build-only`），改完 `docker compose restart velotrace` 即可生效，不必重建镜像。
 
 ---
 

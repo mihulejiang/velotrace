@@ -154,7 +154,7 @@ Set `JOBS_RUN_IN_PROCESS_WORKER=false` for the API and for the worker alike. `RE
 
 ```yaml
   endurain-worker:
-    image: ghcr.io/endurain-project/endurain:latest
+    image: ghcr.io/mihulejiang/velotrace:latest
     env_file: .env
     environment:
       APP_ROLE: worker
