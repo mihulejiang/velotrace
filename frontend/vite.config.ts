@@ -1,3 +1,4 @@
+import { cpSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 
 import { defineConfig, type Plugin } from 'vite'
@@ -76,8 +77,32 @@ function cspPlugin(): Plugin {
   }
 }
 
+/** The static online demo build (`VITE_DEMO=true`), published under GitHub Pages. */
+const IS_DEMO = process.env.VITE_DEMO === 'true'
+
+/**
+ * Ships the recorded demo responses with the demo build and blanks the runtime
+ * config, so the demo never points at a real backend.
+ *
+ * @returns A build-only Vite plugin, active for the demo build.
+ */
+function demoDataPlugin(): Plugin {
+  return {
+    name: 'velotrace-demo-data',
+    apply: () => IS_DEMO,
+    closeBundle() {
+      const outDir = fileURLToPath(new URL('./dist/', import.meta.url))
+      cpSync(fileURLToPath(new URL('./demo/fixtures/', import.meta.url)), `${outDir}demo-data`, {
+        recursive: true,
+      })
+      writeFileSync(`${outDir}env.js`, 'window.env = {}\n')
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
+  base: IS_DEMO ? (process.env.DEMO_BASE ?? '/velotrace/demo/') : '/',
   plugins: [
     vue(),
     vueDevTools(),
@@ -90,6 +115,8 @@ export default defineConfig({
       escapeHtml: true,
     }),
     VitePWA({
+      // The demo is a static page set; a service worker would only pin stale copies.
+      disable: IS_DEMO,
       // Ship updates silently: a new deploy's service worker activates and
       // reloads clients without an in-app prompt.
       registerType: 'autoUpdate',
@@ -141,6 +168,7 @@ export default defineConfig({
       },
     }),
     cspPlugin(),
+    demoDataPlugin(),
   ],
   resolve: {
     alias: {

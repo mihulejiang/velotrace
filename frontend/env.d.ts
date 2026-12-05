@@ -6,6 +6,8 @@ interface ImportMetaEnv {
   readonly VITE_API_URL?: string
   /** Build-time fallback for the VeloCut (vlog editor) origin. */
   readonly VITE_VELOCUT_URL?: string
+  /** `'true'` builds the static online demo that replays recorded synthetic data (`src/demo/`). */
+  readonly VITE_DEMO?: string
 }
 
 interface ImportMeta {

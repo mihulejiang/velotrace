@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VeloTrace · 自托管的个人骑行平台</title>
+  <meta name="description" content="VeloTrace：同步 Strava / Garmin，上传 GPX / FIT / TCX，用热力图、3D 回放和训练负荷看自己的每一次骑行。提供网页版（Docker 自托管）与桌面版（macOS / Windows）。">
+  <link rel="icon" href="assets/favicon.ico" sizes="any">
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="28" height="28">VeloTrace</a>
+      <nav>
+        <a href="demo/">在线演示</a>
+        <a href="#download">下载</a>
+        <a href="#docker">Docker 部署</a>
+        <a href="https://github.com/mihulejiang/velotrace">源代码</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <h1>自托管的个人骑行平台</h1>
+      <p class="lead">同步 Strava / Garmin Connect，上传 GPX / FIT / TCX，用热力图、3D 回放和训练负荷看自己的每一次骑行，再把骑行做成海报和影片。数据只在你自己的电脑或服务器上。</p>
+      <div class="actions">
+        <a class="btn primary" href="demo/">进入在线演示</a>
+        <a class="btn" href="#download">下载桌面版</a>
+      </div>
+      <p class="hint">在线演示是网页版的真实界面，数据为合成示例，只读。</p>
+    </section>
+
+    <section class="wrap">
+      <h2>两种用法</h2>
+      <div class="cards two">
+        <article class="card">
+          <h3>网页版</h3>
+          <p>用 Docker 部署在服务器或 NAS 上，手机、平板和电脑的浏览器都能访问，可多人使用。</p>
+          <ul>
+            <li>镜像 <code>ghcr.io/mihulejiang/velotrace</code></li>
+            <li>支持 Strava / Garmin 自动同步</li>
+          </ul>
+          <a class="more" href="#docker">部署步骤 →</a>
+        </article>
+        <article class="card">
+          <h3>桌面版</h3>
+          <p>macOS / Windows 安装包，自带数据库和后端，装好即用，不需要 Docker；只在本机监听，数据全部留在这台电脑。</p>
+          <ul>
+            <li>macOS 14 及以上（Apple 芯片）</li>
+            <li>Windows 10 / 11 x64（尚未实测）</li>
+          </ul>
+          <a class="more" href="#download">下载安装包 →</a>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap">
+      <h2>界面一览</h2>
+      <div class="shots">
+        <figure class="shot"><img src="assets/home.jpg" alt="首页：按月分组的轨迹墙、本周与本月对比、年度概览与目标" loading="lazy"><figcaption>首页：轨迹墙、本周 / 本月对比、年度概览与目标</figcaption></figure>
+        <figure class="shot"><img src="assets/training.jpg" alt="训练：训练负荷曲线（体能、疲劳、状态）与每次骑行的强度" loading="lazy"><figcaption>训练：体能 / 疲劳 / 状态曲线与每次骑行的强度</figcaption></figure>
+      </div>
+      <p class="center"><a class="btn primary" href="demo/">在线体验全部页面</a></p>
+    </section>
+
+    <section class="wrap">
+      <h2>主要功能</h2>
+      <div class="cards three">
+        <article class="card"><h3>热力图</h3><p>足迹点、发光轨迹、3D 轨迹三种模式；时间轴回放；探索格与最大正方形。</p></article>
+        <article class="card"><h3>活动详情</h3><p>地图、海拔剖面与速度 / 心率 / 功率 / 踏频 / 坡度三向联动；2D / 3D 地形与路线回放。</p></article>
+        <article class="card"><h3>统计</h3><p>周 / 月 / 年 / 累计视图，里程走势、年度日历、Eddington 数。</p></article>
+        <article class="card"><h3>训练</h3><p>训练负荷（CTL / ATL / TSB）、功率曲线与个人纪录。</p></article>
+        <article class="card"><h3>海报与影片</h3><p>骑行海报与组图；骑行实况、同路线对比、年度回顾影片，在浏览器内导出 MP4。</p></article>
+        <article class="card"><h3>与 VeloCut 互通</h3><p>一键把骑行数据交给 <a href="https://mihulejiang.github.io/velocut/">VeloCut</a> 剪 vlog，VeloCut 的高光片段直接进骑行实况。</p></article>
+      </div>
+    </section>
+
+    <section class="wrap" id="download">
+      <h2>下载桌面版</h2>
+      <div class="cards two">
+        <article class="card">
+          <h3>macOS</h3>
+          <p>macOS 14 及以上，Apple 芯片。</p>
+          <a class="btn primary" href="https://github.com/mihulejiang/velotrace/releases/latest/download/VeloTrace-1.0.0-macos-arm64.dmg">下载 .dmg</a>
+          <p class="note">安装包未做代码签名：拖进「应用程序」后打开，被拦截时到「系统设置 → 隐私与安全性」点「仍要打开」。</p>
+        </article>
+        <article class="card">
+          <h3>Windows <span class="tag">未实测</span></h3>
+          <p>Windows 10 / 11，x64。</p>
+          <a class="btn" href="https://github.com/mihulejiang/velotrace/releases/latest/download/VeloTrace-1.0.0-windows-x64-setup.exe">下载 .exe</a>
+          <p class="note">SmartScreen 提示时点「更多信息 → 仍要运行」。安装不需要管理员权限。</p>
+        </article>
+      </div>
+      <p class="hint">首次启动会打开注册页创建账号，之后自动登录。数据目录：macOS <code>~/Library/Application Support/VeloTrace</code>，Windows <code>%LOCALAPPDATA%\VeloTrace</code>。全部版本见 <a href="https://github.com/mihulejiang/velotrace/releases">Releases</a>。</p>
+    </section>
+
+    <section class="wrap" id="docker">
+      <h2>Docker 部署（网页版）</h2>
+      <ol class="steps">
+        <li>下载仓库里的 <code>docker-compose.yml.example</code> 和 <code>.env.example</code>，分别存为 <code>docker-compose.yml</code> 和 <code>.env</code>，按需修改数据库密码、密钥与访问地址。</li>
+        <li>启动：<pre><code>docker compose up -d</code></pre></li>
+        <li>打开 <code>http://localhost:8080</code>，按初始化向导创建管理员账号。</li>
+      </ol>
+      <p class="hint">接入 Strava：在 Strava API 设置里创建应用，再到 VeloTrace「设置 → 集成 → Strava」填入 Client ID 与 Client Secret。</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">© 2026 VeloTrace · AGPL-3.0 · <a href="https://github.com/mihulejiang/velotrace">github.com/mihulejiang/velotrace</a></div>
+  </footer>
+</body>
+</html>

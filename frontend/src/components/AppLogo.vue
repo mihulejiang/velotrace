@@ -14,7 +14,9 @@ const { theme } = useTheme()
 const altText = computed(() => props.alt ?? t('app.logoAlt'))
 
 /** Theme-aware brand mark: light artwork on light surfaces, dark on dark. */
-const src = computed(() => (theme.value === 'dark' ? '/logo_dark.svg' : '/logo_light.svg'))
+const src = computed(
+  () => `${import.meta.env.BASE_URL}${theme.value === 'dark' ? 'logo_dark.svg' : 'logo_light.svg'}`,
+)
 </script>
 
 <template>

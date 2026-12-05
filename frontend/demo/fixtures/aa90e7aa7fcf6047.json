@@ -1,0 +1,1 @@
+{"id":1,"version":1,"host":null,"port":587,"security":"starttls","username":null,"from_address":null,"password_set":false,"env_managed":{},"email_status":{"configured":false,"problems":["Host is not set"]}}

@@ -2,6 +2,8 @@
 
 VeloTrace 是基于开源自托管运动追踪平台 [Endurain](https://github.com/endurain-project/endurain)（v0.21.0）二次开发的个人骑行平台。保留 Strava / Garmin Connect 同步与 GPX / FIT / TCX 上传，界面以骑行为中心重排，新增**热力图与探索**、**活动详情三向联动分析**、**训练负荷**、**骑行海报与骑行影片**，并可与 VeloCut 互通。社交与通知功能已移除。
 
+**在线演示与下载**：<https://mihulejiang.github.io/velotrace/>（演示是网页版的真实界面，数据为合成示例，只读）。
+
 ---
 
 ## 核心功能
@@ -55,7 +57,7 @@ VeloTrace 是基于开源自托管运动追踪平台 [Endurain](https://github.c
 
 ## 桌面版（macOS / Windows）
 
-单人本机使用可以不装 Docker：桌面版自带 PostgreSQL，只监听 `127.0.0.1`，数据都留在本机，并能自动发现同机运行的 VeloCut 桌面版。安装、首次启动与数据位置见 [文档站 · 桌面版](https://mihulejiang.github.io/velotrace/desktop/)。安装包未做代码签名；Windows 端尚未实测。
+单人本机使用可以不装 Docker：桌面版自带 PostgreSQL，只监听 `127.0.0.1`，数据都留在本机，并能自动发现同机运行的 VeloCut 桌面版。安装包在 [Releases](https://github.com/mihulejiang/velotrace/releases)，安装、首次启动与数据位置见 [项目主页 · 下载](https://mihulejiang.github.io/velotrace/#download)。安装包未做代码签名；Windows 端尚未实测。
 
 ---
 

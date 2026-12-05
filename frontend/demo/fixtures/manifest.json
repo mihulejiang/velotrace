@@ -1,0 +1,946 @@
+{
+"GET /api/v1/about": {
+"ct": "application/json",
+"f": "f8d2352d16b9bbfc",
+"s": 200
+},
+"GET /api/v1/activities/14ffbfa8-46f1-46a0-bcf3-a0fa865cc5d5/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "66a5d9e6c50727b5",
+"s": 200
+},
+"GET /api/v1/activities/14ffbfa8-46f1-46a0-bcf3-a0fa865cc5d5/media?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "0ac7007041788e57",
+"s": 200
+},
+"GET /api/v1/activities/14ffbfa8-46f1-46a0-bcf3-a0fa865cc5d5/power-curve": {
+"ct": "application/json",
+"f": "d9f65d7804a5927d",
+"s": 200
+},
+"GET /api/v1/activities/14ffbfa8-46f1-46a0-bcf3-a0fa865cc5d5/route-places": {
+"ct": "application/json",
+"f": "557eb492b1a5e02c",
+"s": 200
+},
+"GET /api/v1/activities/14ffbfa8-46f1-46a0-bcf3-a0fa865cc5d5/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "0f8994a01d03bd69",
+"s": 200
+},
+"GET /api/v1/activities/1cca4895-41f8-4843-8e5e-1bfe48f550af/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "55810d3fb8c64113",
+"s": 200
+},
+"GET /api/v1/activities/1cca4895-41f8-4843-8e5e-1bfe48f550af/power-curve": {
+"ct": "application/json",
+"f": "ce0e7a166bddd83d",
+"s": 200
+},
+"GET /api/v1/activities/1cca4895-41f8-4843-8e5e-1bfe48f550af/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "180cad7be59c748e",
+"s": 200
+},
+"GET /api/v1/activities/1fc4c1eb-cacf-4edc-8fe9-196cb1b69e6a/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "a37b966cde2eeb22",
+"s": 200
+},
+"GET /api/v1/activities/1fc4c1eb-cacf-4edc-8fe9-196cb1b69e6a/power-curve": {
+"ct": "application/json",
+"f": "ac0e5b161f74ba0f",
+"s": 200
+},
+"GET /api/v1/activities/1fc4c1eb-cacf-4edc-8fe9-196cb1b69e6a/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "6a121c060d4e47e8",
+"s": 200
+},
+"GET /api/v1/activities/23639b08-f7c8-4052-a50a-57252c4f2700/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "d2e380f95de2163d",
+"s": 200
+},
+"GET /api/v1/activities/23639b08-f7c8-4052-a50a-57252c4f2700/power-curve": {
+"ct": "application/json",
+"f": "b0f7e5c3a7a838d0",
+"s": 200
+},
+"GET /api/v1/activities/23639b08-f7c8-4052-a50a-57252c4f2700/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "1f5b4d5e552a8099",
+"s": 200
+},
+"GET /api/v1/activities/27bca0f2-2f1a-4446-a14b-e3986eb03420/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "f39b1bba793d4795",
+"s": 200
+},
+"GET /api/v1/activities/27bca0f2-2f1a-4446-a14b-e3986eb03420/power-curve": {
+"ct": "application/json",
+"f": "35e19ae62d2c6d36",
+"s": 200
+},
+"GET /api/v1/activities/27bca0f2-2f1a-4446-a14b-e3986eb03420/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "1cd8d55b4277e0cb",
+"s": 200
+},
+"GET /api/v1/activities/320f3fa4-f29c-4ab7-b695-8f9100a14c23/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "f4f5c1c2aca90c9a",
+"s": 200
+},
+"GET /api/v1/activities/320f3fa4-f29c-4ab7-b695-8f9100a14c23/power-curve": {
+"ct": "application/json",
+"f": "e47c2878ab73d67e",
+"s": 200
+},
+"GET /api/v1/activities/320f3fa4-f29c-4ab7-b695-8f9100a14c23/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "e7221e6bf160df0c",
+"s": 200
+},
+"GET /api/v1/activities/4c700a96-69d0-4e60-8d6e-085ac8a76b4c/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "9f242487559285fc",
+"s": 200
+},
+"GET /api/v1/activities/4c700a96-69d0-4e60-8d6e-085ac8a76b4c/power-curve": {
+"ct": "application/json",
+"f": "1545fed922042f55",
+"s": 200
+},
+"GET /api/v1/activities/4c700a96-69d0-4e60-8d6e-085ac8a76b4c/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "3ec80ea51023c07b",
+"s": 200
+},
+"GET /api/v1/activities/5dbf406a-6e7b-45c3-9c15-b3d3dfa3843a/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "f214309cbb02d4ca",
+"s": 200
+},
+"GET /api/v1/activities/5dbf406a-6e7b-45c3-9c15-b3d3dfa3843a/power-curve": {
+"ct": "application/json",
+"f": "1d490c1bbb9abbb9",
+"s": 200
+},
+"GET /api/v1/activities/5dbf406a-6e7b-45c3-9c15-b3d3dfa3843a/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "f111e8ceda06e768",
+"s": 200
+},
+"GET /api/v1/activities/6fcae4c8-0232-4fd0-b5a9-ad36e572df21/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "0bb9e4e0366dda92",
+"s": 200
+},
+"GET /api/v1/activities/6fcae4c8-0232-4fd0-b5a9-ad36e572df21/power-curve": {
+"ct": "application/json",
+"f": "27764581d9014637",
+"s": 200
+},
+"GET /api/v1/activities/6fcae4c8-0232-4fd0-b5a9-ad36e572df21/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "a58c98cf4aada619",
+"s": 200
+},
+"GET /api/v1/activities/702eed2c-f2a9-40fa-942d-85bc809f70b0/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "ac1942433baa70ca",
+"s": 200
+},
+"GET /api/v1/activities/702eed2c-f2a9-40fa-942d-85bc809f70b0/power-curve": {
+"ct": "application/json",
+"f": "80c26f699c5d2775",
+"s": 200
+},
+"GET /api/v1/activities/702eed2c-f2a9-40fa-942d-85bc809f70b0/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "74add71eb3bcf5f8",
+"s": 200
+},
+"GET /api/v1/activities/71eda9b0-5547-4116-9ea2-7203df4c7d4a/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "f9642a4be30855d1",
+"s": 200
+},
+"GET /api/v1/activities/71eda9b0-5547-4116-9ea2-7203df4c7d4a/power-curve": {
+"ct": "application/json",
+"f": "98fc328c84331a1b",
+"s": 200
+},
+"GET /api/v1/activities/71eda9b0-5547-4116-9ea2-7203df4c7d4a/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "a6df8321c7debf63",
+"s": 200
+},
+"GET /api/v1/activities/771f4b13-5065-49cf-8809-a97baccf43ef/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "0e2541f291bc356b",
+"s": 200
+},
+"GET /api/v1/activities/771f4b13-5065-49cf-8809-a97baccf43ef/power-curve": {
+"ct": "application/json",
+"f": "d63addea5c2408ea",
+"s": 200
+},
+"GET /api/v1/activities/771f4b13-5065-49cf-8809-a97baccf43ef/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "2260d5ec74bf43ae",
+"s": 200
+},
+"GET /api/v1/activities/8756b5a1-6963-416f-8da0-9754eaf5f96b/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "8112f7dedbb6cf64",
+"s": 200
+},
+"GET /api/v1/activities/8756b5a1-6963-416f-8da0-9754eaf5f96b/power-curve": {
+"ct": "application/json",
+"f": "990b3b1344a1dd12",
+"s": 200
+},
+"GET /api/v1/activities/8756b5a1-6963-416f-8da0-9754eaf5f96b/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "b773223bb25e17ea",
+"s": 200
+},
+"GET /api/v1/activities/8805ccd3-9cb6-420a-a148-aaf72f0e7ff6/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "405669936a80923b",
+"s": 200
+},
+"GET /api/v1/activities/8805ccd3-9cb6-420a-a148-aaf72f0e7ff6/power-curve": {
+"ct": "application/json",
+"f": "6ce74439d0cb6041",
+"s": 200
+},
+"GET /api/v1/activities/8805ccd3-9cb6-420a-a148-aaf72f0e7ff6/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "69f3b77a990c2c93",
+"s": 200
+},
+"GET /api/v1/activities/978e0798-1616-4c20-b53c-1c7453abf452/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "0a9e48930420c8c1",
+"s": 200
+},
+"GET /api/v1/activities/978e0798-1616-4c20-b53c-1c7453abf452/power-curve": {
+"ct": "application/json",
+"f": "90d7fd106a56980c",
+"s": 200
+},
+"GET /api/v1/activities/978e0798-1616-4c20-b53c-1c7453abf452/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "ee39c99e9e0a77d3",
+"s": 200
+},
+"GET /api/v1/activities/9bb4bfd9-743a-4bc4-9b32-6647ad6a9ce3/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "699853face2f2588",
+"s": 200
+},
+"GET /api/v1/activities/9bb4bfd9-743a-4bc4-9b32-6647ad6a9ce3/power-curve": {
+"ct": "application/json",
+"f": "ec6fadc37eff8039",
+"s": 200
+},
+"GET /api/v1/activities/9bb4bfd9-743a-4bc4-9b32-6647ad6a9ce3/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "f18798c9f849dd65",
+"s": 200
+},
+"GET /api/v1/activities/a1ed6b53-b457-48c6-b196-7067472184af/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "285b3cd7c37dcd74",
+"s": 200
+},
+"GET /api/v1/activities/a1ed6b53-b457-48c6-b196-7067472184af/power-curve": {
+"ct": "application/json",
+"f": "8194f302ddff164f",
+"s": 200
+},
+"GET /api/v1/activities/a1ed6b53-b457-48c6-b196-7067472184af/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "aae66943157b2ae3",
+"s": 200
+},
+"GET /api/v1/activities/a3bf7599-b2e0-4785-8cf3-46e102b65b89/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "c1756ca0716daf56",
+"s": 200
+},
+"GET /api/v1/activities/a3bf7599-b2e0-4785-8cf3-46e102b65b89/power-curve": {
+"ct": "application/json",
+"f": "d20fcd3412d9facf",
+"s": 200
+},
+"GET /api/v1/activities/a3bf7599-b2e0-4785-8cf3-46e102b65b89/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "721d74f3a4377e73",
+"s": 200
+},
+"GET /api/v1/activities/c5c2dd62-4c3f-4948-8721-d41f97a92315/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "70c12aa50c3ea360",
+"s": 200
+},
+"GET /api/v1/activities/c5c2dd62-4c3f-4948-8721-d41f97a92315/power-curve": {
+"ct": "application/json",
+"f": "6a0512a63ca4e487",
+"s": 200
+},
+"GET /api/v1/activities/c5c2dd62-4c3f-4948-8721-d41f97a92315/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "104be78e0166e965",
+"s": 200
+},
+"GET /api/v1/activities/c89c3465-493f-4ee2-a48e-14cc4bf1c736/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "3aff57c1213eb38b",
+"s": 200
+},
+"GET /api/v1/activities/c89c3465-493f-4ee2-a48e-14cc4bf1c736/power-curve": {
+"ct": "application/json",
+"f": "e442245fe4c6d9ee",
+"s": 200
+},
+"GET /api/v1/activities/c89c3465-493f-4ee2-a48e-14cc4bf1c736/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "d36089c9309fb7a0",
+"s": 200
+},
+"GET /api/v1/activities/d0aeb055-d53c-4db8-9516-6ba44a10f088/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "765c63f87ed764cc",
+"s": 200
+},
+"GET /api/v1/activities/d0aeb055-d53c-4db8-9516-6ba44a10f088/power-curve": {
+"ct": "application/json",
+"f": "58dd4907bf81099d",
+"s": 200
+},
+"GET /api/v1/activities/d0aeb055-d53c-4db8-9516-6ba44a10f088/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "16f7f13cb994075d",
+"s": 200
+},
+"GET /api/v1/activities/e89202e7-03d8-4d7c-a67a-53859e5d43d0/detail": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "53ec37da9f63a015",
+"s": 200
+},
+"GET /api/v1/activities/e89202e7-03d8-4d7c-a67a-53859e5d43d0/power-curve": {
+"ct": "application/json",
+"f": "61ad9a0dbe7255d2",
+"s": 200
+},
+"GET /api/v1/activities/e89202e7-03d8-4d7c-a67a-53859e5d43d0/streams?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "692f4fe8469a1f76",
+"s": 200
+},
+"GET /api/v1/activities/feed?num_records=25&scope=mine": {
+"ct": "application/json",
+"f": "81781df017f76d4b",
+"s": 200
+},
+"GET /api/v1/activities/heatmap": {
+"ct": "application/json",
+"f": "b30d2ed3bb802921",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/explorer": {
+"ct": "application/json",
+"f": "01d9f1bfa514b4f7",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/photos": {
+"ct": "application/json",
+"f": "8b0dca016c677393",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/photos?start_date=2026-01-01&end_date=2026-12-31": {
+"ct": "application/json",
+"f": "220428d92c33d350",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/photos?start_date=2026-11-30&end_date=2026-12-02": {
+"ct": "application/json",
+"f": "7271dcedf7fab922",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/14ffbfa8-46f1-46a0-bcf3-a0fa865cc5d5": {
+"ct": "application/json",
+"f": "ccfadf0ee327e729",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/1cca4895-41f8-4843-8e5e-1bfe48f550af": {
+"ct": "application/json",
+"f": "a952657f3b0f7f10",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/1fc4c1eb-cacf-4edc-8fe9-196cb1b69e6a": {
+"ct": "application/json",
+"f": "e2cd7052ac583bde",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/23639b08-f7c8-4052-a50a-57252c4f2700": {
+"ct": "application/json",
+"f": "d90ff60554c874c8",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/27bca0f2-2f1a-4446-a14b-e3986eb03420": {
+"ct": "application/json",
+"f": "0cbdb43307e5543b",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/320f3fa4-f29c-4ab7-b695-8f9100a14c23": {
+"ct": "application/json",
+"f": "2c03b6650540b2e7",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/4c700a96-69d0-4e60-8d6e-085ac8a76b4c": {
+"ct": "application/json",
+"f": "0b3c717f3b8e1095",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/5dbf406a-6e7b-45c3-9c15-b3d3dfa3843a": {
+"ct": "application/json",
+"f": "447410e7261bc9b0",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/6fcae4c8-0232-4fd0-b5a9-ad36e572df21": {
+"ct": "application/json",
+"f": "33149bbf3e5b73db",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/702eed2c-f2a9-40fa-942d-85bc809f70b0": {
+"ct": "application/json",
+"f": "f456304bd86d8132",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/71eda9b0-5547-4116-9ea2-7203df4c7d4a": {
+"ct": "application/json",
+"f": "37181fc6564ea4cf",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/771f4b13-5065-49cf-8809-a97baccf43ef": {
+"ct": "application/json",
+"f": "b61d48f6820ab660",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/8756b5a1-6963-416f-8da0-9754eaf5f96b": {
+"ct": "application/json",
+"f": "3bf7e9d9a91b6426",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/8805ccd3-9cb6-420a-a148-aaf72f0e7ff6": {
+"ct": "application/json",
+"f": "e6bf850dffd0b8c0",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/978e0798-1616-4c20-b53c-1c7453abf452": {
+"ct": "application/json",
+"f": "3fd9089d5e8c7634",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/9bb4bfd9-743a-4bc4-9b32-6647ad6a9ce3": {
+"ct": "application/json",
+"f": "17ec2153766256c1",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/a1ed6b53-b457-48c6-b196-7067472184af": {
+"ct": "application/json",
+"f": "c89f4679c6f72f2e",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/a3bf7599-b2e0-4785-8cf3-46e102b65b89": {
+"ct": "application/json",
+"f": "76daaa37c61b6758",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/c5c2dd62-4c3f-4948-8721-d41f97a92315": {
+"ct": "application/json",
+"f": "d70e7352544c8264",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/c89c3465-493f-4ee2-a48e-14cc4bf1c736": {
+"ct": "application/json",
+"f": "b00f36181453267e",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/d0aeb055-d53c-4db8-9516-6ba44a10f088": {
+"ct": "application/json",
+"f": "830b2406b2a34279",
+"s": 200
+},
+"GET /api/v1/activities/heatmap/previews/e89202e7-03d8-4d7c-a67a-53859e5d43d0": {
+"ct": "application/json",
+"f": "032d9a52e64f2234",
+"s": 200
+},
+"GET /api/v1/activities/heatmap?sport=bike": {
+"ct": "application/json",
+"f": "332fc97e31cfb330",
+"s": 200
+},
+"GET /api/v1/activities/heatmap?start_date=2026-01-01&end_date=2026-12-31&sport=bike": {
+"ct": "application/json",
+"f": "1b96714dc52dba72",
+"s": 200
+},
+"GET /api/v1/activities/power-curve": {
+"ct": "application/json",
+"f": "ce64757063470b04",
+"s": 200
+},
+"GET /api/v1/activities/power-curve?start_date=2026-09-06": {
+"ct": "application/json",
+"f": "4c5bff1a418bc485",
+"s": 200
+},
+"GET /api/v1/activities/summaries/personal-records": {
+"ct": "application/json",
+"f": "f749e52b97b873eb",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-08-08&end_date=2026-08-10": {
+"ct": "application/json",
+"f": "ae8106ea3aa319eb",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-08-22&end_date=2026-08-24": {
+"ct": "application/json",
+"f": "9fa45179e0ecedee",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-08-30&end_date=2026-09-01": {
+"ct": "application/json",
+"f": "07c576aafc0faa3b",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-09-06": {
+"ct": "application/json",
+"f": "c4d7f3ba2f4232e1",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-09-08&end_date=2026-09-10": {
+"ct": "application/json",
+"f": "b2a321326e1966b0",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-09-14&end_date=2026-09-16": {
+"ct": "application/json",
+"f": "1ddc996f9ec6db6c",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-09-20&end_date=2026-09-22": {
+"ct": "application/json",
+"f": "dafb5fcc630e2f37",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-09-26&end_date=2026-09-28": {
+"ct": "application/json",
+"f": "e8010554e5ebd1b8",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-10-02&end_date=2026-10-04": {
+"ct": "application/json",
+"f": "cd2b25ef34baef5c",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-10-06&end_date=2026-10-08": {
+"ct": "application/json",
+"f": "05f6efda14a12482",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-10-13&end_date=2026-10-15": {
+"ct": "application/json",
+"f": "702394f0c16fde91",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-10-19&end_date=2026-10-21": {
+"ct": "application/json",
+"f": "5ad47bd877788751",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-10-24&end_date=2026-10-26": {
+"ct": "application/json",
+"f": "32bc7b3ea53eb7dd",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-10-26&end_date=2026-10-28": {
+"ct": "application/json",
+"f": "2384145973c15009",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-10-31&end_date=2026-11-02": {
+"ct": "application/json",
+"f": "96eaead26d9ad101",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-11-06&end_date=2026-11-08": {
+"ct": "application/json",
+"f": "d49e493d439e1219",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-11-09&end_date=2026-11-11": {
+"ct": "application/json",
+"f": "44212b570006f0c4",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-11-15&end_date=2026-11-17": {
+"ct": "application/json",
+"f": "6d2b5f013bd612c6",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-11-18&end_date=2026-11-20": {
+"ct": "application/json",
+"f": "d6b41fb841801b8a",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-11-21&end_date=2026-11-23": {
+"ct": "application/json",
+"f": "56b2e68b8af83377",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-11-24&end_date=2026-11-26": {
+"ct": "application/json",
+"f": "783a6ba35de1118a",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-11-28&end_date=2026-11-30": {
+"ct": "application/json",
+"f": "e3e7496842858b6c",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-11-30&end_date=2026-12-02": {
+"ct": "application/json",
+"f": "45dac1686f9cee82",
+"s": 200
+},
+"GET /api/v1/activities/summaries?period=month&date=2026-08-01": {
+"ct": "application/json",
+"f": "b1aa9d0e5d3b5e64",
+"s": 200
+},
+"GET /api/v1/activities/summaries?period=month&date=2026-09-01": {
+"ct": "application/json",
+"f": "ff4542c1d75010e4",
+"s": 200
+},
+"GET /api/v1/activities/summaries?period=month&date=2026-10-01": {
+"ct": "application/json",
+"f": "3f4417ef566fac8b",
+"s": 200
+},
+"GET /api/v1/activities/summaries?period=month&date=2026-11-01": {
+"ct": "application/json",
+"f": "c49dfee2ed4174d0",
+"s": 200
+},
+"GET /api/v1/activities/summaries?period=month&date=2026-12-01": {
+"ct": "application/json",
+"f": "57bd6555a4af6b71",
+"s": 200
+},
+"GET /api/v1/activities/summaries?period=week&date=2026-11-23": {
+"ct": "application/json",
+"f": "33bebaf24020613c",
+"s": 200
+},
+"GET /api/v1/activities/summaries?period=week&date=2026-11-30": {
+"ct": "application/json",
+"f": "912e8cc783a5d56b",
+"s": 200
+},
+"GET /api/v1/activities/summaries?period=year&year=2025": {
+"ct": "application/json",
+"f": "73fab93886539c01",
+"s": 200
+},
+"GET /api/v1/activities/summaries?period=year&year=2026": {
+"ct": "application/json",
+"f": "52659b6164b9bd21",
+"s": 200
+},
+"GET /api/v1/activities/types": {
+"ct": "application/json",
+"f": "1d8fa55316d8b0f9",
+"s": 200
+},
+"GET /api/v1/activities?gear_id=6a015283-7ca2-4ffc-af11-cd31ea6a0cb0&page_number=1&num_records=25": {
+"ct": "application/json",
+"f": "175af173c661130f",
+"s": 200
+},
+"GET /api/v1/activities?gear_id=837dccb6-ab9d-4d3e-818b-0846271c8755&page_number=1&num_records=25": {
+"ct": "application/json",
+"f": "bfa8ed028713c5f1",
+"s": 200
+},
+"GET /api/v1/activities?sort_by=start_time&sort_order=desc&page_number=1&num_records=25": {
+"ct": "application/json",
+"f": "b0b4bb6a5ffd25e2",
+"s": 200
+},
+"GET /api/v1/activities?start_date=2026-01-01&end_date=2026-12-31&sort_by=start_time&sort_order=asc&page_number=1&num_records=200": {
+"ct": "application/json",
+"f": "6902b4df8e3e3d5a",
+"s": 200
+},
+"GET /api/v1/activities?start_date=2026-01-01&end_date=2026-12-31&sort_by=start_time&sort_order=desc&page_number=1&num_records=25": {
+"ct": "application/json",
+"f": "0d02b4c26fca0778",
+"s": 200
+},
+"GET /api/v1/activities?start_date=2026-11-30&end_date=2026-12-06&sort_by=start_time&sort_order=asc&page_number=1&num_records=200": {
+"ct": "application/json",
+"f": "ba1fa6c0f93b61c8",
+"s": 200
+},
+"GET /api/v1/activities?start_date=2026-11-30&end_date=2026-12-06&sort_by=start_time&sort_order=desc&page_number=1&num_records=25": {
+"ct": "application/json",
+"f": "de314dccb13df83a",
+"s": 200
+},
+"GET /api/v1/activities?start_date=2026-12-01&end_date=2026-12-31&sort_by=start_time&sort_order=asc&page_number=1&num_records=200": {
+"ct": "application/json",
+"f": "6428c0437403a691",
+"s": 200
+},
+"GET /api/v1/activities?start_date=2026-12-01&end_date=2026-12-31&sort_by=start_time&sort_order=desc&page_number=1&num_records=25": {
+"ct": "application/json",
+"f": "8bb17db5890632fc",
+"s": 200
+},
+"GET /api/v1/gear-components/types": {
+"ct": "application/json",
+"f": "684f0a7d8d72b497",
+"s": 200
+},
+"GET /api/v1/gears/6a015283-7ca2-4ffc-af11-cd31ea6a0cb0": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "c692be2750d6b782",
+"s": 200
+},
+"GET /api/v1/gears/6a015283-7ca2-4ffc-af11-cd31ea6a0cb0/components": {
+"ct": "application/json",
+"f": "1b3ef4b8f99daf7f",
+"s": 200
+},
+"GET /api/v1/gears/837dccb6-ab9d-4d3e-818b-0846271c8755": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "c89abc4f3440638c",
+"s": 200
+},
+"GET /api/v1/gears/837dccb6-ab9d-4d3e-818b-0846271c8755/components": {
+"ct": "application/json",
+"f": "7506f7771331318a",
+"s": 200
+},
+"GET /api/v1/gears?gear_type=bike&num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "dabb7df3263be3bd",
+"s": 200
+},
+"GET /api/v1/gears?page_number=1&num_records=25&active=true": {
+"ct": "application/json",
+"f": "5434939cbde12087",
+"s": 200
+},
+"GET /api/v1/health/fasting/active": {
+"ct": "application/json",
+"f": "0f439f7239105cb2",
+"s": 200
+},
+"GET /api/v1/health/fasting/stats": {
+"ct": "application/json",
+"f": "92269fb67ed2760b",
+"s": 200
+},
+"GET /api/v1/health/fasting?page_number=1&num_records=25&interval=last_30_days": {
+"ct": "application/json",
+"f": "13ad0c54ba4ccb5b",
+"s": 200
+},
+"GET /api/v1/health/poop/chart?interval=last_7_days": {
+"ct": "application/json",
+"f": "b8320641fd9ba074",
+"s": 200
+},
+"GET /api/v1/health/poop?page_number=1&num_records=25&interval=last_7_days": {
+"ct": "application/json",
+"f": "3d6e9eb7b09c003c",
+"s": 200
+},
+"GET /api/v1/health/sleep/chart/resting-heart-rate?interval=last_7_days": {
+"ct": "application/json",
+"f": "564887252ce14aac",
+"s": 200
+},
+"GET /api/v1/health/sleep/chart?interval=last_7_days": {
+"ct": "application/json",
+"f": "763458f518da4dd9",
+"s": 200
+},
+"GET /api/v1/health/sleep?page_number=1&num_records=25&interval=last_7_days": {
+"ct": "application/json",
+"f": "f9e40603919f9431",
+"s": 200
+},
+"GET /api/v1/health/sleep?page_number=1&num_records=25&interval=last_7_days&has_resting_heart_rate=true": {
+"ct": "application/json",
+"f": "a17226ef0d620c42",
+"s": 200
+},
+"GET /api/v1/health/stats/daily": {
+"ct": "application/json",
+"f": "8defca27fd03f370",
+"s": 200
+},
+"GET /api/v1/health/steps/chart?interval=last_7_days": {
+"ct": "application/json",
+"f": "ad44ced598e04cdc",
+"s": 200
+},
+"GET /api/v1/health/steps?page_number=1&num_records=25&interval=last_7_days": {
+"ct": "application/json",
+"f": "d83fc0e360869555",
+"s": 200
+},
+"GET /api/v1/health/targets": {
+"ct": "application/json",
+"etag": "\"2\"",
+"f": "0a5ead1dcf2ed2cd",
+"s": 200
+},
+"GET /api/v1/health/water/chart?interval=last_7_days": {
+"ct": "application/json",
+"f": "bfc6f203480c0643",
+"s": 200
+},
+"GET /api/v1/health/water?page_number=1&num_records=25&interval=last_7_days": {
+"ct": "application/json",
+"f": "267119f553a01991",
+"s": 200
+},
+"GET /api/v1/health/weight/chart?interval=last_7_days": {
+"ct": "application/json",
+"f": "5946e332e2e74c2a",
+"s": 200
+},
+"GET /api/v1/health/weight?page_number=1&num_records=25&interval=last_7_days": {
+"ct": "application/json",
+"f": "27c5a76cad9bad0f",
+"s": 200
+},
+"GET /api/v1/jobs?kind=activity_bulk_import&num_records=1": {
+"ct": "application/json",
+"f": "68ff2872ebd3ba22",
+"s": 200
+},
+"GET /api/v1/profile": {
+"ct": "application/json",
+"etag": "\"3\"",
+"f": "8e5b8fab5d95ffe0",
+"s": 200
+},
+"GET /api/v1/profile/default-gear": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "301c7ae82c9fadc6",
+"s": 200
+},
+"GET /api/v1/profile/goals/results?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "48bb5c21b6e3d7fa",
+"s": 200
+},
+"GET /api/v1/profile/goals?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "2788f90c31901eb5",
+"s": 200
+},
+"GET /api/v1/profile/identity-providers?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "313a92f72f54e9a7",
+"s": 200
+},
+"GET /api/v1/profile/mfa/status": {
+"ct": "application/json",
+"f": "f92ec81bd01d0b43",
+"s": 200
+},
+"GET /api/v1/public/idp?num_records=200&page_number=1": {
+"ct": "application/json",
+"f": "1706c451fd2fd7cf",
+"s": 200
+},
+"GET /api/v1/public/server-settings": {
+"ct": "application/json",
+"f": "daff947fc3588da7",
+"s": 200
+},
+"GET /api/v1/public/server-settings/tile-maps-templates": {
+"ct": "application/json",
+"f": "2de621bbed494da6",
+"s": 200
+},
+"GET /api/v1/server-settings": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "128cdc38f50cea67",
+"s": 200
+},
+"GET /api/v1/server-settings/email/settings": {
+"ct": "application/json",
+"etag": "\"1\"",
+"f": "aa90e7aa7fcf6047",
+"s": 200
+},
+"GET /api/v1/users?page_number=1&num_records=25": {
+"ct": "application/json",
+"f": "baa176b8cbb27b40",
+"s": 200
+},
+"POST /api/v1/auth/local-sign-in": {
+"ct": "application/json",
+"f": "94974937b70bbdf8",
+"s": 200
+},
+"POST /api/v1/ws/ticket": {
+"ct": "application/json",
+"f": "9d85e2914b1524c5",
+"s": 201
+}
+}

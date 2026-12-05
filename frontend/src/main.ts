@@ -27,6 +27,12 @@ initTheme()
  * loaded, avoiding a flash of untranslated content.
  */
 async function bootstrap(): Promise<void> {
+  // The online demo answers every API call from recorded synthetic data; it must be in place before any request.
+  if (import.meta.env.VITE_DEMO === 'true') {
+    const { installDemo } = await import('./demo/install')
+    await installDemo()
+  }
+
   const initialLocale = getInitialLocale()
   await Promise.all([loadAppConfig(), loadLocaleMessages(initialLocale)])
   setI18nLocale(initialLocale)

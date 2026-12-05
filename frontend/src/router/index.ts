@@ -1,4 +1,9 @@
-import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
+import {
+  createRouter,
+  createWebHashHistory,
+  createWebHistory,
+  type RouteLocationNormalized,
+} from 'vue-router'
 
 import type { FeatureFlags } from '@/features/config/types'
 import type { User } from '@/features/auth/types'
@@ -28,7 +33,11 @@ declare module 'vue-router' {
 }
 
 const router = createRouter({
-  history: createWebHistory(import.meta.env.BASE_URL),
+  // The static online demo has no server to answer deep links, so it routes by hash.
+  history:
+    import.meta.env.VITE_DEMO === 'true'
+      ? createWebHashHistory(import.meta.env.BASE_URL)
+      : createWebHistory(import.meta.env.BASE_URL),
   // Restore the saved position on back/forward, otherwise scroll to top so a
   // new view never opens halfway down the page.
   scrollBehavior(_to, _from, savedPosition) {
