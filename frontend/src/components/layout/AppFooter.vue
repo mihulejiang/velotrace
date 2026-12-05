@@ -11,9 +11,9 @@ const { t } = useI18n()
 const { config } = useAppConfig()
 const { isEnabled } = useFeatureFlags()
 
-const REPOSITORY_URL = 'https://github.com/endurain-project/endurain'
+const REPOSITORY_URL = 'https://github.com/mihulejiang/velotrace'
 
-const TRADEMARK_POLICY_URL = `${REPOSITORY_URL}/blob/master/TRADEMARK.md`
+const LICENSE_URL = `${REPOSITORY_URL}/blob/main/LICENSE`
 
 const startYear = 2026
 const yearRange = computed(() => {
@@ -21,16 +21,16 @@ const yearRange = computed(() => {
   return current <= startYear ? `${startYear}` : `${startYear} - ${current}`
 })
 
-const upstreamLinks = computed(() => [
-  { key: 'upstreamSource', label: t('footer.upstreamSource'), href: REPOSITORY_URL },
-  { key: 'trademarkPolicy', label: t('footer.trademarkPolicy'), href: TRADEMARK_POLICY_URL },
+const projectLinks = computed(() => [
+  { key: 'sourceCode', label: t('footer.sourceCode'), href: REPOSITORY_URL },
+  { key: 'license', label: t('footer.license'), href: LICENSE_URL },
 ])
 
 const linkClass = 'inline-flex min-h-8 items-center gap-1 hover:text-foreground'
 </script>
 
 <template>
-  <!-- One compact row: brand, version and the attribution TRADEMARK.md asks forks to keep. -->
+  <!-- One compact row: brand, version, source code and license. -->
   <footer class="lg:border-t lg:border-border lg:bg-card">
     <div
       class="mx-auto flex w-full max-w-app flex-col gap-2 px-3 py-3 lg:px-4 2xl:px-6 text-hint text-muted-foreground lg:flex-row lg:items-center lg:justify-between lg:gap-4"
@@ -40,13 +40,12 @@ const linkClass = 'inline-flex min-h-8 items-center gap-1 hover:text-foreground'
           >© {{ yearRange }} {{ config.branding.appName }}</span
         >
         <span class="tabular-nums">{{ APP_VERSION }}</span>
-        <span>{{ t('footer.trademarkNotice') }}</span>
       </div>
 
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 lg:shrink-0 lg:flex-nowrap">
-        <nav :aria-label="t('footer.upstream')" class="flex items-center gap-3">
+        <nav :aria-label="t('footer.project')" class="flex items-center gap-3">
           <a
-            v-for="link in upstreamLinks"
+            v-for="link in projectLinks"
             :key="link.key"
             :class="linkClass"
             :href="link.href"

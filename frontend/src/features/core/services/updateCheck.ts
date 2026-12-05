@@ -1,12 +1,12 @@
 import { apiFetch } from '@/services/http'
 import type { Schemas } from '@/types'
 
-/** The GitHub API endpoint for the latest stable release of Endurain. */
-const LATEST_RELEASE_URL = 'https://api.github.com/repos/endurain-project/endurain/releases/latest'
+/** The GitHub API endpoint for the latest stable release of VeloTrace. */
+const LATEST_RELEASE_URL = 'https://api.github.com/repos/mihulejiang/velotrace/releases/latest'
 
 /** The GitHub API endpoint listing recent releases (includes pre-releases). */
 const RELEASES_LIST_URL =
-  'https://api.github.com/repos/endurain-project/endurain/releases?per_page=10'
+  'https://api.github.com/repos/mihulejiang/velotrace/releases?per_page=10'
 
 /** The backend `/about` payload. */
 export type AboutResponse = Schemas['AboutResponse']

@@ -1,17 +1,8 @@
 {
-  "releaseNotes": "{version} sürüm notları",
   "project": "Proje",
-  "website": "Web sitesi",
-  "documentation": "Belgeler",
   "sourceCode": "Kaynak kodu",
-  "community": "Topluluk",
-  "mastodon": "Endurain'in Mastodon hesabı",
-  "bluesky": "Endurain'in Bluesky profili",
-  "discord": "Endurain'in Discord sunucusu",
-  "linkedin": "Endurain'in LinkedIn sayfası",
   "externalLink": "yeni sekmede açılır",
-  "trademarkNotice": "Endurain®, João Vitória Silva adına tescilli bir ticari markadır.",
-  "trademarkPolicy": "Marka politikası",
   "compatibleStrava": "Strava ile uyumlu",
-  "worksGarmin": "Garmin Connect ile çalışır"
+  "worksGarmin": "Garmin Connect ile çalışır",
+  "license": "AGPL-3.0 license"
 }

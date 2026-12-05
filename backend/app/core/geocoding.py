@@ -77,5 +77,5 @@ def to_geocoding_settings(config: GeocodingConfig | None) -> jasil_settings.Geoc
         uri=uri,
         rate_limit=config.rate_limit,
         api_key=config.api_key,
-        user_agent=f"Endurain/{core_config.API_VERSION} (ReverseGeocoding)",
+        user_agent=f"VeloTrace/{core_config.API_VERSION} (ReverseGeocoding)",
     )

@@ -168,7 +168,7 @@ class OidcClientService:
             transport=core_network.PinnedAddressTransport(purpose="oidc_client"),
             timeout=10.0,
             follow_redirects=False,
-            headers={"User-Agent": f"Endurain/{self._api_version} (OIDC Client)", "Accept": "application/json"},
+            headers={"User-Agent": f"VeloTrace/{self._api_version} (OIDC Client)", "Accept": "application/json"},
         ) as client:
             yield client
 
@@ -588,7 +588,7 @@ class OidcClientService:
             # Like http_client: the token and userinfo calls carry the client secret and the code.
             follow_redirects=False,
             code_challenge_method="S256",
-            headers={"User-Agent": f"Endurain/{self._api_version} (OIDC Client)", "Accept": "application/json"},
+            headers={"User-Agent": f"VeloTrace/{self._api_version} (OIDC Client)", "Accept": "application/json"},
         )
 
     def get_userinfo(

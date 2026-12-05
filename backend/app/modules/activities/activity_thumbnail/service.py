@@ -167,7 +167,7 @@ def generate_and_store_thumbnail(
         tile_url=tile_url,
         background_color=background_color,
         api_key=api_key,
-        user_agent=f"Endurain {core_config.API_VERSION} - StaticMap backend thumbnail generator",
+        user_agent=f"VeloTrace {core_config.API_VERSION} - StaticMap backend thumbnail generator",
     )
     if data is None:
         return None

@@ -58,4 +58,4 @@ class TestToGeocodingSettings:
     def test_user_agent_identifies_endurain(self):
         result = core_geocoding.to_geocoding_settings(_config())
 
-        assert result.user_agent == f"Endurain/{core_config.API_VERSION} (ReverseGeocoding)"
+        assert result.user_agent == f"VeloTrace/{core_config.API_VERSION} (ReverseGeocoding)"

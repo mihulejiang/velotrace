@@ -17,20 +17,19 @@ describe('AppFooter', () => {
     expect(text).toContain('© 2026 VeloTrace')
   })
 
-  it('links only to upstream attribution pages without endurain.com or community links', () => {
+  it('links only to the VeloTrace source code and license', () => {
     const wrapper = mountFooter()
     const hrefs = wrapper
-      .get('nav[aria-label="Upstream"]')
+      .get('nav[aria-label="Project"]')
       .findAll('a')
       .map((link) => link.attributes('href'))
 
     expect(hrefs).toEqual([
-      'https://github.com/endurain-project/endurain',
-      'https://github.com/endurain-project/endurain/blob/master/TRADEMARK.md',
+      'https://github.com/mihulejiang/velotrace',
+      'https://github.com/mihulejiang/velotrace/blob/main/LICENSE',
     ])
     expect(wrapper.find('nav[aria-label="Community"]').exists()).toBe(false)
-    expect(wrapper.html()).not.toContain('https://endurain.com')
-    expect(wrapper.html()).not.toContain('https://docs.endurain.com')
+    expect(wrapper.html()).not.toContain('endurain')
   })
 
   it('opens every footer link in a new tab without leaking the opener', () => {
