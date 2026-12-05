@@ -10,15 +10,15 @@ Usage::
 
     python3 desktop/build.py [--skip-frontend]
 
-Needs ``uv`` and ``npm`` on PATH. macOS also needs Homebrew (``brew fetch libmagic``, a download only, nothing is
-installed). Windows needs Inno Setup's ``iscc`` and ``LIBMAGIC_DIR`` pointing at an MSYS2 ``mingw64`` prefix with the
+Needs ``uv`` and ``npm`` on PATH. macOS also needs the Xcode command line tools: libmagic is compiled from its official
+source for macOS 14, nothing is installed system-wide. Windows needs Inno Setup's ``iscc`` and ``LIBMAGIC_DIR`` pointing at an MSYS2 ``mingw64`` prefix with the
 ``mingw-w64-x86_64-file`` package (``bin/libmagic-1.dll`` and ``share/misc/magic.mgc``).
 """
 
 from __future__ import annotations
 
 import argparse
-import glob
+import hashlib
 import io
 import os
 import platform
@@ -40,6 +40,9 @@ PG_URL = (
     "embedded-postgres-binaries-{plat}-{v}.jar"
 )
 # The backend pins its uv version; set UV="uvx --from uv==<version> uv" when the uv on PATH differs.
+LIBMAGIC_VERSION = "5.48"
+LIBMAGIC_URL = "https://astron.com/pub/file/file-{v}.tar.gz"
+LIBMAGIC_SHA256 = "ed14656883b23a364b4057c05595d93252da9bc473d30106519519d0da141283"
 UV = os.environ.get("UV", "uv").split()
 IS_MAC = sys.platform == "darwin"
 IS_WIN = os.name == "nt"
@@ -156,18 +159,30 @@ def fetch_postgres(vendor: Path) -> None:
 def fetch_libmagic(vendor: Path) -> None:
     target = vendor / "libmagic"
     if IS_MAC:
-        run("brew", "fetch", "--force-bottle", "libmagic")
-        cache = subprocess.run(["brew", "--cache"], check=True, capture_output=True, text=True).stdout.strip()
-        bottles = sorted(
-            glob.glob(os.path.join(cache, "downloads", "*--libmagic--*.bottle*.tar.gz")), key=os.path.getmtime
+        # Built from the official source for macOS 14 (LSMinimumSystemVersion): Homebrew only ships a bottle for the
+        # newest macOS, whose dylib would refuse to load on older systems. Optional compressors stay off so the
+        # library links against nothing but the system.
+        data = download(LIBMAGIC_URL.format(v=LIBMAGIC_VERSION))
+        if hashlib.sha256(data).hexdigest() != LIBMAGIC_SHA256:
+            raise SystemExit("libmagic source archive checksum mismatch")
+        build_dir = OUT / "libmagic-src"
+        shutil.rmtree(build_dir, ignore_errors=True)
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            tar.extractall(build_dir, filter="data")
+        src = build_dir / f"file-{LIBMAGIC_VERSION}"
+        prefix = build_dir / "prefix"
+        env = {**os.environ, "MACOSX_DEPLOYMENT_TARGET": "14.0", "CFLAGS": "-O2 -mmacosx-version-min=14.0"}
+        configure = [
+            "./configure", f"--prefix={prefix}", "--disable-dependency-tracking", "--disable-silent-rules",
+            "--disable-bzlib", "--disable-xzlib", "--disable-zstdlib", "--disable-lzlib", "--disable-lrziplib",
+        ]
+        run(*configure, cwd=src, env=env)
+        run("make", f"-j{os.cpu_count() or 2}", cwd=src, env=env)
+        run("make", "install", cwd=src, env=env)
+        run("install_name_tool", "-id", "@rpath/libmagic.1.dylib", prefix / "lib" / "libmagic.1.dylib")
+        shutil.copytree(
+            prefix / "lib", target / "lib", symlinks=True, ignore=shutil.ignore_patterns("*.a", "*.la", "pkgconfig")
         )
-        if not bottles:
-            raise SystemExit("brew fetch did not leave a libmagic bottle in the cache")
-        extract = OUT / "libmagic-bottle"
-        with tarfile.open(bottles[-1]) as tar:
-            tar.extractall(extract, filter="data")
-        prefix = next(extract.glob("libmagic/*"))
-        shutil.copytree(prefix / "lib", target / "lib", symlinks=True)
         shutil.copytree(prefix / "share" / "misc", target / "share" / "misc")
         return
     source = Path(os.environ.get("LIBMAGIC_DIR") or "")
