@@ -39,6 +39,10 @@ The window's own data (cookies and cache) lives in a `window/` subfolder of the 
 
 Uninstalling keeps the data folder. To back it up, quit VeloTrace and copy the whole folder. When a new version starts on an older database, it first copies `pgdata/` to `backups/` and keeps the three most recent copies.
 
+## Updates
+
+The app does not update itself. On each start it checks the project's GitHub Releases and, when a newer published version exists, offers to open its release page; **Help → Check for Updates…** checks on demand. To update, download the new installer, quit VeloTrace and install it over the old version (on macOS, drag it into *Applications* and replace). The data folder is kept, and the first start of the new version backs up the database as described above.
+
 ## Using it with VeloCut
 
 When VeloCut's desktop app runs on the same computer, the two find each other without configuration; see [VeloCut highlight clips and browser bridge](../integrate/velocut-bridge.md#desktop-apps). Links between the two apps open in the other app's window.
