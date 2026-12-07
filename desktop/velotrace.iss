@@ -42,6 +42,13 @@ Name: "{group}\VeloTrace"; Filename: "{app}\VeloTrace.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\VeloTrace"; Filename: "{app}\VeloTrace.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 Name: "{userstartup}\VeloTrace"; Filename: "{app}\VeloTrace.exe"; WorkingDir: "{app}"; Tasks: autostart
 
+[Registry]
+; The velotrace:// app link scheme (see docs/integrate/velocut-bridge.md); Windows passes the link as an argument.
+Root: HKCU; Subkey: "Software\Classes\velotrace"; ValueType: string; ValueName: ""; ValueData: "URL:VeloTrace Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\velotrace"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\velotrace\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\VeloTrace.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\velotrace\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\VeloTrace.exe"" ""%1"""
+
 [Run]
 Filename: "{app}\VeloTrace.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,VeloTrace}"; Flags: nowait postinstall skipifsilent
 

@@ -228,7 +228,12 @@ def package_electron(resources: Path, icon: Path, app_version: str) -> Path:
     npm, npx = ("npm.cmd", "npx.cmd") if IS_WIN else ("npm", "npx")
     run(npm, "ci", "--no-audit", "--no-fund", cwd=shell)
     target = "win32" if IS_WIN else "darwin"
-    mac_only = [] if IS_WIN else ["--app-bundle-id=io.github.velotrace.desktop"]
+    # --protocol writes the velotrace:// app link scheme into Info.plist; velotrace.iss registers it on Windows.
+    mac_only = (
+        []
+        if IS_WIN
+        else ["--app-bundle-id=io.github.velotrace.desktop", "--protocol=velotrace", "--protocol-name=VeloTrace"]
+    )
     run(
         npx,
         "--no-install",

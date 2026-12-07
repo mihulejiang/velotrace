@@ -41,7 +41,7 @@ Uninstalling keeps the data folder. To back it up, quit VeloTrace and copy the w
 
 ## Using it with VeloCut
 
-When VeloCut's desktop app runs on the same computer, the two find each other without configuration; see [VeloCut highlight clips and browser bridge](../integrate/velocut-bridge.md#desktop-apps).
+When VeloCut's desktop app runs on the same computer, the two find each other without configuration; see [VeloCut highlight clips and browser bridge](../integrate/velocut-bridge.md#desktop-apps). Links between the two apps open in the other app's window.
 
 ## Desktop mode
 

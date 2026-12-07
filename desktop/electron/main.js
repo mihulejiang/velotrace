@@ -1,6 +1,8 @@
 // VeloTrace desktop shell: runs desktop/launcher.py (private PostgreSQL + API) and shows the app in a native window.
 const { app, BrowserWindow, Menu, dialog, nativeTheme, session, shell } = require('electron')
 const { spawn } = require('node:child_process')
+const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const readline = require('node:readline')
 
@@ -9,6 +11,10 @@ const isWin = process.platform === 'win32'
 const SHUTDOWN_TIMEOUT_MS = 60_000
 // Permissions the frontend needs: navigator.clipboard.writeText. Everything else is denied.
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write'])
+// App links between the desktop apps: `<scheme>://open?path=<path>`; the same protocol lives in the VeloCut shell.
+// Packaged builds register the scheme (build.py on macOS, velotrace.iss on Windows); unpacked dev runs do not.
+const SCHEME = 'velotrace'
+const PEER = 'velocut'
 
 // `~/Library/Application Support/VeloTrace` (macOS) is also the backend data root, so Chromium's profile goes below it.
 app.setPath('userData', path.join(app.getPath('appData'), 'VeloTrace', 'window'))
@@ -17,6 +23,7 @@ let backend = null // launcher child process
 let ready = null // {url, data_dir} from the launcher's ready line
 let win = null
 let shuttingDown = false
+let pendingPath = null // app link path received before the backend was ready
 
 // Packaged: the bundled Python and app under Resources/velotrace. Unpacked: the repo checkout and its backend venv.
 function launcherCommand() {
@@ -75,7 +82,86 @@ function startBackend() {
   })
 }
 
-function createWindow() {
+// The shared instance registry, as in backend/app/core/instance_registry.py.
+function registryDir() {
+  const override = (process.env.VELO_REGISTRY_DIR || '').trim()
+  if (override) return override.replace(/^~(?=$|[\\/])/, os.homedir())
+  if (isMac) return path.join(os.homedir(), 'Library', 'Application Support', 'Velo', 'instances')
+  if (isWin) {
+    return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Velo', 'instances')
+  }
+  return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'Velo', 'instances')
+}
+
+// Port of an http URL on 127.0.0.1 or localhost (the two count as the same host), else null.
+function loopbackPort(url) {
+  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname)) return null
+  return url.port || '80'
+}
+
+// The peer's app link for a URL its desktop backend serves (per its registry record), else null.
+function appLinkFor(target) {
+  const port = loopbackPort(target)
+  if (!port || target.origin === new URL(ready.url).origin) return null
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(registryDir(), `${PEER}.json`), 'utf8'))
+    if (record?.format !== 'velo.instance' || record.format_version !== 1 || record.app !== PEER) return null
+    if (typeof record.url !== 'string' || !/^http:\/\/(127\.0\.0\.1|localhost):/.test(record.url)) return null
+    if (loopbackPort(new URL(record.url)) !== port) return null
+  } catch {
+    return null
+  }
+  return `${PEER}://open?path=${encodeURIComponent(target.pathname + target.search + target.hash)}`
+}
+
+// Opens a URL outside the window: in the peer app when it serves the URL (browser if that fails), else in the
+// system browser or mail client when its protocol is allowed.
+function openOutside(url, protocols) {
+  const target = new URL(url)
+  const link = appLinkFor(target)
+  if (link) shell.openExternal(link).catch(() => shell.openExternal(url))
+  else if (protocols.includes(target.protocol)) shell.openExternal(url)
+}
+
+// The path of a `velotrace://open?path=...` link, or null. API paths are refused: any web page can fire a link.
+function appLinkPath(link) {
+  let url
+  try {
+    url = new URL(link)
+  } catch {
+    return null
+  }
+  if (url.protocol !== `${SCHEME}:` || url.host !== 'open') return null
+  const linkPath = url.searchParams.get('path')
+  if (typeof linkPath !== 'string' || !linkPath.startsWith('/')) return null
+  if (linkPath.startsWith('//') || linkPath.startsWith('/\\')) return null
+  if (linkPath === '/api' || linkPath.startsWith('/api/')) return null
+  return linkPath
+}
+
+// Shows an app link's path in the window, or keeps it for the first window while the backend starts.
+function handleAppLink(link) {
+  const linkPath = appLinkPath(link)
+  if (!linkPath) return console.error(`Ignoring app link: ${link}`)
+  if (!ready || !app.isReady()) {
+    pendingPath = linkPath
+    return
+  }
+  const url = new URL(ready.url).origin + linkPath
+  if (!win) return createWindow(url)
+  win.loadURL(url)
+  showWindow()
+}
+
+// The first window's URL: a pending app link's path, unless the launcher sent first-run setup (/onboarding).
+function startUrl() {
+  const start = new URL(ready.url)
+  const url = pendingPath && start.pathname !== '/onboarding' ? start.origin + pendingPath : ready.url
+  pendingPath = null
+  return url
+}
+
+function createWindow(url = ready.url) {
   const origin = new URL(ready.url).origin
   win = new BrowserWindow({
     width: 1440,
@@ -93,18 +179,17 @@ function createWindow() {
   win.on('closed', () => {
     win = null
   })
-  // Only the backend origin loads in the window; other links open in the system browser or mail client.
+  // Only the backend origin loads in the window; other links open in VeloCut, the system browser or mail client.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (['http:', 'https:', 'mailto:'].includes(new URL(url).protocol)) shell.openExternal(url)
+    openOutside(url, ['http:', 'https:', 'mailto:'])
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (event, url) => {
-    const target = new URL(url)
-    if (target.origin === origin) return
+    if (new URL(url).origin === origin) return
     event.preventDefault()
-    if (['http:', 'https:'].includes(target.protocol)) shell.openExternal(url)
+    openOutside(url, ['http:', 'https:'])
   })
-  win.loadURL(ready.url)
+  win.loadURL(url)
 }
 
 function showWindow() {
@@ -158,7 +243,19 @@ app.on('before-quit', (event) => {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', showWindow)
+  // An app link arrives as a command-line argument (Windows, or any platform by hand): on first launch in
+  // process.argv, later in the second instance's argv. macOS delivers it through open-url, also before ready.
+  const linkArg = (argv) => argv.find((arg) => arg.startsWith(`${SCHEME}://`))
+  app.on('second-instance', (_event, argv) => {
+    const link = linkArg(argv)
+    if (link) handleAppLink(link)
+    else showWindow()
+  })
+  app.on('open-url', (event, url) => {
+    event.preventDefault()
+    handleAppLink(url)
+  })
+  if (linkArg(process.argv)) handleAppLink(linkArg(process.argv))
   // macOS keeps the app and backend running without windows; the Dock icon reopens the window.
   app.on('activate', showWindow)
   app.on('window-all-closed', () => {
@@ -171,6 +268,6 @@ if (!app.requestSingleInstanceLock()) {
     })
     await backendReady
     buildMenu()
-    createWindow()
+    if (!win) createWindow(startUrl())
   })
 }
