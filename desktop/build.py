@@ -1,18 +1,21 @@
 """Build the VeloTrace desktop package for the platform this runs on.
 
-macOS: ``build/desktop/VeloTrace-<version>-macos-<arch>.dmg`` (an ``.app`` that lives in the menu bar).
+macOS: ``build/desktop/VeloTrace-<version>-macos-<arch>.dmg``.
 Windows: ``build/desktop/VeloTrace-<version>-windows-x64-setup.exe`` (Inno Setup, per-user install, no admin).
 
-The package carries its own Python (python-build-standalone via uv), the backend's locked dependencies, the built
-frontend, a private PostgreSQL (zonky embedded-postgres-binaries) and libmagic. Nothing is installed system-wide.
+The app is an Electron shell (``desktop/electron``, packaged with @electron/packager) that shows VeloTrace in its own
+window. Its ``resources/velotrace`` folder carries its own Python (python-build-standalone via uv), the backend's locked
+dependencies, the built frontend, a private PostgreSQL (zonky embedded-postgres-binaries) and libmagic. Nothing is
+installed system-wide.
 
 Usage::
 
     python3 desktop/build.py [--skip-frontend]
 
-Needs ``uv`` and ``npm`` on PATH. macOS also needs the Xcode command line tools: libmagic is compiled from its official
-source for macOS 14, nothing is installed system-wide. Windows needs Inno Setup's ``iscc`` and ``LIBMAGIC_DIR`` pointing at an MSYS2 ``mingw64`` prefix with the
-``mingw-w64-x86_64-file`` package (``bin/libmagic-1.dll`` and ``share/misc/magic.mgc``).
+Needs ``uv`` and ``npm`` on PATH (npm also installs Electron for the shell). macOS also needs the Xcode command line
+tools: libmagic is compiled from its official source for macOS 14, nothing is installed system-wide. Windows needs Inno
+Setup's ``iscc`` and ``LIBMAGIC_DIR`` pointing at an MSYS2 ``mingw64`` prefix with the ``mingw-w64-x86_64-file`` package
+(``bin/libmagic-1.dll`` and ``share/misc/magic.mgc``).
 """
 
 from __future__ import annotations
@@ -111,7 +114,6 @@ def install_dependencies(python: Path) -> None:
     ).stdout
     requirements.write_text(exported, encoding="utf-8")
     run(*UV, "pip", "install", "--python", python, "--no-cache", "-r", requirements)
-    run(*UV, "pip", "install", "--python", python, "--no-cache", "pystray>=0.19.5")
 
 
 def copy_app(app: Path, app_version: str) -> None:
@@ -205,7 +207,7 @@ def fetch_libmagic(vendor: Path) -> None:
     shutil.copytree(source / "share" / "misc", target / "share" / "misc")
 
 
-def make_icons(python: Path, desktop_out: Path) -> None:
+def make_icons(python: Path) -> Path:
     """Render the app icon (.icns on macOS, .ico on Windows) from ``desktop/icon.png`` with the bundled Pillow."""
     logo = ROOT / "desktop" / "icon.png"
     script = (
@@ -215,50 +217,58 @@ def make_icons(python: Path, desktop_out: Path) -> None:
         "canvas.paste(img, ((side - img.width) // 2, (side - img.height) // 2))\n"
         "canvas.resize((1024, 1024)).save(sys.argv[2])\n"
     )
-    target = desktop_out / ("velotrace.ico" if IS_WIN else "velotrace.icns")
+    target = OUT / ("velotrace.ico" if IS_WIN else "velotrace.icns")
     run(python, "-c", script, logo, target)
+    return target
 
 
-def package_mac(stage: Path, app_version: str) -> Path:
-    bundle = OUT / "VeloTrace.app"
-    contents = bundle / "Contents"
-    (contents / "MacOS").mkdir(parents=True)
-    shutil.move(str(stage), contents / "Resources")
-    make_icons(contents / "Resources" / "python" / "bin" / "python3", contents / "Resources")
-    # A native executable: macOS cannot tell a shell script's architecture and would ask for Rosetta.
-    launcher = contents / "MacOS" / "VeloTrace"
-    run("clang", "-O2", "-arch", arch(), "-mmacosx-version-min=14.0", "-o", launcher, ROOT / "desktop" / "macos_launcher.c")
-    (contents / "Info.plist").write_text(
-        f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>VeloTrace</string>
-  <key>CFBundleDisplayName</key><string>VeloTrace</string>
-  <key>CFBundleIdentifier</key><string>io.github.velotrace.desktop</string>
-  <key>CFBundleVersion</key><string>{app_version}</string>
-  <key>CFBundleShortVersionString</key><string>{app_version}</string>
-  <key>CFBundleExecutable</key><string>VeloTrace</string>
-  <key>CFBundleIconFile</key><string>velotrace.icns</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>LSUIElement</key><true/>
-  <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-""",
-        encoding="utf-8",
+def package_electron(resources: Path, icon: Path, app_version: str) -> Path:
+    """Package the Electron shell, move ``resources`` into it as ``velotrace``; return the packaged folder."""
+    shell = ROOT / "desktop" / "electron"
+    npm, npx = ("npm.cmd", "npx.cmd") if IS_WIN else ("npm", "npx")
+    run(npm, "ci", "--no-audit", "--no-fund", cwd=shell)
+    target = "win32" if IS_WIN else "darwin"
+    mac_only = [] if IS_WIN else ["--app-bundle-id=io.github.velotrace.desktop"]
+    run(
+        npx,
+        "--no-install",
+        "electron-packager",
+        shell,
+        "VeloTrace",
+        f"--platform={target}",
+        f"--arch={arch()}",
+        f"--app-version={app_version}",
+        *mac_only,
+        f"--icon={icon}",
+        "--asar",
+        f"--out={OUT / 'packager'}",
+        "--overwrite",
+        cwd=shell,
     )
+    app_dir = OUT / "packager" / f"VeloTrace-{target}-{arch()}"
+    # Moved rather than passed as --extra-resource: packager copies with fs.cp, which rewrites the relative symlinks in
+    # the Python and libmagic trees to absolute paths into this build folder.
+    resources_dir = app_dir / "resources" if IS_WIN else app_dir / "VeloTrace.app" / "Contents" / "Resources"
+    shutil.move(resources, resources_dir / "velotrace")
+    return app_dir
+
+
+def package_mac(app_dir: Path, app_version: str) -> Path:
+    bundle = app_dir / "VeloTrace.app"
+    # The bundled libmagic is built for macOS 14, above Electron's own minimum.
+    run("plutil", "-replace", "LSMinimumSystemVersion", "-string", "14.0", bundle / "Contents" / "Info.plist")
     run("codesign", "--force", "--deep", "--sign", "-", bundle)  # ad-hoc: arm64 code must carry a signature
     dmg = OUT / f"VeloTrace-{app_version}-macos-{arch()}.dmg"
     run("hdiutil", "create", "-volname", "VeloTrace", "-srcfolder", bundle, "-ov", "-format", "UDZO", dmg)
     return dmg
 
 
-def package_windows(stage: Path, app_version: str) -> Path:
-    make_icons(stage / "python" / "python.exe", stage)
+def package_windows(app_dir: Path, icon: Path, app_version: str) -> Path:
     run(
         "iscc",
         f"/DAppVersion={app_version}",
-        f"/DStageDir={stage}",
+        f"/DAppDir={app_dir}",
+        f"/DIconFile={icon}",
         f"/DOutputDir={OUT}",
         ROOT / "desktop" / "velotrace.iss",
     )
@@ -279,14 +289,16 @@ def main() -> int:
     OUT.mkdir(parents=True)
     if not args.skip_frontend:
         build_frontend()
-    stage = OUT / "stage"
-    python = stage_python(stage / "python")
+    resources = OUT / "stage" / "velotrace"
+    python = stage_python(resources / "python")
     install_dependencies(python)
-    copy_app(stage / "app", app_version)
-    vendor = stage / "app" / "desktop" / "vendor"
+    copy_app(resources / "app", app_version)
+    vendor = resources / "app" / "desktop" / "vendor"
     fetch_postgres(vendor)
     fetch_libmagic(vendor)
-    artifact = package_mac(stage, app_version) if IS_MAC else package_windows(stage, app_version)
+    icon = make_icons(python)
+    app_dir = package_electron(resources, icon, app_version)
+    artifact = package_mac(app_dir, app_version) if IS_MAC else package_windows(app_dir, icon, app_version)
     print(f"Built {artifact}", flush=True)
     return 0
 

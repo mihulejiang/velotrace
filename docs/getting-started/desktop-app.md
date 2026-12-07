@@ -1,6 +1,10 @@
 # Desktop app (macOS and Windows)
 
-The desktop app runs VeloTrace on one computer for one rider, with no Docker, domain or reverse proxy. Everything stays on that computer: the app starts its own PostgreSQL and the API on `127.0.0.1`, and opens VeloTrace in your default browser. A menu bar (macOS) or tray (Windows) icon offers **Open**, **Open data folder** and **Quit**.
+The desktop app runs VeloTrace on one computer for one rider, with no Docker, domain or reverse proxy. Everything stays on that computer: the app starts its own PostgreSQL and the API on `127.0.0.1`, and shows VeloTrace in its own window with a Dock (macOS) or taskbar (Windows) icon. There is no menu bar or tray icon.
+
+- **Open Data Folder** is in the **File** menu. On Windows the window's menu bar is hidden; press Alt to show it.
+- **macOS.** Closing the window keeps VeloTrace running; click the Dock icon to open it again. **VeloTrace → Quit VeloTrace** (Cmd+Q) stops it.
+- **Windows.** Closing the window quits VeloTrace.
 
 ## Install
 
@@ -18,7 +22,7 @@ The installers are not code-signed, so the system warns on first launch:
 
 ## First start
 
-On the first start the app creates the database and opens the onboarding page with its one-time token already filled in; create your account there. The token is also written to `logs/` in the data folder. From then on the app signs you in to that account automatically (see [Desktop mode](#desktop-mode)).
+On the first start the app creates the database and a local account named after your computer user, then opens VeloTrace; there is no sign-up or sign-in. From then on it signs you in to that account automatically (see [Desktop mode](#desktop-mode)). Should creating the account fail, the window opens the onboarding page with its one-time token already filled in; the token is also written to `logs/` in the data folder.
 
 The app listens on port 8080, or the next free port if 8080 is taken.
 
@@ -30,6 +34,8 @@ The app listens on port 8080, or the next free port if 8080 is taken.
 | Windows | `%LOCALAPPDATA%\VeloTrace` |
 
 It holds `pgdata/` (the database), `data/` (activity files and media), `logs/`, `backups/` and `secrets.json` (the generated keys; keep it private). To use another folder, set `data_dir` in `launcher.json` in the default location, or set the `VELOTRACE_DATA_DIR` environment variable.
+
+The window's own data (cookies and cache) lives in a `window/` subfolder of the default location: `~/Library/Application Support/VeloTrace/window` on macOS and `%APPDATA%\VeloTrace\window` on Windows (the roaming `AppData`, not `%LOCALAPPDATA%`).
 
 Uninstalling keeps the data folder. To back it up, quit VeloTrace and copy the whole folder. When a new version starts on an older database, it first copies `pgdata/` to `backups/` and keeps the three most recent copies.
 

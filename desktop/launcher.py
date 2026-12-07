@@ -1,10 +1,13 @@
-"""VeloTrace desktop launcher: runs a private PostgreSQL and the API on loopback, registers the instance, opens the
-browser and offers Open / Quit in the system tray.
+"""VeloTrace desktop launcher: runs a private PostgreSQL and the API on loopback and registers the instance.
+
+By default it opens the browser and runs until SIGINT / SIGTERM. With ``--shell`` (started by the Electron shell) it
+opens no browser, writes one JSON line ``{"event": "ready", "url": ..., "data_dir": ...}`` to stdout once the API
+serves, and stops when its stdin reaches EOF (or on SIGINT / SIGTERM).
 
 Source run (after a frontend build with ``VELOTRACE_DESKTOP=1``; PostgreSQL and libmagic come from
 ``desktop/vendor/`` or from ``VELOTRACE_PG_DIR`` / ``VELOTRACE_LIBMAGIC_DIR``)::
 
-    backend/.venv/bin/python desktop/launcher.py
+    backend/.venv/bin/python desktop/launcher.py [--shell]
 
 Data directory, in order: ``VELOTRACE_DATA_DIR``; ``data_dir`` in ``<app data>/VeloTrace/launcher.json``;
 ``<app data>/VeloTrace`` (``~/Library/Application Support`` on macOS, ``%LOCALAPPDATA%`` on Windows). It holds
@@ -47,9 +50,6 @@ DB_USER = "velotrace"
 DB_NAME = "velotrace"
 BACKUPS_KEPT = 3
 EXE = ".exe" if os.name == "nt" else ""
-
-_TRAY: dict[str, Any] = {"icon": None}
-
 
 # --------------------------------------------------------------------------- paths and settings
 
@@ -296,16 +296,7 @@ def system_timezone() -> str | None:
     return target.split("zoneinfo/", 1)[1] if "zoneinfo/" in target else None
 
 
-# --------------------------------------------------------------------------- tray and process lifecycle
-
-
-def open_folder(path: Path) -> None:
-    if sys.platform == "darwin":
-        subprocess.run(["open", str(path)], check=False)
-    elif os.name == "nt":
-        os.startfile(str(path))
-    else:
-        subprocess.run(["xdg-open", str(path)], check=False)
+# --------------------------------------------------------------------------- process lifecycle
 
 
 def redirect_output(log_dir: Path) -> None:
@@ -321,8 +312,6 @@ def redirect_output(log_dir: Path) -> None:
 def install_signal_handlers(stop: threading.Event) -> None:
     def _handler(_signum: int, _frame: Any) -> None:
         stop.set()
-        if _TRAY["icon"] is not None:
-            _TRAY["icon"].stop()
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
@@ -331,49 +320,45 @@ def install_signal_handlers(stop: threading.Event) -> None:
             pass
 
 
-def run_tray(url: str, data_dir: Path, stop: threading.Event) -> bool:
-    try:
-        import pystray
-        from PIL import Image
-    except ImportError:  # no tray backend on this system; run without it
-        return False
+def stop_on_stdin_eof(stdin: Any, stop: threading.Event) -> None:
+    """Set ``stop`` once the parent closes our stdin (the Electron shell does on quit, Windows included)."""
 
-    img = Image.open(Path(__file__).with_name("icon.png")).convert("RGBA").resize((64, 64), Image.LANCZOS)
+    def _watch() -> None:
+        try:
+            while stdin.read(65536):
+                pass
+        finally:
+            stop.set()
 
-    def _quit(icon: Any, _item: Any) -> None:
-        stop.set()
-        icon.stop()
+    threading.Thread(target=_watch, name="velotrace-stdin", daemon=True).start()
 
-    icon = pystray.Icon(
-        "VeloTrace",
-        img,
-        "VeloTrace",
-        menu=pystray.Menu(
-            pystray.MenuItem("打开 VeloTrace", lambda *_: webbrowser.open(url), default=True),
-            pystray.MenuItem("打开数据目录", lambda *_: open_folder(data_dir)),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("退出", _quit),
-        ),
-    )
-    _TRAY["icon"] = icon
-    icon.run()
-    return True
+
+def announce_ready(stdout: Any, url: str, data_dir: Path) -> None:
+    """Tell the Electron shell where the UI is: the only line written to the original stdout."""
+    stdout.write(json.dumps({"event": "ready", "url": url, "data_dir": str(data_dir)}) + "\n")
+    stdout.flush()
 
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    no_browser = "--no-browser" in args
-    no_tray = "--no-tray" in args
+    shell = "--shell" in args
+    # Captured before redirect_output: the shell reads the ready line from stdout and closes stdin to stop us.
+    shell_stdin, shell_stdout = sys.stdin, sys.stdout
 
     sys.path.insert(0, str(BACKEND_APP))
     import core.instance_registry as core_instance_registry  # reads no settings: env is not ready yet
 
     existing = core_instance_registry.read_instance("velotrace")
     if existing:
-        if not no_browser:
+        if shell:
+            announce_ready(shell_stdout, existing["url"], resolve_data_dir())
+        else:
             webbrowser.open(existing["url"])
         return 0
 
+    stop = threading.Event()
+    if shell:  # watched from the start, so quitting the shell during startup stops us right after the API is up
+        stop_on_stdin_eof(shell_stdin, stop)
     data_dir = resolve_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
     log_dir = data_dir / "logs"
@@ -451,21 +436,22 @@ def main(argv: list[str] | None = None) -> int:
         if setup_token:
             print(f"First run: finish setup at {start_url}", flush=True)
 
-        stop = threading.Event()
         install_signal_handlers(stop)
         try:
-            if not no_browser:
+            if shell:
+                announce_ready(shell_stdout, start_url, data_dir)
+            else:
                 webbrowser.open(start_url)
-            if no_tray or not run_tray(url, data_dir, stop):
-                while not stop.wait(0.5) and worker.is_alive():
-                    pass
+            while not stop.wait(0.5) and worker.is_alive():
+                pass
         finally:
             core_instance_registry.remove_instance("velotrace")
             server.should_exit = True
             worker.join(timeout=30)
     finally:
         pg.stop()
-    return 0
+    # Non-zero when the API died on its own, so the shell does not take it for a handover to a running instance.
+    return 0 if stop.is_set() else 1
 
 
 if __name__ == "__main__":

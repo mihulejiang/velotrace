@@ -1,4 +1,5 @@
-; VeloTrace desktop installer (Inno Setup 6). Built by desktop/build.py, which passes AppVersion, StageDir and OutputDir.
+; VeloTrace desktop installer (Inno Setup 6). Built by desktop/build.py, which passes AppVersion, AppDir (the
+; @electron/packager output folder), IconFile and OutputDir.
 ; Per-user install without admin rights. User data lives in %LOCALAPPDATA%\VeloTrace and is kept on uninstall.
 
 #ifndef AppVersion
@@ -16,13 +17,13 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#OutputDir}
 OutputBaseFilename=VeloTrace-{#AppVersion}-windows-x64-setup
-SetupIconFile={#StageDir}\velotrace.ico
-UninstallDisplayIcon={app}\velotrace.ico
+SetupIconFile={#IconFile}
+UninstallDisplayIcon={app}\VeloTrace.exe
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-LicenseFile={#StageDir}\app\LICENSE
+LicenseFile={#AppDir}\resources\velotrace\app\LICENSE
 CloseApplications=yes
 
 [Languages]
@@ -34,16 +35,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "Start VeloTrace when I sign in to Windows"; Flags: unchecked
 
 [Files]
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\VeloTrace"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\velotrace.ico"
-Name: "{autodesktop}\VeloTrace"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; IconFilename: "{app}\velotrace.ico"; Tasks: desktopicon
-Name: "{userstartup}\VeloTrace"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"" --no-browser"; WorkingDir: "{app}"; IconFilename: "{app}\velotrace.ico"; Tasks: autostart
+Name: "{group}\VeloTrace"; Filename: "{app}\VeloTrace.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\VeloTrace"; Filename: "{app}\VeloTrace.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userstartup}\VeloTrace"; Filename: "{app}\VeloTrace.exe"; WorkingDir: "{app}"; Tasks: autostart
 
 [Run]
-Filename: "{app}\python\pythonw.exe"; Parameters: "-I ""{app}\app\desktop\launcher.py"""; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,VeloTrace}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\VeloTrace.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,VeloTrace}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\python"
-Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\resources"

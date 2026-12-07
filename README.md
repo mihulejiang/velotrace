@@ -57,7 +57,7 @@ VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同
 
 ## 桌面版（macOS / Windows）
 
-单人本机使用可以不装 Docker：桌面版自带 PostgreSQL，只监听 `127.0.0.1`，数据都留在本机，并能自动发现同机运行的 VeloCut 桌面版。安装包在 [Releases](https://github.com/mihulejiang/velotrace/releases)，安装、首次启动与数据位置见 [项目主页 · 下载](https://mihulejiang.github.io/velotrace/#download)。安装包未做代码签名；Windows 端尚未实测。
+单人本机使用可以不装 Docker：桌面版在自己的窗口中运行，自带 PostgreSQL，只监听 `127.0.0.1`，数据都留在本机，并能自动发现同机运行的 VeloCut 桌面版。安装包在 [Releases](https://github.com/mihulejiang/velotrace/releases)，安装、首次启动与数据位置见 [项目主页 · 下载](https://mihulejiang.github.io/velotrace/#download)。安装包未做代码签名；Windows 端尚未实测。
 
 ---
 

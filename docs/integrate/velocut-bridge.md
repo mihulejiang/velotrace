@@ -65,4 +65,4 @@ The desktop builds of VeloTrace and VeloCut (see [Desktop app](../getting-starte
 
 - **Reading it.** A reader accepts an entry only when `format` and `format_version` match, `url` and `health_url` are on a loopback host, and the health URL answers in time with the same `app`. VeloTrace answers on `GET /api/v1/desktop/status` and VeloCut on `GET /api/bridge/status`. A stale entry (the app crashed) fails the health check and is ignored.
 - **Precedence.** An explicit `VELOCUT_URL` (VeloTrace) or `VELOTRACE_URL` (VeloCut) wins over the registry. VeloTrace reads the registry on each load of the generated `/env.js`, so a VeloCut started later shows up after a page reload; VeloCut reads it whenever it talks to VeloTrace.
-- **The same single-instance check.** Each app also reads its own entry before starting; when a healthy instance already runs, a second start only opens the browser on it.
+- **The same single-instance check.** Each app also reads its own entry before starting; when a healthy instance already runs, a second start shows that instance instead of starting another.
