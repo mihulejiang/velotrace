@@ -304,8 +304,7 @@ class TestCalculateNP:
         start = datetime(2026, 11, 28, 8, 0, 0)
         # 5-second smart recording: 30 s at 400 W then 30 s at 100 W
         data = [
-            {"time": (start + timedelta(seconds=5 * i)).isoformat(), "power": 400 if i < 6 else 100}
-            for i in range(12)
+            {"time": (start + timedelta(seconds=5 * i)).isoformat(), "power": 400 if i < 6 else 100} for i in range(12)
         ]
         result = calculate_np(data)
         assert 250.0 < result < 340.0

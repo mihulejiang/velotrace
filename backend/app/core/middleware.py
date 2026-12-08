@@ -281,9 +281,7 @@ class CookieRouteOriginMiddleware(BaseHTTPMiddleware):
             is_local_sign_in = path == f"{core_config.ROOT_PATH}/auth/local-sign-in"
 
             if (
-                is_cookie_route
-                and is_web_client
-                and (origin not in allowed_origins or sec_fetch_site == "cross-site")
+                is_cookie_route and is_web_client and (origin not in allowed_origins or sec_fetch_site == "cross-site")
             ) or (
                 is_local_sign_in
                 and (
