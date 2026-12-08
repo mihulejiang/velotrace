@@ -47,6 +47,7 @@ Provides:
 import json
 import logging
 import logging.handlers
+import re
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -173,6 +174,32 @@ class WebSocketKeepaliveFilter(logging.Filter):
 
 # Shared instance so repeated ``setup_main_logger`` calls attach it once.
 _WEBSOCKET_KEEPALIVE_FILTER = WebSocketKeepaliveFilter()
+
+
+_WS_TICKET_PATTERN = re.compile(r"([?&]ticket=)[^&\s\"'<>]+", re.IGNORECASE)
+
+
+class TicketRedactionFilter(logging.Filter):
+    """Redact single-use WebSocket ``ticket=...`` query values before a record is formatted."""
+
+    @staticmethod
+    def _redact(value: object) -> object:
+        if isinstance(value, str) and "ticket=" in value.lower():
+            return _WS_TICKET_PATTERN.sub(r"\1[REDACTED]", value)
+        return value
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str) and "ticket=" in record.msg.lower():
+            record.msg = _WS_TICKET_PATTERN.sub(r"\1[REDACTED]", record.msg)
+        if record.args:
+            if isinstance(record.args, tuple):
+                record.args = tuple(self._redact(arg) for arg in record.args)
+            elif isinstance(record.args, dict):
+                record.args = {k: self._redact(v) for k, v in record.args.items()}
+        return True
+
+
+_TICKET_REDACTION_FILTER = TicketRedactionFilter()
 
 
 # Attributes always present on a LogRecord — excluded from the extra
@@ -417,6 +444,7 @@ def _build_handlers(log_level: int) -> list[logging.Handler]:
         handler.setFormatter(formatter)
         handler.setLevel(log_level)
         handler.addFilter(RequestIdFilter())
+        handler.addFilter(_TICKET_REDACTION_FILTER)
         return handler
 
     # Treat both "production" and "demo" as deployed
@@ -552,5 +580,9 @@ def setup_main_logger() -> logging.Logger:
         uvicorn_logger.removeFilter(_WEBSOCKET_KEEPALIVE_FILTER)
     else:
         uvicorn_logger.addFilter(_WEBSOCKET_KEEPALIVE_FILTER)
+    for uv_name in ("uvicorn.error", "uvicorn.access"):
+        uv_logger = logging.getLogger(uv_name)
+        if _TICKET_REDACTION_FILTER not in uv_logger.filters:
+            uv_logger.addFilter(_TICKET_REDACTION_FILTER)
 
     return main_logger

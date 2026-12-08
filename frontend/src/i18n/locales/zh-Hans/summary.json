@@ -45,6 +45,7 @@
     "description": "加载您的统计数据时出错。请检查网络连接后重试。",
     "retry": "重试"
   },
+  "perfTruncated": "本期之最与单次表现图表仅展示前 {shown} / {total} 次骑行。",
   "charts": {
     "trendTitle": "周期多维趋势",
     "toggleKind": "切换柱状图或折线图",

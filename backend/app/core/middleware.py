@@ -165,8 +165,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             # cannot decode iPhone photos natively; it allows no JavaScript eval.
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; "
-                f"img-src 'self' data: blob: {tile_domains_str}{blob_src} "
-                "https://fastapi.tiangolo.com; "
+                f"img-src 'self' data: blob: {tile_domains_str}{blob_src}; "
                 "style-src 'self'; "
                 "script-src 'self' 'wasm-unsafe-eval'; "
                 "worker-src 'self' blob:; "
@@ -271,22 +270,33 @@ class CookieRouteOriginMiddleware(BaseHTTPMiddleware):
         Raises:
             Exception: Propagates downstream request errors.
         """
-        if (
-            request.method == "POST"
-            and request.url.path in (f"{core_config.ROOT_PATH}/auth/refresh", f"{core_config.ROOT_PATH}/auth/logout")
-            and request.headers.get("X-Client-Type") == "web"
-            and (
-                request.headers.get("Origin") not in request.app.state.cors_allow_origins
-                or request.headers.get("Sec-Fetch-Site") == "cross-site"
-            )
-        ):
-            return core_exceptions.build_problem_response(
-                request=request,
-                status_code=status.HTTP_403_FORBIDDEN,
-                code="permission-denied",
-                title="Forbidden",
-                detail="Origin not allowed",
-            )
+        if request.method == "POST":
+            path = request.url.path
+            origin = request.headers.get("Origin")
+            sec_fetch_site = request.headers.get("Sec-Fetch-Site")
+            is_web_client = request.headers.get("X-Client-Type") == "web"
+            allowed_origins = request.app.state.cors_allow_origins
+
+            is_cookie_route = path in (f"{core_config.ROOT_PATH}/auth/refresh", f"{core_config.ROOT_PATH}/auth/logout")
+            is_local_sign_in = path == f"{core_config.ROOT_PATH}/auth/local-sign-in"
+
+            if (
+                is_cookie_route and is_web_client and (origin not in allowed_origins or sec_fetch_site == "cross-site")
+            ) or (
+                is_local_sign_in
+                and (
+                    sec_fetch_site == "cross-site"
+                    or (origin is not None and origin not in allowed_origins)
+                    or (is_web_client and origin is None)
+                )
+            ):
+                return core_exceptions.build_problem_response(
+                    request=request,
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    code="permission-denied",
+                    title="Forbidden",
+                    detail="Origin not allowed",
+                )
 
         return await call_next(request)
 

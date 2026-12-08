@@ -4,7 +4,7 @@ import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemet
 
 import { deleteClips, loadClips, saveClips, type StoredClip } from '../services/clipStore'
 import type { ClipSound } from '../utils/filmAudio'
-import { ClipFrames, decodeClipAudio, readClipSource } from '../utils/filmClipMedia'
+import { ClipFrames, clipSourceId, decodeClipAudio, readClipSource } from '../utils/filmClipMedia'
 import {
   alignClips,
   clipInPoint,
@@ -97,12 +97,26 @@ export function useFilmClips(options: {
         ),
   )
   const sourcesById = computed(() => new Map(sources.value.map((s) => [s.id, s])))
+  const nameCounts = computed(() => {
+    const counts = new Map<string, number>()
+    for (const s of sources.value) counts.set(s.name, (counts.get(s.name) ?? 0) + 1)
+    return counts
+  })
+  /** Legacy pre-`clipSourceId` key (`file.name`) when that filename is unique among loaded clips. */
+  function legacyKeyFor(source: FilmClipSource | undefined): string | null {
+    return source && nameCounts.value.get(source.name) === 1 ? source.name : null
+  }
 
   /** How long a clip plays: the user's length, else its default. */
   function lengthOf(id: string): number {
     const override = options.lengthOverrides.value[`clip-${id}`]
     if (override !== undefined) return override
     const source = sourcesById.value.get(id)
+    const legacy = legacyKeyFor(source)
+    if (legacy !== null) {
+      const legacyOverride = options.lengthOverrides.value[`clip-${legacy}`]
+      if (legacyOverride !== undefined) return legacyOverride
+    }
     return source
       ? defaultClipLength(source, options.lengthS.value, options.budgetS.value)
       : options.lengthS.value
@@ -117,7 +131,12 @@ export function useFilmClips(options: {
         lengthOf: (c) => lengthOf(c.source.id),
       })
     }
-    return aligned.value.filter((c) => c.status === 'ok' && picks.includes(c.source.id))
+    return aligned.value.filter((c) => {
+      if (c.status !== 'ok') return false
+      if (picks.includes(c.source.id)) return true
+      const legacy = legacyKeyFor(c.source)
+      return legacy !== null && picks.includes(legacy)
+    })
   })
   const chosenIds = computed(() => new Set(chosen.value.map((c) => c.source.id)))
 
@@ -137,11 +156,15 @@ export function useFilmClips(options: {
   const events = computed<FilmEvent[]>(() =>
     chosen.value.map((clip) => {
       // A highlight is already cut to its shot: it plays from the start unless the user moves it.
+      const legacy = legacyKeyFor(clip.source)
+      const savedIn =
+        options.edits.value.inPoints[clip.source.id] ??
+        (legacy !== null ? options.edits.value.inPoints[legacy] : undefined)
       const inS = clipInPoint(
         clip,
         lengthOf(clip.source.id),
         rideDurationS.value,
-        options.edits.value.inPoints[clip.source.id] ?? (clip.source.highlight ? 0 : undefined),
+        savedIn ?? (clip.source.highlight ? 0 : undefined),
       )
       const rideTimeS = clip.rideStartS + inS
       return {
@@ -182,12 +205,13 @@ export function useFilmClips(options: {
       return withHighlight(s, highlight)
     })
     for (const file of list) {
-      if (!isVideo(file) || files.has(file.name)) continue
+      const id = clipSourceId(file)
+      if (!isVideo(file) || files.has(id)) continue
       try {
         const source = await readClipSource(file, options.timezone.value)
         const highlight = highlightsByName.get(file.name) ?? null
         next.push(highlight ? withHighlight(source, highlight) : source)
-        files.set(file.name, file)
+        files.set(source.id, file)
         changed.push({ file, highlight })
       } catch {
         // Not a readable video: skipped.

@@ -8,6 +8,7 @@ import type { ActivityMedia } from '@/features/activities/types'
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ErrorState } from '@/components/ui/error-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -69,7 +70,7 @@ const activityId = computed(() => {
   const raw = route.params.id
   return typeof raw === 'string' && isUuid(raw) ? raw.toLowerCase() : null
 })
-const { data: activity, isLoading } = useActivityQuery(activityId)
+const { data: activity, isLoading, isError, refetch } = useActivityQuery(activityId)
 const activityLoaded = computed(() => !!activity.value)
 const { data: streams } = useActivityStreamsQuery(activityId, activityLoaded)
 const { data: media } = useActivityMediaQuery(activityId)
@@ -285,8 +286,19 @@ const localPhotoUrl = ref<string | null>(null)
 const localInput = ref<HTMLInputElement | null>(null)
 const backgroundImage = ref<HTMLImageElement | null>(null)
 
+function resetRouteOverlay(): void {
+  routeOffset.value = { x: 0, y: 0 }
+  routeScale.value = 1
+  routeBearing.value = 0
+  routePitch.value = 55
+  routeExaggeration.value = 1.5
+  routeOpacity.value = 1
+}
+
 function onLocalPhoto(event: Event): void {
-  const file = (event.target as HTMLInputElement).files?.[0]
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
   if (!file) return
   if (localPhotoUrl.value) URL.revokeObjectURL(localPhotoUrl.value)
   localPhotoUrl.value = URL.createObjectURL(file)
@@ -357,9 +369,23 @@ function redraw(): void {
   if (bg) drawBackground(bg, width, height)
 }
 
-watch([content, size, textTheme, scrim, backgroundImage, backgroundColor, background], redraw, {
-  flush: 'post',
-})
+watch(
+  [
+    content,
+    size,
+    textTheme,
+    scrim,
+    backgroundImage,
+    backgroundColor,
+    background,
+    overlayCanvas,
+    backgroundCanvas,
+  ],
+  redraw,
+  {
+    flush: 'post',
+  },
+)
 
 onMounted(async () => {
   fontFamily.value =
@@ -456,6 +482,18 @@ const chip = (active: boolean) =>
     </div>
 
     <Skeleton v-if="isLoading" class="h-[60dvh] w-full rounded-card" />
+    <ErrorState
+      v-else-if="isError"
+      :title="t('activities.error.title')"
+      :description="t('activities.error.description')"
+      @retry="refetch"
+    >
+      <template #action="{ retry }">
+        <Button variant="outline" size="sm" @click="retry">{{
+          t('activities.error.retry')
+        }}</Button>
+      </template>
+    </ErrorState>
     <Card v-else-if="!activity" class="py-12 text-center text-body">{{
       t('poster.notFound')
     }}</Card>
@@ -465,7 +503,7 @@ const chip = (active: boolean) =>
       class="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start"
     >
       <!-- Preview: canvases at export resolution, scaled down by CSS. -->
-      <div class="flex justify-center">
+      <div class="flex justify-center lg:sticky lg:top-[4.25rem]">
         <div
           ref="previewBox"
           class="relative overflow-hidden rounded-card border border-border bg-muted"
@@ -690,11 +728,7 @@ const chip = (active: boolean) =>
                 <Move class="size-3.5" aria-hidden="true" />
                 {{ t('poster.route.dragHint') }}
               </p>
-              <Button
-                variant="ghost"
-                size="sm"
-                @click="((routeOffset = { x: 0, y: 0 }), (routeScale = 1), (routeBearing = 0))"
-              >
+              <Button variant="ghost" size="sm" @click="resetRouteOverlay">
                 {{ t('poster.route.reset') }}
               </Button>
             </div>

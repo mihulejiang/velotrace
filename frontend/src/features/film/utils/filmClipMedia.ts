@@ -19,6 +19,15 @@ function openInput(file: Blob): Input {
 }
 
 /**
+ * Builds a deterministic per-file clip id so identically named videos from different
+ * cameras or folders (e.g. `CLIP0001.MP4`) do not collide while keeping IndexedDB
+ * restore and persisted `clipPicks`/`clipIn` edits stable across reloads.
+ */
+export function clipSourceId(file: Pick<File, 'name' | 'size' | 'lastModified'>): string {
+  return `${file.name}::${file.size}::${file.lastModified}`
+}
+
+/**
  * Reads a clip's recording start, length, size, and whether this browser can decode it. The start
  * is the container's creation time (cameras write it in UTC), else the date and time in the name.
  *
@@ -40,7 +49,7 @@ export async function readClipSource(file: File, timezone: string | null): Promi
         ? created.getTime()
         : startFromFileName(file.name, timezone)
     return {
-      id: file.name,
+      id: clipSourceId(file),
       name: file.name,
       startMs,
       durationS,

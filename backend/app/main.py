@@ -361,7 +361,7 @@ def create_app() -> FastAPI:
         # The schema is served where the documentation pages are, and the published API reference holds it otherwise.
         openapi_url="/openapi.json" if is_development_or_demo else None,
         title="VeloTrace",
-        summary="VeloTrace API for cycling route visualization and activity tracking (based on VeloTrace)",
+        summary="VeloTrace API for cycling route visualization and activity tracking",
         servers=OPENAPI_SERVERS,
         openapi_tags=OPENAPI_TAGS,
         version=core_config.API_VERSION,
@@ -402,6 +402,8 @@ def create_app() -> FastAPI:
             "http://localhost:5174",
             core_config.settings.VELOTRACE_HOST,
         ]
+    elif core_config.settings.DESKTOP_MODE:
+        cors_allow_origins = core_desktop.desktop_cors_origins(core_config.settings.VELOTRACE_HOST)
     else:
         cors_allow_origins = [core_config.settings.VELOTRACE_HOST]
 

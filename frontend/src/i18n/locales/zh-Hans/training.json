@@ -75,5 +75,10 @@
     "source": "按{source}计算",
     "noLoad": "无法计算负荷：请在个人资料中设置 FTP 或最大心率。",
     "curveTitle": "功率曲线"
+  },
+  "error": {
+    "title": "无法加载训练数据",
+    "description": "加载训练指标时出现错误，请重试。",
+    "retry": "重试"
   }
 }

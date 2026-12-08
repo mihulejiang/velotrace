@@ -247,7 +247,7 @@ useRouteQueryReplacement(activitiesQueryState)
     -->
     <div class="grid gap-3 lg:grid-cols-[18rem_minmax(0,1fr)] lg:items-start">
       <!-- Controls rail: name search + type + date range filters. -->
-      <aside class="lg:sticky lg:top-6">
+      <aside class="lg:sticky lg:top-[4.25rem]">
         <Card class="flex flex-col gap-3">
           <div class="relative">
             <Search

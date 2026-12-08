@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   getApiBaseUrl,
   getBackendAssetUrl,
   getVelocutActivityUrl,
   getVelocutUrl,
+  refreshDesktopStatus,
 } from '@/services/runtime'
 
 describe('runtime backend configuration', () => {
@@ -55,9 +56,50 @@ describe('runtime VeloCut configuration', () => {
     )
   })
 
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('ignores a VELOCUT_URL that is not an http(s) URL', () => {
     window.env = { VELOCUT_URL: 'javascript:alert(1)' }
 
+    expect(getVelocutUrl()).toBeNull()
+  })
+
+  it('refreshes VELOCUT_URL dynamically from /desktop/status in desktop mode', async () => {
+    window.env = { DESKTOP: '1', VELOTRACE_HOST: 'http://127.0.0.1:9876' }
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({ ready: true, velocut_url: 'http://127.0.0.1:8765/' }), {
+        status: 200,
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const discovered = await refreshDesktopStatus()
+    expect(discovered).toBe('http://127.0.0.1:8765')
+    expect(getVelocutUrl()).toBe('http://127.0.0.1:8765')
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:9876/api/v1/desktop/status?include_peer=1',
+      expect.objectContaining({ cache: 'no-store' }),
+    )
+  })
+
+  it('clears stale VELOCUT_URL when desktop status reports VeloCut offline', async () => {
+    window.env = {
+      DESKTOP: '1',
+      VELOTRACE_HOST: 'http://127.0.0.1:9876',
+      VELOCUT_URL: 'http://127.0.0.1:8765',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ready: true, velocut_url: null }), { status: 200 }),
+        ),
+    )
+
+    expect(await refreshDesktopStatus()).toBeNull()
     expect(getVelocutUrl()).toBeNull()
   })
 })

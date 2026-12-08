@@ -48,6 +48,20 @@ class RidePackageActivity(BaseModel):
     average_power_w: int | None = Field(default=None, description="Average power in watts")
 
 
+class RidePackageAthlete(BaseModel):
+    """The rider's physiological references when known, so downstream tools avoid hardcoded defaults.
+
+    Attributes:
+        ftp: Functional threshold power in watts.
+        max_heart_rate: Maximum heart rate in beats per minute.
+        weight_kg: Body weight in kilograms.
+    """
+
+    ftp: int | None = Field(default=None, description="Functional threshold power in watts")
+    max_heart_rate: int | None = Field(default=None, description="Maximum heart rate in beats per minute")
+    weight_kg: float | None = Field(default=None, description="Body weight in kilograms")
+
+
 class RidePackagePoint(BaseModel):
     """One sample of the merged track: every stream's value at one moment, absent where a stream has none.
 
@@ -60,6 +74,7 @@ class RidePackagePoint(BaseModel):
         heart_rate_bpm: Heart rate.
         power_w: Power.
         cadence_rpm: Cadence.
+        temperature_c: Ambient temperature.
     """
 
     time: datetime = Field(description="When the sample was taken, in UTC")
@@ -70,6 +85,7 @@ class RidePackagePoint(BaseModel):
     heart_rate_bpm: float | None = Field(default=None, description="Heart rate in beats per minute")
     power_w: float | None = Field(default=None, description="Power in watts")
     cadence_rpm: float | None = Field(default=None, description="Cadence in revolutions per minute")
+    temperature_c: float | None = Field(default=None, description="Temperature in degrees Celsius")
 
 
 class RidePackage(BaseModel):
@@ -80,6 +96,7 @@ class RidePackage(BaseModel):
         format_version: The format version.
         web_url: Where the ride opens in VeloTrace.
         activity: The ride.
+        athlete: The rider's physiological references (FTP, max HR, weight) when known.
         points: The merged track, oldest first.
     """
 
@@ -87,4 +104,8 @@ class RidePackage(BaseModel):
     format_version: Literal[1] = Field(default=RIDE_PACKAGE_VERSION, description="Format version")
     web_url: str = Field(description="Where the ride opens in VeloTrace")
     activity: RidePackageActivity
+    athlete: RidePackageAthlete | None = Field(
+        default=None,
+        description="Rider physiological references (FTP, max HR, weight) when available",
+    )
     points: list[RidePackagePoint]

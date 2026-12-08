@@ -491,3 +491,23 @@ class TestSlowapiLimitExceededFilter:
         record = self._record("Rate limit storage unreachable - falling back to in-memory storage")
 
         assert core_logger._SlowapiLimitExceededFilter().filter(record) is True
+
+
+class TestTicketRedactionFilter:
+    """WebSocket authentication tickets in query strings are redacted before log records emit."""
+
+    def test_redacts_ticket_in_message_and_args(self):
+        flt = core_logger.TicketRedactionFilter()
+        record = logging.LogRecord(
+            name="uvicorn.access",
+            level=logging.INFO,
+            pathname="/f.py",
+            lineno=1,
+            msg='%s - "%s %s HTTP/1.1" %d',
+            args=("127.0.0.1", "GET", "/api/v1/ws?ticket=secret123&mode=1", 101),
+            exc_info=None,
+        )
+        assert flt.filter(record) is True
+        formatted = record.getMessage()
+        assert "secret123" not in formatted
+        assert "/api/v1/ws?ticket=[REDACTED]&mode=1" in formatted

@@ -66,10 +66,15 @@ class TestRideLoad:
             (_ride(date(2026, 11, 1), np=250), None, None),
             (_ride(date(2026, 11, 1), seconds=0, np=250), 250, 190),
             (_ride(date(2026, 11, 1), hr=150), None, 55),
+            (_ride(date(2026, 11, 1), hr=150), None, 65),  # 0.9 * 65 < resting_hr (60): would yield negative TSS
         ],
     )
     def test_no_load_without_what_either_method_needs(self, ride, ftp, max_hr):
         assert ride_load(ride, ftp=ftp, max_hr=max_hr, resting_hr=60) is None
+
+    def test_threshold_equal_to_resting_hr_returns_none_instead_of_zero_division(self):
+        # 0.9 * 70 == 63 == resting_hr -> threshold == 0; must not raise ZeroDivisionError.
+        assert ride_load(_ride(date(2026, 11, 1), hr=68), ftp=None, max_hr=70, resting_hr=63) is None
 
 
 class TestDailyLoads:

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
   Dialog,
   DialogContent,
@@ -39,6 +40,27 @@ const toasts = useToasts()
 const loading = ref(false)
 const episodes = shallowRef<VelocutEpisode[]>([])
 const sending = ref<string | null>(null)
+const pendingOverwrite = ref<VelocutEpisode | null>(null)
+const overwriteConfirmOpen = computed({
+  get: () => pendingOverwrite.value !== null,
+  set: (value: boolean) => {
+    if (!value) pendingOverwrite.value = null
+  },
+})
+
+function onPickEpisode(episode: VelocutEpisode): void {
+  if (episode.hasFilm) {
+    pendingOverwrite.value = episode
+    return
+  }
+  void send(episode)
+}
+
+function confirmOverwrite(): void {
+  const episode = pendingOverwrite.value
+  pendingOverwrite.value = null
+  if (episode) void send(episode)
+}
 
 function fail(error: unknown): void {
   const { key, detail } = bridgeErrorMessage(error)
@@ -74,6 +96,7 @@ async function send(episode: VelocutEpisode): Promise<void> {
 
 watch(open, (value) => {
   if (value) void load()
+  else pendingOverwrite.value = null
 })
 </script>
 
@@ -100,7 +123,7 @@ watch(open, (value) => {
             size="sm"
             class="h-auto w-full justify-between gap-2 py-1.5 text-start"
             :disabled="sending !== null"
-            @click="send(ep)"
+            @click="onPickEpisode(ep)"
           >
             <span class="flex min-w-0 flex-col">
               <span class="truncate">{{ ep.title }}</span>
@@ -126,4 +149,16 @@ watch(open, (value) => {
       </ul>
     </DialogContent>
   </Dialog>
+  <ConfirmDialog
+    v-model:open="overwriteConfirmOpen"
+    :title="t('film.velocut.overwriteTitle')"
+    :description="
+      t('film.velocut.overwriteDescription', { episode: pendingOverwrite?.title ?? '' })
+    "
+    :confirm-label="t('film.velocut.overwriteConfirm')"
+    :cancel-label="t('film.confirm.cancel')"
+    :close-label="t('film.velocut.close')"
+    :pending="sending !== null"
+    @confirm="confirmOverwrite"
+  />
 </template>

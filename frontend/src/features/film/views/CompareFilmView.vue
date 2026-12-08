@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Download, Music, Pause, Play, RotateCcw, X } from '@lucide/vue'
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ErrorState } from '@/components/ui/error-state'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToasts } from '@/composables/useToasts'
@@ -63,7 +64,7 @@ const userId = computed(() => currentUser.value?.id ?? null)
 const idOf = (raw: unknown) => (typeof raw === 'string' && isUuid(raw) ? raw.toLowerCase() : null)
 const aId = computed(() => idOf(route.params.id))
 const bId = computed(() => idOf(route.query.with))
-const { data: activityA, isLoading } = useActivityQuery(aId)
+const { data: activityA, isLoading, isError, refetch } = useActivityQuery(aId)
 const { data: activityB } = useActivityQuery(bId)
 const { data: streamsA } = useActivityStreamsQuery(
   aId,
@@ -296,7 +297,7 @@ async function setupMap(): Promise<void> {
     if (compareMap === instance) toasts.error(t('film.mapError'))
   }
 }
-watch([size, basemap, trackA, trackB], () => void setupMap(), { flush: 'post' })
+watch([size, basemap, trackA, trackB, mapContainer], () => void setupMap(), { flush: 'post' })
 
 const frames = computed<CompareFrame[]>(() =>
   script.value && race.value && overview.value
@@ -429,6 +430,40 @@ async function onMusicFile(event: Event): Promise<void> {
 const exporting = ref(false)
 const exportProgress = ref(0)
 let exportAbort: AbortController | null = null
+
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!exporting.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(() => {
+  if (!exporting.value) return true
+  return window.confirm(t('film.export.leaveConfirm'))
+})
+
+function onKeyDown(event: KeyboardEvent): void {
+  if (event.code !== 'Space' || event.ctrlKey || event.metaKey || event.altKey) return
+  if (!mapReady.value || exporting.value) return
+  const target = event.target
+  if (target instanceof HTMLElement) {
+    const tag = target.tagName
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      tag === 'BUTTON' ||
+      tag === 'A' ||
+      target.isContentEditable ||
+      target.closest('[role="dialog"]') !== null
+    ) {
+      return
+    }
+  }
+  event.preventDefault()
+  if (playing.value) pause()
+  else play()
+}
 async function startExport(): Promise<void> {
   if (!compareMap || !mapReady.value || exporting.value || !script.value) return
   pause()
@@ -493,6 +528,8 @@ watch(stage, (el, old) => {
   }
 })
 onMounted(async () => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  window.addEventListener('keydown', onKeyDown)
   fontFamily.value =
     getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() ||
     'sans-serif'
@@ -502,6 +539,8 @@ onMounted(async () => {
   await setupMap()
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('keydown', onKeyDown)
   pause()
   exportAbort?.abort()
   resizeObserver?.disconnect()
@@ -546,11 +585,24 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
     </div>
 
     <Skeleton v-if="isLoading" class="h-[60dvh] w-full rounded-card" />
+    <ErrorState
+      v-else-if="isError"
+      :title="t('activities.error.title')"
+      :description="t('activities.error.description')"
+      @retry="refetch"
+    >
+      <template #action="{ retry }">
+        <Button variant="outline" size="sm" @click="retry">{{
+          t('activities.error.retry')
+        }}</Button>
+      </template>
+    </ErrorState>
+    <Card v-else-if="!activityA" class="py-12 text-center text-body">{{ t('film.notFound') }}</Card>
     <div
       v-else
       class="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start"
     >
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-col gap-2 lg:sticky lg:top-[4.25rem]">
         <div class="flex justify-center">
           <div
             ref="stage"

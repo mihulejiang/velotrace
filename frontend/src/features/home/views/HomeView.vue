@@ -162,7 +162,7 @@ const headerSummary = computed(() => {
     <!-- Page header: what this page is, this month at a glance, and the actions. -->
     <header class="flex flex-wrap items-end justify-between gap-3">
       <div class="min-w-0">
-        <h1 class="text-[22px] leading-tight font-semibold tracking-tight">
+        <h1 class="text-page-title">
           {{ t('home.header.title') }}
         </h1>
         <p class="mt-1 text-hint tabular-nums">{{ headerSummary }}</p>

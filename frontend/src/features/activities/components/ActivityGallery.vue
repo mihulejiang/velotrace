@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type HTMLAttributes } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
 import { ChevronLeft, ChevronRight, Trash2, X } from '@lucide/vue'
@@ -15,10 +15,13 @@ import { Skeleton } from '@/components/ui/skeleton'
 import Activity3DMap from '@/features/activities/components/Activity3DMap.vue'
 import ActivityMap from '@/features/activities/components/ActivityMap.vue'
 import { useToasts } from '@/composables/useToasts'
+import { cn } from '@/lib/utils'
 import {
   useActivityMediaQuery,
   useDeleteActivityMediaMutation,
 } from '@/features/activities/composables/useActivityDetail'
+
+defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(
   defineProps<{
@@ -56,6 +59,8 @@ const props = withDefaults(
     units?: Units
     /** Track index range selected on the profile, highlighted on the map. */
     highlightRange?: readonly [number, number] | null
+    /** Extra classes forwarded to the gallery frame root element. */
+    class?: HTMLAttributes['class']
   }>(),
   {
     thumbnailUrl: null,
@@ -67,6 +72,7 @@ const props = withDefaults(
     activeIndex: null,
     units: 'metric',
     highlightRange: null,
+    class: undefined,
   },
 )
 
@@ -192,7 +198,7 @@ async function confirmDelete(): Promise<void> {
 <template>
   <div
     v-if="slides.length > 0"
-    class="relative overflow-hidden rounded-card border border-border bg-muted"
+    :class="cn('relative overflow-hidden rounded-card border border-border bg-muted', props.class)"
   >
     <!-- Every slide stays mounted (translated, never `display:none`) so the
          map keeps its measured size as the carousel moves. -->

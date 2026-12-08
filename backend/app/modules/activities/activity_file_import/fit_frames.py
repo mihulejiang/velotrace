@@ -147,10 +147,12 @@ class FitSplitSummary(TypedDict):
     Attributes:
         split_type: The split type.
         total_timer_time: Working seconds, or None when the message carries none.
+        start_time: Optional timestamp when the split summary was recorded.
     """
 
     split_type: FitEnum | None
     total_timer_time: float | None
+    start_time: NotRequired[datetime | None]
 
 
 class FitLength(TypedDict):

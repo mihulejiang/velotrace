@@ -51,7 +51,15 @@
     "failed": "Export failed. Try again, or pick another map.",
     "unsupported": "This browser cannot encode video. Use a current Chrome or Edge.",
     "keepVisible": "Keep this tab in front while exporting; it renders every frame once its map has loaded.",
-    "incomplete": "{n} frames were saved before all their map tiles had loaded."
+    "incomplete": "{n} frames were saved before all their map tiles had loaded.",
+    "leaveConfirm": "An MP4 export is still running. Leaving this page will cancel it. Leave anyway?"
+  },
+  "confirm": {
+    "cancel": "Cancel",
+    "resetTitle": "Reset all timeline edits?",
+    "resetDescription": "This clears custom pause lengths, card positions, excluded moments, and clip selections for this ride.",
+    "clearClipsTitle": "Remove all action-camera clips?",
+    "clearClipsDescription": "This removes all picked clips from this ride and clears their saved browser copies."
   },
   "hud": {
     "speed": "Speed",
@@ -182,6 +190,9 @@
     "noEpisodes": "VeloCut has no episodes yet.",
     "thisRide": "This ride",
     "hasFilm": "Has a film (replaced)",
+    "overwriteTitle": "Replace existing film in VeloCut?",
+    "overwriteDescription": "Episode \"{episode}\" already has a film. Sending this export will replace it.",
+    "overwriteConfirm": "Replace film",
     "sending": "Sending…",
     "sent": "Film sent to {episode}.",
     "errors": {

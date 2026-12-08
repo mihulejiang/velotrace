@@ -51,7 +51,15 @@
     "failed": "导出失败，请重试或换一种底图。",
     "unsupported": "当前浏览器不支持视频编码，请使用最新版 Chrome 或 Edge。",
     "keepVisible": "导出期间请保持此标签页在前台；每一帧都会等地图加载完成后再写入。",
-    "incomplete": "有 {n} 帧在地图瓦片加载完成前就写入了。"
+    "incomplete": "有 {n} 帧在地图瓦片加载完成前就写入了。",
+    "leaveConfirm": "MP4 正在导出中，离开此页将中止导出。确认离开吗？"
+  },
+  "confirm": {
+    "cancel": "取消",
+    "resetTitle": "重置全部时间轴编辑？",
+    "resetDescription": "这将清除本次骑行的自定义停留时长、字卡位置、隐藏的高光以及片段选择。",
+    "clearClipsTitle": "清除全部实拍片段？",
+    "clearClipsDescription": "这将从本次骑行中移除全部已选片段，并清除浏览器中保留的副本。"
   },
   "hud": {
     "speed": "速度",
@@ -182,6 +190,9 @@
     "noEpisodes": "VeloCut 还没有剧集。",
     "thisRide": "本次骑行",
     "hasFilm": "已有影片（将替换）",
+    "overwriteTitle": "替换 VeloCut 中的现有影片？",
+    "overwriteDescription": "剧集「{episode}」已有影片，发送本次导出将覆盖原影片。",
+    "overwriteConfirm": "覆盖影片",
     "sending": "发送中…",
     "sent": "影片已发送到 {episode}。",
     "errors": {

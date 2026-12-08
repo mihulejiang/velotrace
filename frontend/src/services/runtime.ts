@@ -1,3 +1,5 @@
+import { computed, onMounted, onUnmounted, ref, type ComputedRef } from 'vue'
+
 import { API_PATH } from '@/constants/api'
 
 /**
@@ -8,6 +10,12 @@ import { API_PATH } from '@/constants/api'
  */
 function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, '')
+}
+
+function normalizeHttpUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return /^https?:\/\/[^\s"'<>]+$/i.test(trimmed) ? trimTrailingSlash(trimmed) : null
 }
 
 /**
@@ -36,8 +44,23 @@ export function isDesktopApp(): boolean {
  * @returns The origin without a trailing slash, or `null` when unset or not an http(s) URL.
  */
 export function getVelocutUrl(): string | null {
-  const value = (window.env?.VELOCUT_URL || import.meta.env.VITE_VELOCUT_URL || '').trim()
-  return /^https?:\/\/[^\s"'<>]+$/i.test(value) ? trimTrailingSlash(value) : null
+  return normalizeHttpUrl(window.env?.VELOCUT_URL || import.meta.env.VITE_VELOCUT_URL || '')
+}
+
+/**
+ * Reactive VeloCut origin updated by `refreshDesktopStatus()` in desktop mode so
+ * launching VeloCut after VeloTrace exposes bridge actions without a page reload.
+ */
+const reactiveVelocutUrl = ref<string | null>(null)
+let statusProbeInFlight: Promise<string | null> | null = null
+
+/**
+ * Builds the VeloCut link that starts a vlog episode from one activity using an
+ * explicit base URL.
+ */
+export function buildVelocutActivityUrl(base: string | null, activityId: string): string | null {
+  const normalized = normalizeHttpUrl(base)
+  return normalized ? `${normalized}/?velotrace_activity=${encodeURIComponent(activityId)}` : null
 }
 
 /**
@@ -47,8 +70,65 @@ export function getVelocutUrl(): string | null {
  * @returns The link, or `null` when VeloCut is not configured.
  */
 export function getVelocutActivityUrl(activityId: string): string | null {
-  const base = getVelocutUrl()
-  return base ? `${base}/?velotrace_activity=${encodeURIComponent(activityId)}` : null
+  return buildVelocutActivityUrl(getVelocutUrl(), activityId)
+}
+
+/**
+ * Probes `/api/v1/desktop/status` in desktop mode and updates the live VeloCut URL
+ * from the desktop instance registry. Concurrent callers share one in-flight probe.
+ */
+export async function refreshDesktopStatus(): Promise<string | null> {
+  if (!isDesktopApp()) {
+    const current = getVelocutUrl()
+    reactiveVelocutUrl.value = current
+    return current
+  }
+  if (statusProbeInFlight) return statusProbeInFlight
+
+  statusProbeInFlight = (async () => {
+    try {
+      const response = await fetch(`${getApiBaseUrl()}/desktop/status?include_peer=1`, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      })
+      if (!response.ok) return getVelocutUrl()
+      const data = (await response.json()) as { velocut_url?: unknown }
+      const discovered = normalizeHttpUrl(data.velocut_url)
+      window.env = { ...window.env, VELOCUT_URL: discovered ?? '' }
+      reactiveVelocutUrl.value = discovered
+      return discovered
+    } catch {
+      return getVelocutUrl()
+    } finally {
+      statusProbeInFlight = null
+    }
+  })()
+
+  return statusProbeInFlight
+}
+
+/**
+ * Reactive VeloCut URL that stays up to date in desktop mode by probing
+ * `/api/v1/desktop/status` on mount and whenever the window regains focus.
+ */
+export function useVelocutUrl(): ComputedRef<string | null> {
+  reactiveVelocutUrl.value = getVelocutUrl()
+
+  function onWindowFocus() {
+    void refreshDesktopStatus()
+  }
+
+  onMounted(() => {
+    if (!isDesktopApp()) return
+    void refreshDesktopStatus()
+    window.addEventListener('focus', onWindowFocus)
+  })
+
+  onUnmounted(() => {
+    window.removeEventListener('focus', onWindowFocus)
+  })
+
+  return computed(() => reactiveVelocutUrl.value ?? getVelocutUrl())
 }
 
 /**

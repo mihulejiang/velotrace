@@ -8,7 +8,9 @@ import { Trophy } from '@lucide/vue'
 import type { Units } from '@/features/activities/utils/format'
 import type { PersonalRecord } from '@/features/training/types'
 
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { queryKeys } from '@/services/queryKeys'
@@ -39,6 +41,12 @@ const curve = useQuery({
   queryFn: ({ signal }) => fetchPowerCurve({ startDate: null }, signal),
   staleTime: 5 * 60_000,
 })
+
+const isError = computed(() => records.isError.value || curve.isError.value)
+function refetch(): void {
+  if (records.isError.value) void records.refetch()
+  if (curve.isError.value) void curve.refetch()
+}
 
 interface Tile {
   key: string
@@ -112,6 +120,16 @@ const tiles = computed<Tile[]>(() => {
     >
       <Skeleton v-for="i in 4" :key="i" class="h-16" />
     </div>
+    <ErrorState
+      v-else-if="isError"
+      :title="t('training.error.title')"
+      :description="t('training.error.description')"
+      @retry="refetch"
+    >
+      <template #action="{ retry }">
+        <Button variant="outline" size="sm" @click="retry">{{ t('training.error.retry') }}</Button>
+      </template>
+    </ErrorState>
     <p v-else-if="tiles.length === 0" class="text-hint">{{ t('training.records.empty') }}</p>
     <ul v-else class="grid grid-cols-2 gap-3 sm:grid-cols-4">
       <li

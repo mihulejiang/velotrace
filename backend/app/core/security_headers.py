@@ -61,7 +61,10 @@ def apply(response: Response) -> None:
     # Another origin cannot hold a reference to a window of this app, and only the same site may embed a resource.
     headers["Cross-Origin-Opener-Policy"] = "same-origin"
     headers["Cross-Origin-Resource-Policy"] = "same-site"
-    if core_environment.is_deployed_environment(core_config.settings.ENVIRONMENT):
+    if (
+        core_environment.is_deployed_environment(core_config.settings.ENVIRONMENT)
+        and not core_config.settings.DESKTOP_MODE
+    ):
         hsts = "max-age=31536000; includeSubDomains"
         headers["Strict-Transport-Security"] = f"{hsts}; preload" if core_config.settings.HSTS_PRELOAD else hsts
     if is_json(headers.get("content-type")):

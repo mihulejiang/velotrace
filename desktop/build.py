@@ -25,6 +25,7 @@ import hashlib
 import io
 import os
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -117,12 +118,13 @@ def install_dependencies(python: Path) -> None:
 
 
 def copy_app(app: Path, app_version: str) -> None:
-    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache", ".ruff_cache")
+    ignored_names = frozenset({"__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".DS_Store"})
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".DS_Store")
     source_app = ROOT / "backend" / "app"
 
     def ignore_runtime(directory: str, names: list[str]) -> set[str]:
-        # The source checkout's own runtime data and logs stay behind; modules keep their bundled data files.
-        skipped = {n for n in names if n == "__pycache__" or n.endswith(".pyc")}
+        # The source checkout's own runtime data, logs and local tool caches stay behind.
+        skipped = {n for n in names if n in ignored_names or n.endswith(".pyc")}
         if Path(directory) == source_app:
             skipped |= {"data", "logs"} & set(names)
         return skipped
@@ -258,10 +260,27 @@ def package_electron(resources: Path, icon: Path, app_version: str) -> Path:
     return app_dir
 
 
+_UNUSED_MAC_PRIVACY_KEYS = (
+    "NSCameraUsageDescription",
+    "NSMicrophoneUsageDescription",
+    "NSAudioCaptureUsageDescription",
+    "NSBluetoothAlwaysUsageDescription",
+    "NSBluetoothPeripheralUsageDescription",
+)
+
+
 def package_mac(app_dir: Path, app_version: str) -> Path:
     bundle = app_dir / "VeloTrace.app"
+    plist_path = bundle / "Contents" / "Info.plist"
+    with plist_path.open("rb") as fh:
+        plist = plistlib.load(fh)
     # The bundled libmagic is built for macOS 14, above Electron's own minimum.
-    run("plutil", "-replace", "LSMinimumSystemVersion", "-string", "14.0", bundle / "Contents" / "Info.plist")
+    plist["LSMinimumSystemVersion"] = "14.0"
+    plist["LSApplicationCategoryType"] = "public.app-category.sports"
+    for key in _UNUSED_MAC_PRIVACY_KEYS:
+        plist.pop(key, None)
+    with plist_path.open("wb") as fh:
+        plistlib.dump(plist, fh)
     run("codesign", "--force", "--deep", "--sign", "-", bundle)  # ad-hoc: arm64 code must carry a signature
     dmg = OUT / f"VeloTrace-{app_version}-macos-{arch()}.dmg"
     run("hdiutil", "create", "-volname", "VeloTrace", "-srcfolder", bundle, "-ov", "-format", "UDZO", dmg)

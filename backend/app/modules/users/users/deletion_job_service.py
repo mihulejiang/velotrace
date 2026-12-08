@@ -161,7 +161,7 @@ def request_deletion_by_administrator(
     actor_id: uuid.UUID,
     session_id: uuid.UUID,
     step_up: auth_schema.StepUpVerification,
-    step_up_store: account_security_integration.StepUpStore,
+    step_up_store: "account_security_integration.StepUpStore",
     states: users_deletion_state_store.UserDeletionStateStore,
     storage: platform_providers.StorageProvider,
     mail: platform_providers.MailProvider,

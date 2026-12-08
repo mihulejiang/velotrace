@@ -363,12 +363,13 @@ def create_activity_objects(
             avg_power: float | None = session_record["session"]["avg_power"]
             max_power: float | None = session_record["session"]["max_power"]
             np_power: float | None = session_record["session"]["np"]
-            if session_record["is_power_set"] and (avg_power is None or np_power is None):
+            if session_record["is_power_set"] and (avg_power is None or max_power is None or np_power is None):
                 calc_avg, calc_max, calc_np = activity_file_import_parser_utils.calculate_power_metrics(
                     session_record["power_waypoints"]
                 )
                 if avg_power is None:
                     avg_power = calc_avg
+                if max_power is None:
                     max_power = calc_max
                 if np_power is None:
                     np_power = calc_np
@@ -553,6 +554,18 @@ def create_activity_objects(
         raise core_exceptions.InvalidInputError("Can't parse FIT file sessions") from err
 
 
+def _ensure_utc(value: datetime) -> datetime:
+    """Attach UTC to a naive datetime so comparisons against UTC session bounds never raise."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _in_session_range(value: object, start_time: datetime, end_time: datetime) -> bool:
+    """Return whether ``value`` is a datetime falling within ``[start_time, end_time]``."""
+    if not isinstance(value, datetime):
+        return False
+    return start_time <= _ensure_utc(value) <= end_time
+
+
 def split_records_by_activity(parsed_data: FitParsePayload) -> list[FitSessionRecord]:
     """Split parsed FIT records into one payload per session.
 
@@ -563,6 +576,7 @@ def split_records_by_activity(parsed_data: FitParsePayload) -> list[FitSessionRe
         One payload dict per activity session.
     """
     sessions = parsed_data["sessions"]
+    is_multi_session = len(sessions) > 1
     lat_lon_waypoints = parsed_data["lat_lon_waypoints"]
     ele_waypoints = parsed_data.get("ele_waypoints", [])
     hr_waypoints = parsed_data.get("hr_waypoints", [])
@@ -584,33 +598,58 @@ def split_records_by_activity(parsed_data: FitParsePayload) -> list[FitSessionRe
     sessions_records: list[FitSessionRecord] = []
 
     # Convert session times to datetime objects for easier comparison
-    for session in sessions:
+    for session_index, session in enumerate(sessions):
         # Use the time as is if it is already a datetime object; otherwise, parse it
         start_time = session["first_waypoint_time"]
         if not isinstance(start_time, datetime):
             start_time = datetime.strptime(start_time, "%Y-%m-%dT%H:%M:%S")
         # Ensure tz-aware for consistent comparisons
-        if start_time.tzinfo is None:
-            start_time = start_time.replace(tzinfo=UTC)
+        start_time = _ensure_utc(start_time)
 
         end_time = session.get("last_waypoint_time", start_time)
         if not isinstance(end_time, datetime):
             end_time = datetime.strptime(end_time, "%Y-%m-%dT%H:%M:%S")
-        if end_time.tzinfo is None:
-            end_time = end_time.replace(tzinfo=UTC)
+        end_time = _ensure_utc(end_time)
 
         laps_records: list[activity_file_import_fit_frames.FitLap] = []
-
         if parsed_data["laps"]:
             for lap in parsed_data["laps"]:
-                # Skip laps with no start time
-                lap_start_time = lap["start_time"]
-                if lap_start_time is None:
-                    continue
-                # Check if the lap's start time is within the session's start and end times
-                if start_time <= lap_start_time <= end_time:
-                    # Append the lap to the session's laps
+                if _in_session_range(lap["start_time"], start_time, end_time):
                     laps_records.append(lap)
+
+        lengths_records: list[activity_file_import_fit_frames.FitLength] = [
+            length
+            for length in parsed_data["lengths"]
+            if (
+                _in_session_range(length.get("start_time"), start_time, end_time)
+                if length.get("start_time") is not None
+                else not is_multi_session
+            )
+        ]
+
+        sets_records: list[list[object]] = [
+            item
+            for item in parsed_data["sets"]
+            if (
+                _in_session_range(item[4], start_time, end_time)
+                if len(item) > 4 and item[4] is not None
+                else not is_multi_session
+            )
+        ]
+
+        split_summary_records: list[activity_file_import_fit_frames.FitSplitSummary] = [
+            summary
+            for summary in parsed_data["split_summary"]
+            if (
+                _in_session_range(summary_start, start_time, end_time)
+                if (summary_start := summary.get("start_time")) is not None
+                else (not is_multi_session or session["activity_type"] == "lap_swimming")
+            )
+        ]
+
+        workout_steps_records: list[activity_workout_steps_contracts.ActivityWorkoutStepsCreate] = (
+            parsed_data["workout_steps"] if (not is_multi_session or session_index == 0) else []
+        )
 
         # Initialize a parsed session dictionary
         parsed_session: FitSessionRecord = {
@@ -634,10 +673,10 @@ def split_records_by_activity(parsed_data: FitParsePayload) -> list[FitSessionRe
             "temp_waypoints": [],
             "is_temperature_set": False,
             "laps": laps_records,
-            "split_summary": parsed_data["split_summary"],
-            "workout_steps": parsed_data["workout_steps"],
-            "sets": parsed_data["sets"],
-            "lengths": parsed_data["lengths"],
+            "split_summary": split_summary_records,
+            "workout_steps": workout_steps_records,
+            "sets": sets_records,
+            "lengths": lengths_records,
             "file_id": parsed_data["file_id"],
         }
 
@@ -942,12 +981,16 @@ def _handle_split_summary_frame(frame: fitdecode.FitDataMessage, state: FitParse
         state: Mutable parse state for the current file.
     """
     split_type, total_timer_time = activity_file_import_fit_frames.parse_frame_split_summary(frame)
-    state.split_summary.append(
-        {
-            "split_type": split_type,
-            "total_timer_time": total_timer_time,
-        }
-    )
+    start_time = activity_file_import_fit_frames.get_value_from_frame(
+        frame, "start_time"
+    ) or activity_file_import_fit_frames.get_value_from_frame(frame, "timestamp")
+    summary: activity_file_import_fit_frames.FitSplitSummary = {
+        "split_type": split_type,
+        "total_timer_time": total_timer_time,
+    }
+    if isinstance(start_time, datetime):
+        summary["start_time"] = start_time
+    state.split_summary.append(summary)
 
 
 def _handle_record_frame(frame: fitdecode.FitDataMessage, state: FitParseState) -> None:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Clapperboard, ImageDown, LayoutGrid, Scissors } from '@lucide/vue'
 
 import type { ActivityOwner } from '@/features/activities/types'
@@ -13,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
-import { getVelocutActivityUrl } from '@/services/runtime'
+import { buildVelocutActivityUrl, useVelocutUrl } from '@/services/runtime'
 import ActivityDetailHeader from '@/features/activities/components/ActivityDetailHeader.vue'
 import ActivityGallery from '@/features/activities/components/ActivityGallery.vue'
 import ActivityGearCard from '@/features/activities/components/ActivityGearCard.vue'
@@ -56,10 +56,21 @@ import { computeSegmentStats, withVisibleMetrics } from '@/features/activities/u
 import { isUuid } from '@/utils/validation'
 
 const route = useRoute()
+const router = useRouter()
 const { t } = useI18n()
 const { unitLabel } = useUnitFormat()
 const { data: currentUser } = useCurrentUser()
 const units = useDisplayUnits()
+const velocutOrigin = useVelocutUrl()
+
+/** Navigates back when in-app history exists; otherwise falls back to the home feed. */
+function goBack(): void {
+  if (window.history.state?.back) {
+    router.back()
+  } else {
+    void router.push({ name: 'home' })
+  }
+}
 
 const activityId = computed(() => {
   const raw = route.params.id
@@ -83,7 +94,9 @@ const isOwner = computed(
 
 /** VeloCut link for the owner's ride; VeloCut reads the ride with the owner's API key, so others get none. */
 const velocutUrl = computed(() =>
-  activity.value && isOwner.value ? getVelocutActivityUrl(activity.value.id) : null,
+  activity.value && isOwner.value
+    ? buildVelocutActivityUrl(velocutOrigin.value, activity.value.id)
+    : null,
 )
 
 const ownerQuery = useActivityOwnerQuery(activity)
@@ -126,9 +139,15 @@ const segmentStats = computed(() =>
     ? computeSegmentStats(alignedTrack.value, selection.value[0], selection.value[1])
     : null,
 )
+const detailTab = ref('analysis')
+// Active tab when both laps and workout sets are available (v1's pill switch).
+const splitsTab = ref('laps')
+
 watch(activityId, () => {
   selection.value = null
   activeTrackIndex.value = null
+  detailTab.value = 'analysis'
+  splitsTab.value = 'laps'
 })
 const showMap = computed(
   () =>
@@ -141,7 +160,6 @@ const hasProfile = computed(
 )
 /** Map + profile render as linked track charts; without them the plain stream charts remain. */
 const hasTrackAnalysis = computed(() => showMap.value && alignedTrack.value.length > 1)
-const detailTab = ref('analysis')
 
 const gradeSummary = computed(() => {
   if (!activity.value || !canViewField(activity.value, 'hideElevation', currentUserId.value)) {
@@ -196,9 +214,6 @@ const showWorkout = computed(
     hasWorkoutData.value,
 )
 
-// Active tab when both laps and workout sets are available (v1's pill switch).
-const splitsTab = ref('laps')
-
 // HR zones live on the HR stream; gate them by the same HR visibility as the
 // HR chart so a privacy-restricted viewer never sees them.
 const hrZones = computed(() => extractHrZones(streams.value ?? []))
@@ -216,7 +231,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
 
 <template>
   <div class="flex flex-col gap-3">
-    <Button variant="ghost" size="sm" class="self-start" @click="$router.back()">
+    <Button variant="ghost" size="sm" class="self-start" @click="goBack">
       <ArrowLeft class="size-4" />
       {{ t('activities.back') }}
     </Button>
@@ -428,6 +443,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
               <ActivityTrackAnalysis
                 :telemetry="alignedTrack"
                 :units="units"
+                :activity-type="activity.activityType"
                 :active-index="activeTrackIndex"
                 :selection="selection"
                 @hover-index="activeTrackIndex = $event"

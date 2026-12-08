@@ -13,6 +13,8 @@ import modules.activities.activity.integration_service as activity_integration
 import modules.activities.activity_ride_package.schema as ride_package_schema
 import modules.activities.activity_streams.constants as activity_streams_constants
 import modules.activities.activity_streams.integration_service as activity_streams_integration
+import modules.health.health_weight.integration_service as health_weight_integration
+import modules.users.users.integration_service as users_integration
 
 #: Each stream that feeds the track, with the waypoint keys it carries and the point fields they fill.
 _STREAM_FIELDS: dict[int, tuple[tuple[str, str], ...]] = {
@@ -22,6 +24,7 @@ _STREAM_FIELDS: dict[int, tuple[tuple[str, str], ...]] = {
     activity_streams_constants.STREAM_TYPE_HR: (("hr", "heart_rate_bpm"),),
     activity_streams_constants.STREAM_TYPE_POWER: (("power", "power_w"),),
     activity_streams_constants.STREAM_TYPE_CADENCE: (("cad", "cadence_rpm"),),
+    activity_streams_constants.STREAM_TYPE_TEMPERATURE: (("temp", "temperature_c"),),
 }
 
 
@@ -83,6 +86,23 @@ def merge_streams(
     return [ride_package_schema.RidePackagePoint(time=moment, **merged[moment]) for moment in sorted(merged)]
 
 
+def _resolve_athlete(user_id: uuid.UUID, db: Session) -> ride_package_schema.RidePackageAthlete | None:
+    """Return the owner's FTP, max HR and latest recorded weight when any of them is available."""
+    user = users_integration.get_user(user_id, db)
+    ftp = user.ftp if user is not None else None
+    max_hr = user.max_heart_rate if user is not None else None
+    today = users_integration.local_today(user_id, db) if user is not None else datetime.now(UTC).date()
+    latest_weight = health_weight_integration.get_latest_health_weight(user_id, today, db)
+    weight_kg = float(latest_weight.weight_kg) if latest_weight is not None and latest_weight.weight_kg else None
+    if ftp is None and max_hr is None and weight_kg is None:
+        return None
+    return ride_package_schema.RidePackageAthlete(
+        ftp=ftp,
+        max_heart_rate=max_hr,
+        weight_kg=weight_kg,
+    )
+
+
 def build_ride_package(
     activity_id: uuid.UUID,
     user_id: uuid.UUID,
@@ -104,11 +124,12 @@ def build_ride_package(
     if not activity_integration.owns_activity(activity_id, user_id, db):
         raise core_exceptions.NotFoundError("Activity not found")
     activity = activity_integration.get_readable_activity(activity_id, user_id, db)
-    waypoints_by_type: dict[int, list[dict[str, Any]]] = {}
-    for stream_type in _STREAM_FIELDS:
-        stream = activity_streams_integration.get_stream_for_derivation(activity_id, stream_type, db)
-        if stream is not None:
-            waypoints_by_type[stream_type] = stream.stream_waypoints
+    waypoints_by_type: dict[int, list[dict[str, Any]]] = {
+        stream.stream_type: stream.stream_waypoints
+        for stream in activity_streams_integration.get_streams_for_derivation(activity_id, db)
+        if stream.stream_type in _STREAM_FIELDS
+    }
+    athlete = _resolve_athlete(user_id, db)
     host = core_config.settings.VELOTRACE_HOST.rstrip("/")
     return ride_package_schema.RidePackage(
         web_url=f"{host}/activity/{activity_id}",
@@ -127,5 +148,6 @@ def build_ride_package(
             average_hr_bpm=activity.average_hr,
             average_power_w=activity.average_power,
         ),
+        athlete=athlete,
         points=merge_streams(waypoints_by_type, activity.start_time),
     )

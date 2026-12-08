@@ -30,6 +30,11 @@
     "average_hr_bpm": 138,
     "average_power_w": null
   },
+  "athlete": {
+    "ftp": 260,
+    "max_heart_rate": 188,
+    "weight_kg": 68.5
+  },
   "points": [
     {
       "time": "2026-11-28T03:15:38Z",
@@ -39,13 +44,15 @@
       "speed_mps": 8.4,
       "heart_rate_bpm": 131,
       "power_w": null,
-      "cadence_rpm": null
+      "cadence_rpm": null,
+      "temperature_c": 18.5
     }
   ]
 }
 ```
 
-- `points` are oldest first, one per moment at which any stream has a sample. A field is `null` where that stream has no sample at that moment; the package does not interpolate.
+- `points` are oldest first, one per moment at which any stream has a sample. A field is `null` where that stream has no sample at that moment; the package does not interpolate. `temperature_c` is optional and `null` when no temperature stream was recorded.
+- `athlete` is optional and carries the activity owner's current reference metrics (`ftp` in watts, `max_heart_rate` in bpm, and latest recorded `weight_kg` from health logs) so downstream HUD overlays do not need hardcoded defaults; each field is `null` when unset.
 - Times are UTC. A Strava stream timed in seconds from the start is placed using the activity's `start_time`.
 - `web_url` is built from `VELOTRACE_HOST`, so a tool can link back to the ride.
 

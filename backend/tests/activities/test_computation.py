@@ -277,12 +277,43 @@ class TestCalculateNP:
     def test_normalized_power_single_value(self):
         assert calculate_np([{"power": 200}]) == 200.0
 
-    def test_normalized_power_multiple_values(self):
+    def test_normalized_power_sanitizes_bool_non_finite_negative_and_overflow_timestamps(self):
+        assert calculate_np([{"power": True}, {"power": float("nan")}, {"power": float("inf")}]) == 0
+        assert calculate_np([{"power": -120}, {"power": 200}]) == 100.0
+        # Overflowing float timestamp delta (-1e308 to 1e308) must not raise OverflowError.
+        result = calculate_np([{"time": -1e308, "power": 200}, {"time": 1e308, "power": 300}])
+        assert result == 250.0
+
+    def test_normalized_power_short_stream_falls_back_to_mean(self):
         data = [{"power": 200}, {"power": 150}, {"power": 250}]
+        assert calculate_np(data) == pytest.approx(200.0)
+
+    def test_normalized_power_30s_rolling_average_smooths_short_spikes(self):
+        # Alternating 0 W and 400 W at 1 Hz over 60 s has a constant 30 s rolling average of 200 W.
+        # Without the 30 s rolling window, raw 4th-power root would inflate this to ~336.4 W.
+        data = [{"power": 400 if i % 2 == 0 else 0} for i in range(60)]
+        assert calculate_np(data) == pytest.approx(200.0)
+
+    def test_normalized_power_captures_sustained_intervals(self):
+        # 30 s at 400 W followed by 30 s at 100 W: mean is 250 W, Coggan NP weights the sustained effort higher.
+        data = [{"power": 400}] * 30 + [{"power": 100}] * 30
         result = calculate_np(data)
-        expected = (200**4 + 150**4 + 250**4) / 3
-        expected = expected ** (1 / 4)
-        assert result == expected
+        assert 250.0 < result < 340.0
+
+    def test_normalized_power_respects_smart_recording_timestamps(self):
+        start = datetime(2026, 11, 28, 8, 0, 0)
+        # 5-second smart recording: 30 s at 400 W then 30 s at 100 W
+        data = [
+            {"time": (start + timedelta(seconds=5 * i)).isoformat(), "power": 400 if i < 6 else 100} for i in range(12)
+        ]
+        result = calculate_np(data)
+        assert 250.0 < result < 340.0
+
+    def test_normalized_power_handles_numeric_timestamps_and_large_pause_safely(self):
+        data = [{"time": i, "power": 200} for i in range(30)] + [
+            {"time": 1_000_000 + i, "power": 200} for i in range(30)
+        ]
+        assert calculate_np(data) == pytest.approx(200.0)
 
     def test_returns_zero_on_value_error(self):
         result = calculate_np([{"power": "not_a_number"}])

@@ -49,6 +49,9 @@ PORT_SEARCH = 20
 DB_USER = "velotrace"
 DB_NAME = "velotrace"
 BACKUPS_KEPT = 3
+LAUNCHER_LOG_MAX_BYTES = 5 * 1024 * 1024
+LAUNCHER_LOG_BACKUP_COUNT = 3
+_TICKET_RE = re.compile(r"([?&]ticket=)[^&\s\"'<>]+", re.IGNORECASE)
 EXE = ".exe" if os.name == "nt" else ""
 
 # --------------------------------------------------------------------------- paths and settings
@@ -96,14 +99,39 @@ def pick_port(preferred: int) -> int:
     raise RuntimeError(f"Ports {preferred}-{preferred + PORT_SEARCH - 1} are all taken")
 
 
-def load_or_create_secrets(path: Path) -> dict[str, str]:
-    """Per-install secrets, generated once and readable by the current user only."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if all(isinstance(data.get(k), str) and data[k] for k in ("SECRET_KEY", "FERNET_KEY", "DB_PASSWORD")):
-            return data
-    except (OSError, ValueError):
-        pass
+def load_or_create_secrets(path: Path, *, pgdata: Path | None = None) -> dict[str, str]:
+    """Per-install secrets, generated once and readable by the current user only.
+
+    Refuses to overwrite an existing ``secrets.json`` or regenerate secrets when a PostgreSQL
+    cluster already exists, because rotating ``DB_PASSWORD`` or ``FERNET_KEY`` would lock out
+    the existing database and make encrypted credentials unrecoverable.
+    """
+    pgdata_dir = pgdata if pgdata is not None else path.parent / "pgdata"
+    required = ("SECRET_KEY", "FERNET_KEY", "DB_PASSWORD")
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            raise RuntimeError(
+                f"Existing secrets file {path} could not be read or parsed ({err}). "
+                "Refusing to overwrite it so the existing database and encrypted credentials are not lost. "
+                "Inspect file permissions/JSON or restore secrets.json from a backup."
+            ) from err
+        if not isinstance(data, dict) or not all(isinstance(data.get(k), str) and data[k] for k in required):
+            raise RuntimeError(
+                f"Existing secrets file {path} is missing required keys ({', '.join(required)}). "
+                "Refusing to overwrite it so the existing database and encrypted credentials are not lost. "
+                "Restore secrets.json from a backup."
+            )
+        return {k: data[k] for k in required}
+
+    if (pgdata_dir / "PG_VERSION").is_file():
+        raise RuntimeError(
+            f"PostgreSQL cluster already exists at {pgdata_dir}, but {path} is missing. "
+            "Refusing to generate new secrets that would mismatch the existing database password and encryption key. "
+            "Restore secrets.json from a backup before starting VeloTrace."
+        )
+
     data = {
         "SECRET_KEY": secrets.token_hex(32),
         "FERNET_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"),
@@ -217,10 +245,41 @@ class Postgres:
             except (subprocess.SubprocessError, OSError):
                 pass
 
+    def is_running(self) -> bool:
+        """Return whether pg_ctl reports the cluster as currently running (exit code 0)."""
+        if not self.exists():
+            return False
+        kwargs: dict[str, Any] = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        result = subprocess.run(
+            [str(self.bin / f"pg_ctl{EXE}"), "-D", str(self.pgdata), "status"],
+            check=False,
+            timeout=30,
+            capture_output=True,
+            **kwargs,
+        )
+        return result.returncode == 0
+
     def stop_stale(self) -> None:
-        """A crash can leave the cluster running; stop it so the backup and the new start see a closed cluster."""
-        if (self.pgdata / "postmaster.pid").exists():
-            self.stop()
+        """A crash can leave the cluster running; stop it so the backup and the new start see a closed cluster.
+
+        Raises:
+            RuntimeError: When PostgreSQL is still running after ``pg_ctl stop`` fails, so we never
+                hot-copy a live ``pgdata`` directory.
+        """
+        if not (self.pgdata / "postmaster.pid").exists():
+            return
+        try:
+            self._run(
+                str(self.bin / f"pg_ctl{EXE}"), "-D", str(self.pgdata), "-m", "fast", "-w", "stop", timeout=60
+            )
+        except (subprocess.SubprocessError, OSError) as err:
+            if self.is_running():
+                raise RuntimeError(
+                    f"Existing PostgreSQL cluster at {self.pgdata} could not be stopped ({err}). "
+                    "Aborting startup to avoid copying or corrupting a live database."
+                ) from err
 
     def ensure_database(self) -> None:
         import psycopg
@@ -243,9 +302,18 @@ def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str) -> None:
         backups.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         shutil.copytree(pgdata, backups / f"pgdata-{last}-{stamp}")
-        for old in sorted(p for p in backups.iterdir() if p.name.startswith("pgdata-"))[:-BACKUPS_KEPT]:
+        existing = [p for p in backups.iterdir() if p.name.startswith("pgdata-")]
+        existing.sort(key=lambda p: p.stat().st_mtime)
+        for old in existing[:-BACKUPS_KEPT]:
             shutil.rmtree(old, ignore_errors=True)
-    state_file.write_text(json.dumps({"version": version}), encoding="utf-8")
+
+
+def record_started_version(data_dir: Path, version: str) -> None:
+    """Record ``version`` in ``launcher-state.json`` atomically after PostgreSQL and migrations succeed."""
+    state_file = data_dir / "launcher-state.json"
+    tmp = state_file.with_name(state_file.name + ".tmp")
+    tmp.write_text(json.dumps({"version": version}), encoding="utf-8")
+    os.replace(tmp, state_file)
 
 
 # --------------------------------------------------------------------------- local account
@@ -299,14 +367,89 @@ def system_timezone() -> str | None:
 # --------------------------------------------------------------------------- process lifecycle
 
 
+class _RotatingLogStream:
+    """Thread-safe size-rotating file stream for ``launcher.log`` that redacts WebSocket tickets."""
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        max_bytes: int = LAUNCHER_LOG_MAX_BYTES,
+        backup_count: int = LAUNCHER_LOG_BACKUP_COUNT,
+    ) -> None:
+        self.path = path
+        self.max_bytes = max_bytes
+        self.backup_count = backup_count
+        self._lock = threading.Lock()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._stream = self._open_stream()
+        self._maybe_rotate()
+
+    def _open_stream(self) -> Any:
+        return self.path.open("a", encoding="utf-8", buffering=1)
+
+    def _rotate(self) -> None:
+        self._stream.close()
+        try:
+            for idx in range(self.backup_count - 1, 0, -1):
+                src = self.path.with_name(f"{self.path.name}.{idx}")
+                dst = self.path.with_name(f"{self.path.name}.{idx + 1}")
+                if src.exists():
+                    os.replace(src, dst)
+            if self.backup_count > 0 and self.path.exists():
+                os.replace(self.path, self.path.with_name(f"{self.path.name}.1"))
+        except OSError:
+            pass
+        finally:
+            self._stream = self._open_stream()
+
+    def _maybe_rotate(self, incoming_bytes: int = 0) -> None:
+        try:
+            size = self.path.stat().st_size
+        except OSError:
+            size = 0
+        if size > 0 and size + incoming_bytes >= self.max_bytes:
+            self._rotate()
+
+    def write(self, text: str) -> int:
+        if not text:
+            return 0
+        sanitized = _TICKET_RE.sub(r"\1[REDACTED]", text) if "ticket=" in text.lower() else text
+        incoming = len(sanitized.encode("utf-8"))
+        with self._lock:
+            self._maybe_rotate(incoming)
+            written = self._stream.write(sanitized)
+            self._stream.flush()
+            return written
+
+    def writelines(self, lines: Any) -> None:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> None:
+        with self._lock:
+            self._stream.flush()
+
+    def isatty(self) -> bool:
+        return False
+
+    @property
+    def encoding(self) -> str:
+        return "utf-8"
+
+    def close(self) -> None:
+        with self._lock:
+            self._stream.close()
+
+
 def redirect_output(log_dir: Path) -> None:
     if sys.stdout is not None and sys.stderr is not None and sys.stdout.isatty():
         return
     log_dir.mkdir(parents=True, exist_ok=True)
-    # Kept open for the life of the process: it replaces stdout / stderr.
-    stream = (log_dir / "launcher.log").open("a", encoding="utf-8", buffering=1)
-    sys.stdout = stream
-    sys.stderr = stream
+    # Kept open for the life of the process: it replaces stdout / stderr with size rotation & ticket redaction.
+    stream = _RotatingLogStream(log_dir / "launcher.log")
+    sys.stdout = stream  # type: ignore[assignment]
+    sys.stderr = stream  # type: ignore[assignment]
 
 
 def install_signal_handlers(stop: threading.Event) -> None:
@@ -364,7 +507,7 @@ def main(argv: list[str] | None = None) -> int:
     log_dir = data_dir / "logs"
     redirect_output(log_dir)
     version = app_version()
-    secret_values = load_or_create_secrets(data_dir / "secrets.json")
+    secret_values = load_or_create_secrets(data_dir / "secrets.json", pgdata=data_dir / "pgdata")
 
     pg = Postgres(data_dir, secret_values["DB_PASSWORD"], log_dir)
     pg.stop_stale()
@@ -411,6 +554,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise RuntimeError("VeloTrace API failed to start; see logs/launcher.log")
             time.sleep(0.2)
 
+        record_started_version(data_dir, version)
         print(f"VeloTrace {version} listening on {url} (data: {data_dir})", flush=True)
         core_instance_registry.write_instance(
             "velotrace",

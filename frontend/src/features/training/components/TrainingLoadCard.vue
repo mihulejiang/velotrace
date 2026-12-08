@@ -5,7 +5,9 @@ import { RouterLink } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { Activity } from '@lucide/vue'
 
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ErrorState } from '@/components/ui/error-state'
 import { Segmented } from '@/components/ui/segmented'
 import { Skeleton } from '@/components/ui/skeleton'
 import { queryKeys } from '@/services/queryKeys'
@@ -127,6 +129,17 @@ const kpis = computed(() => [
       <Skeleton class="h-14 w-full" />
       <Skeleton class="h-48 w-full" />
     </div>
+
+    <ErrorState
+      v-else-if="query.isError.value"
+      :title="t('training.error.title')"
+      :description="t('training.error.description')"
+      @retry="query.refetch()"
+    >
+      <template #action="{ retry }">
+        <Button variant="outline" size="sm" @click="retry">{{ t('training.error.retry') }}</Button>
+      </template>
+    </ErrorState>
 
     <template v-else-if="data && geometry">
       <div

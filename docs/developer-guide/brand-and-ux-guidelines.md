@@ -24,7 +24,8 @@ hardcode hex values, font sizes, or radii in components, reference the tokens
     Vue 3 (`<script setup lang="ts">`) · Tailwind CSS v4 (CSS-first, no
     `tailwind.config.js`) · shadcn-vue / reka-ui primitives · Lucide icons ·
     Chart.js · uPlot (activity track charts: elevation profile and metric
-    tracks with a shared cursor) · Leaflet · MapLibre. Avoid PrimeVue / Vuetify / Quasar, they impose a
+    tracks with a shared cursor) · MapLibre GL JS (3D terrain, heatmap, film) +
+    Esri static route previews. Avoid PrimeVue / Vuetify / Quasar, they impose a
     design system that conflicts with this one.
 
 ## Design philosophy
@@ -32,10 +33,11 @@ hardcode hex values, font sizes, or radii in components, reference the tokens
 - **Data density is a feature.** Athletes want pace, HR, power, elevation, and
   time visible at once. Lay data out with clear hierarchy instead of hiding it
   in accordions.
-- **Flat and calm.** No gradients, no drop shadows on cards, no decorative
-  effects. Hierarchy comes from spacing, weight, and color, not elevation.
-  In dark mode, depth comes from three luminance steps (page < card <
-  floating surface), not from shadows on cards.
+- **Calm material surfaces.** No loud decorative gradients or heavy card drop
+  shadows. The page canvas carries a faint brand-tinted top-left ambient glow
+  (`--page-glow`) and subtle grain, while cards (`.surface`) and floating bars
+  (`.glass`) use restrained translucent frosted panes with hairline borders.
+  Hierarchy comes primarily from spacing, luminance steps, weight, and color.
 - **Dark mode first.** Users check stats after a workout, often outdoors or in
   low light. Every color decision must work on dark backgrounds.
 - **Athlete-grade precision.** Numbers are the hero. Units are secondary.
@@ -120,7 +122,7 @@ component written with them needs no per-element `dark:` variant.
 
 | Utility | Light | Dark |
 |---|---|---|
-| `bg-background` / `text-foreground` | `#F3F2ED` / `#2C2C2A` | `#141413` / `#F1EFE8` |
+| `bg-background` / `text-foreground` | `#F3F2ED` / `#2C2C2A` | `#111311` / `#F1EFE8` |
 | `bg-card` / `text-card-foreground` | `#FFFFFF` / `#2C2C2A` | `#1C1C1A` / `#F1EFE8` |
 | `bg-popover` (menus, popovers, dialogs) | `#FFFFFF` | `#232320` |
 | `bg-muted` | `#F1EFE8` | `#292926` |
@@ -134,9 +136,10 @@ component written with them needs no per-element `dark:` variant.
 
 The UI font is **Inter** (variable), loaded via `@fontsource-variable/inter`
 in `src/main.ts` and exposed as `--font-sans`; Chinese text falls back to the
-platform CJK UI font (PingFang SC, Microsoft YaHei, Noto Sans SC). Use only two weights,
-**400 regular** and **500 medium**. Never 600/700; they read as heavy in a
-data-dense UI.
+platform CJK UI font (PingFang SC, Microsoft YaHei, Noto Sans SC). Use
+**400 regular** and **500 medium** for UI prose, labels, and headings; reserve
+**600 semibold** for dashboard hero/KPI figures (`text-hero`, `text-kpi`) so
+numbers lead without making chrome feel heavy.
 
 Apply type through the **semantic typography utilities** defined in `main.css`
 (`@utility`), not ad-hoc `text-[..]` sizes. The role utilities also bake in the
@@ -158,10 +161,14 @@ across multiple colors:
 
 | Utility | Size | Typical use |
 |---|---|---|
-| `text-display` | 36px | Hero numbers |
+| `text-display` | 36px | Large display numbers |
 | `text-metric` | 20px | Metric values |
 | `text-meta` | 13px | Dense chrome |
 | `text-micro` | 11px | Smallest labels |
+| `text-hero` | 52px / 600, tabular | Primary view hero figure |
+| `text-kpi` | 34px / 600, tabular | Secondary KPI figures |
+| `text-unit` | 12px / 500, muted | Unit suffix beside hero/KPI numbers |
+| `text-eyebrow` | 11px / 500, uppercase, tracked, muted | Block eyebrow labels |
 
 **Rules**
 
@@ -179,15 +186,14 @@ across multiple colors:
 - **Vertical rhythm** between sections uses `rem` (`1rem`, `1.5rem`, `2rem`);
   component-internal gaps use `px` (`8px`, `12px`, `16px`).
 - **Card padding:** compact by default — `Card` `padding` steps are `sm` 10px, `default` 12px, `lg` 20–24px.
-- **Radii** come from tokens: `rounded-card` (12px), `rounded-input` (8px,
+- **Radii** come from tokens: `rounded-card` (16px), `rounded-input` (8px,
   inputs & buttons), `rounded-badge` (20px). shadcn primitives also use the
   `--radius` scale (`rounded-sm/md/lg/xl`).
-- **No box shadows on cards.** Use a hairline border instead,
-  `border border-border` (resolves to `rgba(0,0,0,0.07)` light /
-  `rgba(255,255,255,0.07)` dark). The `Card` primitive adds a 1px inset top
-  highlight (`--card-highlight`), which reads as material, not elevation.
-- **Floating surfaces** (dropdown menus, popovers, dialogs) use `bg-popover`
-  and `shadow-popover`; they are the only elements with a drop shadow.
+- **Restrained surface depth.** Cards use hairline borders (`--surface-border` /
+  `border-border`) and translucent `.surface` panes with a subtle inset rim
+  (`--card-highlight`) rather than heavy drop shadows.
+- **Floating surfaces** (dropdown menus, popovers, dialogs, `.glass` toolbars)
+  use `bg-popover` + `shadow-popover` or `.glass` tokens over moving content.
 
 ## Motion
 
@@ -282,10 +288,11 @@ lap-splits table, the HR zones and the stream charts (HR, pace, elevation).
 Each block is hidden when the activity's privacy settings hide it from the
 viewer. The gear used is shown in a gear card.
 
-**Home**, a profile card and week and month distance stats in a side column,
-and a centre feed of activity cards with a scope toggle (mine or following).
-The feed loads more cards with infinite scroll and a "load more" button as the
-accessible fallback. It is not a draggable widget grid.
+**Home**, a monthly grouped feed of the user's own rides with inline route
+previews on the right, paired with a sticky desktop sidebar showing week/month
+period summaries, year overview, and goals. The feed loads more cards with
+infinite scroll and a "load more" button as the accessible fallback. It is not
+a draggable widget grid.
 
 **Empty states**
 
@@ -321,7 +328,7 @@ guidance below applies to any stack (native, Flutter, React Native).
 | shadcn semantic layer | Native color roles (Material `ColorScheme` / iOS semantic colors). Pin dialogs/sheets/menus to the card surface color. |
 | Warm neutrals, dark mode | Light/dark themes that follow the system setting. |
 | Type roles & sizes (400/500 only) | Native text styles at the same sizes: display 44, page-title 26, card 22, section 18, item 15, body 14, hint 13, caption 11. |
-| Radii (card 12 / input 8 / badge 20) | Same radii on cards, inputs, buttons. |
+| Radii (card 16 / input 8 / badge 20) | Same radii on cards, inputs, buttons. |
 | Hairline borders | Thin card borders; cards stay flat. |
 
 ### Where mobile deliberately diverges
@@ -357,12 +364,12 @@ guidance below applies to any stack (native, Flutter, React Native).
 
 | ❌ Avoid | ✓ Use instead |
 |---|---|
-| Box shadows on cards | `border border-border` hairline |
-| Gradients anywhere | Flat fills with opacity variants |
+| Heavy box shadows on cards | `.surface` hairline borders (`border-border`) |
+| Loud decorative gradients | Ambient `--page-glow` + flat/translucent fills |
 | Cool gray neutrals | Warm gray (`surface` / `background` family) |
 | Collapsing stats into accordions | Inline metric rows (`MetricPill`) |
 | Hardcoded hex / `text-[..]` sizes | Tokens + typography utilities |
-| 600 / 700 font weight | 400 / 500 only |
+| 600 / 700 weight on prose/headings | 400 / 500 for chrome; reserve 600 for hero/KPI figures |
 | PrimeVue / Vuetify / Quasar | shadcn-vue + Tailwind utilities |
 | Title Case headings | Sentence case always |
 | Chart.js default legend | Custom HTML legend with square swatches |

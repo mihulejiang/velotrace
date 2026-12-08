@@ -9,6 +9,10 @@ const readline = require('node:readline')
 const isMac = process.platform === 'darwin'
 const isWin = process.platform === 'win32'
 const SHUTDOWN_TIMEOUT_MS = 60_000
+const SHUTDOWN_SIGKILL_GRACE_MS = 5_000
+const UPDATE_CHECK_TIMEOUT_MS = 10_000
+const VELOCUT_DEFAULT_PORT = 8765
+const VELOCUT_PORT_RANGE = 20
 // Permissions the frontend needs: navigator.clipboard.writeText. Everything else is denied.
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write'])
 // App links between the desktop apps: `<scheme>://open?path=<path>`; the same protocol lives in the VeloCut shell.
@@ -22,6 +26,7 @@ app.setPath('userData', path.join(app.getPath('appData'), 'VeloTrace', 'window')
 let backend = null // launcher child process
 let ready = null // {url, data_dir} from the launcher's ready line
 let win = null
+let splashWin = null
 let shuttingDown = false
 let pendingPath = null // app link path received before the backend was ready
 
@@ -41,7 +46,45 @@ function launcherCommand() {
   }
 }
 
+function closeSplash() {
+  if (splashWin && !splashWin.isDestroyed()) splashWin.destroy()
+  splashWin = null
+}
+
+function createSplashWindow() {
+  if (splashWin || win) return
+  const dark = nativeTheme.shouldUseDarkColors
+  const zh = app.getLocale().startsWith('zh')
+  const bg = dark ? '#111311' : '#f3f2ed'
+  const fg = dark ? '#ecece6' : '#181a18'
+  const muted = dark ? '#9ca39b' : '#5f6760'
+  const label = zh ? '正在启动 VeloTrace…' : 'Starting VeloTrace…'
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+    *{box-sizing:border-box}html,body{margin:0;height:100%;background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;user-select:none}
+    .wrap{text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px}
+    .ring{width:28px;height:28px;border:2.5px solid rgba(16,185,129,.22);border-top-color:#10b981;border-radius:50%;animation:s .8s linear infinite}
+    .title{font-size:16px;font-weight:600;letter-spacing:.01em}.sub{font-size:12px;color:${muted}}
+    @keyframes s{to{transform:rotate(360deg)}}
+  </style></head><body><div class="wrap"><div class="ring"></div><div class="title">VeloTrace</div><div class="sub">${label}</div></div></body></html>`
+  splashWin = new BrowserWindow({
+    width: 340,
+    height: 190,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    frame: false,
+    show: true,
+    backgroundColor: bg,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  })
+  splashWin.on('closed', () => {
+    splashWin = null
+  })
+  splashWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+}
+
 function fail(message) {
+  closeSplash()
   dialog.showErrorBox('VeloTrace', message)
   app.exit(1)
 }
@@ -49,7 +92,8 @@ function fail(message) {
 // Starts the launcher and resolves with its ready line; a startup failure shows an error and quits.
 function startBackend() {
   const { python, launcher } = launcherCommand()
-  const defaultLogs = path.join(isWin ? process.env.LOCALAPPDATA : app.getPath('appData'), 'VeloTrace', 'logs')
+  const winAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
+  const defaultLogs = path.join(isWin ? winAppData : app.getPath('appData'), 'VeloTrace', 'logs')
   const startFailed = `VeloTrace could not start.\n\nSee launcher.log in the log folder (default: ${defaultLogs}).`
   return new Promise((resolve) => {
     backend = spawn(python, ['-I', launcher, '--shell'], {
@@ -60,8 +104,13 @@ function startBackend() {
     if (app.isPackaged) backend.stderr.resume()
     else backend.stderr.pipe(process.stderr)
     readline.createInterface({ input: backend.stdout }).on('line', (line) => {
-      const message = JSON.parse(line)
-      if (message.event === 'ready' && !ready) {
+      let message
+      try {
+        message = JSON.parse(line)
+      } catch {
+        return
+      }
+      if (message && message.event === 'ready' && !ready) {
         ready = { url: message.url, data_dir: message.data_dir }
         resolve(ready)
       }
@@ -99,31 +148,68 @@ function loopbackPort(url) {
   return url.port || '80'
 }
 
-// The peer's app link for a URL its desktop backend serves (per its registry record), else null.
+// Whether a loopback URL targets VeloCut's port range on a non-API page path for cold-start wakeup.
+function looksLikePeerUrl(target, port) {
+  const numericPort = Number(port)
+  if (!Number.isInteger(numericPort) || numericPort < VELOCUT_DEFAULT_PORT || numericPort >= VELOCUT_DEFAULT_PORT + VELOCUT_PORT_RANGE) {
+    return false
+  }
+  const lower = target.pathname.toLowerCase()
+  if (lower === '/api' || lower.startsWith('/api/')) return false
+  try {
+    const decoded = decodeURIComponent(lower)
+    if (decoded === '/api' || decoded.startsWith('/api/')) return false
+  } catch {
+    return false
+  }
+  return true
+}
+
+// The peer's app link for a URL its desktop backend serves (per its registry record or known VeloCut port), else null.
 function appLinkFor(target) {
   const port = loopbackPort(target)
-  if (!port || target.origin === new URL(ready.url).origin) return null
+  if (!port || (ready && target.origin === new URL(ready.url).origin)) return null
+  const peerPath = target.pathname + target.search + target.hash
   try {
     const record = JSON.parse(fs.readFileSync(path.join(registryDir(), `${PEER}.json`), 'utf8'))
-    if (record?.format !== 'velo.instance' || record.format_version !== 1 || record.app !== PEER) return null
-    if (typeof record.url !== 'string' || !/^http:\/\/(127\.0\.0\.1|localhost):/.test(record.url)) return null
-    if (loopbackPort(new URL(record.url)) !== port) return null
+    if (
+      record?.format === 'velo.instance' &&
+      record.format_version === 1 &&
+      record.app === PEER &&
+      typeof record.url === 'string' &&
+      /^http:\/\/(127\.0\.0\.1|localhost):/.test(record.url) &&
+      loopbackPort(new URL(record.url)) === port
+    ) {
+      return `${PEER}://open?path=${encodeURIComponent(peerPath)}`
+    }
   } catch {
-    return null
+    // Peer may be cold/offline; fall through to known-port wakeup check.
   }
-  return `${PEER}://open?path=${encodeURIComponent(target.pathname + target.search + target.hash)}`
+  if (looksLikePeerUrl(target, port)) {
+    return `${PEER}://open?path=${encodeURIComponent(peerPath)}`
+  }
+  return null
 }
 
 // Opens a URL outside the window: in the peer app when it serves the URL (browser if that fails), else in the
 // system browser or mail client when its protocol is allowed.
 function openOutside(url, protocols) {
-  const target = new URL(url)
+  let target
+  try {
+    target = new URL(url)
+  } catch {
+    return
+  }
+  if (target.protocol === `${PEER}:`) {
+    shell.openExternal(url).catch(() => {})
+    return
+  }
   const link = appLinkFor(target)
-  if (link) shell.openExternal(link).catch(() => shell.openExternal(url))
-  else if (protocols.includes(target.protocol)) shell.openExternal(url)
+  if (link) shell.openExternal(link).catch(() => shell.openExternal(url).catch(() => {}))
+  else if (protocols.includes(target.protocol)) shell.openExternal(url).catch(() => {})
 }
 
-// The path of a `velotrace://open?path=...` link, or null. API paths are refused: any web page can fire a link.
+// The path of a `velotrace://open?path=...` link, or null. API paths and path traversal are refused: any web page can fire a link.
 function appLinkPath(link) {
   let url
   try {
@@ -134,9 +220,43 @@ function appLinkPath(link) {
   if (url.protocol !== `${SCHEME}:` || url.host !== 'open') return null
   const linkPath = url.searchParams.get('path')
   if (typeof linkPath !== 'string' || !linkPath.startsWith('/')) return null
-  if (linkPath.startsWith('//') || linkPath.startsWith('/\\')) return null
-  if (linkPath === '/api' || linkPath.startsWith('/api/')) return null
-  return linkPath
+  if (linkPath.startsWith('//') || linkPath.startsWith('/\\') || linkPath.includes('\\')) return null
+  let normalized
+  try {
+    normalized = new URL(linkPath, 'http://127.0.0.1')
+  } catch {
+    return null
+  }
+  if (normalized.origin !== 'http://127.0.0.1') return null
+  let decodedPathname
+  try {
+    decodedPathname = decodeURIComponent(normalized.pathname)
+  } catch {
+    return null
+  }
+  if (
+    decodedPathname.includes('\\') ||
+    decodedPathname.includes('..') ||
+    decodedPathname.includes('\0') ||
+    decodedPathname.startsWith('//')
+  ) {
+    return null
+  }
+  let renormalized
+  try {
+    renormalized = new URL(decodedPathname, 'http://127.0.0.1')
+  } catch {
+    return null
+  }
+  if (renormalized.origin !== 'http://127.0.0.1') return null
+  for (const candidate of [
+    normalized.pathname.toLowerCase(),
+    decodedPathname.toLowerCase(),
+    renormalized.pathname.toLowerCase(),
+  ]) {
+    if (candidate === '/api' || candidate.startsWith('/api/')) return null
+  }
+  return normalized.pathname + normalized.search + normalized.hash
 }
 
 // Shows an app link's path in the window, or keeps it for the first window while the backend starts.
@@ -175,7 +295,10 @@ function createWindow(url = ready.url) {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111311' : '#f3f2ed',
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   })
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    closeSplash()
+    win.show()
+  })
   win.on('closed', () => {
     win = null
   })
@@ -216,7 +339,10 @@ function isNewer(a, b) {
 
 // The newest published, non-prerelease release with a vX.Y.Z tag, or null.
 async function latestRelease() {
-  const response = await net.fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } })
+  const response = await net.fetch(RELEASES_API, {
+    headers: { Accept: 'application/vnd.github+json' },
+    signal: AbortSignal.timeout(UPDATE_CHECK_TIMEOUT_MS),
+  })
   if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status}`)
   let latest = null
   for (const release of await response.json()) {
@@ -269,25 +395,40 @@ async function checkForUpdates(manual) {
 }
 
 function buildMenu() {
-  const view = [{ role: 'reload' }, { role: 'forceReload' }]
-  if (!app.isPackaged) view.push({ role: 'toggleDevTools' })
-  view.push({ type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' })
-  view.push({ type: 'separator' }, { role: 'togglefullscreen' })
+  const zh = app.getLocale().startsWith('zh')
+  const view = [
+    { role: 'reload', label: zh ? '重新加载' : 'Reload' },
+    { role: 'forceReload', label: zh ? '强制重新加载' : 'Force Reload' },
+  ]
+  if (!app.isPackaged) view.push({ role: 'toggleDevTools', label: zh ? '开发者工具' : 'Toggle Developer Tools' })
+  view.push(
+    { type: 'separator' },
+    { role: 'resetZoom', label: zh ? '实际大小' : 'Actual Size' },
+    { role: 'zoomIn', label: zh ? '放大' : 'Zoom In' },
+    { role: 'zoomOut', label: zh ? '缩小' : 'Zoom Out' },
+  )
+  view.push({ type: 'separator' }, { role: 'togglefullscreen', label: zh ? '切换全屏' : 'Toggle Full Screen' })
   const template = [
     {
-      label: 'File',
+      label: zh ? '文件' : 'File',
       submenu: [
-        { label: 'Open Data Folder', click: () => shell.openPath(ready.data_dir) },
+        {
+          label: zh ? '打开数据目录' : 'Open Data Folder',
+          click: () => {
+            if (ready?.data_dir) shell.openPath(ready.data_dir)
+          },
+        },
         { type: 'separator' },
-        { role: isMac ? 'close' : 'quit' },
+        { role: isMac ? 'close' : 'quit', label: zh ? (isMac ? '关闭窗口' : '退出') : isMac ? 'Close Window' : 'Quit' },
       ],
     },
-    { role: 'editMenu' },
-    { label: 'View', submenu: view },
-    { role: 'windowMenu' },
+    { role: 'editMenu', label: zh ? '编辑' : 'Edit' },
+    { label: zh ? '视图' : 'View', submenu: view },
+    { role: 'windowMenu', label: zh ? '窗口' : 'Window' },
     {
       role: 'help',
-      submenu: [{ label: 'Check for Updates…', click: () => checkForUpdates(true) }],
+      label: zh ? '帮助' : 'Help',
+      submenu: [{ label: zh ? '检查更新…' : 'Check for Updates…', click: () => checkForUpdates(true) }],
     },
   ]
   if (isMac) template.unshift({ role: 'appMenu' })
@@ -296,17 +437,29 @@ function buildMenu() {
 
 // Quitting closes the launcher's stdin so it stops the API and PostgreSQL; the app exits once the launcher has.
 app.on('before-quit', (event) => {
+  closeSplash()
   if (!backend || backend.exitCode !== null || backend.signalCode !== null) return
   event.preventDefault()
   if (shuttingDown) return
   shuttingDown = true
   for (const window of BrowserWindow.getAllWindows()) window.destroy()
+  let killTimer = null
   const timer = setTimeout(() => {
-    console.error('launcher did not stop in time; killing it')
-    backend.kill()
+    console.error('launcher did not stop in time; sending SIGTERM')
+    try {
+      backend.kill('SIGTERM')
+    } catch {}
+    killTimer = setTimeout(() => {
+      console.error('launcher did not exit after SIGTERM; sending SIGKILL')
+      try {
+        backend.kill('SIGKILL')
+      } catch {}
+      setTimeout(() => app.exit(1), 1_000)
+    }, SHUTDOWN_SIGKILL_GRACE_MS)
   }, SHUTDOWN_TIMEOUT_MS)
   backend.once('exit', () => {
     clearTimeout(timer)
+    if (killTimer) clearTimeout(killTimer)
     app.exit(0)
   })
   backend.stdin.end()
@@ -338,6 +491,7 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
       callback(ALLOWED_PERMISSIONS.has(permission))
     })
+    if (!ready) createSplashWindow()
     await backendReady
     buildMenu()
     if (!win) createWindow(startUrl())

@@ -9,6 +9,13 @@ POWER_BEST_DURATIONS_SECONDS: tuple[int, ...] = (1, 5, 10, 30, 60, 120, 300, 600
 #: holds the earlier sample, which is how a head unit that records every few seconds is read.
 MAX_SAMPLE_GAP_SECONDS = 30
 
+#: Maximum zero-filled duration for a single stop gap. Equal to the longest power-best window (1 hour), so capping
+#: corrupted multi-day gaps never alters any window average while preventing unbounded memory allocation.
+MAX_STOP_GAP_FILL_SECONDS = max(POWER_BEST_DURATIONS_SECONDS)
+
+#: Hard upper bound on resampled stream length (48 hours at 1 Hz) to guard against pathological timestamps causing OOM.
+MAX_RESAMPLED_SECONDS = 48 * 3600
+
 #: Scheduler lock of the backfill, so one replica runs it at a time.
 BACKFILL_LOCK_NAME = "power_bests_backfill"
 
