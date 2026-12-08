@@ -68,7 +68,7 @@ const profileRoute = computed<RouteLocationRaw>(() =>
         :to="{ name: 'home' }"
         class="flex items-center gap-2 font-medium text-foreground"
       >
-        <AppLogo width="24" height="24" class="size-6" />
+        <AppLogo width="24" height="24" alt="" class="size-6" />
         <span>{{ config.branding.appName }}</span>
       </RouterLink>
 

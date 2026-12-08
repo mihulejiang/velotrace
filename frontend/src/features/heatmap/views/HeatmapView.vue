@@ -39,6 +39,7 @@ import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTheme } from '@/composables/useTheme'
+import { useToasts } from '@/composables/useToasts'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
@@ -90,6 +91,7 @@ import { useRouteQueryReplacement } from '@/composables/useRouteQuery'
 type RenderMode = HeatmapRenderMode
 
 const { t, locale } = useI18n()
+const toasts = useToasts()
 const { unitLabel, formatMetric, duration } = useUnitFormat()
 const { data: currentUser } = useCurrentUser()
 const { config } = useAppConfig()
@@ -303,17 +305,20 @@ function syncSelectedLayer(): void {
   src?.setData(geo)
 }
 
-function syncHeatmapLayers(): void {
+const EMPTY_POINTS_GEOJSON: GeoJSON.FeatureCollection<GeoJSON.Point> = {
+  type: 'FeatureCollection',
+  features: [],
+}
+let pointsDataTracks: readonly HeatmapTrack[] | null = null
+
+function syncPointsLayer(): void {
   if (!map || !styleReady) return
-
-  const lineGeo = buildLineGeoJson()
-  const pointGeo = buildPointsGeoJson()
-
   const ptsSrc = map.getSource('heatmap-points') as GeoJSONSource | undefined
-  if (ptsSrc) {
-    ptsSrc.setData(pointGeo)
-  } else {
-    map.addSource('heatmap-points', { type: 'geojson', data: pointGeo })
+  const wantsPoints = renderMode.value === 'points'
+  if (!ptsSrc) {
+    const initial = wantsPoints ? buildPointsGeoJson() : EMPTY_POINTS_GEOJSON
+    pointsDataTracks = wantsPoints ? tracks.value : null
+    map.addSource('heatmap-points', { type: 'geojson', data: initial })
     // Every recorded GPS sample is one translucent dot in the brand colour: where
     // the same road was ridden again, the dots simply pile up and read denser.
     map.addLayer({
@@ -324,7 +329,26 @@ function syncHeatmapLayers(): void {
         'circle-pitch-alignment': 'map',
       },
     })
+    return
   }
+  if (!wantsPoints) {
+    if (pointsDataTracks !== null) {
+      ptsSrc.setData(EMPTY_POINTS_GEOJSON)
+      pointsDataTracks = null
+    }
+    return
+  }
+  if (pointsDataTracks !== tracks.value) {
+    ptsSrc.setData(buildPointsGeoJson())
+    pointsDataTracks = tracks.value
+  }
+}
+
+function syncHeatmapLayers(): void {
+  if (!map || !styleReady) return
+
+  const lineGeo = buildLineGeoJson()
+  syncPointsLayer()
 
   const lineSrc = map.getSource('heatmap-lines') as GeoJSONSource | undefined
   if (lineSrc) {
@@ -482,21 +506,40 @@ function onHeatTraceHover(e: MapLayerMouseEvent): void {
   hoveredCount.value = typeof count === 'number' ? count : null
 }
 
-// The traces lie on the terrain: entering the mode turns the terrain on and tilts the map.
+let was3DBeforeLines3d: boolean | null = null
+
+// The traces lie on the terrain: entering the mode turns the terrain on and tilts the map,
+// and leaving the mode restores the prior 2D/3D state unless the user toggled 3D manually.
 watch(renderMode, (mode, previous) => {
   hoveredCount.value = null
   if (mode === 'lines3d') {
     stopReplay()
     replayIndex.value = null
   }
+  syncPointsLayer()
   syncHeatTracesLayer()
   if (!map) return
-  if (mode === 'lines3d' && !is3D.value) {
-    toggle3D()
-  } else if (mode === 'lines3d' && map.getPitch() < 20) {
-    map.easeTo({ pitch: 55, bearing: -20, duration: 600 })
-  } else if (previous === 'lines3d' && !is3D.value) {
-    map.easeTo({ pitch: 0, bearing: 0, duration: 500 })
+  if (mode === 'lines3d') {
+    if (previous !== 'lines3d') {
+      was3DBeforeLines3d = is3D.value
+    }
+    if (!is3D.value) {
+      is3D.value = true
+      if (styleReady) applyTerrain(map, true, 1.5)
+      map.easeTo({ pitch: 55, bearing: -20, duration: 600 })
+    } else if (map.getPitch() < 20) {
+      map.easeTo({ pitch: 55, bearing: -20, duration: 600 })
+    }
+  } else if (previous === 'lines3d') {
+    const prior3D = was3DBeforeLines3d
+    was3DBeforeLines3d = null
+    if (prior3D === false && is3D.value) {
+      is3D.value = false
+      if (styleReady) applyTerrain(map, false, 1.5)
+      map.easeTo({ pitch: 0, bearing: 0, duration: 500 })
+    } else if (!is3D.value) {
+      map.easeTo({ pitch: 0, bearing: 0, duration: 500 })
+    }
   }
 })
 
@@ -565,6 +608,7 @@ function applyRenderPaint(): void {
 }
 
 function toggle3D(): void {
+  was3DBeforeLines3d = null
   is3D.value = !is3D.value
   // Before the style loads, the `style.load` handler applies the new state.
   if (!map || !styleReady) return
@@ -637,6 +681,7 @@ async function initMap(): Promise<void> {
 
   map.on('style.load', () => {
     const firstLoad = !mapReady.value
+    pointsDataTracks = null
     styleReady = true
     mapReady.value = true
     if (map) applyTerrain(map, is3D.value, 1.5)
@@ -879,6 +924,8 @@ async function removePhoto(photo: FootprintPhoto): Promise<void> {
     lightboxIndex.value =
       rest.length === 0 ? null : Math.min(lightboxIndex.value ?? 0, rest.length - 1)
     await queryClient.invalidateQueries({ queryKey: ['activities', 'heatmap', 'photos'] })
+  } catch {
+    toasts.error(t('activities.heatmap.photos.deleteError'))
   } finally {
     deletingPhoto.value = false
   }
@@ -916,6 +963,14 @@ onBeforeUnmount(() => {
 /** Distance with its localized unit, e.g. `14.73 km`. */
 function distanceText(meters: number): string {
   return formatMetric(formatSummaryDistance(meters, units.value))
+}
+
+/** Average speed with its localized unit (`km/h` or `mph`). */
+function speedText(metersPerSecond: number): string {
+  if (units.value === 'imperial') {
+    return `${(metersPerSecond * 2.236936).toFixed(1)} ${unitLabel('mph')}`
+  }
+  return `${(metersPerSecond * 3.6).toFixed(1)} ${unitLabel('kmh')}`
 }
 
 /** Headline totals for the current filter, shown at the top of the panel. */
@@ -1373,7 +1428,7 @@ function formatTrackDate(iso: string | null): string {
                     <p class="font-semibold tabular-nums text-foreground">
                       {{
                         selectedTrack.averageSpeed !== null
-                          ? `${(selectedTrack.averageSpeed * 3.6).toFixed(1)} km/h`
+                          ? speedText(selectedTrack.averageSpeed)
                           : '—'
                       }}
                     </p>

@@ -88,15 +88,31 @@ def test_build_ride_package_summarizes_the_ride_and_links_back(monkeypatch) -> N
     )
     monkeypatch.setattr(service.activity_integration, "owns_activity", lambda *_: True)
     monkeypatch.setattr(service.activity_integration, "get_readable_activity", lambda *_: activity)
-    streams = {
-        streams_constants.STREAM_TYPE_MAP: SimpleNamespace(
-            stream_waypoints=[{"time": "2026-11-28T03:15:38", "lat": 23.5, "lon": 113.6}]
-        )
-    }
+    streams = [
+        SimpleNamespace(
+            stream_type=streams_constants.STREAM_TYPE_MAP,
+            stream_waypoints=[{"time": "2026-11-28T03:15:38", "lat": 23.5, "lon": 113.6}],
+        ),
+        SimpleNamespace(
+            stream_type=streams_constants.STREAM_TYPE_TEMPERATURE,
+            stream_waypoints=[{"time": "2026-11-28T03:15:38", "temp": 21.5}],
+        ),
+    ]
     monkeypatch.setattr(
         service.activity_streams_integration,
-        "get_stream_for_derivation",
-        lambda _id, stream_type, _db: streams.get(stream_type),
+        "get_streams_for_derivation",
+        lambda _id, _db: streams,
+    )
+    monkeypatch.setattr(
+        service.users_integration,
+        "get_user",
+        lambda _uid, _db: SimpleNamespace(ftp=275, max_heart_rate=188),
+    )
+    monkeypatch.setattr(service.users_integration, "local_today", lambda _uid, _db: START.date())
+    monkeypatch.setattr(
+        service.health_weight_integration,
+        "get_latest_health_weight",
+        lambda _uid, _day, _db: SimpleNamespace(weight_kg=66.4),
     )
     monkeypatch.setattr(service.core_config.settings, "VELOTRACE_HOST", "https://ride.example.test/")
 
@@ -106,4 +122,37 @@ def test_build_ride_package_summarizes_the_ride_and_links_back(monkeypatch) -> N
     assert package.format_version == 1
     assert package.web_url == f"https://ride.example.test/activity/{ride}"
     assert (package.activity.id, package.activity.distance_m, package.activity.average_hr_bpm) == (ride, 86_400, 138)
-    assert [(p.lat, p.lon) for p in package.points] == [(23.5, 113.6)]
+    assert package.athlete is not None
+    assert (package.athlete.ftp, package.athlete.max_heart_rate, package.athlete.weight_kg) == (275, 188, 66.4)
+    assert [(p.lat, p.lon, p.temperature_c) for p in package.points] == [(23.5, 113.6, 21.5)]
+
+
+def test_build_ride_package_omits_athlete_when_no_metrics_exist(monkeypatch) -> None:
+    ride = uuid.uuid4()
+    activity = SimpleNamespace(
+        name="Easy spin",
+        activity_type=activity_constants.ActivityType.RIDE,
+        start_time=START,
+        end_time=None,
+        timezone=None,
+        distance=10_000,
+        elevation_gain=None,
+        total_elapsed_time=None,
+        total_timer_time=None,
+        average_speed=None,
+        average_hr=None,
+        average_power=None,
+    )
+    monkeypatch.setattr(service.activity_integration, "owns_activity", lambda *_: True)
+    monkeypatch.setattr(service.activity_integration, "get_readable_activity", lambda *_: activity)
+    monkeypatch.setattr(service.activity_streams_integration, "get_streams_for_derivation", lambda *_: [])
+    monkeypatch.setattr(
+        service.users_integration, "get_user", lambda *_: SimpleNamespace(ftp=None, max_heart_rate=None)
+    )
+    monkeypatch.setattr(service.users_integration, "local_today", lambda *_: START.date())
+    monkeypatch.setattr(service.health_weight_integration, "get_latest_health_weight", lambda *_: None)
+    monkeypatch.setattr(service.core_config.settings, "VELOTRACE_HOST", "http://127.0.0.1:8080")
+
+    package = service.build_ride_package(ride, uuid.uuid4(), db=None)  # type: ignore[arg-type]
+
+    assert package.athlete is None

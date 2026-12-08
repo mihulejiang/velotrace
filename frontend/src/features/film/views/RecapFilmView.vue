@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft,
   ChevronLeft,
@@ -16,6 +16,7 @@ import {
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ErrorState } from '@/components/ui/error-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { resolveImageSource } from '@/components/ui/image/imageSource'
@@ -95,7 +96,12 @@ const range = computed(() =>
     ? { startDate: `${year.value}-01-01`, endDate: `${year.value}-12-31` }
     : { startDate: fromDate.value, endDate: toDate.value },
 )
-const { data: heatmap, isLoading } = useHeatmapQuery(
+const {
+  data: heatmap,
+  isLoading,
+  isError,
+  refetch,
+} = useHeatmapQuery(
   computed(() => ({ ...range.value, activityType: null, sport: 'bike' as const })),
 )
 const { data: photoData } = useFootprintPhotosQuery(range, true)
@@ -415,7 +421,7 @@ async function setupMap(): Promise<void> {
     if (recapMap === instance) toasts.error(t('film.mapError'))
   }
 }
-watch([size, basemap, sortedRides, mode], () => void setupMap(), { flush: 'post' })
+watch([size, basemap, sortedRides, mode, mapContainer], () => void setupMap(), { flush: 'post' })
 
 function hudState(tt: number) {
   const s = script.value
@@ -545,6 +551,40 @@ async function onMusicFile(event: Event): Promise<void> {
 const exporting = ref(false)
 const exportProgress = ref(0)
 let exportAbort: AbortController | null = null
+
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!exporting.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(() => {
+  if (!exporting.value) return true
+  return window.confirm(t('film.export.leaveConfirm'))
+})
+
+function onKeyDown(event: KeyboardEvent): void {
+  if (event.code !== 'Space' || event.ctrlKey || event.metaKey || event.altKey) return
+  if (!mapReady.value || exporting.value) return
+  const target = event.target
+  if (target instanceof HTMLElement) {
+    const tag = target.tagName
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      tag === 'BUTTON' ||
+      tag === 'A' ||
+      target.isContentEditable ||
+      target.closest('[role="dialog"]') !== null
+    ) {
+      return
+    }
+  }
+  event.preventDefault()
+  if (playing.value) pause()
+  else play()
+}
 async function startExport(): Promise<void> {
   if (!recapMap || !mapReady.value || exporting.value) return
   pause()
@@ -610,6 +650,8 @@ watch(stage, (el, old) => {
   }
 })
 onMounted(async () => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  window.addEventListener('keydown', onKeyDown)
   fontFamily.value =
     getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() ||
     'sans-serif'
@@ -619,6 +661,8 @@ onMounted(async () => {
   await setupMap()
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('keydown', onKeyDown)
   pause()
   exportAbort?.abort()
   resizeObserver?.disconnect()
@@ -661,8 +705,24 @@ const chip = (active: boolean) =>
       </div>
     </div>
 
-    <div class="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
-      <div class="flex flex-col gap-2">
+    <ErrorState
+      v-if="isError"
+      :title="t('activities.heatmap.errorTitle')"
+      :description="t('activities.heatmap.errorDescription')"
+      @retry="refetch"
+    >
+      <template #action="{ retry }">
+        <Button variant="outline" size="sm" @click="retry">{{
+          t('activities.error.retry')
+        }}</Button>
+      </template>
+    </ErrorState>
+
+    <div
+      v-else
+      class="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start"
+    >
+      <div class="flex flex-col gap-2 lg:sticky lg:top-[4.25rem]">
         <div class="flex justify-center">
           <div
             ref="stage"

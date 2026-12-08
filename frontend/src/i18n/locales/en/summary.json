@@ -45,6 +45,7 @@
     "description": "Something went wrong loading your stats. Check your connection and try again.",
     "retry": "Try again"
   },
+  "perfTruncated": "Showing the first {shown} of {total} rides in period highlights and performance charts.",
   "charts": {
     "trendTitle": "Period trend",
     "toggleKind": "Switch bar or line chart",

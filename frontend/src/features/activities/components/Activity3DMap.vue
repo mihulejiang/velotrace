@@ -650,6 +650,7 @@ function onScrub(event: Event): void {
 }
 
 function toggle3D(): void {
+  invalidateProjectedCache()
   is3D.value = !is3D.value
   // Before the style loads, the `style.load` handler applies the new state.
   if (!map || !styleReady) return
@@ -658,6 +659,7 @@ function toggle3D(): void {
 }
 
 function cycleExaggeration(): void {
+  invalidateProjectedCache()
   const idx = EXAGGERATION_OPTIONS.indexOf(exaggeration.value)
   exaggeration.value = EXAGGERATION_OPTIONS[(idx + 1) % EXAGGERATION_OPTIONS.length]!
   if (map && is3D.value && styleReady) {
@@ -689,6 +691,13 @@ function setBasemap(next: BasemapId): void {
   if (!map) return
   styleReady = false
   map.setStyle(buildMapLibreStyle(next, is3D.value, exaggeration.value, config.value.map.tileUrl))
+}
+
+let hoverFrame: number | null = null
+let projectedCache: { x: number; y: number }[] | null = null
+
+function invalidateProjectedCache(): void {
+  projectedCache = null
 }
 
 async function initMap(): Promise<void> {
@@ -734,25 +743,39 @@ async function initMap(): Promise<void> {
     map.on('rotatestart', releaseCamera)
     map.on('pitchstart', releaseCamera)
 
+    // Invalidate projected route coordinates whenever the camera or viewport moves.
+    map.on('move', invalidateProjectedCache)
+    map.on('resize', invalidateProjectedCache)
+
     // Hovering near the route reports the closest track point, so the charts follow the map.
-    let hoverFrame: number | null = null
     map.on('mousemove', (e) => {
       if (isPlaying.value || hoverFrame !== null) return
       hoverFrame = requestAnimationFrame(() => {
         hoverFrame = null
         if (!map) return
-        const projected = trackPoints.value.map((p) => map!.project([p.lng, p.lat]))
-        const idx = nearestProjectedIndex(projected, e.point.x, e.point.y, 24)
+        if (!projectedCache) {
+          projectedCache = trackPoints.value.map((p) => {
+            const pt = map!.project([p.lng, p.lat])
+            return { x: pt.x, y: pt.y }
+          })
+        }
+        const idx = nearestProjectedIndex(projectedCache, e.point.x, e.point.y, 24)
         map.getCanvas().style.cursor = idx === null ? '' : 'crosshair'
         emit('update:activeIndex', idx)
       })
     })
     map.on('mouseout', () => {
+      if (hoverFrame !== null) {
+        cancelAnimationFrame(hoverFrame)
+        hoverFrame = null
+      }
+      if (map) map.getCanvas().style.cursor = ''
       if (!isPlaying.value) emit('update:activeIndex', null)
     })
   }
 
   map.on('style.load', () => {
+    invalidateProjectedCache()
     styleReady = true
     mapReady.value = true
     if (map) applyTerrain(map, is3D.value, exaggeration.value)
@@ -764,17 +787,15 @@ onMounted(() => {
   void initMap()
 })
 
-watch(
-  () => trackPoints.value.length,
-  (len) => {
-    if (len > 0 && !map) {
-      void initMap()
-    } else if (map && mapReady.value) {
-      syncMapLayers()
-      fitTrack()
-    }
-  },
-)
+watch(trackPoints, (pts) => {
+  invalidateProjectedCache()
+  if (pts.length > 0 && !map) {
+    void initMap()
+  } else if (map && mapReady.value) {
+    syncMapLayers()
+    fitTrack()
+  }
+})
 
 watch(
   () => props.highlightRange,
@@ -803,6 +824,11 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  if (hoverFrame !== null) {
+    cancelAnimationFrame(hoverFrame)
+    hoverFrame = null
+  }
+  projectedCache = null
   stopLoop()
   styleReady = false
   map?.remove()

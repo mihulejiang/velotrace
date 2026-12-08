@@ -5,7 +5,9 @@ import { RouterLink } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { Zap } from '@lucide/vue'
 
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ErrorState } from '@/components/ui/error-state'
 import { Segmented } from '@/components/ui/segmented'
 import { Skeleton } from '@/components/ui/skeleton'
 import { queryKeys } from '@/services/queryKeys'
@@ -62,6 +64,16 @@ function durationLabel(seconds: number): string {
     <div v-if="query.isPending.value" class="flex flex-col gap-2" aria-busy="true">
       <Skeleton class="h-52 w-full" />
     </div>
+    <ErrorState
+      v-else-if="query.isError.value"
+      :title="t('training.error.title')"
+      :description="t('training.error.description')"
+      @retry="query.refetch()"
+    >
+      <template #action="{ retry }">
+        <Button variant="outline" size="sm" @click="retry">{{ t('training.error.retry') }}</Button>
+      </template>
+    </ErrorState>
     <p v-else-if="points.length === 0" class="text-hint">{{ t('training.curve.empty') }}</p>
     <template v-else>
       <PowerCurveChart :curves="[points]" />

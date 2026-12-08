@@ -12674,10 +12674,13 @@ export interface components {
          *         format_version: The format version.
          *         web_url: Where the ride opens in VeloTrace.
          *         activity: The ride.
+         *         athlete: The rider's physiological references (FTP, max HR, weight) when known.
          *         points: The merged track, oldest first.
          */
         RidePackage: {
             activity: components["schemas"]["RidePackageActivity"];
+            /** @description Rider physiological references (FTP, max HR, weight) when available */
+            athlete?: components["schemas"]["RidePackageAthlete"] | null;
             /**
              * Format
              * @default velotrace.ride-package
@@ -12779,6 +12782,32 @@ export interface components {
             timezone?: string | null;
         };
         /**
+         * RidePackageAthlete
+         * @description The rider's physiological references when known, so downstream tools avoid hardcoded defaults.
+         *
+         *     Attributes:
+         *         ftp: Functional threshold power in watts.
+         *         max_heart_rate: Maximum heart rate in beats per minute.
+         *         weight_kg: Body weight in kilograms.
+         */
+        RidePackageAthlete: {
+            /**
+             * Ftp
+             * @description Functional threshold power in watts
+             */
+            ftp?: number | null;
+            /**
+             * Max Heart Rate
+             * @description Maximum heart rate in beats per minute
+             */
+            max_heart_rate?: number | null;
+            /**
+             * Weight Kg
+             * @description Body weight in kilograms
+             */
+            weight_kg?: number | null;
+        };
+        /**
          * RidePackagePoint
          * @description One sample of the merged track: every stream's value at one moment, absent where a stream has none.
          *
@@ -12791,6 +12820,7 @@ export interface components {
          *         heart_rate_bpm: Heart rate.
          *         power_w: Power.
          *         cadence_rpm: Cadence.
+         *         temperature_c: Ambient temperature.
          */
         RidePackagePoint: {
             /**
@@ -12828,6 +12858,11 @@ export interface components {
              * @description Speed in meters per second
              */
             speed_mps?: number | null;
+            /**
+             * Temperature C
+             * @description Temperature in degrees Celsius
+             */
+            temperature_c?: number | null;
             /**
              * Time
              * Format: date-time
@@ -14351,10 +14386,7 @@ export interface components {
             gender: components["schemas"]["Gender"];
             /** Height */
             height?: number | null;
-            /**
-             * Max Heart Rate
-             * @description Maximum heart rate in bpm
-             */
+            /** Max Heart Rate */
             max_heart_rate?: number | null;
             /**
              * Name

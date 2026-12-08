@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
+import { useQuery } from '@tanstack/vue-query'
+import { storeToRefs } from 'pinia'
 import {
   Activity as ActivityIcon,
   ArrowDown,
@@ -17,11 +19,15 @@ import {
 } from '@lucide/vue'
 import type { LucideIcon } from '@lucide/vue'
 
-import type {
-  ActivityListFilters,
-  ActivitySortBy,
-  ActivitySortOrder,
+import {
+  fetchUserActivitiesPage,
+  type ActivityListFilters,
+  type ActivitySortBy,
+  type ActivitySortOrder,
 } from '@/features/activities/services/activities'
+import type { ActivitySummary } from '@/features/activities/types'
+import { queryKeys } from '@/services/queryKeys'
+import { useAuthStore } from '@/features/auth/stores/auth'
 import type { ActivitySummaryParams } from '@/features/summary/services/summary'
 import type { SummaryViewType } from '@/features/summary/types'
 
@@ -184,8 +190,13 @@ const summaryParams = computed<ActivitySummaryParams>(() => {
 
 const summaryQuery = useActivitySummaryQuery(viewType, summaryParams)
 
-// The previous period of the same granularity, for the KPI change badges.
-const hasPreviousPeriod = computed(() => viewType.value !== 'lifetime')
+// The previous period of the same granularity, for the KPI change badges (and
+// year-over-year cumulative chart in year view, avoiding a duplicate request).
+const MIN_SUMMARY_YEAR = 1900
+const isAtEarliestPeriod = computed(
+  () => viewType.value === 'year' && year.value <= MIN_SUMMARY_YEAR,
+)
+const hasPreviousPeriod = computed(() => viewType.value !== 'lifetime' && !isAtEarliestPeriod.value)
 const previousParams = computed<ActivitySummaryParams>(() => {
   switch (viewType.value) {
     case 'week':
@@ -196,7 +207,7 @@ const previousParams = computed<ActivitySummaryParams>(() => {
     case 'month':
       return { date: monthStart(shiftMonths(safeMonth.value, -1)), type: selectedType.value }
     case 'year':
-      return { year: year.value - 1, type: selectedType.value }
+      return { year: Math.max(MIN_SUMMARY_YEAR, year.value - 1), type: selectedType.value }
     default:
       return { type: selectedType.value }
   }
@@ -213,14 +224,9 @@ const summary = computed(() => summaryQuery.data.value ?? null)
 const isSummaryPending = computed(() => summaryQuery.isPending.value)
 const isSummaryError = computed(() => summaryQuery.isError.value)
 
-const isYearView = computed(() => viewType.value === 'year' && year.value > 1900)
-const previousYearParams = computed<ActivitySummaryParams>(() => ({
-  year: year.value - 1,
-  type: selectedType.value,
-}))
-const previousYearQuery = useActivitySummaryQuery('year', previousYearParams, isYearView)
+const isYearView = computed(() => viewType.value === 'year' && year.value > MIN_SUMMARY_YEAR)
 const previousYearDaily = computed(() =>
-  isYearView.value ? (previousYearQuery.data.value?.daily ?? []) : [],
+  isYearView.value ? (previousQuery.data.value?.daily ?? []) : [],
 )
 
 /** Navigates directly to the week view anchored on a clicked calendar day. */
@@ -281,14 +287,17 @@ const isAtLatestPeriod = computed(() => {
   }
 })
 
-/** Steps the active anchor back one period. */
+/** Steps the active anchor back one period, clamped at the earliest valid year. */
 function goPrevious(): void {
+  if (isAtEarliestPeriod.value) {
+    return
+  }
   if (viewType.value === 'week') {
     weekAnchor.value = shiftWeeks(safeWeekAnchor.value, -1)
   } else if (viewType.value === 'month') {
     month.value = shiftMonths(safeMonth.value, -1)
   } else if (viewType.value === 'year') {
-    year.value -= 1
+    year.value = Math.max(MIN_SUMMARY_YEAR, year.value - 1)
   }
 }
 
@@ -357,19 +366,52 @@ const listQuery = useUserActivitiesQuery(
 
 const activities = computed(() => listQuery.data.value?.records ?? [])
 
-// The per-ride performance chart needs every ride in the period, not the list's
-// current page, so it reads its own oldest-first window (capped by the API's
-// page-size limit).
-const PERF_CHART_MAX_RIDES = 200
-const perfQuery = useUserActivitiesQuery(
-  listUserId,
-  1,
-  PERF_CHART_MAX_RIDES,
-  activityFilters,
-  'start_time',
-  'asc',
-)
+// The per-ride highlights and performance charts need every ride in the period,
+// not just the first page. Paginate cleanly up to PERF_CHART_MAX_PAGES (1,000 rides)
+// and show an explicit notice if a period still exceeds that cap.
+const PERF_CHART_PAGE_SIZE = 200
+const PERF_CHART_MAX_PAGES = 5
+const { isAuthenticated } = storeToRefs(useAuthStore())
+const perfQuery = useQuery({
+  queryKey: computed(() =>
+    queryKeys.activities.list({
+      scope: 'summary-perf',
+      userId: listUserId.value,
+      filters: activityFilters.value,
+      pageSize: PERF_CHART_PAGE_SIZE,
+      maxPages: PERF_CHART_MAX_PAGES,
+    }),
+  ),
+  queryFn: async ({ signal }) => {
+    const uid = listUserId.value
+    if (!uid) return { records: [] as ActivitySummary[], total: 0 }
+    const records: ActivitySummary[] = []
+    let total = 0
+    for (let currentPage = 1; currentPage <= PERF_CHART_MAX_PAGES; currentPage += 1) {
+      const slice = await fetchUserActivitiesPage(
+        {
+          userId: uid,
+          page: currentPage,
+          numRecords: PERF_CHART_PAGE_SIZE,
+          filters: activityFilters.value,
+          sortBy: 'start_time',
+          sortOrder: 'asc',
+        },
+        signal,
+      )
+      total = slice.total
+      records.push(...slice.records)
+      if (slice.records.length < PERF_CHART_PAGE_SIZE || records.length >= total) {
+        break
+      }
+    }
+    return { records, total }
+  },
+  enabled: computed(() => isAuthenticated.value && !!listUserId.value),
+})
 const perfActivities = computed(() => perfQuery.data.value?.records ?? [])
+const perfTotal = computed(() => perfQuery.data.value?.total ?? 0)
+const isPerfTruncated = computed(() => perfTotal.value > perfActivities.value.length)
 
 /** Days the period has run so far, for "a ride every N days". */
 const periodDays = computed(() =>
@@ -417,12 +459,9 @@ function refetchList(): void {
 
 <template>
   <section class="flex flex-col gap-3">
-    <!-- Sticky glass toolbar: period granularity, navigation and ride-type filter. -->
-    <div
-      class="glass sticky top-16 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3 py-2"
-    >
-      <h1 class="text-item-title font-semibold">{{ t('summary.title') }}</h1>
-      <Button as-child variant="ghost" size="sm" class="order-last h-8 rounded-full">
+    <header class="flex flex-wrap items-end justify-between gap-3">
+      <h1 class="text-page-title">{{ t('summary.title') }}</h1>
+      <Button as-child variant="outline" size="sm" class="rounded-full">
         <RouterLink
           :to="
             viewType === 'year'
@@ -434,6 +473,12 @@ function refetchList(): void {
           {{ viewType === 'year' ? t('film.recap.open') : t('film.recap.openRange') }}
         </RouterLink>
       </Button>
+    </header>
+
+    <!-- Sticky glass toolbar: period granularity, navigation and ride-type filter. -->
+    <div
+      class="glass sticky top-16 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3 py-2"
+    >
       <Segmented
         v-model="viewType"
         :options="viewTypeOptions"
@@ -446,6 +491,7 @@ function refetchList(): void {
           variant="ghost"
           size="icon"
           class="size-8 rounded-full"
+          :disabled="isAtEarliestPeriod"
           :aria-label="t('summary.period.previous')"
           @click="goPrevious"
         >
@@ -566,6 +612,17 @@ function refetchList(): void {
           :total-distance="summary.totals.totalDistance"
         />
       </div>
+      <p
+        v-if="isPerfTruncated"
+        class="rounded-xl border border-effort/30 bg-effort/10 px-3 py-2 text-hint text-foreground"
+      >
+        {{
+          t('summary.perfTruncated', {
+            shown: perfActivities.length,
+            total: perfTotal,
+          })
+        }}
+      </p>
       <SummaryRideHighlights
         v-if="perfActivities.length > 0"
         :activities="perfActivities"

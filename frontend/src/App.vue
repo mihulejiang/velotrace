@@ -35,7 +35,7 @@ const showCard = computed(() => showChrome.value && !route.meta.cardless)
   <SessionRestoreErrorOverlay v-else-if="auth.restoreFailed" />
   <!-- Spring/layout animations honour the OS "reduce motion" setting. -->
   <MotionConfig v-else reduced-motion="user">
-    <div class="flex min-h-svh flex-col bg-background text-foreground">
+    <div class="flex min-h-svh flex-col bg-transparent text-foreground">
       <AppNavbar v-if="showChrome" />
       <main class="flex flex-1 flex-col">
         <div

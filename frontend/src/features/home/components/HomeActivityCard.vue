@@ -22,6 +22,7 @@ import ActivityRoutePreview from '@/features/activities/components/ActivityRoute
 import { INTEGRATION_LOGOS } from '@/constants/integrationLogos'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useActivityOwnerQuery } from '@/features/activities/composables/useActivityDetail'
+import { useRoutePreviewQuery } from '@/features/heatmap/composables/useHeatmapQuery'
 import { formatZonedDateTime } from '@/utils/datetime'
 import { metricPillValueVariants } from '@/components/ui/metric-pill'
 import { useUnitFormat } from '@/composables/useUnitFormat'
@@ -136,6 +137,12 @@ const showTypeBadge = computed(() => presentation.value.badge !== 'cycling')
 /** Whether the viewer may see this activity's map (owners always can). */
 const canSeeMap = computed(() => canViewField(props.activity, 'hideMap', props.currentUserId))
 
+const routePreviewQuery = useRoutePreviewQuery(
+  () => props.activity.id,
+  () => isOwner.value && canSeeMap.value,
+)
+const hasRoutePreview = computed(() => (routePreviewQuery.data.value?.length ?? 0) >= 2)
+
 const activityRoute = computed(() => ({ name: 'activity', params: { id: props.activity.id } }))
 
 /** Route to the activity owner's profile, when their user id is known. */
@@ -148,7 +155,7 @@ const ownerRoute = computed(() =>
   <Card
     :class="
       cn(
-        'relative isolate flex flex-col gap-3 overflow-hidden transition-[translate,border-color] duration-300 hover:-translate-y-0.5 hover:border-(--surface-border-hover)',
+        'relative isolate flex flex-col gap-3 overflow-hidden transition-[border-color] duration-200 hover:border-(--surface-border-hover)',
         activity.isHidden && 'border-effort/60',
       )
     "
@@ -172,7 +179,11 @@ const ownerRoute = computed(() =>
         />
         <div class="min-w-0">
           <p v-if="!isOwner" class="truncate text-item-title">
-            <RouterLink v-if="owner && ownerRoute" :to="ownerRoute" class="hover:underline">
+            <RouterLink
+              v-if="owner && ownerRoute"
+              :to="ownerRoute"
+              class="relative z-10 hover:underline"
+            >
               <bdi>{{ owner.name }}</bdi>
             </RouterLink>
             <span v-else
@@ -209,7 +220,7 @@ const ownerRoute = computed(() =>
         </div>
       </div>
 
-      <div class="flex shrink-0 items-center gap-2">
+      <div class="relative z-10 flex shrink-0 items-center gap-2">
         <a
           v-if="isOwner && stravaUrl"
           :href="stravaUrl"
@@ -234,10 +245,15 @@ const ownerRoute = computed(() =>
       </div>
     </div>
 
-    <!-- Title -->
+    <!-- Title (stretched link makes the whole card honestly clickable while preserving inner controls). -->
     <RouterLink
       :to="activityRoute"
-      class="-mt-1 max-w-[58%] truncate text-[17px] font-semibold tracking-tight hover:underline"
+      :class="
+        cn(
+          '-mt-1 truncate text-[17px] font-semibold tracking-tight hover:underline after:absolute after:inset-0',
+          hasRoutePreview && 'max-w-[58%]',
+        )
+      "
     >
       {{ activity.name }}
     </RouterLink>
@@ -247,11 +263,11 @@ const ownerRoute = computed(() =>
       v-if="activity.description"
       :source="activity.description"
       markdown
-      class="text-body"
+      :class="cn('relative z-10 text-body', hasRoutePreview && 'max-w-[58%]')"
     />
 
     <!-- Distance leads; three figures under it, each keeping its own colour. -->
-    <div class="flex max-w-[58%] flex-col gap-3">
+    <div :class="cn('flex flex-col gap-3', hasRoutePreview && 'max-w-[58%]')">
       <p v-if="metrics.distance" class="flex items-baseline gap-1.5">
         <span class="text-kpi text-primary">{{ metrics.distance.value }}</span>
         <span v-if="metrics.distance.unit" class="text-unit">{{
@@ -288,6 +304,7 @@ const ownerRoute = computed(() =>
 
     <!-- Photos only: the route preview above replaces the static map thumbnail. -->
     <ActivityGallery
+      class="relative z-10"
       :points="[]"
       :activity-id="activity.id"
       :is-owner="isOwner"

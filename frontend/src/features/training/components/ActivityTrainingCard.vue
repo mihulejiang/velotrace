@@ -5,7 +5,9 @@ import { RouterLink } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { Activity } from '@lucide/vue'
 
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ErrorState } from '@/components/ui/error-state'
 import { queryKeys } from '@/services/queryKeys'
 import PowerCurveChart from '@/features/training/components/PowerCurveChart.vue'
 import {
@@ -55,8 +57,16 @@ const curves = computed(() => {
   const others = props.isOwner && best.data.value ? [best.data.value.points] : []
   return [own, ...others]
 })
+const hasError = computed(() => curve.isError.value || (props.isOwner && load.isError.value))
+function refetch(): void {
+  if (curve.isError.value) void curve.refetch()
+  if (props.isOwner && load.isError.value) void load.refetch()
+}
 const visible = computed(
-  () => (curve.data.value?.length ?? 0) > 0 || (props.isOwner && load.isSuccess.value),
+  () =>
+    hasError.value ||
+    (curve.data.value?.length ?? 0) > 0 ||
+    (props.isOwner && load.isSuccess.value),
 )
 </script>
 
@@ -66,6 +76,17 @@ const visible = computed(
       <Activity class="size-4 text-info" aria-hidden="true" />
       <h3 class="text-card-heading">{{ t('training.activity.title') }}</h3>
     </div>
+
+    <ErrorState
+      v-if="hasError"
+      :title="t('training.error.title')"
+      :description="t('training.error.description')"
+      @retry="refetch"
+    >
+      <template #action="{ retry }">
+        <Button variant="outline" size="sm" @click="retry">{{ t('training.error.retry') }}</Button>
+      </template>
+    </ErrorState>
 
     <div v-if="isOwner && load.isSuccess.value" class="flex flex-wrap items-end gap-x-6 gap-y-2">
       <template v-if="ride">

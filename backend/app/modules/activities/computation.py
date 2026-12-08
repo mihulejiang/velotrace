@@ -12,10 +12,11 @@ says the activities namespace publishes its metric maths alongside its explicit
 composition and contributor surfaces.
 """
 
+import math
 import statistics
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from statistics import mean
 from typing import Any
 
@@ -397,35 +398,114 @@ def calculate_robust_max(values: list[float], window: int = 5) -> float:
     return max(statistics.median(values[i : i + window]) for i in range(len(values) - window + 1))
 
 
+NP_ROLLING_WINDOW_SECONDS = 30
+_NP_MAX_SAMPLE_GAP_SECONDS = 30
+_NP_MAX_RESAMPLED_SECONDS = 48 * 3600
+
+
+def _power_series_1hz(entries: list[tuple[Mapping[str, Any], float]]) -> list[float]:
+    """Expand valid ``(waypoint, watts)`` entries to a 1 Hz series when timed, or keep 1 Hz point spacing.
+
+    Small gaps up to :data:`_NP_MAX_SAMPLE_GAP_SECONDS` hold the previous sample (smart recording);
+    larger gaps (pauses or corrupted timestamps) hold for a single second so pauses neither deflate
+    Normalized Power nor allocate unbounded memory. Total resampled output is capped at
+    :data:`_NP_MAX_RESAMPLED_SECONDS`.
+    """
+    fallback = [watts for _, watts in entries[:_NP_MAX_RESAMPLED_SECONDS]]
+    dt_times: list[datetime] = []
+    num_times: list[float] = []
+    for waypoint, _ in entries:
+        raw_time = waypoint.get("time")
+        if raw_time is None or isinstance(raw_time, bool):
+            return fallback
+        if isinstance(raw_time, datetime):
+            dt_times.append(raw_time.replace(tzinfo=UTC) if raw_time.tzinfo is None else raw_time.astimezone(UTC))
+        elif isinstance(raw_time, int | float):
+            if not math.isfinite(raw_time):
+                return fallback
+            num_times.append(float(raw_time))
+        elif isinstance(raw_time, str):
+            try:
+                parsed = datetime.fromisoformat(raw_time)
+            except ValueError:
+                return fallback
+            dt_times.append(parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC))
+        else:
+            return fallback
+
+    if dt_times and num_times:
+        return fallback
+
+    if dt_times:
+        ordered = sorted(zip(dt_times, (w for _, w in entries), strict=True), key=lambda item: item[0])
+        start = ordered[0][0]
+        timed = [((at - start).total_seconds(), watts) for at, watts in ordered]
+    else:
+        ordered_num = sorted(zip(num_times, (w for _, w in entries), strict=True), key=lambda item: item[0])
+        start_num = ordered_num[0][0]
+        timed = []
+        for at, watts in ordered_num:
+            delta = at - start_num
+            if not math.isfinite(delta):
+                return fallback
+            timed.append((delta, watts))
+
+    series: list[float] = []
+    for (at, watts), (next_at, _) in pairwise(timed):
+        remaining = _NP_MAX_RESAMPLED_SECONDS - len(series) - 1
+        if remaining <= 0:
+            break
+        gap = max(round(next_at) - round(at), 0)
+        if gap == 0:
+            continue
+        repeat = min(gap if gap <= _NP_MAX_SAMPLE_GAP_SECONDS else 1, remaining)
+        series.extend([watts] * repeat)
+    if timed and len(series) < _NP_MAX_RESAMPLED_SECONDS:
+        series.append(timed[-1][1])
+    return series
+
+
 def calculate_np(data: Sequence[Mapping[str, Any]]) -> float:
-    """Compute Normalized Power (NP) from power waypoints.
+    """Compute Coggan Normalized Power (NP) from power waypoints.
+
+    Computes a 30-second rolling average over the 1 Hz power series, raises each rolling
+    average to the fourth power, averages the fourth powers, and takes the fourth root.
+    Streams shorter than 30 seconds fall back to the simple arithmetic mean.
 
     Args:
-        data: List of waypoint dicts with a ``power`` key.
+        data: List of waypoint dicts with a ``power`` key and optional ``time`` key.
 
     Returns:
         Normalized Power in watts, or 0 when no values are present.
     """
+    entries: list[tuple[Mapping[str, Any], float]] = []
     try:
-        # Get the power values from the data
-        values = [float(waypoint["power"]) for waypoint in data if waypoint["power"] is not None]
+        for waypoint in data:
+            raw_power = waypoint["power"]
+            if raw_power is None or isinstance(raw_power, bool):
+                continue
+            watts = float(raw_power)
+            if not math.isfinite(watts):
+                continue
+            entries.append((waypoint, max(watts, 0.0)))
     except (ValueError, KeyError, TypeError):
-        # If there are no valid values, return 0
         return 0
 
-    if not values:
+    if not entries:
         return 0
 
-    # Calculate the fourth power of each power value
-    fourth_powers = [p**4 for p in values]
+    series = _power_series_1hz(entries)
+    if not series:
+        return 0
 
-    # Calculate the average of the fourth powers
-    avg_fourth_power = sum(fourth_powers) / len(fourth_powers)
+    if len(series) < NP_ROLLING_WINDOW_SECONDS:
+        return sum(series) / len(series)
 
-    # Take the fourth root of the average of the fourth powers to get Normalized Power
-    normalized_power = avg_fourth_power ** (1 / 4)
-
-    return normalized_power
+    totals = [0.0, *accumulate(series)]
+    window = NP_ROLLING_WINDOW_SECONDS
+    rolling = [(totals[end] - totals[end - window]) / window for end in range(window, len(totals))]
+    avg_fourth_power = sum(p**4 for p in rolling) / len(rolling)
+    return avg_fourth_power ** (1 / 4)
 
 
 def double_running_cadence(cadence: float | None, fractional: float | None = 0.0) -> int | None:

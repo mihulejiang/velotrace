@@ -1188,3 +1188,87 @@ class TestExerciseTitleDispatch:
         fit_parser._dispatch_data_message(frame, state, None)
         assert len(state.exercises_titles) == 1
         assert state.exercises_titles[0].wkt_step_name == "Press"
+
+
+class TestFitPowerAndMultiSessionFixes:
+    """Regression tests for independent max_power fallback and multi-session record scoping."""
+
+    def test_max_power_falls_back_independently_when_avg_power_is_present(self):
+        record = _session_record(None)
+        record["is_power_set"] = True
+        record["power_waypoints"] = [
+            {"time": "2026-06-20T08:20:03", "power": 200},
+            {"time": "2026-06-20T08:20:04", "power": 540},
+        ]
+        record["session"]["avg_power"] = 210
+        record["session"]["max_power"] = None
+        record["session"]["np"] = 220
+
+        activities = fit_parser.create_activity_objects([record], user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+        activity = activities[0]["activity"]
+        assert activity.average_power == 210
+        assert activity.max_power == 540
+
+    def test_existing_max_power_is_preserved_when_only_avg_power_is_missing(self):
+        record = _session_record(None)
+        record["is_power_set"] = True
+        record["power_waypoints"] = [
+            {"time": "2026-06-20T08:20:03", "power": 200},
+            {"time": "2026-06-20T08:20:04", "power": 300},
+        ]
+        record["session"]["avg_power"] = None
+        record["session"]["max_power"] = 610
+        record["session"]["np"] = 250
+
+        activities = fit_parser.create_activity_objects([record], user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+        activity = activities[0]["activity"]
+        assert activity.average_power == 250
+        assert activity.max_power == 610
+
+    def test_multi_session_filters_lengths_sets_split_summary_and_workout_steps(self):
+        t0 = datetime(2026, 6, 20, 8, 0, 0, tzinfo=UTC)
+        t1 = datetime(2026, 6, 20, 8, 30, 0, tzinfo=UTC)
+        t2 = datetime(2026, 6, 20, 9, 0, 0, tzinfo=UTC)
+        t3 = datetime(2026, 6, 20, 9, 45, 0, tzinfo=UTC)
+        step = fit_frames.parse_frame_workout_step(_ExerciseTitleFrame(duration_type="time"))
+
+        parsed = {
+            "sessions": [
+                {"activity_type": "lap_swimming", "first_waypoint_time": t0, "last_waypoint_time": t1},
+                {"activity_type": "cycling", "first_waypoint_time": t2, "last_waypoint_time": t3},
+            ],
+            "time_offset": 0,
+            "activity_time_offset": None,
+            "activity_name": "Multisport",
+            "lat_lon_waypoints": [],
+            "laps": [],
+            "lengths": [
+                {"start_time": t0 + timedelta(minutes=5), "total_timer_time": 25.0, "length_type": "active"},
+                {"start_time": t2 + timedelta(minutes=5), "total_timer_time": 30.0, "length_type": "active"},
+            ],
+            "sets": [
+                [30.0, 10, 0.0, "active", t0 + timedelta(minutes=10), 0, 0],
+                [40.0, 12, 0.0, "active", t2 + timedelta(minutes=10), 0, 0],
+            ],
+            "split_summary": [
+                {"split_type": "interval_active", "total_timer_time": 600.0, "start_time": t0 + timedelta(minutes=1)},
+                {"split_type": "interval_active", "total_timer_time": 900.0, "start_time": t2 + timedelta(minutes=1)},
+            ],
+            "workout_steps": [step],
+            "file_id": {},
+        }
+
+        sessions = fit_parser.split_records_by_activity(parsed)  # type: ignore[arg-type]
+        assert len(sessions) == 2
+        assert len(sessions[0]["lengths"]) == 1
+        assert len(sessions[1]["lengths"]) == 1
+        assert sessions[0]["lengths"][0]["total_timer_time"] == 25.0
+        assert sessions[1]["lengths"][0]["total_timer_time"] == 30.0
+        assert len(sessions[0]["sets"]) == 1
+        assert len(sessions[1]["sets"]) == 1
+        assert len(sessions[0]["split_summary"]) == 1
+        assert sessions[0]["split_summary"][0]["total_timer_time"] == 600.0
+        assert len(sessions[1]["split_summary"]) == 1
+        assert sessions[1]["split_summary"][0]["total_timer_time"] == 900.0
+        assert len(sessions[0]["workout_steps"]) == 1
+        assert len(sessions[1]["workout_steps"]) == 0

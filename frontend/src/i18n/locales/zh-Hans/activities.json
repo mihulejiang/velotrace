@@ -402,6 +402,7 @@
       "openRide": "查看这次骑行",
       "delete": "删除",
       "confirmDelete": "确认删除",
+      "deleteError": "删除照片失败，请重试。",
       "noTime": "无拍摄时间",
       "rangeLabel": "导入时间范围",
       "range": {

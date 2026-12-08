@@ -402,6 +402,7 @@
       "openRide": "Open this ride",
       "delete": "Delete",
       "confirmDelete": "Confirm delete",
+      "deleteError": "Couldn't delete this photo. Please try again.",
       "noTime": "No capture time",
       "rangeLabel": "Import date range",
       "range": {

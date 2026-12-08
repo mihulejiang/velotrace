@@ -12,10 +12,10 @@ const units = useDisplayUnits()
 
 <template>
   <section class="flex flex-col gap-3">
-    <div class="glass flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-2xl px-3 py-2">
-      <h1 class="text-item-title font-semibold">{{ t('training.title') }}</h1>
-      <p class="text-hint">{{ t('training.subtitle') }}</p>
-    </div>
+    <header class="flex flex-col gap-1">
+      <h1 class="text-page-title">{{ t('training.title') }}</h1>
+      <p class="text-body">{{ t('training.subtitle') }}</p>
+    </header>
     <TrainingLoadCard />
     <PersonalRecordsCard :units="units" />
     <PowerCurveCard />

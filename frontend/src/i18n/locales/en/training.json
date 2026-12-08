@@ -75,5 +75,10 @@
     "source": "Computed from {source}",
     "noLoad": "No load: set your FTP or maximum heart rate in your profile.",
     "curveTitle": "Power curve"
+  },
+  "error": {
+    "title": "Couldn't load training data",
+    "description": "Something went wrong while loading your training metrics. Please try again.",
+    "retry": "Try again"
   }
 }

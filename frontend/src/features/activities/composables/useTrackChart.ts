@@ -148,7 +148,9 @@ export function useTrackChart(opts: TrackChartOptions): void {
     build()
     observer = new ResizeObserver(() => {
       const el = opts.el.value
-      if (chart && el) chart.setSize({ width: el.clientWidth, height: el.clientHeight })
+      if (!chart || !el) return
+      if (el.clientWidth === 0 || el.clientHeight === 0) return
+      chart.setSize({ width: el.clientWidth, height: el.clientHeight })
     })
     if (opts.el.value) observer.observe(opts.el.value)
   })

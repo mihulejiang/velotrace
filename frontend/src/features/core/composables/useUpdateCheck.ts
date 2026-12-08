@@ -2,6 +2,7 @@ import { computed } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 
 import { queryKeys } from '@/services/queryKeys'
+import { isDesktopApp } from '@/services/runtime'
 import { useIsAdmin } from '@/features/auth/composables/useCurrentUser'
 import {
   fetchBackendVersion,
@@ -29,11 +30,13 @@ const RELEASE_STALE_MS = 6 * 60 * 60 * 1_000
  */
 export function useUpdateCheck() {
   const isAdmin = useIsAdmin()
+  // The Electron shell runs its own native GitHub release check; skip the duplicate SPA check in desktop mode.
+  const webAdminEnabled = computed(() => isAdmin.value && !isDesktopApp())
 
   const { data: currentVersion } = useQuery({
     queryKey: queryKeys.core.aboutVersion(),
     queryFn: ({ signal }) => fetchBackendVersion(signal),
-    enabled: isAdmin,
+    enabled: webAdminEnabled,
     staleTime: RELEASE_STALE_MS,
     gcTime: RELEASE_STALE_MS,
   })
@@ -41,7 +44,7 @@ export function useUpdateCheck() {
   const { data: latestVersion } = useQuery({
     queryKey: queryKeys.core.latestRelease(),
     queryFn: ({ signal }) => fetchLatestRelease(signal),
-    enabled: isAdmin,
+    enabled: webAdminEnabled,
     staleTime: RELEASE_STALE_MS,
     gcTime: RELEASE_STALE_MS,
   })
@@ -51,7 +54,7 @@ export function useUpdateCheck() {
   const { data: latestPreRelease } = useQuery({
     queryKey: queryKeys.core.latestPreRelease(),
     queryFn: ({ signal }) => fetchLatestPreRelease(signal),
-    enabled: computed(() => isAdmin.value && onPreRelease.value),
+    enabled: computed(() => webAdminEnabled.value && onPreRelease.value),
     staleTime: RELEASE_STALE_MS,
     gcTime: RELEASE_STALE_MS,
   })

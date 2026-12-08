@@ -29,6 +29,31 @@ class TestPerSecond:
     def test_empty_stream(self):
         assert per_second([]) == []
 
+    def test_accepts_numeric_relative_seconds_from_strava(self):
+        waypoints = [
+            {"time": 0, "power": 150},
+            {"time": 2, "power": 300},
+            {"time": 3.0, "power": 450},
+            {"time": True, "power": 999},  # bool must be ignored
+        ]
+        assert per_second(waypoints) == [150.0, 150.0, 300.0, 450.0]
+
+    def test_clamps_pathological_multi_day_gap_without_oom(self):
+        # 30-day corrupted gap between two samples must be safely clamped instead of allocating ~2.6M floats.
+        waypoints = [
+            {"time": START.isoformat(), "power": 250},
+            {"time": (START + timedelta(days=30)).isoformat(), "power": 300},
+        ]
+        seconds = per_second(waypoints)
+        assert len(seconds) <= 3601
+        assert seconds[0] == 250.0
+        assert seconds[-1] == 300.0
+
+    def test_ignores_overflowing_numeric_time_deltas(self):
+        waypoints = [{"time": -1e308, "power": 250}, {"time": 1e308, "power": 300}]
+        seconds = per_second(waypoints)
+        assert seconds == [250.0]
+
 
 class TestPowerBests:
     def test_best_average_per_duration(self):
@@ -38,6 +63,14 @@ class TestPowerBests:
         assert bests[1] == 400
         assert bests[5] == 400
         assert bests[10] == 250
+
+    def test_strava_numeric_stream_produces_full_power_curve(self):
+        stream = [{"time": t, "power": 320 if 10 <= t < 40 else 180} for t in range(120)]
+        bests = power_bests(stream)
+        assert bests[1] == 320
+        assert bests[30] == 320
+        assert bests[60] == 250
+        assert 120 in bests
 
     def test_leaves_out_durations_longer_than_the_ride(self):
         bests = power_bests(_stream([(0, 200), (59, 200)]))

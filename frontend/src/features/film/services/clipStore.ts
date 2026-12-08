@@ -3,6 +3,7 @@
  * The files stay on this device; nothing is uploaded.
  */
 import type { HighlightClip } from '../utils/filmClips'
+import { clipSourceId } from '../utils/filmClipMedia'
 
 const DB_NAME = 'velotrace-film'
 const DB_VERSION = 1
@@ -98,8 +99,10 @@ export async function saveClips(activityId: string, clips: readonly StoredClip[]
   const tx = db.transaction(STORE, 'readwrite')
   const store = tx.objectStore(STORE)
   for (const { file, highlight } of clips) {
+    // Clean up any legacy filename-only key from prior builds so re-saving does not duplicate clips.
+    store.delete(`${activityId}/${file.name}`)
     const record: ClipRecord = {
-      key: `${activityId}/${file.name}`,
+      key: `${activityId}/${clipSourceId(file)}`,
       activityId,
       name: file.name,
       file,

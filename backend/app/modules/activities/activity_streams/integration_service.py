@@ -165,6 +165,22 @@ def get_stream_for_derivation(
     return activity_streams_crud.get_activity_stream_by_type(activity_id, stream_type, db)
 
 
+def get_streams_for_derivation(
+    activity_id: uuid.UUID,
+    db: Session,
+) -> list[activity_streams_schema.ActivityStreamsRead]:
+    """Return all unmasked streams of one activity in a single query for internal derivation.
+
+    Args:
+        activity_id: ID of the activity.
+        db: Database session.
+
+    Returns:
+        All stored streams for the activity.
+    """
+    return activity_streams_crud.get_activity_streams(activity_id, db)
+
+
 def get_gps_waypoints_for_activities(
     activity_ids: list[uuid.UUID], db: Session
 ) -> dict[uuid.UUID, list[dict[str, Any]]]:

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, onBeforeRouteLeave, useRoute } from 'vue-router'
 import {
   ArrowLeft,
   Camera,
@@ -25,6 +25,8 @@ import {
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { ErrorState } from '@/components/ui/error-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -59,7 +61,7 @@ import {
 import { useFootprintPhotosQuery } from '@/features/heatmap/composables/useHeatmapQuery'
 import { themeColor } from '@/lib/themeColor'
 import { formatHmsDuration } from '@/features/activities/utils/format'
-import { getVelocutUrl } from '@/services/runtime'
+import { useVelocutUrl } from '@/services/runtime'
 import { formatZonedDateTime, rideLocalDay, rideStartMs } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
@@ -117,7 +119,7 @@ const activityId = computed(() => {
   const raw = route.params.id
   return typeof raw === 'string' && isUuid(raw) ? raw.toLowerCase() : null
 })
-const { data: activity, isLoading } = useActivityQuery(activityId)
+const { data: activity, isLoading, isError, refetch } = useActivityQuery(activityId)
 const activityLoaded = computed(() => !!activity.value)
 const { data: streams } = useActivityStreamsQuery(activityId, activityLoaded)
 const currentUserId = computed(() => currentUser.value?.id ?? null)
@@ -288,7 +290,11 @@ async function onClipFiles(event: Event): Promise<void> {
 watch(clips.storeFailed, (failed) => {
   if (failed) toasts.warning(t('film.clips.notKept'))
 })
+const confirmResetOpen = ref(false)
+const confirmClearClipsOpen = ref(false)
+
 async function clearClips(): Promise<void> {
+  confirmClearClipsOpen.value = false
   pause()
   await clips.clear()
   edits.value.clipPicks = null
@@ -296,7 +302,7 @@ async function clearClips(): Promise<void> {
 }
 
 // --- VeloCut (the user's local vlog editor): import its highlight clips, send it the film ---
-const velocutUrl = getVelocutUrl()
+const velocutUrl = useVelocutUrl()
 const velocutImportOpen = ref(false)
 const velocutSendOpen = ref(false)
 async function onVelocutImport(files: File[], manifest: HighlightManifest): Promise<void> {
@@ -407,6 +413,7 @@ function resetSelected(): void {
   edits.value.shifts = shifts
 }
 function resetEdits(): void {
+  confirmResetOpen.value = false
   edits.value.holds = {}
   edits.value.shifts = {}
   edits.value.excluded = []
@@ -627,7 +634,7 @@ async function setupMap(): Promise<void> {
   }
 }
 
-watch([size, basemap, canShowRoute], () => void setupMap(), { flush: 'post' })
+watch([size, basemap, canShowRoute, mapContainer], () => void setupMap(), { flush: 'post' })
 watch(colorStops, (stops) => {
   filmMap?.setColorStops(stops)
   renderPreview()
@@ -769,6 +776,57 @@ const exportProgress = ref(0)
 const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
 let exportAbort: AbortController | null = null
 
+// Any edit invalidates the previously exported MP4 so a stale file is never sent to VeloCut.
+watch(
+  [edits, basemap, colorMode, () => clips.sources.value, () => music.mixed.value],
+  () => {
+    exportedFilm.value = null
+  },
+  { deep: true },
+)
+
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!exporting.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(() => {
+  if (!exporting.value) return true
+  return window.confirm(t('film.export.leaveConfirm'))
+})
+
+function onKeyDown(event: KeyboardEvent): void {
+  if (event.code !== 'Space' || event.ctrlKey || event.metaKey || event.altKey) return
+  if (!mapReady.value || exporting.value) return
+  if (
+    confirmResetOpen.value ||
+    confirmClearClipsOpen.value ||
+    velocutImportOpen.value ||
+    velocutSendOpen.value
+  ) {
+    return
+  }
+  const target = event.target
+  if (target instanceof HTMLElement) {
+    const tag = target.tagName
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      tag === 'BUTTON' ||
+      tag === 'A' ||
+      target.isContentEditable ||
+      target.closest('[role="dialog"]') !== null
+    ) {
+      return
+    }
+  }
+  event.preventDefault()
+  if (playing.value) pause()
+  else play()
+}
+
 async function startExport(): Promise<void> {
   const s = script.value
   if (!s || !filmMap || !mapReady.value || exporting.value) return
@@ -832,6 +890,8 @@ function cancelExport(): void {
 }
 
 onMounted(async () => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  window.addEventListener('keydown', onKeyDown)
   fontFamily.value =
     getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() ||
     'sans-serif'
@@ -855,6 +915,8 @@ watch(stage, (el, old) => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('keydown', onKeyDown)
   pause()
   exportAbort?.abort()
   resizeObserver?.disconnect()
@@ -912,6 +974,18 @@ const chip = (active: boolean) =>
     </div>
 
     <Skeleton v-if="isLoading" class="h-[60dvh] w-full rounded-card" />
+    <ErrorState
+      v-else-if="isError"
+      :title="t('activities.error.title')"
+      :description="t('activities.error.description')"
+      @retry="refetch"
+    >
+      <template #action="{ retry }">
+        <Button variant="outline" size="sm" @click="retry">{{
+          t('activities.error.retry')
+        }}</Button>
+      </template>
+    </ErrorState>
     <Card v-else-if="!activity" class="py-12 text-center text-body">{{ t('film.notFound') }}</Card>
     <Card v-else-if="!canShowRoute && streams" class="py-12 text-center text-body">{{
       t('film.noRoute')
@@ -921,7 +995,7 @@ const chip = (active: boolean) =>
       v-else
       class="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start"
     >
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-col gap-2 lg:sticky lg:top-[4.25rem]">
         <!-- Stage: map and overlay at export resolution, scaled down to fit. -->
         <div class="flex justify-center">
           <div
@@ -999,7 +1073,7 @@ const chip = (active: boolean) =>
               size="sm"
               class="ml-auto"
               :disabled="exporting"
-              @click="resetEdits"
+              @click="confirmResetOpen = true"
               >{{ t('film.timeline.resetAll') }}</Button
             >
           </div>
@@ -1287,7 +1361,7 @@ const chip = (active: boolean) =>
               size="sm"
               :title="t('film.clips.remove')"
               :disabled="exporting || clips.loading.value"
-              @click="clearClips"
+              @click="confirmClearClipsOpen = true"
             >
               <X class="size-4" />
               {{ t('film.clips.clear') }}
@@ -1487,6 +1561,24 @@ const chip = (active: boolean) =>
       :base="velocutUrl"
       :activity-id="activityId"
       :film="exportedFilm"
+    />
+    <ConfirmDialog
+      v-model:open="confirmResetOpen"
+      :title="t('film.confirm.resetTitle')"
+      :description="t('film.confirm.resetDescription')"
+      :confirm-label="t('film.timeline.resetAll')"
+      :cancel-label="t('film.confirm.cancel')"
+      :close-label="t('film.timeline.close')"
+      @confirm="resetEdits"
+    />
+    <ConfirmDialog
+      v-model:open="confirmClearClipsOpen"
+      :title="t('film.confirm.clearClipsTitle')"
+      :description="t('film.confirm.clearClipsDescription')"
+      :confirm-label="t('film.clips.clear')"
+      :cancel-label="t('film.confirm.cancel')"
+      :close-label="t('film.timeline.close')"
+      @confirm="clearClips"
     />
   </section>
 </template>

@@ -99,10 +99,51 @@ class TestRoutes:
         app.include_router(core_desktop.router)
         return TestClient(app)
 
-    def test_status_names_the_app(self, client):
-        response = client.get(core_config.ROOT_PATH + "/desktop/status")
+    def test_status_default_is_pure_local_without_peer_io(self, client):
+        with (
+            patch.object(core_desktop.core_instance_registry, "read_instance") as read_instance,
+            patch.object(core_desktop.core_config.settings, "VELOCUT_URL", None),
+        ):
+            response = client.get(core_config.ROOT_PATH + "/desktop/status")
 
+        assert response.headers["cache-control"] == "no-store"
         assert response.json() == {"app": "velotrace", "version": core_config.API_VERSION}
+        read_instance.assert_not_called()
+
+    def test_status_names_the_app_and_discovered_velocut_when_requested(self, client):
+        with (
+            patch.object(
+                core_desktop.core_instance_registry, "read_instance", return_value={"url": "http://127.0.0.1:8765"}
+            ),
+            patch.object(core_desktop.core_config.settings, "VELOCUT_URL", None),
+        ):
+            response = client.get(core_config.ROOT_PATH + "/desktop/status?include_peer=1")
+
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {
+            "app": "velotrace",
+            "version": core_config.API_VERSION,
+            "velocut_url": "http://127.0.0.1:8765",
+        }
+
+    def test_status_reports_null_velocut_when_absent(self, client):
+        with (
+            patch.object(core_desktop.core_instance_registry, "read_instance", return_value=None),
+            patch.object(core_desktop.core_config.settings, "VELOCUT_URL", None),
+        ):
+            response = client.get(core_config.ROOT_PATH + "/desktop/status?include_peer=1")
+
+        assert response.json() == {"app": "velotrace", "version": core_config.API_VERSION, "velocut_url": None}
+
+    def test_desktop_cors_origins_includes_both_loopback_names(self):
+        assert core_desktop.desktop_cors_origins("http://127.0.0.1:8080") == [
+            "http://127.0.0.1:8080",
+            "http://localhost:8080",
+        ]
+        assert core_desktop.desktop_cors_origins("http://localhost:8081/") == [
+            "http://localhost:8081",
+            "http://127.0.0.1:8081",
+        ]
 
     def test_env_js_carries_the_running_velocut(self, client):
         with (
@@ -165,3 +206,94 @@ class TestHostCheck:
         source = main_source[main_source.index("def create_app") :]
 
         assert "if core_config.settings.DESKTOP_MODE:\n        core_desktop.install_host_check(fastapi_app)" in source
+
+
+class TestDesktopLauncherSafety:
+    """Safety checks for desktop/launcher.py secrets protection, backup pruning and log rotation."""
+
+    @staticmethod
+    def _load_launcher():
+        import importlib.util
+
+        launcher_path = Path(__file__).resolve().parents[3] / "desktop" / "launcher.py"
+        spec = importlib.util.spec_from_file_location("velotrace_desktop_launcher_test", launcher_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_refuses_to_overwrite_corrupt_secrets_json(self, tmp_path):
+        launcher = self._load_launcher()
+        secrets_path = tmp_path / "secrets.json"
+        secrets_path.write_text("{corrupt json", encoding="utf-8")
+
+        with pytest.raises(RuntimeError, match="Refusing to overwrite"):
+            launcher.load_or_create_secrets(secrets_path, pgdata=tmp_path / "pgdata")
+        assert secrets_path.read_text(encoding="utf-8") == "{corrupt json"
+
+    def test_refuses_to_generate_secrets_when_pgdata_already_exists(self, tmp_path):
+        launcher = self._load_launcher()
+        pgdata = tmp_path / "pgdata"
+        pgdata.mkdir()
+        (pgdata / "PG_VERSION").write_text("18\n", encoding="utf-8")
+
+        with pytest.raises(RuntimeError, match="PostgreSQL cluster already exists"):
+            launcher.load_or_create_secrets(tmp_path / "secrets.json", pgdata=pgdata)
+        assert not (tmp_path / "secrets.json").exists()
+
+    def test_backup_prunes_by_mtime_and_defers_state_write(self, tmp_path):
+        launcher = self._load_launcher()
+        pgdata = tmp_path / "pgdata"
+        pgdata.mkdir()
+        (pgdata / "PG_VERSION").write_text("18\n", encoding="utf-8")
+        (tmp_path / "launcher-state.json").write_text(json.dumps({"version": "0.9.0"}), encoding="utf-8")
+
+        backups = tmp_path / "backups"
+        backups.mkdir()
+        # Oldest mtime has lexicographically higher name (0.9.9 > 0.10.0) to verify mtime ordering wins.
+        old = backups / "pgdata-0.9.9-20260101-000000"
+        newer_a = backups / "pgdata-0.10.0-20260201-000000"
+        newer_b = backups / "pgdata-0.10.1-20260301-000000"
+        for idx, folder in enumerate((old, newer_a, newer_b)):
+            folder.mkdir()
+            ts = 1_700_000_000 + idx * 100
+            os.utime(folder, (ts, ts))
+
+        launcher.backup_before_upgrade(tmp_path, pgdata, "0.22.0")
+        assert not old.exists()
+        assert newer_a.exists()
+        assert newer_b.exists()
+        # Version file must NOT be updated before migrations succeed.
+        assert json.loads((tmp_path / "launcher-state.json").read_text(encoding="utf-8")) == {"version": "0.9.0"}
+
+        launcher.record_started_version(tmp_path, "0.22.0")
+        assert json.loads((tmp_path / "launcher-state.json").read_text(encoding="utf-8")) == {"version": "0.22.0"}
+
+    def test_rotating_log_stream_rotates_and_redacts_ws_tickets(self, tmp_path):
+        launcher = self._load_launcher()
+        log_path = tmp_path / "launcher.log"
+        stream = launcher._RotatingLogStream(log_path, max_bytes=64, backup_count=2)
+        try:
+            stream.write("GET /api/v1/ws?ticket=super-secret-token-123&foo=bar\n")
+            stream.writelines(["line-2-" + ("x" * 80) + "\n"])
+        finally:
+            stream.close()
+
+        all_text = "".join(p.read_text(encoding="utf-8") for p in tmp_path.glob("launcher.log*"))
+        assert "super-secret-token-123" not in all_text
+        assert "ticket=[REDACTED]&foo=bar" in all_text
+        assert (tmp_path / "launcher.log.1").exists()
+
+    def test_rotating_log_stream_reopens_handle_if_rename_fails(self, tmp_path):
+        launcher = self._load_launcher()
+        log_path = tmp_path / "launcher.log"
+        stream = launcher._RotatingLogStream(log_path, max_bytes=16, backup_count=2)
+        try:
+            stream.write("0123456789abcdef\n")
+            with patch.object(launcher.os, "replace", side_effect=PermissionError("locked")):
+                stream.write("still-writable\n")
+            assert not stream._stream.closed
+        finally:
+            stream.close()
+
+        assert "still-writable" in log_path.read_text(encoding="utf-8")

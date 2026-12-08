@@ -61,9 +61,15 @@ def ride_load(
         return ride.timer_seconds / 3600 * intensity * intensity * 100, intensity, _Source.POWER
     if max_hr and ride.average_hr and max_hr > resting_hr:
         span = max_hr - resting_hr
+        threshold_bpm = activity_constants.THRESHOLD_HEART_RATE_SHARE * max_hr - resting_hr
+        if threshold_bpm <= 0:
+            return None
+        threshold = threshold_bpm / span
+        threshold_trimp = _trimp(60, threshold)
+        if threshold_trimp <= 0:
+            return None
         reserve = min(max(ride.average_hr - resting_hr, 0) / span, 1.0)
-        threshold = (activity_constants.THRESHOLD_HEART_RATE_SHARE * max_hr - resting_hr) / span
-        return 100 * _trimp(ride.timer_seconds / 60, reserve) / _trimp(60, threshold), None, _Source.HEART_RATE
+        return 100 * _trimp(ride.timer_seconds / 60, reserve) / threshold_trimp, None, _Source.HEART_RATE
     return None
 
 

@@ -409,7 +409,7 @@ def create_user(
     step_up: auth_schema.StepUpVerification | None,
     actor_id: uuid.UUID,
     session_id: uuid.UUID,
-    step_up_store: account_security_integration.StepUpStore,
+    step_up_store: "account_security_integration.StepUpStore",
     db: Session,
 ) -> users_schema.UserRead:
     """Create a user as an administrator, with their password and default data.
@@ -950,7 +950,7 @@ def edit_user(
     step_up: auth_schema.StepUpVerification | None,
     actor_id: uuid.UUID,
     session_id: uuid.UUID,
-    step_up_store: account_security_integration.StepUpStore,
+    step_up_store: "account_security_integration.StepUpStore",
     db: Session,
     *,
     if_match: str,
@@ -1396,7 +1396,7 @@ def change_user_password(
     attributes: users_schema.UserAdminEditPassword,
     actor_id: uuid.UUID,
     session_id: uuid.UUID,
-    step_up_store: account_security_integration.StepUpStore,
+    step_up_store: "account_security_integration.StepUpStore",
     db: Session,
 ) -> None:
     """Change another user's password as an administrator after their step-up, ending the user's sessions.
@@ -1439,7 +1439,7 @@ def reset_user_mfa(
     attributes: auth_schema.StepUpRequest,
     actor_id: uuid.UUID,
     session_id: uuid.UUID,
-    step_up_store: account_security_integration.StepUpStore,
+    step_up_store: "account_security_integration.StepUpStore",
     db: Session,
 ) -> None:
     """Reset another user's MFA as an administrator after their step-up, ending all of the user's sessions.
@@ -1477,7 +1477,7 @@ def require_user_password_change(
     attributes: auth_schema.StepUpRequest,
     actor_id: uuid.UUID,
     session_id: uuid.UUID,
-    step_up_store: account_security_integration.StepUpStore,
+    step_up_store: "account_security_integration.StepUpStore",
     db: Session,
 ) -> None:
     """Require another user to choose a new password at their next sign-in, after the administrator's step-up.
@@ -1532,7 +1532,7 @@ def unlink_identity_provider(
     actor_id: uuid.UUID,
     session_id: uuid.UUID,
     step_up: auth_schema.StepUpVerification,
-    step_up_store: account_security_integration.StepUpStore,
+    step_up_store: "account_security_integration.StepUpStore",
     db: Session,
 ) -> None:
     """Unlink an identity provider from another user as an administrator after their step-up.

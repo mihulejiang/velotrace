@@ -12,6 +12,7 @@ from core.middleware import CookieRouteOriginMiddleware
 ALLOWED_ORIGIN = "https://app.example"
 REFRESH_PATH = f"{core_config.ROOT_PATH}/auth/refresh"
 LOGOUT_PATH = f"{core_config.ROOT_PATH}/auth/logout"
+LOCAL_SIGN_IN_PATH = f"{core_config.ROOT_PATH}/auth/local-sign-in"
 WEB = {"X-Client-Type": "web"}
 
 
@@ -33,6 +34,10 @@ def client():
     @app.post(LOGOUT_PATH)
     async def logout():
         return {"message": "logout"}
+
+    @app.post(LOCAL_SIGN_IN_PATH)
+    async def local_sign_in():
+        return {"message": "local-sign-in"}
 
     @app.post(f"{core_config.ROOT_PATH}/other")
     async def other():
@@ -87,6 +92,24 @@ class TestCookieRouteOriginMiddleware:
         response = client.post(REFRESH_PATH, headers={**headers, "X-Client-Type": "mobile"})
 
         assert response.status_code == 200
+
+    def test_local_sign_in_allows_native_client_without_origin(self, client):
+        assert client.post(LOCAL_SIGN_IN_PATH).status_code == 200
+
+    def test_local_sign_in_allows_allowed_origin(self, client):
+        assert client.post(LOCAL_SIGN_IN_PATH, headers={**WEB, "Origin": ALLOWED_ORIGIN}).status_code == 200
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            {"Origin": "https://evil.example"},
+            {"Origin": "null"},
+            {"Sec-Fetch-Site": "cross-site"},
+            {**WEB},
+        ],
+    )
+    def test_local_sign_in_refuses_cross_site_or_foreign_origin(self, client, headers):
+        assert client.post(LOCAL_SIGN_IN_PATH, headers=headers).status_code == 403
 
 
 class TestSecurityHeadersMiddleware:
@@ -171,6 +194,29 @@ class TestSecurityHeadersMiddleware:
 
         assert response.status_code == 200
         assert response.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
+
+    @pytest.mark.parametrize("environment", ["production", "demo"])
+    def test_hsts_header_skipped_in_desktop_mode(self, environment):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from core.middleware import SecurityHeadersMiddleware
+
+        app = FastAPI()
+        app.add_middleware(SecurityHeadersMiddleware)
+
+        @app.get("/test")
+        async def test_endpoint():
+            return {"message": "ok"}
+
+        with (
+            patch("core.middleware.core_config.settings.ENVIRONMENT", environment),
+            patch("core.middleware.core_config.settings.DESKTOP_MODE", True),
+        ):
+            response = TestClient(app).get("/test")
+
+        assert response.status_code == 200
+        assert "Strict-Transport-Security" not in response.headers
 
     @pytest.mark.parametrize(
         ("preload", "expected"),
@@ -346,6 +392,7 @@ class TestSecurityHeadersMiddleware:
         csp = TestClient(app).get("/html").headers["Content-Security-Policy"]
 
         assert "jsdelivr" not in csp
+        assert "fastapi.tiangolo.com" not in csp
 
     def test_html_csp_allows_no_inline_script(self):
         from fastapi.responses import HTMLResponse

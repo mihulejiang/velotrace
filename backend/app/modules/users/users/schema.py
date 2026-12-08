@@ -212,6 +212,30 @@ UserRequestHeight = Annotated[
 ]
 
 
+#: Lowest and highest maximum heart rate, in bpm, a client may set.
+MIN_MAX_HEART_RATE_BPM = 100
+MAX_MAX_HEART_RATE_BPM = 250
+
+
+def _realistic_max_heart_rate(value: int, info: ValidationInfo) -> int:
+    """Refuse a max heart rate outside the realistic range, passing stored values through."""
+    if info.context and info.context.get(core_types.STORED_CONTEXT):
+        return value
+    if not MIN_MAX_HEART_RATE_BPM <= value <= MAX_MAX_HEART_RATE_BPM:
+        raise ValueError(
+            f"Maximum heart rate must be between {MIN_MAX_HEART_RATE_BPM} and {MAX_MAX_HEART_RATE_BPM} bpm"
+        )
+    return value
+
+
+#: A max heart rate a client sends: stored values keep the wider 30 to 250 bpm range they were saved under.
+UserRequestMaxHeartRate = Annotated[
+    StrictInt,
+    Field(ge=30, le=250, description="Maximum heart rate in bpm"),
+    AfterValidator(_realistic_max_heart_rate),
+]
+
+
 class UserBase(BaseModel):
     """Base users schema with common fields.
 
@@ -530,6 +554,7 @@ class UserCreate(User):
 
     name: UserRequestName
     height: UserRequestHeight | None = None
+    max_heart_rate: UserRequestMaxHeartRate | None = None
     password: UserPassword | None = None
 
     @field_validator("password")
@@ -793,7 +818,7 @@ class ProfileUpdate(core_partial_update.NotClearable, BaseModel):
     units: server_settings_schema.Units | None = None
     weight_units: server_settings_schema.Units | None = None
     height: UserRequestHeight | None = None
-    max_heart_rate: StrictInt | None = Field(default=None, ge=30, le=250)
+    max_heart_rate: UserRequestMaxHeartRate | None = None
     ftp: StrictInt | None = Field(default=None, ge=30, le=2000)
     first_day_of_week: WeekDay | None = None
     currency: server_settings_schema.Currency | None = None

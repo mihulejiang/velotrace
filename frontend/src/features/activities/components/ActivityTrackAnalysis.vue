@@ -2,10 +2,12 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { Units } from '@/features/activities/utils/format'
+import type { ActivityType } from '@/features/activities/types'
+import { cadenceUnitLabel, type Units } from '@/features/activities/utils/format'
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 import ActivityMetricTrack from '@/features/activities/components/ActivityMetricTrack.vue'
+import { useUnitFormat } from '@/composables/useUnitFormat'
 import { themeColor } from '@/lib/themeColor'
 
 /**
@@ -15,6 +17,7 @@ import { themeColor } from '@/lib/themeColor'
 const props = defineProps<{
   telemetry: AlignedTrackPoint[]
   units: Units
+  activityType?: ActivityType | null
   activeIndex: number | null
   selection: readonly [number, number] | null
 }>()
@@ -25,6 +28,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { unitLabel } = useUnitFormat()
 
 const KMH_PER_MPH = 1.609344
 
@@ -49,7 +53,7 @@ const tracks = computed<TrackDef[]>(() => {
     {
       key: 'speed',
       label: t('activities.streams.speed'),
-      unit: imperial ? 'mph' : 'km/h',
+      unit: unitLabel(imperial ? 'mph' : 'kmh'),
       color: themeColor('--color-info'),
       digits: 1,
       values: pts.map((p) =>
@@ -59,7 +63,7 @@ const tracks = computed<TrackDef[]>(() => {
     {
       key: 'hr',
       label: t('activities.streams.heartRate'),
-      unit: 'bpm',
+      unit: unitLabel('bpm'),
       color: themeColor('--color-hr'),
       digits: 0,
       values: pts.map((p) => p.hr),
@@ -67,7 +71,7 @@ const tracks = computed<TrackDef[]>(() => {
     {
       key: 'power',
       label: t('activities.streams.power'),
-      unit: 'W',
+      unit: unitLabel('w'),
       color: themeColor('--color-effort'),
       digits: 0,
       values: pts.map((p) => p.power),
@@ -75,7 +79,7 @@ const tracks = computed<TrackDef[]>(() => {
     {
       key: 'cadence',
       label: t('activities.streams.cadence'),
-      unit: 'rpm',
+      unit: unitLabel(cadenceUnitLabel(props.activityType ?? 'ride')),
       color: themeColor('--color-cadence'),
       digits: 0,
       values: pts.map((p) => p.cadence),
