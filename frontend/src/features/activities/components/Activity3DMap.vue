@@ -86,6 +86,9 @@ const { t } = useI18n()
 const { config } = useAppConfig()
 
 const container = ref<HTMLElement | null>(null)
+/** Floating overlays, measured so a fit keeps the track clear of them. */
+const toolbarEl = ref<HTMLElement | null>(null)
+const dockEl = ref<HTMLElement | null>(null)
 const is3D = ref(false)
 const exaggeration = ref<1 | 1.5 | 2.2>(1.5)
 const basemap = ref<BasemapId>('satellite')
@@ -327,9 +330,13 @@ function currentTrailGradient() {
 function trackPadding(): { top: number; bottom: number; left: number; right: number } {
   const h = container.value?.clientHeight ?? 600
   const scale = Math.min(1, h / 480)
+  const toolbarBottom = toolbarEl.value
+    ? toolbarEl.value.offsetTop + toolbarEl.value.offsetHeight
+    : 0
+  const dockTop = dockEl.value ? dockEl.value.offsetTop : h
   return {
-    top: Math.round(68 * scale),
-    bottom: Math.round(92 * scale),
+    top: Math.max(Math.round(68 * scale), toolbarBottom + 16),
+    bottom: Math.max(Math.round(92 * scale), h - dockTop + 16),
     left: Math.round(48 * scale),
     right: Math.round(48 * scale),
   }
@@ -845,14 +852,13 @@ onBeforeUnmount(() => {
     <!-- Top-left toolbar: 2D/3D, exaggeration, basemap, track color metric -->
     <div
       v-if="interactive && trackPoints.length > 0"
-      class="absolute top-3 left-3 z-20 flex max-w-[calc(100%-5rem)] flex-wrap items-center gap-1.5"
+      ref="toolbarEl"
+      class="absolute top-[calc(var(--map-inset-top,0px)+0.75rem)] left-[calc(var(--map-inset-left,0px)+0.75rem)] z-20 flex max-w-[calc(100%-5rem-var(--map-inset-left,0px))] flex-wrap items-center gap-1.5"
     >
       <button
         type="button"
-        class="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium shadow-sm backdrop-blur transition-colors"
-        :class="
-          is3D ? 'bg-primary text-primary-foreground' : 'bg-card/85 text-foreground hover:bg-card'
-        "
+        class="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors"
+        :class="is3D ? 'bg-primary text-primary-foreground shadow-sm' : 'glass text-foreground'"
         @click="toggle3D"
       >
         <Mountain class="size-3.5" />
@@ -862,7 +868,7 @@ onBeforeUnmount(() => {
       <button
         v-if="is3D"
         type="button"
-        class="inline-flex h-8 items-center rounded-full border border-border bg-card/85 px-2.5 text-xs font-medium text-foreground shadow-sm backdrop-blur transition-colors hover:bg-card"
+        class="inline-flex h-8 items-center rounded-full glass px-2.5 text-xs font-medium text-foreground transition-colors"
         :title="t('activities.map3d.exaggeration')"
         @click="cycleExaggeration"
       >
@@ -872,7 +878,7 @@ onBeforeUnmount(() => {
       <!-- Basemap and track-colour pickers collapse into menus to keep the canvas clear. -->
       <DropdownMenu>
         <DropdownMenuTrigger
-          class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card/85 px-3 text-xs font-medium text-foreground shadow-sm backdrop-blur transition-colors hover:bg-card focus:outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+          class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full glass px-3 text-xs font-medium text-foreground transition-colors focus:outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
           :aria-label="t('activities.map3d.basemapLabel')"
         >
           <Layers class="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -893,7 +899,7 @@ onBeforeUnmount(() => {
 
       <DropdownMenu v-if="supportedColorModes.length > 1">
         <DropdownMenuTrigger
-          class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card/85 px-3 text-xs font-medium text-foreground shadow-sm backdrop-blur transition-colors hover:bg-card focus:outline-none focus-visible:ring-3 focus-visible:ring-ring/30 md:inline-flex"
+          class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full glass px-3 text-xs font-medium text-foreground transition-colors focus:outline-none focus-visible:ring-3 focus-visible:ring-ring/30 md:inline-flex"
           :aria-label="t('activities.map3d.colorBy')"
         >
           <Palette class="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -915,7 +921,7 @@ onBeforeUnmount(() => {
       <!-- Recenter button (kept in top-left toolbar so top-right NavigationControl stays clear) -->
       <button
         type="button"
-        class="flex size-8 items-center justify-center rounded-full border border-border bg-card/85 text-foreground shadow-sm backdrop-blur transition-colors hover:bg-card"
+        class="glass flex size-8 items-center justify-center rounded-full text-foreground transition-colors"
         :aria-label="t('activities.map.recenter')"
         :title="t('activities.map.recenter')"
         @click="fitTrack()"
@@ -927,7 +933,7 @@ onBeforeUnmount(() => {
     <!-- Color legend (above playback dock) -->
     <div
       v-if="coloredTrack.legend.stops.length > 0 && interactive"
-      class="absolute bottom-20 left-3 z-20 hidden items-center gap-2 rounded-full border border-border bg-card/85 px-3 py-1 text-[11px] text-foreground shadow-sm backdrop-blur sm:inline-flex"
+      class="absolute bottom-[calc(var(--map-inset-bottom,0px)+5rem)] left-3 z-20 hidden items-center gap-2 glass rounded-full px-3 py-1 text-[11px] text-foreground sm:inline-flex"
     >
       <span
         v-for="stop in coloredTrack.legend.stops"
@@ -942,7 +948,8 @@ onBeforeUnmount(() => {
     <!-- Bottom animation playback dock -->
     <div
       v-if="interactive && trackPoints.length > 1"
-      class="absolute inset-x-3 bottom-3 z-20 flex items-center gap-2 rounded-card border border-border bg-card/90 px-3 py-2 shadow-md backdrop-blur"
+      ref="dockEl"
+      class="glass absolute inset-x-3 bottom-[calc(var(--map-inset-bottom,0px)+0.75rem)] z-20 flex items-center gap-2 rounded-full py-1.5 ps-1.5 pe-2"
     >
       <button
         type="button"
@@ -971,7 +978,10 @@ onBeforeUnmount(() => {
         step="1"
         :value="currentIndex"
         :aria-label="t('activities.map3d.progress')"
-        class="h-1.5 flex-1 cursor-pointer accent-primary"
+        class="range-slim min-w-0 flex-1 cursor-pointer"
+        :style="{
+          '--range-pct': `${(currentIndex / Math.max(1, trackPoints.length - 1)) * 100}%`,
+        }"
         @input="onScrub"
       />
 
@@ -982,7 +992,7 @@ onBeforeUnmount(() => {
 
       <button
         type="button"
-        class="inline-flex h-7 shrink-0 items-center rounded-input border border-border bg-muted/60 px-2 text-xs font-medium tabular-nums text-foreground hover:bg-muted"
+        class="inline-flex h-7 shrink-0 items-center rounded-full bg-foreground/[0.08] px-2.5 text-xs font-medium tabular-nums text-foreground hover:bg-foreground/15"
         :title="t('activities.map3d.speed')"
         @click="cycleSpeed"
       >
@@ -991,7 +1001,7 @@ onBeforeUnmount(() => {
 
       <button
         type="button"
-        class="inline-flex h-7 shrink-0 items-center gap-1 rounded-input border border-border bg-muted/60 px-2 text-xs font-medium text-foreground hover:bg-muted"
+        class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-foreground/[0.08] px-2.5 text-xs font-medium text-foreground hover:bg-foreground/15"
         :title="t('activities.map3d.camera')"
         @click="cycleCameraMode"
       >

@@ -15,6 +15,41 @@ interface BottomNavLink {
 const { t } = useI18n()
 const auth = useAuthStore()
 
+/*
+ * Tabs switch on touch release, like a native tab bar, instead of waiting for
+ * the synthesized click: WebKit withholds that click when the page is changing
+ * under the finger (a count-up or a map loading tiles) and treats the tap as a
+ * hover, so a tab could need a second tap. Mouse and keyboard keep the click.
+ */
+const TAP_SLOP_PX = 10
+let touchStart: { id: number; x: number; y: number } | null = null
+let touchNavigatedAt = 0
+
+function onPointerDown(event: PointerEvent): void {
+  touchStart =
+    event.pointerType === 'mouse'
+      ? null
+      : { id: event.pointerId, x: event.clientX, y: event.clientY }
+}
+
+function onPointerUp(event: PointerEvent, navigate: () => Promise<unknown>): void {
+  const start = touchStart
+  touchStart = null
+  if (!start || start.id !== event.pointerId) return
+  if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > TAP_SLOP_PX) return
+  touchNavigatedAt = performance.now()
+  void navigate()
+}
+
+function onClick(event: MouseEvent, navigate: (e?: MouseEvent) => Promise<unknown>): void {
+  // The touch release already switched tabs; drop the click that may follow it.
+  if (performance.now() - touchNavigatedAt < 800) {
+    event.preventDefault()
+    return
+  }
+  void navigate(event)
+}
+
 /**
  * Destinations of the mobile bottom bar: the ride-centred pages plus Menu,
  * which reaches the ride list, gear, health and settings.
@@ -53,9 +88,12 @@ const links = computed<BottomNavLink[]>(() => [
         <a
           :href="href"
           :aria-current="isActive ? 'page' : undefined"
-          class="flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-full px-1 py-1.5 text-micro transition-colors"
+          class="flex min-w-0 flex-1 touch-manipulation flex-col items-center gap-0.5 rounded-full px-1 py-1.5 text-micro transition-[color,background-color,scale] select-none active:scale-95"
           :class="isActive ? 'bg-foreground/10 text-primary' : 'text-muted-foreground'"
-          @click="navigate"
+          @pointerdown="onPointerDown"
+          @pointerup="onPointerUp($event, navigate)"
+          @pointercancel="touchStart = null"
+          @click="onClick($event, navigate)"
         >
           <component :is="link.icon" class="size-5" :stroke-width="1.75" />
           <span class="truncate">{{ link.label }}</span>

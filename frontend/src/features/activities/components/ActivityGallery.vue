@@ -285,7 +285,9 @@ async function confirmDelete(): Promise<void> {
         <ChevronRight class="size-5" />
       </button>
 
-      <div class="absolute inset-x-0 bottom-3 z-10 flex justify-center gap-1.5">
+      <div
+        class="absolute inset-x-0 bottom-[calc(var(--map-inset-bottom,0px)+0.75rem)] z-10 flex justify-center gap-1.5"
+      >
         <button
           v-for="(slide, index) in slides"
           :key="slide.kind === 'photo' ? `dot-${slide.media.id}` : `dot-${slide.kind}`"

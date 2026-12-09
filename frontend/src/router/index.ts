@@ -31,6 +31,8 @@ declare module 'vue-router' {
     cardless?: boolean
     /** On phones, run edge to edge under the status bar with no top bar (the map home). */
     immersive?: boolean
+    /** On phones the page opens with a full-bleed hero under the status bar, so the status-bar strip only fades in once scrolled. */
+    heroTop?: boolean
     /** Restrict the route to administrators; enforced by the global guard. */
     requiresAdmin?: boolean
     /** Manages accounts or sign-in, which the desktop app has none of; the guard sends it home there. */
@@ -158,7 +160,7 @@ const router = createRouter({
       component: () => import('@/features/activities/views/ActivityDetailView.vue'),
       // Auth-optional: public shareable links render for anonymous viewers,
       // gated by the activity's visibility and the public-sharing setting.
-      meta: { requiresAuth: false, cardless: true },
+      meta: { requiresAuth: false, cardless: true, heroTop: true },
     },
     {
       path: '/activity/:id/poster',

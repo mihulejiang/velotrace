@@ -175,7 +175,7 @@ const ticks = Array.from({ length: 24 }, (_, h) => h)
     >
       <div class="flex items-baseline justify-between gap-2">
         <h2 class="text-section-heading font-semibold">{{ t('summary.dash.bests.title') }}</h2>
-        <p class="text-eyebrow">{{ t('summary.dash.bests.code') }}</p>
+        <p class="text-eyebrow max-sm:hidden">{{ t('summary.dash.bests.code') }}</p>
       </div>
       <ul
         class="flex flex-col overflow-hidden rounded-xl border border-(--surface-border) bg-foreground/[0.02]"

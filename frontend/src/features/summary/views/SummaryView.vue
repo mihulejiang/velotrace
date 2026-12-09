@@ -477,7 +477,7 @@ function refetchList(): void {
 
     <!-- Sticky glass toolbar: period granularity, navigation and ride-type filter. -->
     <div
-      class="glass sticky top-16 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3 py-2"
+      class="glass sticky top-[calc(env(safe-area-inset-top)+0.5rem)] z-30 lg:top-16 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3 py-2"
     >
       <Segmented
         v-model="viewType"

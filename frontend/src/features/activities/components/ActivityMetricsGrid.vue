@@ -23,15 +23,20 @@ const tiles = computed(() => buildActivityMetrics(props.activity, props.units, p
 </script>
 
 <template>
-  <div class="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3 lg:grid-cols-3">
+  <!-- Phones: distance leads as the hero figure, the rest sit three to a row beneath it. -->
+  <div class="grid grid-cols-3 gap-x-3 gap-y-3 sm:gap-y-2 lg:grid-cols-3">
     <MetricPill
-      v-for="tile in tiles"
+      v-for="(tile, index) in tiles"
       :key="tile.key"
       :label="t(tile.labelKey)"
       :value="tile.value"
       :unit="tile.unit ? unitLabel(tile.unit) : undefined"
       :accent="tile.accent"
-      class=""
+      :class="
+        index === 0 && tile.key === 'distance'
+          ? 'max-sm:col-span-3 max-sm:[&>p:last-child]:text-[34px] max-sm:[&>p:last-child]:font-semibold max-sm:[&>p:last-child]:tracking-[-0.02em]'
+          : 'min-w-0'
+      "
     />
   </div>
 </template>
