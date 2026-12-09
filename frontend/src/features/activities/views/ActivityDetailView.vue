@@ -337,7 +337,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
     >
       <div
         v-if="showMap"
-        class="sticky top-14 z-30 -mx-3 flex flex-col gap-2 bg-background px-3 pb-2 lg:top-[4.25rem] lg:mx-0 lg:px-0 lg:pb-0"
+        class="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-30 -mx-3 flex flex-col gap-2 bg-background px-3 pb-2 lg:top-[4.25rem] lg:mx-0 lg:px-0 lg:pb-0"
       >
         <ActivityGallery
           v-model:active-index="activeTrackIndex"
@@ -349,9 +349,10 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
           :highlight-range="selection"
           :height-class="
             hasProfile
-              ? 'h-[38dvh] lg:h-[calc(100dvh-19rem)]'
-              : 'h-[36dvh] lg:h-[calc(100dvh-5.5rem)]'
+              ? 'h-[52dvh] lg:h-[calc(100dvh-19rem)]'
+              : 'h-[60dvh] lg:h-[calc(100dvh-5.5rem)]'
           "
+          class="-mx-3 rounded-none border-x-0 lg:mx-0 lg:rounded-card lg:border-x"
         />
         <Card v-if="hasProfile" padding="sm" class="flex flex-col gap-1">
           <ActivitySegmentStrip

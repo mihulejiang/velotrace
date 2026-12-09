@@ -52,6 +52,7 @@ import {
   applyTerrain,
   BASEMAP_PRESETS,
   buildMapLibreStyle,
+  collapseAttributionOnIdle,
   coordinateBounds,
   loadMapLibre,
   type BasemapId,
@@ -645,6 +646,7 @@ async function initMap(): Promise<void> {
   // Controls on the left: the right edge belongs to the floating panel.
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left')
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
+  collapseAttributionOnIdle(map)
 
   photoLayer = new PhotoMarkerLayer(
     maplibregl,
@@ -1020,10 +1022,11 @@ function formatTrackDate(iso: string | null): string {
   <section class="flex flex-col gap-3">
     <h1 class="sr-only">{{ t('activities.heatmap.title') }}</h1>
 
-    <!-- Map stage: fills the viewport on desktop, the panel floats over its right edge. -->
-    <div class="relative">
+    <!-- Map stage: edge to edge between the top bar and the bottom nav on phones (7.125rem
+         = h-14 navbar + bottom nav); fills the viewport on desktop, the panel floats over its right edge. -->
+    <div class="relative -mx-3 -mt-3 lg:mx-0 lg:mt-0">
       <div
-        class="relative isolate h-[64svh] min-h-[420px] w-full overflow-hidden rounded-card border border-border bg-muted lg:h-[calc(100svh-5.25rem)] lg:min-h-[560px]"
+        class="relative isolate h-[calc(100svh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-7.125rem)] min-h-[420px] w-full overflow-hidden border-b border-border bg-muted lg:h-[calc(100svh-5.25rem)] lg:min-h-[560px] lg:rounded-card lg:border"
       >
         <div ref="container" class="size-full" />
 
@@ -1101,11 +1104,11 @@ function formatTrackDate(iso: string | null): string {
           </div>
 
           <div
-            class="glass glass-liquid pointer-events-auto flex items-center gap-1 rounded-full p-1"
+            class="glass glass-liquid pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1 [scrollbar-width:none]"
           >
             <button
               type="button"
-              class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
+              class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
               :class="
                 is3D
                   ? 'bg-primary text-primary-foreground'
@@ -1119,13 +1122,14 @@ function formatTrackDate(iso: string | null): string {
             </button>
             <Segmented
               v-model="basemapModel"
+              class="shrink-0"
               size="sm"
               :options="basemapOptions"
               :label="t('activities.heatmap.basemapLabel')"
             />
             <button
               type="button"
-              class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
+              class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
               :class="
                 showExplorer
                   ? 'bg-primary text-primary-foreground'
@@ -1139,7 +1143,7 @@ function formatTrackDate(iso: string | null): string {
             </button>
             <button
               type="button"
-              class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
+              class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
               :class="
                 showPhotos
                   ? 'bg-primary text-primary-foreground'
@@ -1157,7 +1161,7 @@ function formatTrackDate(iso: string | null): string {
             <button
               v-if="tracks.length > 0"
               type="button"
-              class="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+              class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
               :title="t('activities.map.recenter')"
               :aria-label="t('activities.map.recenter')"
               @click="fitAllTracks()"

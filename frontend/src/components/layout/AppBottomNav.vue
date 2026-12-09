@@ -39,15 +39,24 @@ const links = computed<BottomNavLink[]>(() => [
     class="sticky bottom-0 z-40 flex items-stretch justify-around border-t border-border bg-background/75 pb-safe backdrop-blur-md backdrop-saturate-150 lg:hidden"
     :aria-label="t('nav.primary')"
   >
+    <!-- One colour class at a time: a static muted class would outrank active-class in the CSS. -->
     <RouterLink
       v-for="link in links"
       :key="link.name"
+      v-slot="{ href, navigate, isActive }"
       :to="{ name: link.name }"
-      class="flex flex-1 flex-col items-center gap-1 px-1 py-2 text-micro text-muted-foreground hover:text-foreground"
-      active-class="text-foreground"
+      custom
     >
-      <component :is="link.icon" class="size-5" />
-      <span class="truncate">{{ link.label }}</span>
+      <a
+        :href="href"
+        :aria-current="isActive ? 'page' : undefined"
+        class="flex flex-1 flex-col items-center gap-1 px-1 py-2 text-micro hover:text-foreground"
+        :class="isActive ? 'text-foreground' : 'text-muted-foreground'"
+        @click="navigate"
+      >
+        <component :is="link.icon" class="size-5" />
+        <span class="truncate">{{ link.label }}</span>
+      </a>
     </RouterLink>
   </nav>
 </template>
