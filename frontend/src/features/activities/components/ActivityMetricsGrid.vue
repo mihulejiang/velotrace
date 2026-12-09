@@ -20,11 +20,20 @@ const { t } = useI18n()
 const { unitLabel } = useUnitFormat()
 
 const tiles = computed(() => buildActivityMetrics(props.activity, props.units, props.visibility))
+
+/** Whether distance leads as the phone hero figure, spanning its own row. */
+const hasHero = computed(() => tiles.value[0]?.key === 'distance')
+
+/** Four figures under the hero split two by two on phones instead of leaving one alone on a row. */
+const phonePairs = computed(() => hasHero.value && tiles.value.length === 5)
 </script>
 
 <template>
-  <!-- Phones: distance leads as the hero figure, the rest sit three to a row beneath it. -->
-  <div class="grid grid-cols-3 gap-x-3 gap-y-3 sm:gap-y-2 lg:grid-cols-3">
+  <!-- Phones: distance leads as the hero figure, the rest sit three (or, for four, two) to a row beneath it. -->
+  <div
+    class="grid grid-cols-3 gap-x-3 gap-y-3 sm:gap-y-2 lg:grid-cols-3"
+    :class="{ 'max-sm:grid-cols-2': phonePairs }"
+  >
     <MetricPill
       v-for="(tile, index) in tiles"
       :key="tile.key"
@@ -33,8 +42,8 @@ const tiles = computed(() => buildActivityMetrics(props.activity, props.units, p
       :unit="tile.unit ? unitLabel(tile.unit) : undefined"
       :accent="tile.accent"
       :class="
-        index === 0 && tile.key === 'distance'
-          ? 'max-sm:col-span-3 max-sm:[&>p:last-child]:text-[34px] max-sm:[&>p:last-child]:font-semibold max-sm:[&>p:last-child]:tracking-[-0.02em]'
+        index === 0 && hasHero
+          ? 'max-sm:col-span-full max-sm:[&>p:last-child]:text-[34px] max-sm:[&>p:last-child]:font-semibold max-sm:[&>p:last-child]:tracking-[-0.02em]'
           : 'min-w-0'
       "
     />
