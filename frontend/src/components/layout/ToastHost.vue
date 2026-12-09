@@ -18,7 +18,7 @@ const { toasts, dismiss } = useToasts()
   <TransitionGroup
     tag="div"
     class="pointer-events-none fixed inset-x-0 z-[60] flex flex-col items-center gap-2 px-4"
-    :class="belowNavbar ? 'top-safe-nav' : 'top-3'"
+    :class="belowNavbar ? 'top-[calc(env(safe-area-inset-top)+0.75rem)] lg:top-safe-nav' : 'top-3'"
     enter-active-class="transition-opacity duration-300 ease-out"
     enter-from-class="opacity-0"
     enter-to-class="opacity-100"

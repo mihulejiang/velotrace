@@ -1,0 +1,22 @@
+{
+  "name": "velotrace-mobile",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build:web": "cd ../frontend && VITE_DEMO=true DEMO_BASE=/ npm run build",
+    "sync": "cap sync ios",
+    "open": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/ios": "^9.1.0",
+    "@capacitor/status-bar": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.1",
+    "typescript": "~6.0.3"
+  }
+}

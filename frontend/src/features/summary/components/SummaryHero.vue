@@ -173,19 +173,19 @@ function formatChange(value: number): string {
 </script>
 
 <template>
-  <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.55fr_repeat(4,minmax(0,1fr))]">
+  <div class="grid grid-cols-2 gap-3 lg:grid-cols-[1.55fr_repeat(4,minmax(0,1fr))]">
     <Card
       v-for="(tile, index) in tiles"
       :key="tile.key"
       padding="none"
-      class="dash-rise relative flex min-h-[150px] min-w-0 flex-col overflow-hidden p-4 transition-[translate,border-color] duration-300 hover:-translate-y-0.5 hover:border-(--surface-border-hover)"
-      :class="index === 0 && 'pb-11 sm:col-span-2 lg:col-span-1'"
+      class="dash-rise relative flex min-w-0 sm:min-h-[150px] flex-col overflow-hidden p-4 transition-[translate,border-color] duration-300 hover:-translate-y-0.5 hover:border-(--surface-border-hover)"
+      :class="index === 0 && 'col-span-2 min-h-[150px] pb-11 lg:col-span-1'"
       :style="{ animationDelay: `${index * 50}ms` }"
     >
       <div class="flex items-start justify-between gap-2">
         <p class="truncate text-eyebrow">
           {{ t(`summary.dash.tile.${tile.key}`) }}
-          <span class="opacity-60"> · {{ t(`summary.dash.code.${tile.key}`) }}</span>
+          <span class="opacity-60 max-sm:hidden"> · {{ t(`summary.dash.code.${tile.key}`) }}</span>
         </p>
         <span
           v-if="tile.change !== null"
@@ -198,7 +198,7 @@ function formatChange(value: number): string {
           {{ formatChange(tile.change) }}
         </span>
       </div>
-      <p class="mt-auto flex items-baseline gap-1.5 pt-4">
+      <p class="mt-auto flex items-baseline gap-1.5 pt-3 sm:pt-4">
         <CountUp
           :value="tile.value"
           :digits="tile.digits"
@@ -206,7 +206,7 @@ function formatChange(value: number): string {
         />
         <span v-if="tile.unit" class="text-unit">{{ unitLabel(tile.unit) }}</span>
       </p>
-      <p class="mt-2 min-h-4 truncate text-hint">{{ tile.note }}</p>
+      <p class="mt-2 min-h-4 text-hint max-sm:line-clamp-2 sm:truncate">{{ tile.note }}</p>
       <svg
         v-if="index === 0 && spark"
         :viewBox="`0 0 ${SPARK_W} ${SPARK_H}`"

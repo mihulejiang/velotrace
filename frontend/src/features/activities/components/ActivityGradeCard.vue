@@ -63,24 +63,36 @@ function formatDist(meters: number): string {
       </div>
 
       <div class="grid grid-cols-3 gap-2 text-xs">
-        <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <span class="size-2 shrink-0 rounded-full bg-hr" />
-          <span class="text-muted-foreground">{{ t('activities.gradeAnalysis.climb') }}</span>
-          <span class="ms-auto font-medium tabular-nums text-foreground">
+          <span class="whitespace-nowrap text-muted-foreground">{{
+            t('activities.gradeAnalysis.climb')
+          }}</span>
+          <span
+            class="font-medium whitespace-nowrap tabular-nums text-foreground max-sm:basis-full sm:ms-auto"
+          >
             {{ summary.climbSharePct }}% ({{ formatDist(summary.climbDistanceM) }})
           </span>
         </div>
-        <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <span class="size-2 shrink-0 rounded-full bg-goal" />
-          <span class="text-muted-foreground">{{ t('activities.gradeAnalysis.flat') }}</span>
-          <span class="ms-auto font-medium tabular-nums text-foreground">
+          <span class="whitespace-nowrap text-muted-foreground">{{
+            t('activities.gradeAnalysis.flat')
+          }}</span>
+          <span
+            class="font-medium whitespace-nowrap tabular-nums text-foreground max-sm:basis-full sm:ms-auto"
+          >
             {{ summary.flatSharePct }}% ({{ formatDist(summary.flatDistanceM) }})
           </span>
         </div>
-        <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <span class="size-2 shrink-0 rounded-full bg-info" />
-          <span class="text-muted-foreground">{{ t('activities.gradeAnalysis.descent') }}</span>
-          <span class="ms-auto font-medium tabular-nums text-foreground">
+          <span class="whitespace-nowrap text-muted-foreground">{{
+            t('activities.gradeAnalysis.descent')
+          }}</span>
+          <span
+            class="font-medium whitespace-nowrap tabular-nums text-foreground max-sm:basis-full sm:ms-auto"
+          >
             {{ summary.descentSharePct }}% ({{ formatDist(summary.descentDistanceM) }})
           </span>
         </div>

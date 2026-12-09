@@ -1,5 +1,11 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
+/*
+ * Konsta UI (mobile sheets, lists, tab bar). Imported before the app's own
+ * tokens so the app's palette, `primary` colour and dark variant stay the ones
+ * that win; Konsta's own accent is derived from the brand teal below.
+ */
+@import 'konsta/vue/theme.css';
 
 /* Dark mode is driven by the `dark` class on <html> (see useTheme composable). */
 @custom-variant dark (&:is(.dark *));
@@ -11,6 +17,9 @@
 @theme {
   /* App shell width: wide enough to use large monitors, capped so lines stay readable on ultrawide. */
   --container-app: 110rem;
+
+  /* Konsta UI derives its iOS accent tones from this: the brand teal. */
+  --color-brand-primary: #1d9e75;
 
   /* Brand — Teal */
   --color-brand-light: #e1f5ee;
@@ -233,9 +242,17 @@
   --glass-border: rgb(255 255 255 / 0.6);
   --glass-sheen: rgb(255 255 255 / 0.5);
   --glass-shadow: 0 10px 30px -12px rgb(40 40 30 / 0.28);
+
+  /* Konsta UI hairlines (list dividers) use the app border colour. */
+  --k-hairline-color: var(--border);
 }
 
 .dark {
+  /* Konsta UI paints `.dark` pure black/white; keep the app's own page colours. */
+  background-color: var(--background);
+  color: var(--foreground);
+  --k-hairline-color: var(--border);
+
   /* Warm dark grays, the same hue family as the light-mode neutrals. */
   --background: #111311;
   --foreground: #f1efe8;
@@ -458,6 +475,29 @@
   }
 }
 
+/*
+ * Heatmap on phones: move MapLibre's bottom-left controls (attribution) to the
+ * top, under the title, since the bottom sheet owns the lower map. Plain CSS on purpose: MapLibre's own
+ * stylesheet is unlayered, so a layered Tailwind utility cannot override it.
+ */
+@media (width < 64rem) {
+  .heatmap-stage .maplibregl-ctrl-bottom-left {
+    top: calc(env(safe-area-inset-top) + 4.25rem);
+    bottom: auto;
+  }
+}
+
+/* Native dark app: MapLibre's white attribution chip would be the brightest thing on the map. */
+.native-app.dark .maplibregl-ctrl-attrib.maplibregl-compact {
+  background-color: rgb(30 30 30 / 0.72);
+  color: var(--muted-foreground);
+}
+
+.native-app.dark .maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+  opacity: 0.55;
+}
+
 /* Dashboard panels rise into place on load, one after another (delay set inline). */
 @keyframes dash-rise {
   from {
@@ -468,4 +508,70 @@
 
 .dash-rise {
   animation: dash-rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/*
+ * Phones: maps zoom and tilt with two fingers, so MapLibre's white zoom/compass
+ * buttons are dropped (attribution stays). Plain CSS so it beats MapLibre's
+ * unlayered stylesheet.
+ */
+@media (width < 64rem) {
+  .maplibregl-ctrl-group:has(.maplibregl-ctrl-zoom-in) {
+    display: none;
+  }
+
+  /* Tracked-out caps spacing breaks up Chinese labels ("近 7 天"); keep it for Latin only. */
+  html:lang(zh) .text-eyebrow {
+    letter-spacing: 0.02em;
+  }
+}
+
+/*
+ * Slim scrubber for playback timelines: a thin track filled up to the thumb
+ * (`--range-pct`, set inline) instead of WebKit's wide white default.
+ */
+.range-slim {
+  appearance: none;
+  height: 1.5rem;
+  background: transparent;
+}
+.range-slim::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--primary) var(--range-pct, 0%),
+    color-mix(in oklab, var(--foreground) 16%, transparent) var(--range-pct, 0%)
+  );
+}
+.range-slim::-webkit-slider-thumb {
+  appearance: none;
+  margin-top: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--foreground);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+}
+.range-slim::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+.range-slim::-moz-range-progress {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--primary);
+}
+.range-slim::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--foreground);
+}
+
+/* Maps under the status bar (phone ride detail): keep MapLibre's top-right controls below it. */
+.maplibregl-ctrl-top-right {
+  margin-top: var(--map-inset-top, 0px);
 }

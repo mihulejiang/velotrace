@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Clapperboard, ImageDown, LayoutGrid, Scissors } from '@lucide/vue'
+import { ArrowLeft, ChevronLeft, Clapperboard, ImageDown, LayoutGrid, Scissors } from '@lucide/vue'
 
 import type { ActivityOwner } from '@/features/activities/types'
 
@@ -231,8 +231,16 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
 
 <template>
   <div class="flex flex-col gap-3">
-    <Button variant="ghost" size="sm" class="self-start" @click="goBack">
-      <ArrowLeft class="size-4" />
+    <!-- Phones with a map: the back button floats on the map hero instead. -->
+    <Button
+      variant="ghost"
+      size="sm"
+      class="-ms-2 self-start max-lg:text-primary"
+      :class="{ 'max-lg:hidden': activity && showMap }"
+      @click="goBack"
+    >
+      <ChevronLeft class="size-5 lg:hidden" />
+      <ArrowLeft class="size-4 max-lg:hidden" />
       {{ t('activities.back') }}
     </Button>
 
@@ -327,7 +335,8 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
     </Card>
 
     <!-- Content: on large screens the map and profile stay pinned on the left while the
-         panel on the right scrolls; on small screens they pin to the top above the panel. -->
+         panel on the right scrolls. Phones: the map runs edge to edge under the status bar, the
+         summary rises over its lower edge like a sheet, then the profile and the analysis. -->
     <div
       v-else-if="activity && metricVisibility"
       class="flex flex-col gap-3 lg:grid lg:items-start"
@@ -337,23 +346,36 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
     >
       <div
         v-if="showMap"
-        class="sticky top-14 z-30 -mx-3 flex flex-col gap-2 bg-background px-3 pb-2 lg:top-[4.25rem] lg:mx-0 lg:px-0 lg:pb-0"
+        class="flex flex-col gap-2 max-lg:contents lg:sticky lg:top-[4.25rem] lg:z-30 lg:bg-background"
       >
-        <ActivityGallery
-          v-model:active-index="activeTrackIndex"
-          :points="trackPoints"
-          :telemetry="alignedTrack"
-          :units="units"
-          :activity-id="activity.id"
-          :is-owner="isOwner"
-          :highlight-range="selection"
-          :height-class="
-            hasProfile
-              ? 'h-[38dvh] lg:h-[calc(100dvh-19rem)]'
-              : 'h-[36dvh] lg:h-[calc(100dvh-5.5rem)]'
-          "
-        />
-        <Card v-if="hasProfile" padding="sm" class="flex flex-col gap-1">
+        <div
+          class="relative max-lg:order-1 max-lg:-mx-3 max-lg:-mt-[calc(env(safe-area-inset-top)+0.75rem)] max-lg:[--map-inset-bottom:2rem] max-lg:[--map-inset-left:2.75rem] max-lg:[--map-inset-top:env(safe-area-inset-top)]"
+        >
+          <ActivityGallery
+            v-model:active-index="activeTrackIndex"
+            :points="trackPoints"
+            :telemetry="alignedTrack"
+            :units="units"
+            :activity-id="activity.id"
+            :is-owner="isOwner"
+            :highlight-range="selection"
+            :height-class="
+              hasProfile
+                ? 'h-[60svh] lg:h-[calc(100dvh-19rem)]'
+                : 'h-[60svh] lg:h-[calc(100dvh-5.5rem)]'
+            "
+            class="max-lg:rounded-none max-lg:border-0"
+          />
+          <button
+            type="button"
+            class="glass absolute top-[calc(env(safe-area-inset-top)+0.75rem)] left-3 z-30 inline-flex size-8 items-center justify-center rounded-full text-foreground transition-transform active:scale-95 lg:hidden"
+            :aria-label="t('activities.back')"
+            @click="goBack"
+          >
+            <ChevronLeft class="size-5 -translate-x-px" aria-hidden="true" />
+          </button>
+        </div>
+        <Card v-if="hasProfile" padding="sm" class="flex flex-col gap-1 max-lg:order-3">
           <ActivitySegmentStrip
             :stats="segmentStats"
             :units="units"
@@ -373,9 +395,15 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
         </Card>
       </div>
 
-      <div class="flex min-w-0 flex-col gap-3">
-        <!-- Summary: title/user + at-a-glance metrics. -->
-        <Card class="flex flex-col gap-3">
+      <div class="flex min-w-0 flex-col gap-3 max-lg:contents">
+        <!-- Summary: title/user + at-a-glance metrics (on phones, the sheet over the map). -->
+        <Card
+          class="flex flex-col gap-3 max-lg:order-2"
+          :class="
+            showMap &&
+            'max-lg:relative max-lg:z-10 max-lg:-mx-3 max-lg:-mt-10 max-lg:rounded-none max-lg:rounded-t-[28px] max-lg:border-x-0 max-lg:border-b-0 max-lg:bg-transparent max-lg:bg-linear-to-b max-lg:from-background max-lg:from-50% max-lg:to-transparent max-lg:px-4 max-lg:pt-5 max-lg:shadow-none'
+          "
+        >
           <ActivityDetailHeader
             :activity="activity"
             :units="units"
@@ -389,7 +417,10 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
               :visibility="metricVisibility"
             />
           </div>
-          <div class="flex flex-wrap gap-2">
+          <!-- Phones: one row of chips that scrolls sideways instead of wrapping. -->
+          <div
+            class="flex gap-2 max-sm:-mx-4 max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] sm:flex-wrap [&>*]:shrink-0 max-sm:[&>*]:rounded-full"
+          >
             <Button as-child variant="outline" size="sm">
               <RouterLink :to="{ name: 'activity-poster', params: { id: activity.id } }">
                 <ImageDown class="size-4" />
@@ -417,17 +448,22 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
           </div>
         </Card>
 
-        <ActivityPrivacyAlerts :activity="activity" :current-user-id="currentUserId" />
+        <ActivityPrivacyAlerts
+          :activity="activity"
+          :current-user-id="currentUserId"
+          class="max-lg:order-4"
+        />
 
         <!-- Without a map, the gallery still carries the photos. -->
         <ActivityGallery
           v-if="!showMap"
+          class="max-lg:order-4"
           :points="[]"
           :activity-id="activity.id"
           :is-owner="isOwner"
         />
 
-        <Tabs v-model="detailTab" class="flex flex-col gap-3">
+        <Tabs v-model="detailTab" class="flex flex-col gap-3 max-lg:order-4">
           <TabsList v-if="showLaps || showWorkout || isOwner" class="self-start">
             <TabsTrigger value="analysis">{{ t('activities.track.tabAnalysis') }}</TabsTrigger>
             <TabsTrigger v-if="showLaps || showWorkout" value="splits">

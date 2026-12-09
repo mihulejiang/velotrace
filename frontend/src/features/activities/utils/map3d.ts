@@ -230,6 +230,23 @@ export function cooperativeGestureLocale(t: (key: string) => string): Record<str
 }
 
 /**
+ * Collapses a compact attribution control once the map first settles.
+ *
+ * MapLibre opens the compact attribution on narrow maps and only folds it after a
+ * user drag, so on phones the credit text sits over the route at first paint.
+ *
+ * @param map - Map instance carrying a compact `AttributionControl`.
+ */
+export function collapseAttributionOnIdle(map: MapLibreMap): void {
+  map.once('idle', () => {
+    map
+      .getContainer()
+      .querySelectorAll('.maplibregl-ctrl-attrib.maplibregl-compact-show')
+      .forEach((el) => el.classList.remove('maplibregl-compact-show'))
+  })
+}
+
+/**
  * Computes initial bearing in degrees (0–360) from coordinate A to coordinate B.
  *
  * @param lng1 - Start longitude in degrees.

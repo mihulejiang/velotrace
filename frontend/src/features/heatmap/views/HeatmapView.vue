@@ -3,6 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import {
+  ChevronDown,
+  ChevronUp,
+  Ellipsis,
   ExternalLink,
   Flame,
   Grid3x3,
@@ -11,6 +14,7 @@ import {
   Pause,
   Play,
   LocateFixed,
+  Maximize2,
   Mountain,
   PanelRightClose,
   PanelRightOpen,
@@ -19,6 +23,7 @@ import {
   X,
 } from '@lucide/vue'
 import { AnimatePresence, motion } from 'motion-v'
+import { kToggle } from 'konsta/vue'
 import type {
   ExpressionSpecification,
   GeoJSONSource,
@@ -31,10 +36,19 @@ import type { ActivityType } from '@/features/activities/types'
 import type { HeatmapFilters, HeatmapTrack } from '../types'
 
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import MobileList from '@/components/mobile/MobileList.vue'
+import MobileListItem from '@/components/mobile/MobileListItem.vue'
+import MobileSheet from '@/components/mobile/MobileSheet.vue'
 import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -52,6 +66,7 @@ import {
   applyTerrain,
   BASEMAP_PRESETS,
   buildMapLibreStyle,
+  collapseAttributionOnIdle,
   coordinateBounds,
   loadMapLibre,
   type BasemapId,
@@ -64,6 +79,7 @@ import {
 import { useQueryClient } from '@tanstack/vue-query'
 import PhotoImportDialog from '../components/PhotoImportDialog.vue'
 import PhotoLightbox from '../components/PhotoLightbox.vue'
+import HeatmapTimeline from '../components/HeatmapTimeline.vue'
 import {
   useExplorerQuery,
   useFootprintPhotosQuery,
@@ -205,6 +221,27 @@ const renderModeOptions = computed(() =>
 const dateOptions = computed(() =>
   DATE_CHIPS.map((c) => ({ value: c.value, label: t(c.labelKey) })),
 )
+/** Phone map settings sheet. */
+const moreOpen = ref(false)
+/** Phone bottom sheet: collapsed shows totals and the timeline, expanded adds filters and rides. */
+const sheetOpen = ref(false)
+let sheetDragY: number | null = null
+function onSheetPointerDown(event: PointerEvent): void {
+  sheetDragY = event.clientY
+}
+/** A flick up opens the sheet, a flick down closes it, a tap toggles it. */
+function onSheetPointerUp(event: PointerEvent): void {
+  if (sheetDragY === null) return
+  const dy = event.clientY - sheetDragY
+  sheetDragY = null
+  if (dy < -24) sheetOpen.value = true
+  else if (dy > 24) sheetOpen.value = false
+  else sheetOpen.value = !sheetOpen.value
+}
+/** Label of the active date range, shown on the phone range picker. */
+const rangeLabel = computed(
+  () => dateOptions.value.find((option) => option.value === datePreset.value)?.label ?? '',
+)
 const basemapOptions = computed(() =>
   BASEMAP_PRESETS.map((p) => ({ value: p.id, label: t(p.labelKey) })),
 )
@@ -252,10 +289,12 @@ function buildPointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point> {
 /** Keeps fitted tracks clear of the floating toolbar and, on desktop, the side panel. */
 function tracksPadding(): { top: number; bottom: number; left: number; right: number } {
   return {
-    top: isDesktop.value ? 72 : 112,
-    bottom: 48,
-    left: 48,
-    right: panelOverMap.value ? 360 : 48,
+    // Phones: clear the status bar and title, the tool strip on the right, and the bottom nav
+    // with the collapsed sheet (totals + timeline) above it.
+    top: isDesktop.value ? 72 : 110,
+    bottom: isDesktop.value ? 48 : 280,
+    left: isDesktop.value ? 48 : 28,
+    right: panelOverMap.value ? 360 : isDesktop.value ? 48 : 68,
   }
 }
 
@@ -643,8 +682,12 @@ async function initMap(): Promise<void> {
     attributionControl: false,
   })
   // Controls on the left: the right edge belongs to the floating panel.
-  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left')
+  // Phones rotate and tilt with gestures; the zoom/compass buttons would sit under the bottom nav.
+  if (isDesktop.value) {
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left')
+  }
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
+  collapseAttributionOnIdle(map)
 
   photoLayer = new PhotoMarkerLayer(
     maplibregl,
@@ -860,6 +903,12 @@ function toggleReplay(): void {
   replayFrame = requestAnimationFrame(step)
 }
 
+/** Phone timeline scrub: jump to a ride index, or `null` to show every ride. */
+function onTimelineScrub(index: number | null): void {
+  stopReplay()
+  replayIndex.value = index
+}
+
 function onReplayScrub(event: Event): void {
   stopReplay()
   const value = Number((event.target as HTMLInputElement).value)
@@ -936,6 +985,25 @@ function clearSelection(): void {
   syncSelectedLayer()
 }
 
+// Phones: picking a ride (on the map or in the list) folds the sheet so the ride stays in view.
+watch(selectedTrackId, (id) => {
+  if (id && !isDesktop.value) sheetOpen.value = false
+})
+
+/** Hero figure of the phone sheet: total distance for the current filter. */
+const heroDistance = computed(() => panelStats.value.find((stat) => stat.key === 'distance'))
+/** Secondary totals on the phone sheet, joined into one line. */
+const heroMeta = computed(() =>
+  panelStats.value
+    .filter((stat) => stat.key !== 'distance')
+    .map((stat) =>
+      stat.key === 'rides'
+        ? t('activities.heatmap.totalsLine', { count: tracks.value.length }, tracks.value.length)
+        : stat.unit
+          ? `${stat.value} ${stat.unit}`
+          : stat.value,
+    ),
+)
 watch(tracks, (next) => {
   if (selectedTrackId.value && !next.some((tr) => tr.id === selectedTrackId.value)) {
     selectedTrackId.value = null
@@ -1020,10 +1088,11 @@ function formatTrackDate(iso: string | null): string {
   <section class="flex flex-col gap-3">
     <h1 class="sr-only">{{ t('activities.heatmap.title') }}</h1>
 
-    <!-- Map stage: fills the viewport on desktop, the panel floats over its right edge. -->
-    <div class="relative">
+    <!-- Map stage: the whole phone screen, under the status bar and the floating bottom nav;
+         fills the viewport on desktop, the panel floats over its right edge. -->
+    <div class="relative -mx-3 -mt-3 lg:mx-0 lg:mt-0">
       <div
-        class="relative isolate h-[64svh] min-h-[420px] w-full overflow-hidden rounded-card border border-border bg-muted lg:h-[calc(100svh-5.25rem)] lg:min-h-[560px]"
+        class="relative isolate h-svh min-h-[420px] w-full overflow-hidden heatmap-stage bg-muted lg:h-[calc(100svh-5.25rem)] lg:min-h-[560px] lg:rounded-card lg:border"
       >
         <div ref="container" class="size-full" />
 
@@ -1069,8 +1138,9 @@ function formatTrackDate(iso: string | null): string {
           </div>
         </div>
 
-        <!-- Floating toolbar: drawing mode, date range, terrain, basemap. -->
+        <!-- Floating toolbar (desktop): drawing mode, date range, terrain, basemap. -->
         <div
+          v-if="isDesktop"
           class="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-start gap-2 transition-[right] duration-300"
           :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : isDesktop ? 'right-14' : 'right-3'"
         >
@@ -1101,11 +1171,11 @@ function formatTrackDate(iso: string | null): string {
           </div>
 
           <div
-            class="glass glass-liquid pointer-events-auto flex items-center gap-1 rounded-full p-1"
+            class="glass glass-liquid pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1 [scrollbar-width:none]"
           >
             <button
               type="button"
-              class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
+              class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
               :class="
                 is3D
                   ? 'bg-primary text-primary-foreground'
@@ -1119,13 +1189,14 @@ function formatTrackDate(iso: string | null): string {
             </button>
             <Segmented
               v-model="basemapModel"
+              class="shrink-0"
               size="sm"
               :options="basemapOptions"
               :label="t('activities.heatmap.basemapLabel')"
             />
             <button
               type="button"
-              class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
+              class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
               :class="
                 showExplorer
                   ? 'bg-primary text-primary-foreground'
@@ -1139,7 +1210,7 @@ function formatTrackDate(iso: string | null): string {
             </button>
             <button
               type="button"
-              class="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors"
+              class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
               :class="
                 showPhotos
                   ? 'bg-primary text-primary-foreground'
@@ -1157,7 +1228,7 @@ function formatTrackDate(iso: string | null): string {
             <button
               v-if="tracks.length > 0"
               type="button"
-              class="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+              class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
               :title="t('activities.map.recenter')"
               :aria-label="t('activities.map.recenter')"
               @click="fitAllTracks()"
@@ -1185,10 +1256,158 @@ function formatTrackDate(iso: string | null): string {
           </div>
         </div>
 
+        <!-- Phones: title and range float over the map top, the frequent tools sit in a side
+             strip and the rest of the layer settings live under "more". -->
+        <template v-else>
+          <div
+            class="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 bg-gradient-to-b from-background/80 via-background/35 to-transparent px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-10"
+          >
+            <div class="min-w-0">
+              <p class="flex items-center gap-1.5 text-[15px] font-medium text-foreground">
+                <Flame class="size-4 text-primary" aria-hidden="true" />
+                {{ t('nav.heatmap') }}
+              </p>
+            </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                class="glass pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1 rounded-full ps-3 pe-2 text-meta text-foreground focus:outline-none"
+                :aria-label="t('activities.heatmap.rangeLabel')"
+              >
+                {{ rangeLabel }}
+                <ChevronDown class="size-3.5 text-muted-foreground" aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" class="min-w-36">
+                <DropdownMenuItem
+                  v-for="option in dateOptions"
+                  :key="option.value"
+                  :class="{ 'text-primary': option.value === datePreset }"
+                  @select="datePreset = option.value"
+                >
+                  {{ option.label }}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          <div
+            v-if="datePreset === 'custom'"
+            class="glass absolute inset-x-4 top-[calc(env(safe-area-inset-top)+4.25rem)] z-20 flex items-end gap-2 rounded-2xl px-3 py-2"
+          >
+            <div class="flex min-w-0 flex-1 flex-col gap-1">
+              <Label for="heatmap-start-m" class="text-xs">{{
+                t('activities.list.filters.fromDate')
+              }}</Label>
+              <Input id="heatmap-start-m" v-model="customStart" type="date" class="h-8 w-full" />
+            </div>
+            <div class="flex min-w-0 flex-1 flex-col gap-1">
+              <Label for="heatmap-end-m" class="text-xs">{{
+                t('activities.list.filters.toDate')
+              }}</Label>
+              <Input id="heatmap-end-m" v-model="customEnd" type="date" class="h-8 w-full" />
+            </div>
+          </div>
+
+          <div
+            class="glass absolute right-3 z-20 flex flex-col items-center gap-0.5 rounded-full p-1"
+            :class="
+              datePreset === 'custom'
+                ? 'top-[calc(env(safe-area-inset-top)+9rem)]'
+                : 'top-[calc(env(safe-area-inset-top)+3.75rem)]'
+            "
+          >
+            <button
+              type="button"
+              class="inline-flex size-10 items-center justify-center rounded-full transition-colors"
+              :class="is3D ? 'text-primary' : 'text-foreground'"
+              :aria-pressed="is3D"
+              :aria-label="is3D ? t('activities.map3d.mode3d') : t('activities.map3d.mode2d')"
+              @click="toggle3D"
+            >
+              <Mountain class="size-[18px]" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+            <span class="h-px w-5 bg-foreground/10" aria-hidden="true" />
+            <button
+              v-if="tracks.length > 0"
+              type="button"
+              class="inline-flex size-10 items-center justify-center rounded-full text-foreground"
+              :aria-label="t('activities.map.recenter')"
+              @click="fitAllTracks()"
+            >
+              <Maximize2 class="size-[18px]" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+            <span v-if="tracks.length > 0" class="h-px w-5 bg-foreground/10" aria-hidden="true" />
+            <button
+              type="button"
+              class="inline-flex size-10 items-center justify-center rounded-full text-foreground"
+              :aria-label="t('activities.heatmap.moreOptions')"
+              @click="moreOpen = true"
+            >
+              <Ellipsis class="size-[18px]" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+          </div>
+        </template>
+
+        <!-- Phone map settings: drawing mode, basemap and overlay layers. -->
+        <MobileSheet
+          v-if="!isDesktop"
+          v-model:open="moreOpen"
+          :title="t('activities.heatmap.moreOptions')"
+        >
+          <div class="flex flex-col gap-4 px-4 pt-2 pb-1">
+            <div class="flex flex-col gap-1.5">
+              <span class="text-hint">{{ t('activities.heatmap.modeLabel') }}</span>
+              <Segmented
+                v-model="renderMode"
+                block
+                :options="renderModeOptions"
+                :label="t('activities.heatmap.modeLabel')"
+              />
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <span class="text-hint">{{ t('activities.heatmap.basemapLabel') }}</span>
+              <Segmented
+                v-model="basemapModel"
+                block
+                :options="basemapOptions"
+                :label="t('activities.heatmap.basemapLabel')"
+              />
+            </div>
+            <MobileList>
+              <MobileListItem label :title="t('activities.heatmap.explorer.layer')">
+                <template #media>
+                  <Grid3x3 class="size-5 text-muted-foreground" aria-hidden="true" />
+                </template>
+                <template #after>
+                  <kToggle
+                    component="div"
+                    :checked="showExplorer"
+                    @change="showExplorer = !showExplorer"
+                  />
+                </template>
+              </MobileListItem>
+              <MobileListItem label :title="t('activities.heatmap.photos.layer')">
+                <template #media>
+                  <Images class="size-5 text-muted-foreground" aria-hidden="true" />
+                </template>
+                <template #after>
+                  <span v-if="photos.length > 0" class="me-3 text-hint tabular-nums">{{
+                    photos.length
+                  }}</span>
+                  <kToggle
+                    component="div"
+                    :checked="showPhotos"
+                    @change="showPhotos = !showPhotos"
+                  />
+                </template>
+              </MobileListItem>
+            </MobileList>
+          </div>
+        </MobileSheet>
+
         <!-- Timeline replay: rides appear in date order. -->
         <div
           v-if="replayTimes.length >= 2 && renderMode !== 'lines3d'"
-          class="glass glass-liquid absolute bottom-3 left-14 z-20 flex items-center gap-2 rounded-full py-1 ps-1 pe-3 transition-[right] duration-300"
+          class="glass glass-liquid absolute bottom-3 left-14 z-20 flex items-center gap-2 rounded-full py-1 ps-1 pe-3 transition-[right] duration-300 max-lg:hidden"
           :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : 'right-3'"
         >
           <button
@@ -1218,7 +1437,7 @@ function formatTrackDate(iso: string | null): string {
         <!-- 3D traces legend: colour and glow stand for the ride count. -->
         <div
           v-if="renderMode === 'lines3d' && heatTraces && heatTraces.maxCount > 0"
-          class="glass glass-liquid pointer-events-none absolute bottom-3 left-14 z-20 flex w-56 flex-col gap-1.5 rounded-2xl px-3 py-2"
+          class="glass glass-liquid pointer-events-none absolute top-[calc(env(safe-area-inset-top)+6.5rem)] left-3 z-20 flex w-56 flex-col gap-1.5 rounded-2xl px-3 py-2 lg:top-auto lg:bottom-3 lg:left-14"
           role="status"
         >
           <div class="flex items-baseline justify-between gap-2">
@@ -1256,10 +1475,64 @@ function formatTrackDate(iso: string | null): string {
           :animate="{ opacity: 1, x: 0, y: 0, scale: 1 }"
           :exit="{ opacity: 0, x: 24, scale: 0.98 }"
           :transition="{ type: 'spring', bounce: 0.2, duration: 0.45 }"
-          class="glass mt-3 flex flex-col overflow-hidden rounded-2xl lg:absolute lg:top-3 lg:right-3 lg:bottom-3 lg:z-20 lg:mt-0 lg:w-80"
+          class="glass flex flex-col overflow-hidden rounded-2xl max-lg:fixed max-lg:inset-x-3 max-lg:bottom-[calc(env(safe-area-inset-bottom)+5.25rem)] max-lg:z-30 max-lg:rounded-[24px] lg:absolute lg:top-3 lg:right-3 lg:bottom-3 lg:z-20 lg:w-80"
+          :class="!isDesktop && sheetOpen && 'max-h-[62svh] overflow-y-auto'"
         >
+          <!-- Phone peek: grab handle, the period's totals and the riding timeline. -->
+          <div v-if="!isDesktop" class="flex flex-col gap-3 px-4 pt-2 pb-3">
+            <button
+              type="button"
+              class="-mx-4 -mt-2 flex touch-none flex-col items-stretch gap-2 px-4 pt-2 text-start"
+              :aria-expanded="sheetOpen"
+              :aria-label="t('activities.heatmap.moreOptions')"
+              @pointerdown="onSheetPointerDown"
+              @pointerup="onSheetPointerUp"
+              @pointercancel="sheetDragY = null"
+            >
+              <span class="mx-auto h-1 w-9 rounded-full bg-foreground/20" aria-hidden="true" />
+              <span
+                v-if="!(selectedTrack && !sheetOpen)"
+                class="flex items-end justify-between gap-3"
+              >
+                <span class="min-w-0">
+                  <span v-if="heroDistance" class="flex items-baseline gap-1.5">
+                    <span
+                      class="text-[30px] leading-none font-semibold tracking-[-0.02em] text-foreground tabular-nums"
+                      >{{ heroDistance.value }}</span
+                    >
+                    <span class="text-unit">{{ heroDistance.unit }}</span>
+                  </span>
+                  <span class="mt-1.5 block truncate text-hint tabular-nums">{{
+                    heroMeta.join(' · ')
+                  }}</span>
+                </span>
+                <ChevronUp
+                  class="mb-1 size-5 shrink-0 text-muted-foreground transition-transform duration-300"
+                  :class="sheetOpen && 'rotate-180'"
+                  aria-hidden="true"
+                />
+              </span>
+            </button>
+            <HeatmapTimeline
+              v-if="
+                !(selectedTrack && !sheetOpen) &&
+                replayTimes.length >= 2 &&
+                renderMode !== 'lines3d'
+              "
+              :times="replayTimes"
+              :index="replayIndex"
+              :playing="replaying"
+              :label="replayLabel"
+              @update:index="onTimelineScrub"
+              @toggle="toggleReplay"
+            />
+          </div>
+
           <!-- Totals for the current filter -->
-          <div class="flex flex-col gap-3 border-b border-[var(--glass-border)] p-3">
+          <div
+            v-show="isDesktop || sheetOpen"
+            class="flex flex-col gap-3 border-b border-[var(--glass-border)] p-3 max-lg:border-t"
+          >
             <div class="flex items-center justify-between gap-2">
               <Select
                 v-model="typeFilter"
@@ -1283,7 +1556,7 @@ function formatTrackDate(iso: string | null): string {
               </button>
             </div>
 
-            <dl class="grid grid-cols-2 gap-x-3 gap-y-2.5 sm:grid-cols-4 lg:grid-cols-2">
+            <dl class="grid grid-cols-2 gap-x-3 gap-y-2.5 max-lg:hidden lg:grid-cols-2">
               <div v-for="stat in panelStats" :key="stat.key" class="min-w-0">
                 <dt class="text-caption">{{ stat.label }}</dt>
                 <dd class="truncate text-metric font-semibold tabular-nums text-foreground">
@@ -1306,7 +1579,8 @@ function formatTrackDate(iso: string | null): string {
                   min="0.1"
                   max="1"
                   step="0.05"
-                  class="w-full accent-primary"
+                  class="range-slim w-full"
+                  :style="{ '--range-pct': `${((dotOpacity - 0.1) / 0.9) * 100}%` }"
                 />
               </label>
               <label class="flex flex-col gap-1">
@@ -1317,7 +1591,8 @@ function formatTrackDate(iso: string | null): string {
                   min="0.5"
                   max="2.5"
                   step="0.1"
-                  class="w-full accent-primary"
+                  class="range-slim w-full"
+                  :style="{ '--range-pct': `${((heatRadius - 0.5) / 2) * 100}%` }"
                 />
               </label>
             </div>
@@ -1386,7 +1661,7 @@ function formatTrackDate(iso: string | null): string {
               :animate="{ opacity: 1, height: 'auto' }"
               :exit="{ opacity: 0, height: 0 }"
               :transition="{ type: 'spring', bounce: 0.15, duration: 0.4 }"
-              class="overflow-hidden border-b border-[var(--glass-border)]"
+              class="overflow-hidden border-b border-[var(--glass-border)] max-lg:border-b-0"
             >
               <div class="flex flex-col gap-2.5 p-3">
                 <div class="flex items-start justify-between gap-2">
@@ -1445,7 +1720,11 @@ function formatTrackDate(iso: string | null): string {
           </AnimatePresence>
 
           <!-- Track list -->
-          <div v-if="tracks.length > 0" class="flex min-h-0 flex-1 flex-col">
+          <div
+            v-if="tracks.length > 0"
+            v-show="isDesktop || sheetOpen"
+            class="flex min-h-0 flex-1 flex-col"
+          >
             <p class="px-3 pt-2.5 pb-1 text-caption">
               {{ t('activities.heatmap.recentTracks') }} · {{ tracks.length }}
             </p>
