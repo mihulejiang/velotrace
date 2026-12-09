@@ -368,6 +368,7 @@
     "basemapLabel": "Basemap",
     "showPanel": "Show panel",
     "hidePanel": "Hide panel",
+    "moreOptions": "More map options",
     "photos": {
       "layer": "Photos",
       "count": "{count} photos",

@@ -84,7 +84,7 @@ function showBadge(): (notice: string) => void {
   badge.href = import.meta.env.BASE_URL.replace(/demo\/$/, '')
   badge.textContent = BADGE_TEXT
   badge.className =
-    'fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] left-3 z-[1000] lg:bottom-3 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur hover:text-foreground'
+    'fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-3 z-[1000] lg:bottom-3 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur hover:text-foreground'
   // Inside the iOS app shell there is no introduction page to return to and the
   // badge would sit over map controls: it only appears to flash a notice.
   const isNativeShell = 'Capacitor' in window

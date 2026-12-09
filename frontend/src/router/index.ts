@@ -29,6 +29,8 @@ declare module 'vue-router' {
     bare?: boolean
     /** Skip the shared card container; the view supplies its own surfaces. */
     cardless?: boolean
+    /** On phones, run edge to edge under the status bar with no top bar (the map home). */
+    immersive?: boolean
     /** Restrict the route to administrators; enforced by the global guard. */
     requiresAdmin?: boolean
     /** Manages accounts or sign-in, which the desktop app has none of; the guard sends it home there. */
@@ -135,7 +137,7 @@ const router = createRouter({
       path: '/heatmap',
       name: 'heatmap',
       component: () => import('@/features/heatmap/views/HeatmapView.vue'),
-      meta: { requiresAuth: true, cardless: true },
+      meta: { requiresAuth: true, cardless: true, immersive: true },
     },
     {
       path: '/gears',

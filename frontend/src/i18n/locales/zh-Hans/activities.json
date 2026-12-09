@@ -368,6 +368,7 @@
     "basemapLabel": "底图",
     "showPanel": "展开面板",
     "hidePanel": "收起面板",
+    "moreOptions": "更多地图设置",
     "photos": {
       "layer": "照片",
       "count": "共 {count} 张照片",

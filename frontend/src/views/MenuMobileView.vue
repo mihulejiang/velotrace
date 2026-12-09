@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink, type RouteLocationRaw } from 'vue-router'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Activity, Bike, Calendar, Gauge, Heart, LogOut, Search, Settings, User } from '@lucide/vue'
 
@@ -10,6 +10,8 @@ import AppFooter from '@/components/layout/AppFooter.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import MobileList from '@/components/mobile/MobileList.vue'
+import MobileListItem from '@/components/mobile/MobileListItem.vue'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { useSignOut } from '@/features/auth/composables/useSignOut'
@@ -17,6 +19,7 @@ import { useUpdateCheck } from '@/features/core/composables/useUpdateCheck'
 import { isDesktopApp } from '@/services/runtime'
 
 const { t } = useI18n()
+const router = useRouter()
 const auth = useAuthStore()
 const { signOut } = useSignOut()
 const { data: currentUser } = useCurrentUser()
@@ -33,6 +36,36 @@ const profileRoute = computed<RouteLocationRaw>(() =>
     ? { name: 'user', params: { id: currentUser.value.id } }
     : { name: 'settings-profile' },
 )
+
+/** Menu groups: each renders as one grouped iOS list. */
+const groups = computed(() => [
+  [{ key: 'search', to: { name: 'search' }, label: t('nav.search'), icon: Search }],
+  [
+    { key: 'activities', to: { name: 'activities' }, label: t('nav.activities'), icon: Activity },
+    { key: 'summary', to: { name: 'summary' }, label: t('nav.summary'), icon: Calendar },
+    { key: 'training', to: { name: 'training' }, label: t('nav.training'), icon: Gauge },
+  ],
+  [
+    { key: 'gears', to: { name: 'gears' }, label: t('nav.gear'), icon: Bike },
+    { key: 'health', to: { name: 'health' }, label: t('nav.health'), icon: Heart },
+  ],
+  [
+    { key: 'settings', to: { name: 'settings' }, label: t('nav.settings'), icon: Settings },
+    { key: 'profile', to: profileRoute.value, label: t('nav.profile'), icon: User },
+  ],
+])
+
+/**
+ * Follows a menu row with the router, keeping the real href on the row so it
+ * still reads and works as a link.
+ *
+ * @param event - The row click.
+ * @param to - The row's destination.
+ */
+function follow(event: MouseEvent, to: RouteLocationRaw): void {
+  event.preventDefault()
+  void router.push(to)
+}
 </script>
 
 <template>
@@ -48,93 +81,32 @@ const profileRoute = computed<RouteLocationRaw>(() =>
     </h1>
 
     <template v-if="auth.isAuthenticated">
-      <!-- Search -->
-      <Card padding="none" class="overflow-hidden">
-        <RouterLink
-          :to="{ name: 'search' }"
-          class="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-accent hover:text-accent-foreground"
+      <MobileList v-for="(group, index) in groups" :key="index">
+        <MobileListItem
+          v-for="item in group"
+          :key="item.key"
+          :title="item.label"
+          :href="router.resolve(item.to).href"
+          @click="follow($event, item.to)"
         >
-          <Search class="size-4" />
-          <span>{{ t('nav.search') }}</span>
-        </RouterLink>
-      </Card>
-
-      <!-- Activities / Summary -->
-      <Card padding="none" class="overflow-hidden">
-        <RouterLink
-          :to="{ name: 'activities' }"
-          class="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-accent hover:text-accent-foreground"
-        >
-          <Activity class="size-4" />
-          <span>{{ t('nav.activities') }}</span>
-        </RouterLink>
-        <hr class="border-border" />
-        <RouterLink
-          :to="{ name: 'summary' }"
-          class="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-accent hover:text-accent-foreground"
-        >
-          <Calendar class="size-4" />
-          <span>{{ t('nav.summary') }}</span>
-        </RouterLink>
-        <hr class="border-border" />
-        <RouterLink
-          :to="{ name: 'training' }"
-          class="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-accent hover:text-accent-foreground"
-        >
-          <Gauge class="size-4" />
-          <span>{{ t('nav.training') }}</span>
-        </RouterLink>
-      </Card>
-
-      <!-- Gear / Health -->
-      <Card padding="none" class="overflow-hidden">
-        <RouterLink
-          :to="{ name: 'gears' }"
-          class="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-accent hover:text-accent-foreground"
-        >
-          <Bike class="size-4" />
-          <span>{{ t('nav.gear') }}</span>
-        </RouterLink>
-        <hr class="border-border" />
-        <RouterLink
-          :to="{ name: 'health' }"
-          class="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-accent hover:text-accent-foreground"
-        >
-          <Heart class="size-4" />
-          <span>{{ t('nav.health') }}</span>
-        </RouterLink>
-      </Card>
-
-      <!-- Settings / Profile -->
-      <Card padding="none" class="overflow-hidden">
-        <RouterLink
-          :to="{ name: 'settings' }"
-          class="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-accent hover:text-accent-foreground"
-        >
-          <Settings class="size-4" />
-          <span>{{ t('nav.settings') }}</span>
-          <Badge
-            v-if="updateAvailable"
-            variant="secondary"
-            class="ms-auto border-warning/30 bg-warning/10 text-warning"
-            :title="
-              latestVersion
-                ? t('nav.updateAvailableTitle', { version: latestVersion })
-                : t('nav.updateAvailable')
-            "
-          >
-            {{ t('nav.updateAvailable') }}
-          </Badge>
-        </RouterLink>
-        <hr class="border-border" />
-        <RouterLink
-          :to="profileRoute"
-          class="flex items-center gap-3 px-4 py-3 text-sm text-foreground hover:bg-accent hover:text-accent-foreground"
-        >
-          <User class="size-4" />
-          <span>{{ t('nav.profile') }}</span>
-        </RouterLink>
-      </Card>
+          <template #media>
+            <component :is="item.icon" class="size-5 text-muted-foreground" aria-hidden="true" />
+          </template>
+          <template v-if="item.key === 'settings' && updateAvailable" #after>
+            <Badge
+              variant="secondary"
+              class="border-warning/30 bg-warning/10 text-warning"
+              :title="
+                latestVersion
+                  ? t('nav.updateAvailableTitle', { version: latestVersion })
+                  : t('nav.updateAvailable')
+              "
+            >
+              {{ t('nav.updateAvailable') }}
+            </Badge>
+          </template>
+        </MobileListItem>
+      </MobileList>
 
       <!-- Preferences -->
       <div class="flex flex-col">

@@ -1,5 +1,11 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
+/*
+ * Konsta UI (mobile sheets, lists, tab bar). Imported before the app's own
+ * tokens so the app's palette, `primary` colour and dark variant stay the ones
+ * that win; Konsta's own accent is derived from the brand teal below.
+ */
+@import 'konsta/vue/theme.css';
 
 /* Dark mode is driven by the `dark` class on <html> (see useTheme composable). */
 @custom-variant dark (&:is(.dark *));
@@ -11,6 +17,9 @@
 @theme {
   /* App shell width: wide enough to use large monitors, capped so lines stay readable on ultrawide. */
   --container-app: 110rem;
+
+  /* Konsta UI derives its iOS accent tones from this: the brand teal. */
+  --color-brand-primary: #1d9e75;
 
   /* Brand — Teal */
   --color-brand-light: #e1f5ee;
@@ -233,9 +242,17 @@
   --glass-border: rgb(255 255 255 / 0.6);
   --glass-sheen: rgb(255 255 255 / 0.5);
   --glass-shadow: 0 10px 30px -12px rgb(40 40 30 / 0.28);
+
+  /* Konsta UI hairlines (list dividers) use the app border colour. */
+  --k-hairline-color: var(--border);
 }
 
 .dark {
+  /* Konsta UI paints `.dark` pure black/white; keep the app's own page colours. */
+  background-color: var(--background);
+  color: var(--foreground);
+  --k-hairline-color: var(--border);
+
   /* Warm dark grays, the same hue family as the light-mode neutrals. */
   --background: #111311;
   --foreground: #f1efe8;
@@ -456,6 +473,28 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+
+/*
+ * Heatmap on phones: lift MapLibre's bottom-left controls (attribution) above
+ * the floating bottom nav and replay bar. Plain CSS on purpose: MapLibre's own
+ * stylesheet is unlayered, so a layered Tailwind utility cannot override it.
+ */
+@media (width < 64rem) {
+  .heatmap-stage .maplibregl-ctrl-bottom-left {
+    bottom: calc(env(safe-area-inset-bottom) + 8.25rem);
+  }
+}
+
+/* Native dark app: MapLibre's white attribution chip would be the brightest thing on the map. */
+.native-app.dark .maplibregl-ctrl-attrib.maplibregl-compact {
+  background-color: rgb(30 30 30 / 0.72);
+  color: var(--muted-foreground);
+}
+
+.native-app.dark .maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+  opacity: 0.55;
 }
 
 /* Dashboard panels rise into place on load, one after another (delay set inline). */

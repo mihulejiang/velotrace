@@ -10,6 +10,33 @@ const theme = ref<Theme>('light')
 let initialized = false
 
 /**
+ * Tells whether the page runs inside the native iOS shell (Capacitor), which
+ * uses its own palette and starts dark.
+ *
+ * @returns `true` inside the native app.
+ */
+export function isNativeShell(): boolean {
+  return typeof window !== 'undefined' && 'Capacitor' in window
+}
+
+interface StatusBarPlugin {
+  setStyle(options: { style: 'DARK' | 'LIGHT' }): Promise<void>
+}
+
+/**
+ * Keeps the iOS status bar text readable on the current theme. The plugin is
+ * reached through the bridge global, so the web build needs no Capacitor import.
+ *
+ * @param value - The active theme.
+ */
+function syncStatusBar(value: Theme): void {
+  const plugins = (window as { Capacitor?: { Plugins?: { StatusBar?: StatusBarPlugin } } })
+    .Capacitor?.Plugins
+  // DARK = light text for dark backgrounds.
+  void plugins?.StatusBar?.setStyle({ style: value === 'dark' ? 'DARK' : 'LIGHT' }).catch(() => {})
+}
+
+/**
  * Applies the given theme to the document root.
  *
  * @param value - The theme to apply.
@@ -17,6 +44,7 @@ let initialized = false
 function applyTheme(value: Theme): void {
   theme.value = value
   document.documentElement.classList.toggle('dark', value === 'dark')
+  if (isNativeShell()) syncStatusBar(value)
 }
 
 /**
@@ -30,13 +58,17 @@ export function initTheme(): void {
   }
   initialized = true
 
+  const native = isNativeShell()
+  document.documentElement.classList.toggle('native-app', native)
+
   const stored = getStorageItem<Theme>(STORAGE_KEY)
   const media = window.matchMedia('(prefers-color-scheme: dark)')
-  applyTheme(stored ?? (media.matches ? 'dark' : 'light'))
+  // The native app starts dark; the web follows the OS until the user picks.
+  applyTheme(stored ?? (native || media.matches ? 'dark' : 'light'))
 
   // Follow OS changes only while the user has expressed no explicit preference.
   media.addEventListener('change', (event) => {
-    if (getStorageItem<Theme>(STORAGE_KEY) === null) {
+    if (!native && getStorageItem<Theme>(STORAGE_KEY) === null) {
       applyTheme(event.matches ? 'dark' : 'light')
     }
   })

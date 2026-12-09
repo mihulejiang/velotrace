@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import {
+  ChevronDown,
+  Ellipsis,
   ExternalLink,
   Flame,
   Grid3x3,
@@ -11,6 +13,7 @@ import {
   Pause,
   Play,
   LocateFixed,
+  Maximize2,
   Mountain,
   PanelRightClose,
   PanelRightOpen,
@@ -19,6 +22,7 @@ import {
   X,
 } from '@lucide/vue'
 import { AnimatePresence, motion } from 'motion-v'
+import { kToggle } from 'konsta/vue'
 import type {
   ExpressionSpecification,
   GeoJSONSource,
@@ -31,10 +35,19 @@ import type { ActivityType } from '@/features/activities/types'
 import type { HeatmapFilters, HeatmapTrack } from '../types'
 
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import MobileList from '@/components/mobile/MobileList.vue'
+import MobileListItem from '@/components/mobile/MobileListItem.vue'
+import MobileSheet from '@/components/mobile/MobileSheet.vue'
 import { Segmented } from '@/components/ui/segmented'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -206,6 +219,12 @@ const renderModeOptions = computed(() =>
 const dateOptions = computed(() =>
   DATE_CHIPS.map((c) => ({ value: c.value, label: t(c.labelKey) })),
 )
+/** Phone map settings sheet. */
+const moreOpen = ref(false)
+/** Label of the active date range, shown on the phone range picker. */
+const rangeLabel = computed(
+  () => dateOptions.value.find((option) => option.value === datePreset.value)?.label ?? '',
+)
 const basemapOptions = computed(() =>
   BASEMAP_PRESETS.map((p) => ({ value: p.id, label: t(p.labelKey) })),
 )
@@ -253,10 +272,11 @@ function buildPointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point> {
 /** Keeps fitted tracks clear of the floating toolbar and, on desktop, the side panel. */
 function tracksPadding(): { top: number; bottom: number; left: number; right: number } {
   return {
-    top: isDesktop.value ? 72 : 112,
-    bottom: 48,
-    left: 48,
-    right: panelOverMap.value ? 360 : 48,
+    // Phones: clear the status bar and title, the bottom nav with the replay bar, and the side strip.
+    top: isDesktop.value ? 72 : 120,
+    bottom: isDesktop.value ? 48 : 170,
+    left: isDesktop.value ? 48 : 32,
+    right: panelOverMap.value ? 360 : isDesktop.value ? 48 : 72,
   }
 }
 
@@ -644,7 +664,10 @@ async function initMap(): Promise<void> {
     attributionControl: false,
   })
   // Controls on the left: the right edge belongs to the floating panel.
-  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left')
+  // Phones rotate and tilt with gestures; the zoom/compass buttons would sit under the bottom nav.
+  if (isDesktop.value) {
+    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left')
+  }
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
   collapseAttributionOnIdle(map)
 
@@ -1022,11 +1045,11 @@ function formatTrackDate(iso: string | null): string {
   <section class="flex flex-col gap-3">
     <h1 class="sr-only">{{ t('activities.heatmap.title') }}</h1>
 
-    <!-- Map stage: edge to edge between the top bar and the bottom nav on phones (7.125rem
-         = h-14 navbar + bottom nav); fills the viewport on desktop, the panel floats over its right edge. -->
+    <!-- Map stage: the whole phone screen, under the status bar and the floating bottom nav;
+         fills the viewport on desktop, the panel floats over its right edge. -->
     <div class="relative -mx-3 -mt-3 lg:mx-0 lg:mt-0">
       <div
-        class="relative isolate h-[calc(100svh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-7.125rem)] min-h-[420px] w-full overflow-hidden border-b border-border bg-muted lg:h-[calc(100svh-5.25rem)] lg:min-h-[560px] lg:rounded-card lg:border"
+        class="relative isolate h-svh min-h-[420px] w-full overflow-hidden heatmap-stage bg-muted lg:h-[calc(100svh-5.25rem)] lg:min-h-[560px] lg:rounded-card lg:border"
       >
         <div ref="container" class="size-full" />
 
@@ -1072,8 +1095,9 @@ function formatTrackDate(iso: string | null): string {
           </div>
         </div>
 
-        <!-- Floating toolbar: drawing mode, date range, terrain, basemap. -->
+        <!-- Floating toolbar (desktop): drawing mode, date range, terrain, basemap. -->
         <div
+          v-if="isDesktop"
           class="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-start gap-2 transition-[right] duration-300"
           :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : isDesktop ? 'right-14' : 'right-3'"
         >
@@ -1189,10 +1213,156 @@ function formatTrackDate(iso: string | null): string {
           </div>
         </div>
 
+        <!-- Phones: title and range float over the map top, the frequent tools sit in a side
+             strip and the rest of the layer settings live under "more". -->
+        <template v-else>
+          <div
+            class="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 bg-gradient-to-b from-background/80 via-background/35 to-transparent px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-10"
+          >
+            <div class="min-w-0">
+              <p class="flex items-center gap-1.5 text-[15px] font-medium text-foreground">
+                <Flame class="size-4 text-primary" aria-hidden="true" />
+                {{ t('nav.heatmap') }}
+              </p>
+              <p v-if="tracks.length > 0" class="mt-0.5 text-hint tabular-nums">
+                {{ t('activities.heatmap.totalsLine', { count: tracks.length }, tracks.length) }}
+              </p>
+            </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                class="glass pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1 rounded-full ps-3 pe-2 text-meta text-foreground focus:outline-none"
+                :aria-label="t('activities.heatmap.rangeLabel')"
+              >
+                {{ rangeLabel }}
+                <ChevronDown class="size-3.5 text-muted-foreground" aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" class="min-w-36">
+                <DropdownMenuItem
+                  v-for="option in dateOptions"
+                  :key="option.value"
+                  :class="{ 'text-primary': option.value === datePreset }"
+                  @select="datePreset = option.value"
+                >
+                  {{ option.label }}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          <div
+            v-if="datePreset === 'custom'"
+            class="glass absolute inset-x-4 top-[calc(env(safe-area-inset-top)+4.25rem)] z-20 flex items-end gap-2 rounded-2xl px-3 py-2"
+          >
+            <div class="flex min-w-0 flex-1 flex-col gap-1">
+              <Label for="heatmap-start-m" class="text-xs">{{
+                t('activities.list.filters.fromDate')
+              }}</Label>
+              <Input id="heatmap-start-m" v-model="customStart" type="date" class="h-8 w-full" />
+            </div>
+            <div class="flex min-w-0 flex-1 flex-col gap-1">
+              <Label for="heatmap-end-m" class="text-xs">{{
+                t('activities.list.filters.toDate')
+              }}</Label>
+              <Input id="heatmap-end-m" v-model="customEnd" type="date" class="h-8 w-full" />
+            </div>
+          </div>
+
+          <div
+            class="glass absolute right-3 bottom-[calc(env(safe-area-inset-bottom)+8.25rem)] z-20 flex flex-col items-center gap-0.5 rounded-full p-1"
+          >
+            <button
+              type="button"
+              class="inline-flex size-10 items-center justify-center rounded-full transition-colors"
+              :class="is3D ? 'text-primary' : 'text-foreground'"
+              :aria-pressed="is3D"
+              :aria-label="is3D ? t('activities.map3d.mode3d') : t('activities.map3d.mode2d')"
+              @click="toggle3D"
+            >
+              <Mountain class="size-[18px]" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+            <span class="h-px w-5 bg-foreground/10" aria-hidden="true" />
+            <button
+              v-if="tracks.length > 0"
+              type="button"
+              class="inline-flex size-10 items-center justify-center rounded-full text-foreground"
+              :aria-label="t('activities.map.recenter')"
+              @click="fitAllTracks()"
+            >
+              <Maximize2 class="size-[18px]" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+            <span v-if="tracks.length > 0" class="h-px w-5 bg-foreground/10" aria-hidden="true" />
+            <button
+              type="button"
+              class="inline-flex size-10 items-center justify-center rounded-full text-foreground"
+              :aria-label="t('activities.heatmap.moreOptions')"
+              @click="moreOpen = true"
+            >
+              <Ellipsis class="size-[18px]" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+          </div>
+        </template>
+
+        <!-- Phone map settings: drawing mode, basemap and overlay layers. -->
+        <MobileSheet
+          v-if="!isDesktop"
+          v-model:open="moreOpen"
+          :title="t('activities.heatmap.moreOptions')"
+        >
+          <div class="flex flex-col gap-4 px-4 pt-2 pb-1">
+            <div class="flex flex-col gap-1.5">
+              <span class="text-hint">{{ t('activities.heatmap.modeLabel') }}</span>
+              <Segmented
+                v-model="renderMode"
+                block
+                :options="renderModeOptions"
+                :label="t('activities.heatmap.modeLabel')"
+              />
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <span class="text-hint">{{ t('activities.heatmap.basemapLabel') }}</span>
+              <Segmented
+                v-model="basemapModel"
+                block
+                :options="basemapOptions"
+                :label="t('activities.heatmap.basemapLabel')"
+              />
+            </div>
+            <MobileList>
+              <MobileListItem label :title="t('activities.heatmap.explorer.layer')">
+                <template #media>
+                  <Grid3x3 class="size-5 text-muted-foreground" aria-hidden="true" />
+                </template>
+                <template #after>
+                  <kToggle
+                    component="div"
+                    :checked="showExplorer"
+                    @change="showExplorer = !showExplorer"
+                  />
+                </template>
+              </MobileListItem>
+              <MobileListItem label :title="t('activities.heatmap.photos.layer')">
+                <template #media>
+                  <Images class="size-5 text-muted-foreground" aria-hidden="true" />
+                </template>
+                <template #after>
+                  <span v-if="photos.length > 0" class="me-3 text-hint tabular-nums">{{
+                    photos.length
+                  }}</span>
+                  <kToggle
+                    component="div"
+                    :checked="showPhotos"
+                    @change="showPhotos = !showPhotos"
+                  />
+                </template>
+              </MobileListItem>
+            </MobileList>
+          </div>
+        </MobileSheet>
+
         <!-- Timeline replay: rides appear in date order. -->
         <div
           v-if="replayTimes.length >= 2 && renderMode !== 'lines3d'"
-          class="glass glass-liquid absolute bottom-3 left-14 z-20 flex items-center gap-2 rounded-full py-1 ps-1 pe-3 transition-[right] duration-300"
+          class="glass glass-liquid absolute bottom-[calc(env(safe-area-inset-bottom)+5rem)] left-3 z-20 flex items-center gap-2 rounded-full py-1 ps-1 pe-3 transition-[right] duration-300 lg:bottom-3 lg:left-14"
           :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : 'right-3'"
         >
           <button
@@ -1222,7 +1392,7 @@ function formatTrackDate(iso: string | null): string {
         <!-- 3D traces legend: colour and glow stand for the ride count. -->
         <div
           v-if="renderMode === 'lines3d' && heatTraces && heatTraces.maxCount > 0"
-          class="glass glass-liquid pointer-events-none absolute bottom-3 left-14 z-20 flex w-56 flex-col gap-1.5 rounded-2xl px-3 py-2"
+          class="glass glass-liquid pointer-events-none absolute bottom-[calc(env(safe-area-inset-bottom)+5rem)] left-3 z-20 flex w-56 lg:bottom-3 lg:left-14 flex-col gap-1.5 rounded-2xl px-3 py-2"
           role="status"
         >
           <div class="flex items-baseline justify-between gap-2">

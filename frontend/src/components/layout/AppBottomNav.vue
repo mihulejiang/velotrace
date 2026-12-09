@@ -30,33 +30,37 @@ const links = computed<BottomNavLink[]>(() => [
 
 <template>
   <!--
-    Mobile primary navigation: a sticky bar pinned to the bottom on small
-    screens (Home, Heatmap, Summary, Training, Menu), hidden from `lg` up where
-    the top navbar takes over. Authenticated only.
+    Mobile primary navigation: a floating glass capsule over the bottom of the
+    screen on small screens (Home, Heatmap, Summary, Training, Menu), hidden
+    from `lg` up where the top navbar takes over. Authenticated only.
   -->
-  <nav
+  <div
     v-if="auth.isAuthenticated"
-    class="sticky bottom-0 z-40 flex items-stretch justify-around border-t border-border bg-background/75 pb-safe backdrop-blur-md backdrop-saturate-150 lg:hidden"
-    :aria-label="t('nav.primary')"
+    class="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-4 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] lg:hidden"
   >
-    <!-- One colour class at a time: a static muted class would outrank active-class in the CSS. -->
-    <RouterLink
-      v-for="link in links"
-      :key="link.name"
-      v-slot="{ href, navigate, isActive }"
-      :to="{ name: link.name }"
-      custom
+    <nav
+      class="glass pointer-events-auto flex w-full max-w-md items-stretch gap-0.5 rounded-full p-1.5"
+      :aria-label="t('nav.primary')"
     >
-      <a
-        :href="href"
-        :aria-current="isActive ? 'page' : undefined"
-        class="flex flex-1 flex-col items-center gap-1 px-1 py-2 text-micro hover:text-foreground"
-        :class="isActive ? 'text-foreground' : 'text-muted-foreground'"
-        @click="navigate"
+      <!-- One colour class at a time: a static muted class would outrank active-class in the CSS. -->
+      <RouterLink
+        v-for="link in links"
+        :key="link.name"
+        v-slot="{ href, navigate, isActive }"
+        :to="{ name: link.name }"
+        custom
       >
-        <component :is="link.icon" class="size-5" />
-        <span class="truncate">{{ link.label }}</span>
-      </a>
-    </RouterLink>
-  </nav>
+        <a
+          :href="href"
+          :aria-current="isActive ? 'page' : undefined"
+          class="flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-full px-1 py-1.5 text-micro transition-colors"
+          :class="isActive ? 'bg-foreground/10 text-primary' : 'text-muted-foreground'"
+          @click="navigate"
+        >
+          <component :is="link.icon" class="size-5" :stroke-width="1.75" />
+          <span class="truncate">{{ link.label }}</span>
+        </a>
+      </RouterLink>
+    </nav>
+  </div>
 </template>
