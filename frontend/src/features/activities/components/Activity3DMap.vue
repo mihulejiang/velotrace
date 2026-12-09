@@ -33,7 +33,7 @@ import {
   BASEMAP_PRESETS,
   buildMapLibreStyle,
   coordinateBounds,
-  collapseAttributionOnIdle,
+  collapseCompactAttribution,
   cooperativeGestureLocale,
   loadMapLibre,
   type BasemapId,
@@ -738,7 +738,7 @@ async function initMap(): Promise<void> {
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
   }
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right')
-  collapseAttributionOnIdle(map)
+  collapseCompactAttribution(map)
 
   if (props.interactive) {
     // A drag, zoom or rotate by the user during playback hands the camera over to them.

@@ -66,7 +66,7 @@ import {
   applyTerrain,
   BASEMAP_PRESETS,
   buildMapLibreStyle,
-  collapseAttributionOnIdle,
+  collapseCompactAttribution,
   coordinateBounds,
   loadMapLibre,
   type BasemapId,
@@ -687,7 +687,7 @@ async function initMap(): Promise<void> {
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left')
   }
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
-  collapseAttributionOnIdle(map)
+  collapseCompactAttribution(map)
 
   photoLayer = new PhotoMarkerLayer(
     maplibregl,

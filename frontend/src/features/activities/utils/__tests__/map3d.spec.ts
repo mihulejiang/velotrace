@@ -3,6 +3,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 
 import {
   applyTerrain,
+  collapseCompactAttribution,
   coordinateBounds,
   cooperativeGestureLocale,
 } from '@/features/activities/utils/map3d'
@@ -64,5 +65,38 @@ describe('cooperativeGestureLocale', () => {
       'CooperativeGesturesHandler.MacHelpText': 't:activities.map3d.gestureHintMac',
       'CooperativeGesturesHandler.MobileHelpText': 't:activities.map3d.gestureHintMobile',
     })
+  })
+})
+
+describe('collapseCompactAttribution', () => {
+  function attributionMap() {
+    const container = document.createElement('div')
+    const attrib = document.createElement('details')
+    attrib.className = 'maplibregl-ctrl-attrib maplibregl-attrib-empty'
+    container.append(attrib)
+    const handlers = new Map<string, () => void>()
+    const map = {
+      getContainer: () => container,
+      on: vi.fn<(type: string, fn: () => void) => void>((type, fn) => handlers.set(type, fn)),
+      off: vi.fn<(type: string) => void>((type) => {
+        handlers.delete(type)
+      }),
+    }
+    return { map, attrib, fire: (type: string) => handlers.get(type)?.(), handlers }
+  }
+
+  it('folds the credit as soon as MapLibre first opens it, without waiting for every tile', () => {
+    const { map, attrib, fire, handlers } = attributionMap()
+    collapseCompactAttribution(map as unknown as MapLibreMap)
+
+    fire('sourcedata')
+    expect(handlers.has('sourcedata')).toBe(true)
+
+    attrib.className = 'maplibregl-ctrl-attrib maplibregl-compact maplibregl-compact-show'
+    fire('sourcedata')
+
+    expect(attrib.classList.contains('maplibregl-compact')).toBe(true)
+    expect(attrib.classList.contains('maplibregl-compact-show')).toBe(false)
+    expect(handlers.has('sourcedata')).toBe(false)
   })
 })

@@ -230,20 +230,25 @@ export function cooperativeGestureLocale(t: (key: string) => string): Record<str
 }
 
 /**
- * Collapses a compact attribution control once the map first settles.
+ * Folds a compact attribution control as soon as MapLibre first fills it in.
  *
  * MapLibre opens the compact attribution on narrow maps and only folds it after a
- * user drag, so on phones the credit text sits over the route at first paint.
+ * user drag, so on phones the credit text would sit over the route and the floating
+ * toolbars. It is filled from source metadata, long before every basemap tile has
+ * loaded, so the fold happens then rather than on the first `idle`.
  *
  * @param map - Map instance carrying a compact `AttributionControl`.
  */
-export function collapseAttributionOnIdle(map: MapLibreMap): void {
-  map.once('idle', () => {
-    map
+export function collapseCompactAttribution(map: MapLibreMap): void {
+  const fold = () => {
+    const attributions = map
       .getContainer()
-      .querySelectorAll('.maplibregl-ctrl-attrib.maplibregl-compact-show')
-      .forEach((el) => el.classList.remove('maplibregl-compact-show'))
-  })
+      .querySelectorAll('.maplibregl-ctrl-attrib:not(.maplibregl-attrib-empty)')
+    if (attributions.length === 0) return
+    attributions.forEach((el) => el.classList.remove('maplibregl-compact-show'))
+    map.off('sourcedata', fold)
+  }
+  map.on('sourcedata', fold)
 }
 
 /**
