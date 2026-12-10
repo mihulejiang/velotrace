@@ -282,6 +282,7 @@ def package_mac(app_dir: Path, app_version: str) -> Path:
     with plist_path.open("wb") as fh:
         plistlib.dump(plist, fh)
     run("codesign", "--force", "--deep", "--sign", "-", bundle)  # ad-hoc: arm64 code must carry a signature
+    run("codesign", "--verify", "--deep", "--strict", bundle)
     dmg = OUT / f"VeloTrace-{app_version}-macos-{arch()}.dmg"
     run("hdiutil", "create", "-volname", "VeloTrace", "-srcfolder", bundle, "-ov", "-format", "UDZO", dmg)
     return dmg

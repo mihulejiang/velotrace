@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { computeSegmentStats } from '../trackSegment'
+import { indexAtTime } from '../playback'
+import { visibleTrackStreams } from '../streams'
 
 import type { ActivityStream } from '@/features/activities/types'
 import {
@@ -9,13 +12,14 @@ import {
 import {
   availableColorModes,
   buildAlignedTrack,
+  buildChartTrack,
   buildColoredTrackGeoJson,
   computeGradeSummary,
   computePowerZones,
   gradeColor,
   movingSpeedKmh,
   sampleAtTime,
-  timeWeightedMean,
+  summarizeTrackMetrics,
 } from '@/features/activities/utils/trackTelemetry'
 
 function makeClimbStreams(): ActivityStream[] {
@@ -231,11 +235,11 @@ describe('movingSpeedKmh', () => {
   })
 })
 
-describe('timeWeightedMean', () => {
+describe('time-weighted sensor average', () => {
   const iso = (s: number) => new Date(Date.UTC(2026, 10, 1, 8, 0, s)).toISOString().slice(0, 19)
   /** A track whose points carry the given power readings at the given seconds. */
-  const track = (samples: [number, number][]) =>
-    buildAlignedTrack([
+  const track = (samples: [number, number][]) => {
+    const streams: ActivityStream[] = [
       {
         id: 'm',
         streamType: 'map',
@@ -248,7 +252,10 @@ describe('timeWeightedMean', () => {
         waypoints: samples.map(([t, power]) => ({ power, time: iso(t) })),
         hrZones: null,
       },
-    ])
+    ]
+    return (range: readonly [number, number] | null) =>
+      summarizeTrackMetrics(buildAlignedTrack(streams), streams, range).avgPower
+  }
 
   it('holds each sample until the next one, as the activity average does', () => {
     // 200 W logged once and held for 8 s, then 0 W logged every second for 8 s.
@@ -257,7 +264,7 @@ describe('timeWeightedMean', () => {
       ...Array.from({ length: 8 }, (_, i): [number, number] => [8 + i, 0]),
     ])
 
-    expect(timeWeightedMean(points, 'power', null)).toBeCloseTo((200 * 8) / 16)
+    expect(points(null)).toBeCloseTo((200 * 8) / 16)
   })
 
   it('counts a pause over 30 s as one second', () => {
@@ -267,7 +274,7 @@ describe('timeWeightedMean', () => {
       [65, 160],
     ])
 
-    expect(timeWeightedMean(points, 'power', null)).toBeCloseTo((100 * 5 + 100 + 160) / 7)
+    expect(points(null)).toBeCloseTo((100 * 5 + 100 + 160) / 7)
   })
 
   it('covers only the selected range', () => {
@@ -277,10 +284,266 @@ describe('timeWeightedMean', () => {
       [2, 300],
     ])
 
-    expect(timeWeightedMean(points, 'power', [1, 2])).toBeCloseTo(250)
+    expect(points([1, 2])).toBeCloseTo(250)
   })
 
-  it('is null for a track without timestamps', () => {
-    expect(timeWeightedMean(buildAlignedTrack(makeClimbStreams()), 'power', null)).toBeNull()
+  it('uses the sample mean for an untimed recording', () => {
+    const streams = makeClimbStreams()
+    expect(summarizeTrackMetrics(buildAlignedTrack(streams), streams, null).avgPower).toBe(200)
+  })
+})
+
+describe('ride detail averages', () => {
+  function stream(
+    type: ActivityStream['streamType'],
+    waypoints: ActivityStream['waypoints'],
+  ): ActivityStream {
+    return { id: type, streamType: type, waypoints, hrZones: null }
+  }
+  const gps = (sec: number[], metres: number[]) =>
+    stream(
+      'map',
+      sec.map((time, i) => ({
+        time: new Date(time * 1000).toISOString(),
+        lat: 0,
+        lon: metres[i]! / 111195,
+      })),
+    )
+
+  it('excludes a short GPX segment break from distance and moving time', () => {
+    const map = gps([0, 1, 2, 3], [0, 10, 1010, 1020])
+    map.waypoints[2]!.segment_start = true
+    const points = buildAlignedTrack([map], { distance: 20 })
+    expect(points.map((point) => Math.round(point.distanceM))).toEqual([0, 10, 10, 20])
+    expect(movingSpeedKmh(points, null)).toBeCloseTo(36)
+    expect(movingSpeedKmh(points, [1, 2])).toBeNull()
+    expect(movingSpeedKmh(points, [0, 1])).toBeCloseTo(36)
+  })
+
+  it('splits solid and coloured routes and holds playback at the last known fix in a gap', () => {
+    const map = gps([0, 1, 50, 51], [0, 10, 1010, 1020])
+    const points = buildAlignedTrack([map])
+    for (const mode of ['solid', 'power'] as const) {
+      const features = buildColoredTrackGeoJson(points, mode).geojson.features
+      expect(
+        features.map((f) => f.geometry.coordinates.map(([lng]) => Math.round(lng! * 111195))),
+      ).toEqual([
+        [0, 10],
+        [1010, 1020],
+      ])
+      expect(buildColoredTrackGeoJson(points.slice(1, 3), mode).geojson.features).toHaveLength(0)
+    }
+    expect(indexAtTime(points, 25)).toBe(1)
+    expect(indexAtTime(points, 50)).toBe(2)
+  })
+
+  it('locates chart selections and map cursors at their interpolated coordinates', () => {
+    const streams = [
+      gps([0, 10], [0, 100]),
+      stream('power', [
+        { time: 4, power: 250 },
+        { time: 6, power: 100 },
+      ]),
+    ]
+    const chart = buildChartTrack(buildAlignedTrack(streams), streams)
+    const interval = chart.points.slice(1, 3)
+    expect(interval.map((p) => Math.round(p.lng * 111195))).toEqual([40, 60])
+    expect(
+      buildColoredTrackGeoJson(interval, 'solid').geojson.features[0]!.geometry.coordinates,
+    ).toEqual(interval.map((p) => [p.lng, p.lat]))
+  })
+
+  it('excludes unplottable readings in a break from peaks, weights, and adjacent track points', () => {
+    const map = gps([0, 1, 50, 51], [0, 10, 1010, 1020])
+    const sensor = stream(
+      'power',
+      [0, 1, 2, 25, 49, 50, 51].map((time) => ({ time, power: time > 1 && time < 50 ? 800 : 100 })),
+    )
+    const streams = [map, sensor]
+    const chart = buildChartTrack(buildAlignedTrack(streams), streams)
+    expect(chart.points.map((p) => p.power)).toEqual([100, 100, 100, 100])
+    for (const range of [null, [1, 2]] as const) {
+      expect(summarizeTrackMetrics(chart.points, streams, range)).toMatchObject({
+        maxPower: 100,
+        avgPower: 100,
+      })
+    }
+    const device = { averagePower: 680, averageHr: null, averageSpeed: null, averageCadence: null }
+    expect(summarizeTrackMetrics(chart.points, streams, null, device).avgPower).toBe(100)
+    const allLocated = [
+      map,
+      stream('power', [
+        { time: 0, power: 100 },
+        { time: 50, power: 150 },
+      ]),
+    ]
+    const mapped = buildChartTrack(buildAlignedTrack(allLocated), allLocated)
+    expect(
+      summarizeTrackMetrics(mapped.points, allLocated, null, { ...device, averagePower: 123 })
+        .avgPower,
+    ).toBe(123)
+    const onlyInGap = [
+      map,
+      stream('power', [
+        { time: 2, power: 800 },
+        { time: 49, power: 800 },
+      ]),
+    ]
+    const gap = buildChartTrack(buildAlignedTrack(onlyInGap), onlyInGap)
+    expect(gap.points.every((p) => p.power === null)).toBe(true)
+    expect(summarizeTrackMetrics(gap.points, onlyInGap, null).maxPower).toBeNull()
+  })
+
+  it('counts a reading shared by two touching segment endpoints once', () => {
+    const map = gps([0, 10, 10, 20], [0, 100, 150, 250])
+    map.waypoints[2]!.segment_start = true
+    const streams = [
+      map,
+      stream('power', [
+        { time: 0, power: 100 },
+        { time: 10, power: 300 },
+        { time: 20, power: 500 },
+      ]),
+    ]
+    const chart = buildChartTrack(buildAlignedTrack(streams), streams)
+    expect(summarizeTrackMetrics(chart.points, streams, null).avgPower).toBeCloseTo(4500 / 21)
+    expect(summarizeTrackMetrics(chart.points, streams, [0, 1]).avgPower).toBeCloseTo(1300 / 11)
+    expect(summarizeTrackMetrics(chart.points, streams, [1, 2]).avgPower).toBe(300)
+  })
+
+  it('plots and summarizes original samples between positions while keeping map indices stable', () => {
+    const seconds = [0, 40, 80, 120, 160]
+    const power = stream('power', [
+      { time: 15, power: 100 },
+      { time: 16, power: 400 },
+      { time: 20, power: 0 },
+    ])
+    const streams = [gps(seconds, seconds), power]
+    const gpsPoints = buildAlignedTrack(streams)
+    expect(gpsPoints.every((p) => p.power === null)).toBe(true)
+    const chart = buildChartTrack(gpsPoints, streams)
+    const index = (second: number) => chart.points.findIndex((p) => p.timeS === second)
+    const peak = chart.points[index(16)]!
+    expect(peak.power).toBe(400)
+    expect(peak.distanceM).toBeCloseTo(16, 2)
+    expect(chart.gpsIndices[1]).toBe(index(40))
+    expect(peak.index).toBe(0)
+    expect(summarizeTrackMetrics(chart.points, streams, null)).toMatchObject({
+      maxPower: 400,
+      avgPower: 1700 / 6,
+    })
+    expect(summarizeTrackMetrics(chart.points, streams, [index(20), index(40)])).toMatchObject({
+      maxPower: 0,
+      avgPower: 0,
+    })
+    expect(summarizeTrackMetrics(chart.points, streams, [index(40), index(80)])).toMatchObject({
+      maxPower: null,
+      avgPower: null,
+    })
+    const hiddenStreams = visibleTrackStreams(streams, (m) => m !== 'power')
+    const hidden = buildChartTrack(buildAlignedTrack(hiddenStreams), hiddenStreams)
+    expect(hidden.points.every((p) => p.power === null)).toBe(true)
+    expect(hidden.points.some((p) => p.timeS === 16)).toBe(false)
+  })
+
+  it('keeps a future subsecond spike out of the selected peak and converts speed once', () => {
+    const streams = [
+      gps([0, 1, 2, 3], [0, 10, 20, 30]),
+      stream('power', [
+        { time: 0, power: 100 },
+        { time: 1.4, power: 900 },
+        { time: 3, power: 0 },
+      ]),
+      stream('speed', [
+        { time: 0, vel: 8 },
+        { time: 1.4, vel: 12 },
+        { time: 3, vel: 5 },
+      ]),
+      stream('heart_rate', [
+        { time: 0, hr: 120 },
+        { time: 1, hr: 0 },
+        { time: 1.4, hr: 175 },
+      ]),
+      stream('cadence', [
+        { time: 0, cad: 60 },
+        { time: 1.4, cad: 110 },
+        { time: 3, cad: 0 },
+      ]),
+    ]
+    const chart = buildChartTrack(buildAlignedTrack(streams), streams)
+    expect(summarizeTrackMetrics(chart.points, streams, null)).toMatchObject({
+      maxPower: 900,
+      maxSpeedKmh: 43.2,
+      maxHr: 175,
+      maxCadence: 110,
+    })
+    const firstSecond = [chart.gpsIndices[0]!, chart.gpsIndices[1]!] as const
+    expect(summarizeTrackMetrics(chart.points, streams, firstSecond)).toMatchObject({
+      avgPower: 100,
+      maxPower: 100,
+      maxSpeedKmh: 28.8,
+      maxHr: 120,
+      maxCadence: 60,
+    })
+  })
+
+  it('excludes a GPS jump before scaling to the recorded distance', () => {
+    const points = buildAlignedTrack([gps([0, 1, 2, 62, 63, 64], [0, 10, 20, 1020, 1030, 1040])], {
+      distance: 40,
+    })
+    expect(points[2]!.distanceM).toBeCloseTo(20)
+    expect(points[3]!.distanceM).toBeCloseTo(20)
+    expect(movingSpeedKmh(points, null)).toBeCloseTo(36)
+  })
+
+  it('weights sparse measured power rather than the GPS-interpolated curve', () => {
+    const seconds = Array.from({ length: 11 }, (_, i) => i)
+    const power = stream('power', [
+      { time: '1970-01-01T00:00:00Z', power: 100 },
+      { time: '1970-01-01T00:00:10Z', power: 300 },
+    ])
+    const streams = [
+      gps(
+        seconds,
+        seconds.map((t) => t * 10),
+      ),
+      power,
+    ]
+    const points = buildAlignedTrack(streams)
+    expect(summarizeTrackMetrics(points, streams, null).avgPower).toBeCloseTo(1300 / 11)
+    expect(summarizeTrackMetrics(points, streams, [2, 5]).avgPower).toBe(100)
+    expect(computeSegmentStats(points, 2, 5, streams)?.avgPower).toBe(100)
+    const hidden = points.map((p) => ({ ...p, power: null }))
+    expect(summarizeTrackMetrics(hidden, streams, null).avgPower).toBeNull()
+    const recorded = {
+      averageSpeed: null,
+      averagePower: 115,
+      averageHr: null,
+      averageCadence: null,
+    }
+    expect(summarizeTrackMetrics(points, streams, null, recorded).avgPower).toBe(115)
+    expect(summarizeTrackMetrics(points, streams, [2, 5], recorded).avgPower).toBe(100)
+    expect(summarizeTrackMetrics(hidden, streams, null, recorded).avgPower).toBeNull()
+  })
+
+  it('stops weighting the previous heart rate when the sensor reports zero', () => {
+    const secs = Array.from({ length: 20 }, (_, i) => i)
+    const hr = stream(
+      'heart_rate',
+      secs.map((i) => ({
+        time: new Date(i * 1000).toISOString(),
+        hr: i === 0 ? 180 : i < 10 ? 0 : 100,
+      })),
+    )
+    const streams = [
+      gps(
+        secs,
+        secs.map((t) => t * 10),
+      ),
+      hr,
+    ]
+    const points = buildAlignedTrack(streams)
+    expect(summarizeTrackMetrics(points, streams, null).avgHr).toBeCloseTo(1180 / 11)
+    expect(summarizeTrackMetrics(points, streams, [2, 5]).avgHr).toBeNull()
   })
 })

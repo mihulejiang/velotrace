@@ -4,10 +4,9 @@ import { useI18n } from 'vue-i18n'
 
 import type { ActivityType } from '@/features/activities/types'
 import { cadenceUnitLabel, type Units } from '@/features/activities/utils/format'
-import {
-  movingSpeedKmh,
-  timeWeightedMean,
-  type AlignedTrackPoint,
+import type {
+  AlignedTrackPoint,
+  TrackMetricSummary,
 } from '@/features/activities/utils/trackTelemetry'
 
 import ActivityMetricTrack from '@/features/activities/components/ActivityMetricTrack.vue'
@@ -19,6 +18,7 @@ import { themeColor } from '@/lib/themeColor'
  * small chart each, all sharing the elevation profile's cursor and selection.
  */
 const props = defineProps<{
+  summary: TrackMetricSummary
   telemetry: AlignedTrackPoint[]
   units: Units
   activityType?: ActivityType | null
@@ -36,6 +36,7 @@ const { unitLabel } = useUnitFormat()
 
 const KMH_PER_MPH = 1.609344
 
+const breaks = computed(() => props.telemetry.flatMap((p, i) => (p.breakBefore ? [i] : [])))
 const distance = computed(() => {
   const div = props.units === 'imperial' ? 1609.34 : 1000
   return props.telemetry.map((p) => p.distanceM / div)
@@ -49,13 +50,14 @@ interface TrackDef {
   digits: number
   values: (number | null)[]
   /** Average over the selection, computed the way the activity's own average is. */
-  average?: number | null
+  average: number | null
+  maximum: number | null
 }
 
 const tracks = computed<TrackDef[]>(() => {
   const pts = props.telemetry
   const imperial = props.units === 'imperial'
-  const avgKmh = movingSpeedKmh(pts, props.selection)
+  const speed = (kmh: number | null) => (kmh === null || !imperial ? kmh : kmh / KMH_PER_MPH)
   const defs: TrackDef[] = [
     {
       key: 'speed',
@@ -63,10 +65,9 @@ const tracks = computed<TrackDef[]>(() => {
       unit: unitLabel(imperial ? 'mph' : 'kmh'),
       color: themeColor('--color-info'),
       digits: 1,
-      values: pts.map((p) =>
-        p.speedKmh === null ? null : imperial ? p.speedKmh / KMH_PER_MPH : p.speedKmh,
-      ),
-      average: avgKmh === null ? null : imperial ? avgKmh / KMH_PER_MPH : avgKmh,
+      values: pts.map((p) => speed(p.speedKmh)),
+      average: speed(props.summary.avgSpeedKmh),
+      maximum: speed(props.summary.maxSpeedKmh),
     },
     {
       key: 'hr',
@@ -75,7 +76,8 @@ const tracks = computed<TrackDef[]>(() => {
       color: themeColor('--color-hr'),
       digits: 0,
       values: pts.map((p) => p.hr),
-      average: timeWeightedMean(pts, 'hr', props.selection),
+      average: props.summary.avgHr,
+      maximum: props.summary.maxHr,
     },
     {
       key: 'power',
@@ -84,7 +86,8 @@ const tracks = computed<TrackDef[]>(() => {
       color: themeColor('--color-effort'),
       digits: 0,
       values: pts.map((p) => p.power),
-      average: timeWeightedMean(pts, 'power', props.selection),
+      average: props.summary.avgPower,
+      maximum: props.summary.maxPower,
     },
     {
       key: 'cadence',
@@ -93,7 +96,8 @@ const tracks = computed<TrackDef[]>(() => {
       color: themeColor('--color-cadence'),
       digits: 0,
       values: pts.map((p) => p.cadence),
-      average: timeWeightedMean(pts, 'cadence', props.selection),
+      average: props.summary.avgCadence,
+      maximum: props.summary.maxCadence,
     },
   ]
   return defs.filter((d) => d.values.some((v) => v !== null))
@@ -110,8 +114,10 @@ const tracks = computed<TrackDef[]>(() => {
       :color="track.color"
       :digits="track.digits"
       :distance="distance"
+      :breaks="breaks"
       :values="track.values"
       :average="track.average"
+      :maximum="track.maximum"
       :active-index="activeIndex"
       :selection="selection"
       @hover-index="emit('hover-index', $event)"

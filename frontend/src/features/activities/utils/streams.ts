@@ -48,6 +48,22 @@ const METRIC_BY_TYPE: Partial<Record<ActivityStreamType, StreamMetric>> = {
   [STREAM_TYPE.temperature]: 'temperature',
 }
 
+/**
+ * Remove hidden sensor streams before their readings or timestamps enter a linked chart.
+ * @param streams - The activity's streams, including the map.
+ * @param canView - Per-metric viewer permissions.
+ * @returns Streams available for track analysis.
+ */
+export function visibleTrackStreams(
+  streams: readonly ActivityStream[],
+  canView: (metric: StreamMetric) => boolean,
+): ActivityStream[] {
+  return streams.filter((s) => {
+    const metric = METRIC_BY_TYPE[s.streamType]
+    return metric === undefined || canView(metric)
+  })
+}
+
 /** Stable display order for the metric charts. */
 export const STREAM_METRIC_ORDER: readonly StreamMetric[] = [
   'pace',

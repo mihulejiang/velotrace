@@ -1,6 +1,7 @@
 """CRUD operations for activity stream data."""
 
 import uuid
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import select
@@ -163,3 +164,65 @@ def create_activity_streams(
     if streams:
         db.add_all(streams)
         db.flush()
+
+
+def repair_gpx_power_stream(activity_id: uuid.UUID, samples: Sequence[Mapping[str, Any]], db: Session) -> None:
+    """Replace the derived GPX power samples while keeping the stream ID.
+
+    Args:
+        activity_id: The already locked parent activity.
+        samples: Readings from its retained GPX.
+        db: The repair transaction.
+    """
+    model = activity_streams_models.ActivityStreams
+    rows = db.scalars(
+        select(model).where(
+            model.activity_id == activity_id, model.stream_type == activity_streams_constants.STREAM_TYPE_POWER
+        )
+    ).all()
+    if samples:
+        waypoints = [dict(point) for point in samples]
+        if not rows:
+            db.add(
+                model(
+                    activity_id=activity_id,
+                    stream_type=activity_streams_constants.STREAM_TYPE_POWER,
+                    stream_waypoints=waypoints,
+                )
+            )
+        for row in rows:
+            row.stream_waypoints = waypoints
+    else:
+        for row in rows:
+            db.delete(row)
+
+
+def restore_gpx_segment_starts(activity_id: uuid.UUID, samples: Sequence[Mapping[str, Any]], db: Session) -> None:
+    """Mark GPX breaks in a matching stored map, preserving its ID and any additional waypoint fields.
+
+    Args:
+        activity_id: The locked parent activity.
+        samples: GPS positions parsed from the retained GPX.
+        db: The repair transaction.
+    """
+    starts = [i for i, point in enumerate(samples) if point.get("segment_start")]
+    if not starts:
+        return
+    model = activity_streams_models.ActivityStreams
+    maps = db.scalars(
+        select(model).where(
+            model.activity_id == activity_id, model.stream_type == activity_streams_constants.STREAM_TYPE_MAP
+        )
+    )
+    for track in maps:
+        points = track.stream_waypoints
+        if len(points) != len(samples) or any(
+            stored.get(key) != parsed.get(key)
+            for stored, parsed in zip(points, samples, strict=True)
+            for key in ("time", "lat", "lon")
+        ):
+            continue
+        marked = list(points)
+        for index in starts:
+            marked[index] = {**points[index], "segment_start": True}
+        track.stream_waypoints = marked

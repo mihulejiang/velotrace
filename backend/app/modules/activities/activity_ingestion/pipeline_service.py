@@ -39,6 +39,7 @@ import modules.activities.activity_file_import.integration_service as activity_f
 import modules.activities.activity_file_storage.integration_service as activity_file_storage_integration
 import modules.activities.activity_ingestion.contracts as activity_ingestion_contracts
 import modules.activities.activity_ingestion.enrichment_service as activity_ingestion_enrichment_service
+import modules.activities.activity_ingestion.velorealm_files as velorealm_files
 import modules.activities.contributor_registry as activities_contributor_registry
 import modules.server_settings.schema as server_settings_schema
 import modules.users.users.integration_service as users_integration
@@ -279,6 +280,12 @@ def store_activities_from_file(
     )
     garmin_activity_id = int(garmin_connect_activity_id) if garmin_connect_activity_id else None
 
+    alternative_footers = (
+        velorealm_files.alternate_timezone_footers(file_path)
+        if not garmin_source and file_extension.lower() == ".fit" and len(parsed_file.activities) == 1
+        else {}
+    )
+    retained_ids: list[uuid.UUID] = []
     created_activities: list[activity_schema.ActivityRead] = []
     for parsed in parsed_file.activities:
         # Re-attach owner privacy defaults, gear, and Garmin ids before the
@@ -308,7 +315,30 @@ def store_activities_from_file(
             bulk_source.apply_metadata(parsed.activity, activity_metadata)
 
         parsed.source = import_source
-        created_activities.append(activity_integration.store_parsed_activity(parsed, db))
+        if (
+            alternative_footers
+            and import_source.content_hash is not None
+            and parsed.activity.strava_activity_id is None
+            and parsed.activity.garminconnect_activity_id is None
+        ):
+            match = activity_integration.get_equivalent_file_activity(
+                token_user_id, parsed.activity.start_time, import_source.content_hash, alternative_footers.keys(), db
+            )
+            if match is not None:
+                existing, digest = match
+                db.commit()
+                # A previous upload may have committed the activity before its storage write failed.
+                if not activity_file_storage_integration.activity_file_exists(existing.id, file_extension, storage):
+                    original = velorealm_files.original_file_bytes(file_path, alternative_footers[digest], digest)
+                    activity_file_storage_integration.store_activity_file(
+                        existing.id, file_extension, original, storage
+                    )
+                created_activities.append(existing)
+                continue
+        saved = activity_integration.store_parsed_activity(parsed, db)
+        created_activities.append(saved)
+        if saved.id is not None:
+            retained_ids.append(saved.id)
         # One commit per activity: the row, its components and the event land
         # together, and a later file failing does not undo this one.
         db.commit()
@@ -316,7 +346,7 @@ def store_activities_from_file(
     _retain_source_file(
         file_path,
         file_extension,
-        [activity.id for activity in created_activities if activity.id is not None],
+        retained_ids,
         storage,
     )
 

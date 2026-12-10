@@ -321,6 +321,12 @@ class TestParseGpxFile:
         activity = result["activity"]
         assert activity.total_elapsed_time == 620
         assert activity.total_timer_time == 20
+        assert [bool(point.get("segment_start")) for point in result["lat_lon_waypoints"]] == [
+            False,
+            False,
+            True,
+            False,
+        ]
 
     def test_parse_gpx_file_gap_equal_to_threshold_counts_as_moving(
         self,
@@ -1387,3 +1393,38 @@ class TestMalformedGpxFile:
 
         with pytest.raises(core_exceptions.InvalidInputError, match="Can't parse GPX file"):
             gpx_parser.parse_gpx_file(path, user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+
+
+@pytest.mark.parametrize(
+    ("tag", "expected"), [("", "ride"), ("Run", "run"), ("Workout", "workout"), ("custom", "workout")]
+)
+def test_gpx_sport_default_preserves_explicit_types(tag, expected, tmp_path, monkeypatch):
+    _patch_parser_side_effects(monkeypatch)
+    xml = TestParseGpxPower._power_track([200, 0]).replace("<type>Ride</type>", f"<type>{tag}</type>")
+    result = gpx_parser.parse_gpx_file(_write_gpx(tmp_path, xml), MOCK_USER_ID, default_timezone="UTC")
+    assert result["activity"].activity_type.value == expected
+
+
+def test_gpx_coasting_lap_has_zero_power(tmp_path, monkeypatch):
+    _patch_parser_side_effects(monkeypatch)
+    xml = TestParseGpxPower._power_track([200] * 5 + [0] * 40)
+    result = gpx_parser.parse_gpx_file(
+        _write_gpx(tmp_path, xml), MOCK_USER_ID, default_timezone="UTC", distance_per_lap_km=0.03
+    )
+    assert (
+        result["laps"][-1]["avg_power"]
+        == result["laps"][-1]["normalized_power"]
+        == result["laps"][-1]["max_power"]
+        == 0
+    )
+
+
+def test_only_measured_watts_are_retained_for_power_repair(tmp_path, monkeypatch):
+    _patch_parser_side_effects(monkeypatch)
+    xml = (
+        TestParseGpxPower._power_track([180, 0, 10])
+        .replace("<power>180</power>", "<PowerInWatts>180</PowerInWatts>")
+        .replace("<power>10</power>", "<power>unavailable</power>")
+    )
+    result = gpx_parser.parse_gpx_file(_write_gpx(tmp_path, xml), MOCK_USER_ID, default_timezone="UTC")
+    assert [point["power"] for point in result["power_waypoints"]] == [180, 0]

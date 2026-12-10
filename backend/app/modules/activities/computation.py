@@ -364,15 +364,17 @@ def calculate_avg_and_max(
         # If there are no valid values, return 0
         return 0, 0
 
-    if exclude_zeros or stream_type == "hr":
-        entries = [(waypoint, value) for waypoint, value in entries if value != 0]
-
     if not entries:
         return 0, 0
 
-    # Averaged over time like Normalized Power: a smart-recording device logs more samples
-    # when values change, so a plain sample mean would overweight those stretches.
-    return mean(_series_1hz(entries)), max(value for _, value in entries)
+    # Resolve sample boundaries before dropping disconnections: the first 0 bpm
+    # ends the previous reading even when the next valid sample is only seconds away.
+    series = _series_1hz(entries)
+    values = [value for _, value in entries]
+    if exclude_zeros or stream_type == "hr":
+        series = [value for value in series if value != 0]
+        values = [value for value in values if value != 0]
+    return (mean(series) if series else 0, max(values, default=0))
 
 
 def calculate_robust_max(values: list[float], window: int = 5) -> float:

@@ -6,7 +6,7 @@ never reach a client. They carry parser output into generic activity ingestion.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 import modules.activities.activity_streams.schema as activity_streams_schema
 
@@ -27,10 +27,12 @@ class LatLonWaypoint(TimedWaypoint):
     Attributes:
         lat: Latitude in decimal degrees.
         lon: Longitude in decimal degrees.
+        segment_start: True when the track resumes in a separate segment.
     """
 
     lat: float
     lon: float
+    segment_start: NotRequired[bool]
 
 
 class ElevationWaypoint(TimedWaypoint):

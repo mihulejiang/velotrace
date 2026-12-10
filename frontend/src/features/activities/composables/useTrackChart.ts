@@ -13,6 +13,8 @@ export interface TrackChartOptions {
   data: () => uPlot.AlignedData
   /** The y series (label, stroke, fill, …). */
   series: () => uPlot.Series
+  /** Chart indices that start a new GPS segment. */
+  breaks: () => readonly number[]
   /** Whether to draw the distance axis. */
   showXAxis: boolean
   /** Formats y tick values. */
@@ -88,6 +90,33 @@ export function useTrackChart(opts: TrackChartOptions): void {
     }
   }
 
+  // Distances at both sides of a recording break coincide. Leave a narrow cut in
+  // the line and its fill while keeping both real samples selectable at that distance.
+  function chartSeries(): uPlot.Series {
+    const series = opts.series()
+    const breaks = opts.breaks()
+    if (!breaks.length) return series
+    return {
+      ...series,
+      spanGaps: false,
+      gaps: (u, _seriesIndex, from, to, nullGaps) => {
+        const gaps: uPlot.Series.Gaps = [...nullGaps]
+        for (const i of breaks) {
+          if (i < from || i > to) continue
+          const x = u.valToPos(u.data[0][i]!, 'x', true)
+          gaps.push([x - devicePixelRatio, x + devicePixelRatio])
+        }
+        const merged: uPlot.Series.Gaps = []
+        for (const gap of gaps.sort((a, b) => a[0] - b[0])) {
+          const last = merged[merged.length - 1]
+          if (last && gap[0] <= last[1]) last[1] = Math.max(last[1], gap[1])
+          else merged.push([gap[0], gap[1]])
+        }
+        return merged
+      },
+    }
+  }
+
   function build(): void {
     const el = opts.el.value
     if (!el || !UPlot) return
@@ -119,7 +148,7 @@ export function useTrackChart(opts: TrackChartOptions): void {
             values: (_u, ticks) => ticks.map((v) => (opts.formatY ? opts.formatY(v) : String(v))),
           },
         ],
-        series: [{}, opts.series()],
+        series: [{}, chartSeries()],
         hooks: {
           setCursor: [(u) => opts.onHover(u.cursor.idx ?? null)],
           setSelect: [
@@ -156,7 +185,7 @@ export function useTrackChart(opts: TrackChartOptions): void {
   })
 
   // New data or series styling (units, metric, grade colours) rebuilds; markers only redraw.
-  watch([opts.data, opts.series], build)
+  watch([opts.data, opts.series, opts.breaks], build)
   watch([opts.activeIndex, opts.selection], () => chart?.redraw(false, false))
   watch(useTheme().theme, () => chart?.redraw(false, true), { flush: 'post' })
 

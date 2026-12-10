@@ -36,7 +36,8 @@ class ParseState:
 
     timezone: str
     activity_name: str = activity_constants.DEFAULT_ACTIVITY_NAME
-    activity_type: str | int = "Workout"
+    activity_type: str | int = "Ride"
+    type_defaulted: bool = True
     activity_description: str | None = None
     calories: int | None = None
     distance: float = 0.0
@@ -95,6 +96,8 @@ class ParseState:
         detected pause boundaries (issue #571).
         """
         segment_waypoints = self.lat_lon_waypoints[self.segment_start_idx :]
+        if self.segment_start_idx and segment_waypoints:
+            segment_waypoints[0]["segment_start"] = True
         if len(segment_waypoints) >= 2:
             self.lat_lon_segments.append(segment_waypoints)
         self.segment_start_idx = len(self.lat_lon_waypoints)
@@ -142,19 +145,6 @@ def _safe_optional_int(text: str | None) -> int | None:
         return None
 
 
-def _safe_int(text: str | None) -> int:
-    """Convert extension text to an integer if possible.
-
-    Args:
-        text: Raw extension text.
-
-    Returns:
-        Parsed integer, or 0 when the text is empty or invalid.
-    """
-    value = _safe_optional_int(text)
-    return value if value is not None else 0
-
-
 def _sanitize_elevation(elevation: float | None) -> float | None:
     """Return elevation only when it is finite and plausible.
 
@@ -194,13 +184,13 @@ def _extract_extension_data(
     for extension in point.extensions:
         for element in extension.iter():
             tag = _extension_local_name(element.tag)
-            value = _safe_int(element.text)
+            value = _safe_optional_int(element.text)
 
             if tag in ("hr", "heartrate", "heart_rate"):
-                heart_rate = value
+                heart_rate = value or 0
             elif tag in ("cad", "cadence"):
-                cadence = value
-            elif tag in ("power", "PowerInWatts"):
+                cadence = value or 0
+            elif tag in ("power", "powerinwatts"):
                 power = value
 
     return heart_rate, cadence, power
@@ -269,7 +259,9 @@ def _process_track_metadata(
     """
     state.activity_name = track.name or gpx.name or activity_constants.DEFAULT_ACTIVITY_NAME
     state.activity_description = track.description or gpx.description or None
-    state.activity_type = track.type or "Workout"
+    if track.type and track.type.strip():
+        state.activity_type = track.type.strip()
+        state.type_defaulted = False
 
     calories = _extract_track_calories(track)
     if calories is not None:
@@ -631,6 +623,7 @@ def parse_gpx_file(
 
         return {
             "activity": activity,
+            "type_defaulted": state.type_defaulted,
             "is_elevation_set": bool(state.ele_waypoints),
             "ele_waypoints": state.ele_waypoints,
             "is_power_set": bool(state.power_waypoints),

@@ -35,7 +35,10 @@ _STORED: dict[int, list[dict[str, Any]]] = {
     4: [{"time": _TIME, "ele": 1250.0}, {"time": "2026-06-20T08:20:01", "ele": 1250.25}],
     5: [{"time": _TIME, "vel": 3.5}, {"time": "2026-06-20T08:20:01", "vel": 0}],
     6: [{"time": _TIME, "pace": 0.2857142857142857}, {"time": "2026-06-20T08:20:01", "pace": 0}],
-    7: [{"time": _TIME, "lat": 38.7223, "lon": -9.1393}, {"time": "2026-06-20T08:20:01", "lat": 38.72, "lon": -9.14}],
+    7: [
+        {"time": _TIME, "lat": 38.7223, "lon": -9.1393},
+        {"time": "2026-06-20T08:20:01", "lat": 38.72, "lon": -9.14, "segment_start": True},
+    ],
     8: [{"time": _TIME, "temp": 21.5}, {"time": "2026-06-20T08:20:01", "temp": 22}],
 }
 # Strava stores the offset in seconds from the start as the sample time.
@@ -177,7 +180,12 @@ class TestOpenApi:
 
         assert stream["properties"]["stream_type"] == {"$ref": "#/components/schemas/ActivityStreamType"}
         assert stream["properties"]["stream_waypoints"]["items"] == {"$ref": f"#/components/schemas/{waypoint_name}"}
-        assert set(waypoint["properties"]) == {"time", *keys}
+        expected = {"time", *keys}
+        if stream_type == ActivityStreamType.MAP.stored:
+            expected.add("segment_start")
+            assert {"type": "boolean"} in waypoint["properties"]["segment_start"]["anyOf"]
+            assert "segment_start" not in waypoint.get("required", [])
+        assert set(waypoint["properties"]) == expected
         for key in keys:
             assert {"type": "number"} in waypoint["properties"][key]["anyOf"]
 

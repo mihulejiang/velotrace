@@ -135,6 +135,7 @@ class ActivityFilePayload[LapT](TypedDict):
     temp_waypoints: NotRequired[list[activity_streams_contracts.TemperatureWaypoint]]
     laps: list[LapT]
     sets: NotRequired[list[list[object]]]
+    type_defaulted: NotRequired[bool]
     workout_steps: NotRequired[list[activity_workout_steps_contracts.ActivityWorkoutStepsCreate]]
 
 
@@ -186,7 +187,19 @@ def build_activity_file_payload[LapT](
     return payload
 
 
-class LapMetrics(TypedDict):
+class LapSensorMetrics(TypedDict):
+    """Sensor fields derived from a lap's inclusive timestamp range."""
+
+    avg_heart_rate: int | None
+    max_heart_rate: int | None
+    avg_cadence: int | None
+    max_cadence: int | None
+    avg_power: int | None
+    max_power: int | None
+    normalized_power: int | None
+
+
+class LapMetrics(LapSensorMetrics):
     """Typed dictionary for a single lap's metrics.
 
     Attributes:
@@ -221,15 +234,8 @@ class LapMetrics(TypedDict):
     total_elapsed_time: float
     total_timer_time: float
     total_distance: float
-    avg_heart_rate: int | None
-    max_heart_rate: int | None
-    avg_cadence: int | None
-    max_cadence: int | None
-    avg_power: int | None
-    max_power: int | None
     total_ascent: int | None
     total_descent: int | None
-    normalized_power: int | None
     enhanced_avg_pace: float | None
     enhanced_avg_speed: float | None
     enhanced_max_pace: float | None
@@ -253,7 +259,7 @@ def _parse_utc(time_str: str) -> datetime:
     return datetime.strptime(time_str, _DT_FMT).replace(tzinfo=UTC)
 
 
-class _TimedStream:
+class TimedStream:
     """A waypoint stream with its timestamps parsed once, for repeated time-window lookups.
 
     Attributes:
@@ -336,7 +342,7 @@ def filter_waypoints_by_time_range(
     Returns:
         Filtered list of waypoint dicts.
     """
-    return _TimedStream(waypoints).between(start_time, end_time)
+    return TimedStream(waypoints).between(start_time, end_time)
 
 
 def slice_lap_elevation(
@@ -360,7 +366,7 @@ def slice_lap_elevation(
     Returns:
         The lap's elevation samples; empty when none fall within the lap.
     """
-    return _TimedStream(smoothed_ele_waypoints).lap_elevation(start_time, end_time)
+    return TimedStream(smoothed_ele_waypoints).lap_elevation(start_time, end_time)
 
 
 def measured_speed_samples(
@@ -385,17 +391,48 @@ def measured_speed_samples(
     return [vel_waypoints[i] for i in candidates if i in measured_vel_indices]
 
 
+def lap_sensor_metrics(
+    power: Sequence[Mapping[str, Any]],
+    hr: Sequence[Mapping[str, Any]],
+    cad: Sequence[Mapping[str, Any]],
+) -> LapSensorMetrics:
+    """Summarise sensor samples within one lap's time bounds.
+
+    Args:
+        power: Watts, including periods of coasting.
+        hr: Heart rate with zero-value sensor dropouts.
+        cad: Cadence readings in the source device's units.
+
+    Returns:
+        The derived lap fields, retaining measured zero power.
+    """
+    import modules.activities.computation as activities_computation
+
+    avg_hr, max_hr = activities_computation.calculate_avg_and_max(hr, "hr")
+    avg_cad, max_cad = activities_computation.calculate_avg_and_max(cad, "cad")
+    avg_power, max_power, norm_power = calculate_power_metrics(power) if power else (None, None, None)
+    return {
+        "avg_heart_rate": round(avg_hr) if avg_hr else None,
+        "max_heart_rate": round(max_hr) if max_hr else None,
+        "avg_cadence": round(avg_cad) if avg_cad else None,
+        "max_cadence": round(max_cad) if max_cad else None,
+        "avg_power": round(avg_power) if avg_power is not None else None,
+        "max_power": round(max_power) if max_power is not None else None,
+        "normalized_power": round(norm_power) if norm_power is not None else None,
+    }
+
+
 def _compute_lap_metrics(
     start_time: str,
     end_time: str,
     start_point: Mapping[str, Any],
     end_point: Mapping[str, Any],
     total_distance: float,
-    smoothed_ele: _TimedStream,
-    power: _TimedStream,
-    hr: _TimedStream,
-    cad: _TimedStream,
-    vel: _TimedStream,
+    smoothed_ele: TimedStream,
+    power: TimedStream,
+    hr: TimedStream,
+    cad: TimedStream,
+    vel: TimedStream,
     measured_vel_indices: set[int] | None = None,
 ) -> LapMetrics:
     """Compute metrics for a single activity lap.
@@ -431,20 +468,6 @@ def _compute_lap_metrics(
     if lap_ele:
         ele_gain, ele_loss = activities_computation.sum_elevation_deltas(lap_ele)
 
-    avg_hr, max_hr = None, None
-    if lap_hr:
-        avg_hr, max_hr = activities_computation.calculate_avg_and_max(
-            lap_hr,
-            "hr",
-        )
-
-    avg_cad, max_cad = None, None
-    if lap_cad:
-        avg_cad, max_cad = activities_computation.calculate_avg_and_max(
-            lap_cad,
-            "cad",
-        )
-
     elapsed = (_parse_utc(end_time) - _parse_utc(start_time)).total_seconds()
 
     # Distance over time: a plain mean of the speed samples would overweight densely sampled stretches.
@@ -455,14 +478,6 @@ def _compute_lap_metrics(
     if measured_vel:
         max_speed = activities_computation.calculate_robust_max([waypoint["vel"] for waypoint in measured_vel])
 
-    avg_power, max_power, norm_power = None, None, None
-    if lap_power:
-        avg_power, max_power = activities_computation.calculate_avg_and_max(
-            lap_power,
-            "power",
-        )
-        norm_power = activities_computation.calculate_np(lap_power)
-
     return {
         "start_time": start_time,
         "start_position_lat": start_point["lat"],
@@ -472,16 +487,10 @@ def _compute_lap_metrics(
         "total_elapsed_time": elapsed,
         "total_timer_time": elapsed,
         "total_distance": total_distance * 1000,
-        "avg_heart_rate": round(avg_hr) if avg_hr else None,
-        "max_heart_rate": round(max_hr) if max_hr else None,
-        "avg_cadence": round(avg_cad) if avg_cad else None,
-        "max_cadence": round(max_cad) if max_cad else None,
-        "avg_power": round(avg_power) if avg_power else None,
-        "max_power": round(max_power) if max_power else None,
+        **lap_sensor_metrics(lap_power, lap_hr, lap_cad),
         # A flat lap has a genuine 0 m ascent/descent, distinct from missing data.
         "total_ascent": round(ele_gain) if ele_gain is not None else None,
         "total_descent": round(ele_loss) if ele_loss is not None else None,
-        "normalized_power": round(norm_power) if norm_power else None,
         "enhanced_avg_pace": 1 / avg_speed if avg_speed else None,
         "enhanced_avg_speed": avg_speed,
         "enhanced_max_pace": 1 / max_speed if max_speed else None,
@@ -537,11 +546,11 @@ def generate_activity_laps(
 
     # Each stream's timestamps are parsed once here, not once per lap.
     streams = {
-        "smoothed_ele": _TimedStream(smoothed_ele_waypoints),
-        "power": _TimedStream(power_waypoints),
-        "hr": _TimedStream(hr_waypoints),
-        "cad": _TimedStream(cad_waypoints),
-        "vel": _TimedStream(vel_waypoints),
+        "smoothed_ele": TimedStream(smoothed_ele_waypoints),
+        "power": TimedStream(power_waypoints),
+        "hr": TimedStream(hr_waypoints),
+        "cad": TimedStream(cad_waypoints),
+        "vel": TimedStream(vel_waypoints),
     }
 
     for i in range(1, len(lat_lon_waypoints)):

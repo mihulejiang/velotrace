@@ -40,6 +40,7 @@ const data = computed<uPlot.AlignedData>(() => {
   ]
 })
 
+const breaks = computed(() => props.telemetry.flatMap((p, i) => (p.breakBefore ? [i] : [])))
 const stops = computed(() => gradeStops(props.telemetry))
 
 const series = computed<uPlot.Series>(() => ({
@@ -62,6 +63,7 @@ useTrackChart({
   el,
   data: () => data.value,
   series: () => series.value,
+  breaks: () => breaks.value,
   showXAxis: true,
   formatY: (v) => `${Math.round(v)}`,
   activeIndex: () => props.activeIndex,

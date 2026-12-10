@@ -46,13 +46,19 @@ import {
   streamMetricVisibility,
 } from '@/features/activities/utils/privacy'
 import { extractHrZones } from '@/features/activities/utils/hrZones'
-import { buildStreamCharts, extractTrackPoints } from '@/features/activities/utils/streams'
+import {
+  buildStreamCharts,
+  extractTrackPoints,
+  visibleTrackStreams,
+} from '@/features/activities/utils/streams'
 import {
   buildAlignedTrack,
+  buildChartTrack,
   computeGradeSummary,
   computePowerZones,
+  summarizeTrackMetrics,
 } from '@/features/activities/utils/trackTelemetry'
-import { computeSegmentStats, withVisibleMetrics } from '@/features/activities/utils/trackSegment'
+import { computeSegmentStats } from '@/features/activities/utils/trackSegment'
 import { isUuid } from '@/utils/validation'
 
 const route = useRoute()
@@ -122,22 +128,36 @@ const metricVisibility = computed(() =>
 )
 
 const trackPoints = computed(() => extractTrackPoints(streams.value ?? []))
-// Telemetry the viewer may see; hidden metrics are blanked before any chart or the map uses them.
-const alignedTrack = computed(() =>
-  activity.value
-    ? withVisibleMetrics(
-        buildAlignedTrack(streams.value ?? [], activity.value),
-        streamMetricVisibility(activity.value, currentUserId.value),
-      )
-    : [],
-)
+// Gate the original streams first so hidden sensor values and timestamps never enter chart data.
+const visibleStreams = computed(() => {
+  if (!activity.value) return []
+  const canView = streamMetricVisibility(activity.value, currentUserId.value)
+  return visibleTrackStreams(streams.value ?? [], canView)
+})
+const alignedTrack = computed(() => buildAlignedTrack(visibleStreams.value, activity.value))
+const chartTrack = computed(() => buildChartTrack(alignedTrack.value, visibleStreams.value))
 const activeTrackIndex = ref<number | null>(null)
 /** Track index range dragged out on the profile or a metric chart. */
 const selection = ref<[number, number] | null>(null)
 const segmentStats = computed(() =>
   selection.value
-    ? computeSegmentStats(alignedTrack.value, selection.value[0], selection.value[1])
+    ? computeSegmentStats(
+        chartTrack.value.points,
+        selection.value[0],
+        selection.value[1],
+        visibleStreams.value,
+      )
     : null,
+)
+const chartSummary = computed(
+  () =>
+    segmentStats.value ??
+    summarizeTrackMetrics(
+      chartTrack.value.points,
+      visibleStreams.value,
+      selection.value,
+      activity.value,
+    ),
 )
 const detailTab = ref('analysis')
 // Active tab when both laps and workout sets are available (v1's pill switch).
@@ -354,7 +374,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
           <ActivityGallery
             v-model:active-index="activeTrackIndex"
             :points="trackPoints"
-            :telemetry="alignedTrack"
+            :telemetry="chartTrack.points"
             :units="units"
             :activity-id="activity.id"
             :is-owner="isOwner"
@@ -379,12 +399,14 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
           <ActivitySegmentStrip
             :stats="segmentStats"
             :units="units"
-            :cursor="activeTrackIndex !== null ? (alignedTrack[activeTrackIndex] ?? null) : null"
+            :cursor="
+              activeTrackIndex !== null ? (chartTrack.points[activeTrackIndex] ?? null) : null
+            "
             @clear="selection = null"
           />
           <div class="h-12 lg:h-32" :aria-label="t('activities.track.profile')" role="img">
             <ActivityElevationProfile
-              :telemetry="alignedTrack"
+              :telemetry="chartTrack.points"
               :units="units"
               :active-index="activeTrackIndex"
               :selection="selection"
@@ -476,8 +498,15 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
 
           <TabsContent value="analysis" class="flex flex-col gap-3">
             <Card v-if="hasTrackAnalysis">
+              <ActivitySegmentStrip
+                v-if="!hasProfile && segmentStats"
+                :stats="segmentStats"
+                :units="units"
+                @clear="selection = null"
+              />
               <ActivityTrackAnalysis
-                :telemetry="alignedTrack"
+                :summary="chartSummary"
+                :telemetry="chartTrack.points"
                 :units="units"
                 :activity-type="activity.activityType"
                 :active-index="activeTrackIndex"

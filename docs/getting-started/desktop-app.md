@@ -15,7 +15,7 @@ Download the installer for your system from the project's GitHub Releases:
 | macOS 14 or later, Apple silicon | `VeloTrace-<version>-macos-arm64.dmg` |
 | Windows 10/11, x64 | `VeloTrace-<version>-windows-x64-setup.exe` |
 
-The installers are not code-signed, so the system warns on first launch:
+The macOS app uses an ad-hoc signature and has not been notarized by Apple. The Windows installer is unsigned. Your system may prompt you on first launch.
 
 - **macOS.** Drag *VeloTrace* into *Applications* and open it. When macOS refuses, open *System Settings → Privacy & Security*, choose **Open Anyway** next to the VeloTrace message, and confirm. Alternatively run `xattr -dr com.apple.quarantine /Applications/VeloTrace.app` once.
 - **Windows.** If SmartScreen shows "Windows protected your PC", choose **More info → Run anyway**. The installer needs no administrator rights and installs to `%LOCALAPPDATA%\Programs\VeloTrace`. It can optionally start VeloTrace when you sign in.

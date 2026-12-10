@@ -55,10 +55,11 @@ Weight, steps, sleep, water, poop and fasting each have a list (`GET /health/{me
 | `elevation` | Elevation | `ele` (meters) |
 | `speed` | Speed | `vel` (m/s) |
 | `pace` | Pace | `pace` (s/m, 0 at a standstill) |
-| `map` | Map | `lat`, `lon` (decimal degrees) |
+| `map` | Map | `lat`, `lon` (decimal degrees), optional `segment_start` |
 | `temperature` | Temperature | `temp` (degrees Celsius) |
 
 - **Every waypoint has a `time`**: a UTC `YYYY-MM-DDTHH:MM:SS` string, or the seconds from the start as a number for a stream imported from Strava. When the owner hides the start time of the activity, `time` is missing from the waypoints other viewers get.
 - **Values are numbers as stored**, so an integer such as `120` stays `120` and is not turned into `120.0`. A value can be `null` where the source recorded none.
 - **A stream is served whole.** There is no downsampling, and a long activity has many waypoints; the page parameters count streams, not waypoints.
+- A map waypoint with `segment_start: true` begins a new track segment. Exclude the gap from the preceding waypoint when calculating distance or moving time.
 - The heart-rate stream also carries `zone_percentages`, computed from the owner's current thresholds. Streams of other types have `null` there.

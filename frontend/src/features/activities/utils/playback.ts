@@ -28,6 +28,7 @@ export function indexAtTime(points: readonly AlignedTrackPoint[], t: number): nu
     if ((points[mid]!.timeS ?? 0) <= t) lo = mid
     else hi = mid
   }
+  if (points[hi]!.breakBefore) return lo
   const t0 = points[lo]!.timeS ?? 0
   const t1 = points[hi]!.timeS ?? t0
   return t1 > t0 ? lo + (t - t0) / (t1 - t0) : lo
