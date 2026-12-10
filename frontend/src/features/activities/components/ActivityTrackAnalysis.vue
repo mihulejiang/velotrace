@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 
 import type { ActivityType } from '@/features/activities/types'
 import { cadenceUnitLabel, type Units } from '@/features/activities/utils/format'
-import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
+import { movingSpeedKmh, type AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 import ActivityMetricTrack from '@/features/activities/components/ActivityMetricTrack.vue'
 import { useUnitFormat } from '@/composables/useUnitFormat'
@@ -44,11 +44,14 @@ interface TrackDef {
   color: string
   digits: number
   values: (number | null)[]
+  /** Average over the selection when it is not the sample mean (speed: moving distance over moving time). */
+  average?: number | null
 }
 
 const tracks = computed<TrackDef[]>(() => {
   const pts = props.telemetry
   const imperial = props.units === 'imperial'
+  const avgKmh = movingSpeedKmh(pts, props.selection)
   const defs: TrackDef[] = [
     {
       key: 'speed',
@@ -59,6 +62,7 @@ const tracks = computed<TrackDef[]>(() => {
       values: pts.map((p) =>
         p.speedKmh === null ? null : imperial ? p.speedKmh / KMH_PER_MPH : p.speedKmh,
       ),
+      average: avgKmh === null ? null : imperial ? avgKmh / KMH_PER_MPH : avgKmh,
     },
     {
       key: 'hr',
@@ -100,6 +104,7 @@ const tracks = computed<TrackDef[]>(() => {
       :digits="track.digits"
       :distance="distance"
       :values="track.values"
+      :average="track.average"
       :active-index="activeIndex"
       :selection="selection"
       @hover-index="emit('hover-index', $event)"
