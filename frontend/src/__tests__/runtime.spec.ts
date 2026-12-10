@@ -5,6 +5,7 @@ import {
   getBackendAssetUrl,
   getVelocutActivityUrl,
   getVelocutUrl,
+  hasSignIn,
   refreshDesktopStatus,
 } from '@/services/runtime'
 
@@ -101,5 +102,27 @@ describe('runtime VeloCut configuration', () => {
 
     expect(await refreshDesktopStatus()).toBeNull()
     expect(getVelocutUrl()).toBeNull()
+  })
+})
+
+describe('hasSignIn', () => {
+  afterEach(() => {
+    window.env = undefined
+    vi.unstubAllEnvs()
+  })
+
+  it('is true for a server-hosted web app', () => {
+    window.env = undefined
+    expect(hasSignIn()).toBe(true)
+  })
+
+  it('is false in the desktop app, which signs its only account in by itself', () => {
+    window.env = { DESKTOP: '1' }
+    expect(hasSignIn()).toBe(false)
+  })
+
+  it('is false in the online demo, which answers from recorded data with no account behind it', () => {
+    vi.stubEnv('VITE_DEMO', 'true')
+    expect(hasSignIn()).toBe(false)
   })
 })

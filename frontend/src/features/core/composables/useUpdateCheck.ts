@@ -2,7 +2,7 @@ import { computed } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 
 import { queryKeys } from '@/services/queryKeys'
-import { isDesktopApp } from '@/services/runtime'
+import { isDesktopApp, isOnlineDemo } from '@/services/runtime'
 import { useIsAdmin } from '@/features/auth/composables/useCurrentUser'
 import {
   fetchBackendVersion,
@@ -31,7 +31,8 @@ const RELEASE_STALE_MS = 6 * 60 * 60 * 1_000
 export function useUpdateCheck() {
   const isAdmin = useIsAdmin()
   // The Electron shell runs its own native GitHub release check; skip the duplicate SPA check in desktop mode.
-  const webAdminEnabled = computed(() => isAdmin.value && !isDesktopApp())
+  // The online demo's recorded version is no deployment anyone could update.
+  const webAdminEnabled = computed(() => isAdmin.value && !isDesktopApp() && !isOnlineDemo())
 
   const { data: currentVersion } = useQuery({
     queryKey: queryKeys.core.aboutVersion(),

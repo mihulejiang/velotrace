@@ -39,6 +39,26 @@ export function isDesktopApp(): boolean {
 }
 
 /**
+ * Tells whether this is the online demo (built with `VITE_DEMO=true`), which answers every request
+ * from recorded data, with no account or deployment behind it.
+ *
+ * @returns `true` in the online demo.
+ */
+export function isOnlineDemo(): boolean {
+  return import.meta.env.VITE_DEMO === 'true'
+}
+
+/**
+ * Tells whether the user signed in and so can sign out: neither the desktop app nor the online demo
+ * has a sign-in.
+ *
+ * @returns `true` for a server-hosted web app.
+ */
+export function hasSignIn(): boolean {
+  return !isDesktopApp() && !isOnlineDemo()
+}
+
+/**
  * Returns the VeloCut (vlog editor) origin, from `/env.js` first, then the build.
  *
  * @returns The origin without a trailing slash, or `null` when unset or not an http(s) URL.
