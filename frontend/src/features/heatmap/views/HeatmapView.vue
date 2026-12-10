@@ -55,6 +55,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useTheme } from '@/composables/useTheme'
 import { useToasts } from '@/composables/useToasts'
 import { useUnitFormat } from '@/composables/useUnitFormat'
+import { registerBackHandler } from '@/lib/nativeBack'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import { useUserActivityTypesQuery } from '@/features/activities/composables/useActivities'
@@ -236,18 +237,49 @@ const dateOptions = computed(() =>
 const moreOpen = ref(false)
 /** Phone bottom sheet: collapsed shows totals and the timeline, expanded adds filters and rides. */
 const sheetOpen = ref(false)
+let unregisterSheetBack: (() => void) | null = null
+watch(
+  () => !isDesktop.value && sheetOpen.value,
+  (active) => {
+    unregisterSheetBack?.()
+    unregisterSheetBack = active
+      ? registerBackHandler(() => {
+          sheetOpen.value = false
+          return true
+        })
+      : null
+  },
+)
+onBeforeUnmount(() => {
+  unregisterSheetBack?.()
+  unregisterSheetBack = null
+})
 let sheetDragY: number | null = null
+let sheetDragged = false
 function onSheetPointerDown(event: PointerEvent): void {
   sheetDragY = event.clientY
+  sheetDragged = false
 }
-/** A flick up opens the sheet, a flick down closes it, a tap toggles it. */
+/** A flick up opens the sheet and a flick down closes it; taps toggle in {@link onSheetClick}. */
 function onSheetPointerUp(event: PointerEvent): void {
   if (sheetDragY === null) return
   const dy = event.clientY - sheetDragY
   sheetDragY = null
-  if (dy < -24) sheetOpen.value = true
-  else if (dy > 24) sheetOpen.value = false
-  else sheetOpen.value = !sheetOpen.value
+  if (dy < -24) {
+    sheetDragged = true
+    sheetOpen.value = true
+  } else if (dy > 24) {
+    sheetDragged = true
+    sheetOpen.value = false
+  }
+}
+/** Toggles the sheet on tap/keyboard activation without mutating layout before click fires. */
+function onSheetClick(): void {
+  if (sheetDragged) {
+    sheetDragged = false
+    return
+  }
+  sheetOpen.value = !sheetOpen.value
 }
 /** Label of the active date range, shown on the phone range picker. */
 const rangeLabel = computed(
@@ -1564,6 +1596,7 @@ function formatTrackDate(iso: string | null): string {
               @pointerdown="onSheetPointerDown"
               @pointerup="onSheetPointerUp"
               @pointercancel="sheetDragY = null"
+              @click="onSheetClick"
             >
               <span class="h-1 w-9 rounded-full bg-foreground/20" aria-hidden="true" />
             </button>
@@ -1584,6 +1617,7 @@ function formatTrackDate(iso: string | null): string {
               @pointerdown="onSheetPointerDown"
               @pointerup="onSheetPointerUp"
               @pointercancel="sheetDragY = null"
+              @click="onSheetClick"
             >
               <span class="flex items-end justify-between gap-3">
                 <span v-if="inGallery" class="min-w-0">

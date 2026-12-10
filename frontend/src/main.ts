@@ -13,6 +13,7 @@ import { useTelemetry } from './composables/useTelemetry'
 import { useToasts } from './composables/useToasts'
 import { VueQueryPlugin, vueQueryOptions } from './plugins/vueQuery'
 import { registerRenderProviders } from './providers'
+import { installNativeBackHandler } from './lib/nativeBack'
 import { onSessionEndedElsewhere } from './lib/sessionChannel'
 import { onMfaEnrolmentRequired } from './services/mfaEnrolment'
 import { onSessionExpired } from './services/sessionExpiry'
@@ -86,6 +87,7 @@ async function bootstrap(): Promise<void> {
   app.use(router)
 
   await router.isReady()
+  installNativeBackHandler(router)
 
   app.mount('#app')
 }

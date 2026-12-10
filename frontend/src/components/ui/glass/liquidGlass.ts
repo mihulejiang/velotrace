@@ -1,3 +1,5 @@
+import { isNativeShell } from '@/composables/useTheme'
+
 /**
  * Liquid-glass refraction: an SVG displacement filter used as a CSS
  * `backdrop-filter`, which bends what is behind a glass element near its edges
@@ -45,8 +47,9 @@ export function supportsLiquidGlass(env: {
   supports: (property: string, value: string) => boolean
   brands: readonly string[]
   reducedTransparency: boolean
+  nativeShell?: boolean
 }): boolean {
-  if (env.reducedTransparency) return false
+  if (env.nativeShell || env.reducedTransparency) return false
   if (!env.supports('backdrop-filter', `url(#${LIQUID_FILTER_ID})`)) return false
   return env.brands.some((brand) => /Chromium|Google Chrome|Microsoft Edge/i.test(brand))
 }
@@ -59,6 +62,7 @@ export function enableLiquidGlass(doc: Document = document): boolean {
     brands: nav.userAgentData?.brands?.map((b) => b.brand) ?? [],
     reducedTransparency:
       window.matchMedia?.('(prefers-reduced-transparency: reduce)').matches ?? false,
+    nativeShell: isNativeShell(),
   })
   doc.documentElement.classList.toggle(LIQUID_CLASS, enabled)
   return enabled

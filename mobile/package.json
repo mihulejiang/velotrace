@@ -7,10 +7,16 @@
   },
   "scripts": {
     "build:web": "cd ../frontend && VITE_DEMO=true DEMO_BASE=/ npm run build",
-    "sync": "cap sync ios",
-    "open": "cap open ios"
+    "sync": "cap sync",
+    "sync:ios": "cap sync ios",
+    "sync:android": "cap sync android",
+    "open": "cap open ios",
+    "open:ios": "cap open ios",
+    "open:android": "cap open android"
   },
   "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.1.1",
     "@capacitor/ios": "^9.1.0",
     "@capacitor/status-bar": "^9.0.2"

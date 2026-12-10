@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { X } from '@lucide/vue'
 import { kSheet } from 'konsta/vue'
 
+import { registerBackHandler } from '@/lib/nativeBack'
+
 /**
  * Phone bottom sheet: Konsta's iOS sheet (slide-up motion, dimmed backdrop),
  * painted with the app's own popover colours instead of Konsta's iOS grays.
@@ -12,15 +14,33 @@ defineProps<{ title: string }>()
 const open = defineModel<boolean>('open', { required: true })
 const { t } = useI18n()
 
+let unregisterBack: (() => void) | null = null
+
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') open.value = false
 }
 
-watch(open, (value) => {
-  if (value) document.addEventListener('keydown', onKeydown)
-  else document.removeEventListener('keydown', onKeydown)
-})
-onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+function clearDismissListeners(): void {
+  document.removeEventListener('keydown', onKeydown)
+  unregisterBack?.()
+  unregisterBack = null
+}
+
+watch(
+  open,
+  (value) => {
+    clearDismissListeners()
+    if (value) {
+      document.addEventListener('keydown', onKeydown)
+      unregisterBack = registerBackHandler(() => {
+        open.value = false
+        return true
+      })
+    }
+  },
+  { immediate: true },
+)
+onBeforeUnmount(clearDismissListeners)
 </script>
 
 <template>
