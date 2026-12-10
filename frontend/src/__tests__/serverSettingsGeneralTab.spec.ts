@@ -1,7 +1,7 @@
 import { defineComponent, h } from 'vue'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { StepUpInput } from '@/features/security/types'
 import type { ServerSettings, ServerSettingsUpdate } from '@/features/serverSettings/types'
@@ -188,5 +188,21 @@ describe('GeneralTab audit trail retention', () => {
       kind: 'error',
       message: i18n.global.t('settings.server.staleError'),
     })
+  })
+})
+
+describe('GeneralTab desktop standalone mode', () => {
+  afterEach(() => {
+    window.env = undefined
+  })
+
+  it('shows the login photo card in web mode and hides it in desktop mode', () => {
+    window.env = undefined
+    const web = mountGeneralTab()
+    expect(web.wrapper.find('[data-setting="section-photo"]').exists()).toBe(true)
+
+    window.env = { DESKTOP: '1' }
+    const desktop = mountGeneralTab()
+    expect(desktop.wrapper.find('[data-setting="section-photo"]').exists()).toBe(false)
   })
 })

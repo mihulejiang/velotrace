@@ -48,6 +48,7 @@ CORS_ALLOW_HEADERS: tuple[str, ...] = (
 #: ``X-RateLimit-Limit`` and ``X-RateLimit-Remaining`` give the limit a 429 refused, and
 #: ``Content-Location`` names the job of accepted background work.
 CORS_EXPOSE_HEADERS: tuple[str, ...] = (
+    "Content-Disposition",
     "ETag",
     "X-Request-ID",
     "Retry-After",

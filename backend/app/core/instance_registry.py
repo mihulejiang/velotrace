@@ -26,7 +26,7 @@ FORMAT = "velo.instance"
 FORMAT_VERSION = 1
 HEALTH_TIMEOUT_SECONDS = 1.5
 _LOOPBACK_PREFIXES = ("http://127.0.0.1:", "http://localhost:")
-_APPS = ("velocut", "velotrace")
+_APPS = ("velocut", "velorealm", "velotrace")
 
 
 def platform_data_root() -> Path:
@@ -64,7 +64,7 @@ def write_instance(app: str, *, url: str, health_url: str, version: str, started
     """Write this process's registry record atomically.
 
     Args:
-        app: ``velotrace`` or ``velocut``.
+        app: ``velotrace``, ``velocut`` or ``velorealm``.
         url: The loopback origin the app serves on.
         health_url: A URL that answers ``{"app": <app>}`` while the app runs.
         version: The app version.
@@ -95,7 +95,7 @@ def remove_instance(app: str) -> None:
     """Delete the registry record if this process wrote it, leaving a newer instance's record alone.
 
     Args:
-        app: ``velotrace`` or ``velocut``.
+        app: ``velotrace``, ``velocut`` or ``velorealm``.
     """
     target = _instance_path(app)
     try:
@@ -122,7 +122,7 @@ def read_instance(app: str, *, check_health: bool = True) -> dict[str, Any] | No
     """Read the other app's registry record.
 
     Args:
-        app: ``velotrace`` or ``velocut``.
+        app: ``velotrace``, ``velocut`` or ``velorealm``.
         check_health: Whether to confirm the app answers on its health URL.
 
     Returns:

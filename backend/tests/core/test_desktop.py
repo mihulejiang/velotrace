@@ -87,6 +87,21 @@ class TestRegistry:
         core_instance_registry.remove_instance("velocut")
         assert not path.exists()
 
+    def test_velorealm_is_a_supported_app(self, registry):
+        core_instance_registry.write_instance(
+            "velorealm",
+            url="http://127.0.0.1:8780",
+            health_url="http://127.0.0.1:8780/api/status",
+            version="0.1.0",
+            started_at="2026-12-10T00:00:00Z",
+        )
+        with patch.object(core_instance_registry.requests, "get", return_value=_Response({"app": "velorealm"})):
+            record = core_instance_registry.read_instance("velorealm")
+
+        assert record is not None
+        assert record["app"] == "velorealm"
+        assert record["url"] == "http://127.0.0.1:8780"
+
     def test_an_unknown_app_is_refused(self, registry):
         with pytest.raises(ValueError, match="Unknown app"):
             core_instance_registry.read_instance("other")
@@ -297,3 +312,75 @@ class TestDesktopLauncherSafety:
             stream.close()
 
         assert "still-writable" in log_path.read_text(encoding="utf-8")
+
+    def test_system_timezone_on_windows_maps_registry_key_to_iana(self, monkeypatch):
+        launcher = self._load_launcher()
+
+        class _FakeKey:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+        fake_winreg = type(
+            "FakeWinreg",
+            (),
+            {
+                "HKEY_LOCAL_MACHINE": object(),
+                "OpenKey": staticmethod(lambda _root, _subkey: _FakeKey()),
+                "QueryValueEx": staticmethod(lambda _key, _name: ("China Standard Time", 1)),
+            },
+        )()
+        monkeypatch.setattr(launcher.sys, "platform", "win32")
+        monkeypatch.setitem(__import__("sys").modules, "winreg", fake_winreg)
+        # Ensure datetime local tzinfo does not carry a ZoneInfo .key on POSIX hosts during the mock.
+        fake_now = type(
+            "FakeDatetime",
+            (),
+            {
+                "now": staticmethod(
+                    lambda: type("Dt", (), {"astimezone": lambda self: type("A", (), {"tzinfo": None})()})()
+                )
+            },
+        )
+        monkeypatch.setattr(launcher, "datetime", fake_now)
+
+        assert launcher.system_timezone() == "Asia/Shanghai"
+
+    def test_system_timezone_on_windows_falls_back_to_tzutil_and_strips_dstoff(self, monkeypatch):
+        launcher = self._load_launcher()
+        monkeypatch.setattr(launcher.sys, "platform", "win32")
+        monkeypatch.setitem(__import__("sys").modules, "winreg", None)
+        fake_now = type(
+            "FakeDatetime",
+            (),
+            {
+                "now": staticmethod(
+                    lambda: type("Dt", (), {"astimezone": lambda self: type("A", (), {"tzinfo": None})()})()
+                )
+            },
+        )
+        monkeypatch.setattr(launcher, "datetime", fake_now)
+        completed = type("Completed", (), {"returncode": 0, "stdout": "Pacific Standard Time_dstoff\n"})()
+        with patch.object(launcher.subprocess, "run", return_value=completed) as run_mock:
+            assert launcher.system_timezone() == "America/Los_Angeles"
+        run_mock.assert_called_once()
+
+    def test_system_timezone_on_windows_returns_none_for_unknown_key(self, monkeypatch):
+        launcher = self._load_launcher()
+        monkeypatch.setattr(launcher.sys, "platform", "win32")
+        monkeypatch.setitem(__import__("sys").modules, "winreg", None)
+        fake_now = type(
+            "FakeDatetime",
+            (),
+            {
+                "now": staticmethod(
+                    lambda: type("Dt", (), {"astimezone": lambda self: type("A", (), {"tzinfo": None})()})()
+                )
+            },
+        )
+        monkeypatch.setattr(launcher, "datetime", fake_now)
+        completed = type("Completed", (), {"returncode": 0, "stdout": "Mars Standard Time\n"})()
+        with patch.object(launcher.subprocess, "run", return_value=completed):
+            assert launcher.system_timezone() is None

@@ -2,10 +2,11 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { EllipsisVertical, ImagePlus, Pencil, Trash2 } from '@lucide/vue'
+import { Download, EllipsisVertical, ImagePlus, Pencil, Trash2 } from '@lucide/vue'
 
 import type { Activity, ActivitySummary } from '@/features/activities/types'
 
+import { downloadBlob } from '@/lib/download'
 import { IMAGE_ACCEPTED_TYPES } from '@/lib/imageTypes'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
@@ -17,6 +18,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useToasts } from '@/composables/useToasts'
 import { isStaleWrite } from '@/services/ifMatch'
+import { isProblem } from '@/services/problems'
+import { downloadActivityFile } from '@/features/activities/services/activities'
 import {
   useDeleteActivityMutation,
   useUploadActivityMediaMutation,
@@ -36,7 +39,28 @@ const deleteMutation = useDeleteActivityMutation()
 const uploadMutation = useUploadActivityMediaMutation(() => props.activity.id)
 const isDeleteOpen = ref(false)
 const isEditOpen = ref(false)
+const isDownloading = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+
+/** Downloads the original workout file (FIT/GPX/TCX) or an on-the-fly GPX export. */
+async function onDownload(): Promise<void> {
+  if (isDownloading.value) {
+    return
+  }
+  isDownloading.value = true
+  try {
+    const { blob, filename } = await downloadActivityFile(props.activity.id)
+    downloadBlob(blob, filename ?? `activity-${props.activity.id}.gpx`)
+  } catch (error) {
+    toasts.error(
+      isProblem(error, 'not-found')
+        ? t('activities.actions.downloadNotFound')
+        : t('activities.actions.downloadError'),
+    )
+  } finally {
+    isDownloading.value = false
+  }
+}
 
 /** Opens the native file picker for the Add photo action. */
 function openFilePicker(): void {
@@ -98,6 +122,12 @@ async function confirmDelete(): Promise<void> {
       <DropdownMenuItem @select="isEditOpen = true">
         <Pencil class="size-4" />
         <span>{{ t('activities.actions.edit') }}</span>
+      </DropdownMenuItem>
+      <DropdownMenuItem :disabled="isDownloading" @select="onDownload">
+        <Download class="size-4" />
+        <span>{{
+          isDownloading ? t('activities.actions.downloading') : t('activities.actions.download')
+        }}</span>
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem

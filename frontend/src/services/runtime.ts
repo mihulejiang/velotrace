@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, ref, type ComputedRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, type ComputedRef, type Ref } from 'vue'
 
 import { API_PATH } from '@/constants/api'
 
@@ -72,7 +72,18 @@ export function getVelocutUrl(): string | null {
  * launching VeloCut after VeloTrace exposes bridge actions without a page reload.
  */
 const reactiveVelocutUrl = ref<string | null>(null)
+const reactiveVelocutInstalled = ref(false)
 let statusProbeInFlight: Promise<string | null> | null = null
+
+/**
+ * Builds the in-app VeloCut path (without origin) that starts a vlog episode from one activity.
+ *
+ * @param activityId - The activity to edit a vlog from.
+ * @returns Path starting with `/`.
+ */
+export function buildVelocutActivityAppPath(activityId: string): string {
+  return `/?velotrace_activity=${encodeURIComponent(activityId)}`
+}
 
 /**
  * Builds the VeloCut link that starts a vlog episode from one activity using an
@@ -80,7 +91,106 @@ let statusProbeInFlight: Promise<string | null> | null = null
  */
 export function buildVelocutActivityUrl(base: string | null, activityId: string): string | null {
   const normalized = normalizeHttpUrl(base)
-  return normalized ? `${normalized}/?velotrace_activity=${encodeURIComponent(activityId)}` : null
+  return normalized ? `${normalized}${buildVelocutActivityAppPath(activityId)}` : null
+}
+
+/**
+ * Checks via the Electron preload bridge whether VeloCut is installed locally on this desktop
+ * machine so cold-start launch actions can remain available while VeloCut is not running.
+ *
+ * @returns `true` only in desktop mode when the preload bridge confirms VeloCut is installed.
+ */
+export async function hasDesktopVelocutInstalled(): Promise<boolean> {
+  if (!isDesktopApp()) {
+    reactiveVelocutInstalled.value = false
+    return false
+  }
+  const bridge = window.velotraceDesktop
+  if (!bridge || typeof bridge.hasVeloCutInstalled !== 'function') {
+    reactiveVelocutInstalled.value = false
+    return false
+  }
+  try {
+    const installed = (await bridge.hasVeloCutInstalled()) === true
+    reactiveVelocutInstalled.value = installed
+    return installed
+  } catch {
+    reactiveVelocutInstalled.value = false
+    return false
+  }
+}
+
+/**
+ * Asks the desktop shell to launch or focus VeloCut at an in-app path (cold-start wakeup).
+ *
+ * @param peerPath - In-app VeloCut path starting with `/` (defaults to `/`).
+ * @returns `true` when the desktop shell accepted the launch request.
+ */
+export async function openDesktopVelocut(peerPath = '/'): Promise<boolean> {
+  if (!isDesktopApp()) return false
+  const bridge = window.velotraceDesktop
+  if (!bridge || typeof bridge.openVeloCut !== 'function') return false
+  try {
+    return (await bridge.openVeloCut(peerPath)) === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Reactive flag reporting whether VeloCut is installed locally in desktop mode.
+ * Always `false` outside the desktop app so web/server deployments keep existing behavior.
+ */
+export function useVelocutInstalled(): Ref<boolean> {
+  function onWindowFocus() {
+    void hasDesktopVelocutInstalled()
+  }
+
+  onMounted(() => {
+    if (!isDesktopApp()) {
+      reactiveVelocutInstalled.value = false
+      return
+    }
+    void hasDesktopVelocutInstalled()
+    window.addEventListener('focus', onWindowFocus)
+  })
+
+  onUnmounted(() => {
+    window.removeEventListener('focus', onWindowFocus)
+  })
+
+  return reactiveVelocutInstalled
+}
+
+/**
+ * Ensures VeloCut is reachable in desktop mode: if it is not yet running, asks the desktop shell
+ * to cold-start it and polls `/desktop/status` until its HTTP bridge comes online or times out.
+ *
+ * @param peerPath - In-app path to open if VeloCut must be launched.
+ * @param timeoutMs - Maximum milliseconds to wait for VeloCut to register its bridge URL.
+ * @param pollIntervalMs - Delay between status probes.
+ * @returns The live VeloCut base URL, or `null` if VeloCut could not be launched in time.
+ */
+export async function wakeVelocutAndWait(
+  peerPath = '/',
+  timeoutMs = 15_000,
+  pollIntervalMs = 500,
+): Promise<string | null> {
+  const existing = getVelocutUrl() ?? (await refreshDesktopStatus())
+  if (existing) return existing
+
+  const launched = await openDesktopVelocut(peerPath)
+  if (!launched) return null
+
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, pollIntervalMs)
+    })
+    const url = await refreshDesktopStatus()
+    if (url) return url
+  }
+  return null
 }
 
 /**

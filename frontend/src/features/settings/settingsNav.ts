@@ -59,7 +59,6 @@ export const SETTINGS_ZONES: readonly SettingsZone[] = [
     labelKey: 'settings.nav.security',
     icon: ShieldCheck,
     adminOnly: false,
-    accountManagement: true,
   },
   {
     name: 'settings-integrations',
@@ -86,5 +85,9 @@ export function accessibleSettingsZones(isAdmin: boolean): SettingsZone[] {
   const desktop = isDesktopApp()
   return SETTINGS_ZONES.filter(
     (zone) => (!zone.adminOnly || isAdmin) && !(desktop && zone.accountManagement),
+  ).map((zone) =>
+    desktop && zone.name === 'settings-security'
+      ? { ...zone, labelKey: 'settings.nav.apiKeys', icon: KeyRound }
+      : zone,
   )
 }

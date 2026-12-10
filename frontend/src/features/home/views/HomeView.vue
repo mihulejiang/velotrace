@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Activity as ActivityIcon, ListFilter, Plus, RefreshCw } from '@lucide/vue'
+import { Activity as ActivityIcon, ListFilter, Plus, RefreshCw, Upload } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 
 import HomeYearCard from '@/features/home/components/HomeYearCard.vue'
@@ -81,35 +81,131 @@ useInfiniteScroll(sentinel, () => fetchNextPage(), {
   enabled: () => hasNextPage.value && !isFetchingNextPage.value,
 })
 
-// --- Add activity (file upload) ---
+// --- Add activity (file upload: multi-file picker + page drag-and-drop) ---
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploadMutation = useUploadActivityFileMutation()
 const acceptedFileTypes = ACTIVITY_FILE_ACCEPT
+const uploadBatch = ref<{ done: number; total: number } | null>(null)
+const isUploading = computed(() => uploadBatch.value !== null || uploadMutation.isPending.value)
 
 /**
  * Whether to show a placeholder card at the top of the viewer's own feed while
  * an upload is in flight. Scoped to the "mine" feed because that is where the
  * new activity is pinned to the top once the upload resolves.
  */
-const showUploadPlaceholder = computed(() => uploadMutation.isPending.value)
+const showUploadPlaceholder = computed(() => isUploading.value)
+
+const uploadButtonLabel = computed(() => {
+  if (uploadBatch.value && uploadBatch.value.total > 1) {
+    return t('home.upload.uploadingBatch', {
+      done: uploadBatch.value.done,
+      total: uploadBatch.value.total,
+    })
+  }
+  return isUploading.value ? t('home.upload.uploading') : t('home.addActivity')
+})
 
 /** Opens the hidden file picker. */
 function pickFile(): void {
   fileInput.value?.click()
 }
 
-/** Uploads the chosen file, surfacing the outcome as a toast. */
-function onFileChange(event: Event): void {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) {
+/**
+ * Uploads one or more activity files sequentially so concurrent uploads never
+ * trip the server's in-flight upload limit, reporting a single-file or summary toast.
+ */
+async function uploadFiles(files: File[]): Promise<void> {
+  if (files.length === 0 || isUploading.value) {
     return
   }
-  uploadMutation.mutate(file, {
-    onSuccess: () => toasts.success(t('home.upload.success')),
-    onError: (error) => toasts.error(uploadErrorMessage(error, t)),
-  })
+
+  if (files.length === 1) {
+    const file = files[0]!
+    uploadBatch.value = { done: 0, total: 1 }
+    try {
+      await uploadMutation.mutateAsync(file)
+      toasts.success(t('home.upload.success'))
+    } catch (error) {
+      toasts.error(uploadErrorMessage(error, t))
+    } finally {
+      uploadBatch.value = null
+    }
+    return
+  }
+
+  let succeeded = 0
+  let failed = 0
+  uploadBatch.value = { done: 0, total: files.length }
+  try {
+    for (const file of files) {
+      try {
+        await uploadMutation.mutateAsync(file)
+        succeeded += 1
+      } catch {
+        failed += 1
+      }
+      uploadBatch.value = { done: succeeded + failed, total: files.length }
+    }
+  } finally {
+    uploadBatch.value = null
+  }
+
+  if (failed === 0) {
+    toasts.success(t('home.upload.batchSuccess', { count: succeeded }))
+  } else if (succeeded === 0) {
+    toasts.error(t('home.upload.batchFailed', { count: failed }))
+  } else {
+    toasts.warning(
+      t('home.upload.batchPartial', {
+        succeeded,
+        total: files.length,
+        failed,
+      }),
+    )
+  }
+}
+
+/** Uploads the chosen file(s), resetting the input so the same files can be re-selected. */
+function onFileChange(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  void uploadFiles(files)
+}
+
+// Page-level drag-and-drop upload state. Track nested enter/leave depth so moving
+// over child elements does not flicker the drop overlay.
+const dragDepth = ref(0)
+const isDraggingFiles = computed(() => dragDepth.value > 0)
+
+function hasDraggedFiles(event: DragEvent): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files')
+}
+
+function onDragEnter(event: DragEvent): void {
+  if (!hasDraggedFiles(event)) return
+  event.preventDefault()
+  dragDepth.value += 1
+}
+
+function onDragOver(event: DragEvent): void {
+  if (!hasDraggedFiles(event)) return
+  event.preventDefault()
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'copy'
+  }
+}
+
+function onDragLeave(): void {
+  if (dragDepth.value === 0) return
+  dragDepth.value = Math.max(0, dragDepth.value - 1)
+}
+
+function onDrop(event: DragEvent): void {
+  event.preventDefault()
+  dragDepth.value = 0
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  void uploadFiles(files)
 }
 
 // --- Refresh integrations ---
@@ -158,7 +254,22 @@ const headerSummary = computed(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-3">
+  <div
+    class="relative flex flex-col gap-3"
+    @dragenter="onDragEnter"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
+  >
+    <div
+      v-if="isDraggingFiles"
+      data-testid="home-drop-overlay"
+      class="pointer-events-none fixed inset-4 z-50 flex flex-col items-center justify-center gap-2 rounded-card border-2 border-dashed border-primary bg-background/90 text-center text-foreground shadow-lg backdrop-blur-xs"
+    >
+      <Upload class="size-10 text-primary" aria-hidden="true" />
+      <p class="text-item-title">{{ t('home.upload.dropTitle') }}</p>
+      <p class="text-hint">{{ t('home.upload.dropHint') }}</p>
+    </div>
     <!-- Page header: what this page is, this month at a glance, and the actions. -->
     <header class="flex flex-wrap items-end justify-between gap-3">
       <div class="min-w-0">
@@ -190,13 +301,14 @@ const headerSummary = computed(() => {
             refreshMutation.isPending.value ? t('home.refresh.refreshing') : t('home.refresh.label')
           }}
         </Button>
-        <Button class="rounded-full" :disabled="uploadMutation.isPending.value" @click="pickFile">
+        <Button class="rounded-full" :disabled="isUploading" @click="pickFile">
           <Plus class="size-4" aria-hidden="true" />
-          {{ uploadMutation.isPending.value ? t('home.upload.uploading') : t('home.addActivity') }}
+          {{ uploadButtonLabel }}
         </Button>
         <input
           ref="fileInput"
           type="file"
+          multiple
           class="hidden"
           :accept="acceptedFileTypes"
           @change="onFileChange"

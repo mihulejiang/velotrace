@@ -61,7 +61,7 @@ import {
 import { useFootprintPhotosQuery } from '@/features/heatmap/composables/useHeatmapQuery'
 import { themeColor } from '@/lib/themeColor'
 import { formatHmsDuration } from '@/features/activities/utils/format'
-import { useVelocutUrl } from '@/services/runtime'
+import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
 import { formatZonedDateTime, rideLocalDay, rideStartMs } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
@@ -303,8 +303,32 @@ async function clearClips(): Promise<void> {
 
 // --- VeloCut (the user's local vlog editor): import its highlight clips, send it the film ---
 const velocutUrl = useVelocutUrl()
+const velocutInstalled = useVelocutInstalled()
+const canUseVelocut = computed(() => Boolean(velocutUrl.value || velocutInstalled.value))
+const launchingVelocut = ref(false)
 const velocutImportOpen = ref(false)
 const velocutSendOpen = ref(false)
+async function ensureVelocutOnline(): Promise<boolean> {
+  if (velocutUrl.value) return true
+  if (!velocutInstalled.value || launchingVelocut.value) return false
+  launchingVelocut.value = true
+  try {
+    const resolved = await wakeVelocutAndWait('/')
+    if (!resolved) {
+      toasts.error(t('film.velocut.errors.launchFailed'))
+      return false
+    }
+    return true
+  } finally {
+    launchingVelocut.value = false
+  }
+}
+async function openVelocutImport(): Promise<void> {
+  if (await ensureVelocutOnline()) velocutImportOpen.value = true
+}
+async function openVelocutSend(): Promise<void> {
+  if (await ensureVelocutOnline()) velocutSendOpen.value = true
+}
 async function onVelocutImport(files: File[], manifest: HighlightManifest): Promise<void> {
   pause()
   edits.value.clipPicks = null
@@ -951,12 +975,13 @@ const chip = (active: boolean) =>
           </RouterLink>
         </Button>
         <Button
-          v-if="velocutUrl && activityId && exportedFilm && !exporting"
+          v-if="canUseVelocut && activityId && exportedFilm && !exporting"
           variant="outline"
-          @click="velocutSendOpen = true"
+          :disabled="launchingVelocut"
+          @click="openVelocutSend"
         >
           <Send class="size-4" />
-          {{ t('film.velocut.send') }}
+          {{ launchingVelocut ? t('film.velocut.launching') : t('film.velocut.send') }}
         </Button>
         <Button v-if="exporting" variant="outline" @click="cancelExport">
           <X class="size-4" />
@@ -1368,15 +1393,15 @@ const chip = (active: boolean) =>
             </Button>
           </div>
           <Button
-            v-if="velocutUrl && activityId"
+            v-if="canUseVelocut && activityId"
             variant="outline"
             size="sm"
             class="self-start"
-            :disabled="exporting || clips.loading.value"
-            @click="velocutImportOpen = true"
+            :disabled="exporting || clips.loading.value || launchingVelocut"
+            @click="openVelocutImport"
           >
             <Clapperboard class="size-4" />
-            {{ t('film.velocut.import') }}
+            {{ launchingVelocut ? t('film.velocut.launching') : t('film.velocut.import') }}
           </Button>
           <template v-if="clips.sources.value.length > 0">
             <label class="flex items-center gap-2 text-xs">

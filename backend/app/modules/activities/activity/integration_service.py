@@ -22,12 +22,15 @@ import modules.activities.activity.child_access_service as activity_child_access
 import modules.activities.activity.child_collection_service as activity_child_collection_service
 import modules.activities.activity.contracts as activity_contracts
 import modules.activities.activity.crud as activity_crud
+import modules.activities.activity.footprint_photo_constants as footprint_photo_constants
+import modules.activities.activity.footprint_photo_profile_service as footprint_photo_profile_service
 import modules.activities.activity.ingestion_service as activity_ingestion_service
 import modules.activities.activity.schema as activity_schema
 import modules.activities.activity.service as activity_service
 import modules.activities.activity.training_crud as activity_training_crud
 import modules.gears.contracts as gears_contracts
 import modules.gears.gear.constants as gears_constants
+import modules.users.users_profile.contracts as users_profile_contracts
 
 ChildCollection = activity_child_collection_service.ChildCollection
 
@@ -729,3 +732,16 @@ def list_activities_with_power(
         The activities and their owners.
     """
     return activity_training_crud.get_activities_with_power(db, after_id=after_id, limit=limit)
+
+
+def footprint_photos_profile_section() -> users_profile_contracts.ProfileArchiveSection:
+    """Return the footprint-photos section of a profile export and import.
+
+    Returns:
+        The archive section that writes and restores the user's footprint photos and blobs.
+    """
+    return users_profile_contracts.ProfileArchiveSection(
+        key=footprint_photo_constants.PROFILE_ARCHIVE_KEY,
+        export=footprint_photo_profile_service.export_profile,
+        restore=footprint_photo_profile_service.restore_profile,
+    )

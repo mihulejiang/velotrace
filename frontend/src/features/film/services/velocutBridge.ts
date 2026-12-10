@@ -215,17 +215,20 @@ export async function downloadHighlightFiles(
 }
 
 /**
- * VeloCut's episodes, the ones linked to `activityId` first.
+ * VeloCut's episodes, with the ones linked to `activityId` first when an activity is given.
  *
  * @param base - VeloCut origin.
- * @param activityId - The activity the film is of.
+ * @param activityId - Optional activity id to prioritize matching episodes.
  * @returns The episodes.
  * @throws VelocutBridgeError when VeloCut cannot be reached or answers with an error.
  */
-export async function listEpisodes(base: string, activityId: string): Promise<VelocutEpisode[]> {
+export async function listEpisodes(
+  base: string,
+  activityId?: string | null,
+): Promise<VelocutEpisode[]> {
   const body = await callJson(base, '/api/bridge/episodes')
   if (!Array.isArray(body.episodes)) throw new VelocutBridgeError('invalid')
-  const id = activityId.toLowerCase()
+  const id = activityId ? activityId.toLowerCase() : null
   return (body.episodes as unknown[])
     .flatMap((raw): VelocutEpisode[] => {
       if (!raw || typeof raw !== 'object') return []
@@ -241,7 +244,10 @@ export async function listEpisodes(base: string, activityId: string): Promise<Ve
         },
       ]
     })
-    .sort((a, b) => Number(b.activityId === id) - Number(a.activityId === id))
+    .sort(
+      (a, b) =>
+        Number(id !== null && b.activityId === id) - Number(id !== null && a.activityId === id),
+    )
 }
 
 /**

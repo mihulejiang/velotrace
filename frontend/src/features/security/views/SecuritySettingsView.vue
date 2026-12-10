@@ -22,9 +22,11 @@ import { useTabQuery } from '@/composables/useTabQuery'
 import { useToasts } from '@/composables/useToasts'
 import { consumeIdpStepUpReturn } from '@/features/security/composables/useIdpStepUp'
 import { DEFAULT_SECURITY_TAB, SECURITY_TABS, securityTabForAction } from '@/features/security/tabs'
+import { isDesktopApp } from '@/services/runtime'
 
 const { t } = useI18n()
 const toasts = useToasts()
+const desktop = isDesktopApp()
 const { activeTab, selectTab } = useTabQuery(SECURITY_TABS, DEFAULT_SECURITY_TAB)
 const tabs = computed(() =>
   SECURITY_TABS.map((tab) => ({ value: tab, label: t(`settings.security.tabs.${tab}`) })),
@@ -57,8 +59,12 @@ const mfaEnabled = computed(() => profile.value?.mfaEnabled ?? false)
 <template>
   <div class="flex flex-col gap-3">
     <div class="flex flex-col gap-1">
-      <h1 class="text-page-title">{{ t('settings.security.title') }}</h1>
-      <p class="text-body">{{ t('settings.security.subtitle') }}</p>
+      <h1 class="text-page-title">
+        {{ desktop ? t('settings.security.apiKeys.title') : t('settings.security.title') }}
+      </h1>
+      <p class="text-body">
+        {{ desktop ? t('settings.security.apiKeys.subtitle') : t('settings.security.subtitle') }}
+      </p>
     </div>
 
     <!-- Loading: mirror the stacked cards — form-style (change password, MFA)
@@ -108,7 +114,16 @@ const mfaEnabled = computed(() => profile.value?.mfaEnabled ?? false)
       </template>
     </ErrorState>
 
-    <!-- Loaded -->
+    <!-- Loaded: desktop standalone mode exposes only API key management (no password/MFA/sessions/account cards). -->
+    <div v-else-if="profile && desktop" class="flex flex-col gap-3">
+      <ApiKeysCard
+        :has-local-password="profile.hasLocalPassword"
+        :mfa-enabled="mfaEnabled"
+        :resume="resume"
+      />
+    </div>
+
+    <!-- Loaded (server / multi-user web mode) -->
     <Tabs
       v-else-if="profile"
       class="flex flex-col gap-3"

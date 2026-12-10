@@ -249,16 +249,62 @@ async function refreshAuthTokens(): Promise<AuthTokenResponse> {
   return refreshPromise
 }
 
+/** Binary payload downloaded from an API endpoint, with any server-supplied filename. */
+export interface ApiDownloadResult {
+  blob: Blob
+  filename: string | null
+}
+
 /**
- * Performs one request without retry handling.
+ * Extracts a safe basename from a `Content-Disposition` response header.
+ * Prefers RFC 5987 `filename*` (UTF-8 percent-encoded) over the legacy `filename` parameter.
  *
- * @typeParam T - Expected response body.
+ * @param header - Raw `Content-Disposition` header value, or `null`.
+ * @returns Decoded filename without directory separators, or `null` when absent/invalid.
+ */
+export function parseContentDispositionFilename(header: string | null): string | null {
+  if (!header) {
+    return null
+  }
+  const sanitize = (raw: string): string | null => {
+    const cleaned = raw
+      .replace(/[/\\]/g, '_')
+      .replace(/[\r\n\0]/g, '')
+      .trim()
+    return cleaned.length > 0 ? cleaned : null
+  }
+
+  const extMatch = /filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\r\n]+)/i.exec(header)
+  if (extMatch?.[1]) {
+    try {
+      return sanitize(decodeURIComponent(extMatch[1].trim().replace(/^"(.*)"$/, '$1')))
+    } catch {
+      // Fall through to quoted/unquoted filename parsing.
+    }
+  }
+
+  const quotedMatch = /filename\s*=\s*"((?:\\.|[^"\\])*)"/i.exec(header)
+  if (quotedMatch?.[1]) {
+    return sanitize(quotedMatch[1].replace(/\\(.)/g, '$1'))
+  }
+
+  const plainMatch = /filename\s*=\s*([^;\r\n]+)/i.exec(header)
+  if (plainMatch?.[1]) {
+    return sanitize(plainMatch[1].trim())
+  }
+
+  return null
+}
+
+/**
+ * Performs one request without retry handling, returning the checked `Response`.
+ *
  * @param path - Path relative to {@link API_BASE_URL}.
  * @param init - Fetch options.
- * @returns The parsed response body.
+ * @returns The successful `Response`.
  * @throws {HttpError} When the response status is not 2xx.
  */
-async function rawApiFetch<T>(path: string, init: ApiFetchOptions = {}): Promise<T> {
+async function rawApiResponse(path: string, init: ApiFetchOptions = {}): Promise<Response> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     credentials: 'include',
@@ -283,6 +329,21 @@ async function rawApiFetch<T>(path: string, init: ApiFetchOptions = {}): Promise
     )
   }
 
+  return response
+}
+
+/**
+ * Performs one request without retry handling.
+ *
+ * @typeParam T - Expected response body.
+ * @param path - Path relative to {@link API_BASE_URL}.
+ * @param init - Fetch options.
+ * @returns The parsed response body.
+ * @throws {HttpError} When the response status is not 2xx.
+ */
+async function rawApiFetch<T>(path: string, init: ApiFetchOptions = {}): Promise<T> {
+  const response = await rawApiResponse(path, init)
+
   if (init.responseType === 'void' || response.status === 204) {
     return undefined as T
   }
@@ -303,6 +364,43 @@ async function rawApiFetch<T>(path: string, init: ApiFetchOptions = {}): Promise
     // A 2xx response that isn't JSON (e.g. an SPA/proxy HTML fallback served for
     // a missing endpoint) — surface a clear error instead of a raw SyntaxError.
     throw new HttpError(response.status, 'Invalid JSON response')
+  }
+}
+
+async function rawApiDownload(
+  path: string,
+  init: ApiFetchOptions = {},
+): Promise<ApiDownloadResult> {
+  const response = await rawApiResponse(path, init)
+  const filename = parseContentDispositionFilename(response.headers.get('Content-Disposition'))
+  const blob = await response.blob()
+  return { blob, filename }
+}
+
+/**
+ * Runs an API operation with the shared single-retry 401 refresh flow.
+ */
+async function withUnauthorizedRetry<T>(
+  path: string,
+  init: ApiFetchOptions,
+  execute: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await execute()
+  } catch (error) {
+    const shouldRetry =
+      error instanceof HttpError &&
+      error.type === INVALID_TOKEN_PROBLEM &&
+      init.auth !== false &&
+      init.retryOnUnauthorized !== false &&
+      path !== REFRESH_PATH
+
+    if (!shouldRetry) {
+      throw error
+    }
+
+    await refreshAuthTokens()
+    return execute()
   }
 }
 
@@ -328,21 +426,22 @@ async function rawApiFetch<T>(path: string, init: ApiFetchOptions = {}): Promise
  * @throws {HttpError} When the response status is not 2xx.
  */
 export async function apiFetch<T>(path: string, init: ApiFetchOptions = {}): Promise<T> {
-  try {
-    return await rawApiFetch<T>(path, init)
-  } catch (error) {
-    const shouldRetry =
-      error instanceof HttpError &&
-      error.type === INVALID_TOKEN_PROBLEM &&
-      init.auth !== false &&
-      init.retryOnUnauthorized !== false &&
-      path !== REFRESH_PATH
+  return withUnauthorizedRetry(path, init, () => rawApiFetch<T>(path, init))
+}
 
-    if (!shouldRetry) {
-      throw error
-    }
-
-    await refreshAuthTokens()
-    return rawApiFetch<T>(path, init)
-  }
+/**
+ * Downloads a binary file from the API, returning both the `Blob` and any filename carried in
+ * `Content-Disposition`, with the same credentials, timeout, error parsing and 401 refresh flow as
+ * {@link apiFetch}.
+ *
+ * @param path - Path relative to {@link API_BASE_URL} (e.g. `/activities/{id}/file`).
+ * @param init - Standard `fetch` options plus auth/retry options.
+ * @returns The downloaded blob and parsed filename (or `null`).
+ * @throws {HttpError} When the response status is not 2xx.
+ */
+export async function apiFetchDownload(
+  path: string,
+  init: ApiFetchOptions = {},
+): Promise<ApiDownloadResult> {
+  return withUnauthorizedRetry(path, init, () => rawApiDownload(path, init))
 }

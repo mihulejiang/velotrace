@@ -28,8 +28,8 @@ const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{
   /** VeloCut origin. */
   base: string
-  /** The activity the film is of. */
-  activityId: string
+  /** Optional activity the film is of; used to prioritize and label matching episodes. */
+  activityId?: string | null
   /** The exported film and its file name. */
   film: { blob: Blob; filename: string }
 }>()
@@ -94,10 +94,22 @@ async function send(episode: VelocutEpisode): Promise<void> {
   }
 }
 
-watch(open, (value) => {
-  if (value) void load()
-  else pendingOverwrite.value = null
-})
+const normalizedActivityId = computed(() =>
+  props.activityId ? props.activityId.toLowerCase() : null,
+)
+
+function isThisRide(episode: VelocutEpisode): boolean {
+  return normalizedActivityId.value !== null && episode.activityId === normalizedActivityId.value
+}
+
+watch(
+  open,
+  (value) => {
+    if (value) void load()
+    else pendingOverwrite.value = null
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -128,11 +140,11 @@ watch(open, (value) => {
             <span class="flex min-w-0 flex-col">
               <span class="truncate">{{ ep.title }}</span>
               <span
-                v-if="ep.activityId === activityId || ep.hasFilm"
+                v-if="isThisRide(ep) || ep.hasFilm"
                 class="truncate text-xs text-muted-foreground"
                 >{{
                   [
-                    ep.activityId === activityId ? t('film.velocut.thisRide') : '',
+                    isThisRide(ep) ? t('film.velocut.thisRide') : '',
                     ep.hasFilm ? t('film.velocut.hasFilm') : '',
                   ]
                     .filter(Boolean)

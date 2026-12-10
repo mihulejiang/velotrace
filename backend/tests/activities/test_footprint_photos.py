@@ -191,3 +191,248 @@ def test_import_refuses_an_oversized_batch() -> None:
 def test_blob_route_refuses_a_forged_token() -> None:
     with pytest.raises(core_exceptions.AccessConcealedError):
         service.read_photo_blob(uuid.uuid4(), "forged", thumb=True, storage=_Storage(), db=_Db())  # type: ignore[arg-type]
+
+
+class TestFootprintPhotoProfileTransfer:
+    """Round-trip profile export and restore tests for footprint photos and image blobs."""
+
+    def test_export_and_restore_preserves_records_remaps_activity_and_copies_blobs(self, monkeypatch, tmp_path) -> None:
+        import zipfile
+        from unittest.mock import MagicMock
+
+        from jasil.backends.storage_local import LocalStorage
+
+        import modules.activities.activity.contracts as activity_contracts
+        import modules.activities.activity.footprint_photo_constants as constants
+        import modules.activities.activity.footprint_photo_profile_service as profile_service
+        import modules.users.users_profile.contracts as users_profile_contracts
+        import modules.users.users_profile.utils as profile_utils
+
+        source_user = uuid.uuid4()
+        target_user = uuid.uuid4()
+        old_photo_id = uuid.uuid4()
+        old_activity_id = uuid.uuid4()
+        new_activity_id = uuid.uuid4()
+
+        photo_bytes = _jpeg(800, 600)
+        thumb_bytes = _jpeg(320, 240)
+        src_storage = LocalStorage(tmp_path / "src")
+        src_photo_key = f"{source_user}/orig.jpg"
+        src_thumb_key = f"{source_user}/orig_thumb.jpg"
+        src_storage.save(constants.PHOTO_STORAGE_AREA, src_photo_key, photo_bytes, "image/jpeg")
+        src_storage.save(constants.PHOTO_STORAGE_AREA, src_thumb_key, thumb_bytes, "image/jpeg")
+
+        record = activity_contracts.FootprintPhotoArchiveRecord(
+            id=old_photo_id,
+            activity_id=old_activity_id,
+            latitude=31.2304,
+            longitude=121.4737,
+            taken_at=datetime(2026, 11, 23, 2, 15, 0, tzinfo=UTC),
+            taken_local=datetime(2026, 11, 23, 10, 15, 0),
+            photo_path=src_photo_key,
+            thumb_path=src_thumb_key,
+            source_hash="e" * 64,
+            width=800,
+            height=600,
+            created_at=datetime(2026, 11, 23, 3, 0, 0, tzinfo=UTC),
+        )
+        monkeypatch.setattr(profile_service.footprint_photo_crud, "list_archive_records", lambda uid, db: [record])
+
+        zip_buf = io.BytesIO()
+        export_counts: dict[str, int] = {}
+        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zipf:
+            writer = profile_utils.ZipArchiveWriter(zipf, export_counts)
+            export_ctx = users_profile_contracts.ProfileExportContext(
+                user_id=source_user,
+                db=MagicMock(),
+                storage=src_storage,
+                archive=writer,
+                counts=export_counts,
+                batch_size=50,
+                check_memory=lambda _op: None,
+                check_timeout=lambda: None,
+            )
+            after_export = profile_service.export_profile(export_ctx)
+            assert after_export is not None
+            after_export()
+
+        assert export_counts["footprint_photos"] == 1
+        assert export_counts["footprint_photo_files"] == 2
+
+        dst_storage = LocalStorage(tmp_path / "dst")
+        staged_rows: list[dict[str, object]] = []
+        monkeypatch.setattr(profile_service.footprint_photo_crud, "get_by_source_hash", lambda uid, h, db: None)
+        monkeypatch.setattr(
+            profile_service.footprint_photo_crud,
+            "create",
+            lambda db, **fields: staged_rows.append(fields) or fields,
+        )
+
+        import_counts: dict[str, int] = {}
+        with zipfile.ZipFile(io.BytesIO(zip_buf.getvalue()), "r") as zipf:
+            reader = profile_utils.ZipArchiveReader(
+                zipf,
+                max_json_bytes=16 * 1024 * 1024,
+                max_uncompressed_bytes=64 * 1024 * 1024,
+                max_memory_mb=1024,
+                enable_memory_monitoring=False,
+            )
+            import_ctx = users_profile_contracts.ProfileImportContext(
+                user_id=target_user,
+                db=MagicMock(),
+                storage=dst_storage,
+                archive=reader,
+                counts=import_counts,
+                ids={"activities": {old_activity_id: new_activity_id}},
+                batch_size=50,
+                check_memory=lambda _op: None,
+                check_timeout=lambda: None,
+                check_activity_count=lambda _n: None,
+            )
+            after_import = profile_service.restore_profile(import_ctx)
+            assert after_import is not None
+            after_import()
+
+        assert import_counts["footprint_photos"] == 1
+        assert import_counts["footprint_photo_files"] == 2
+        assert len(staged_rows) == 1
+        restored = staged_rows[0]
+        assert restored["user_id"] == target_user
+        assert restored["activity_id"] == new_activity_id
+        assert restored["latitude"] == pytest.approx(31.2304)
+        assert restored["longitude"] == pytest.approx(121.4737)
+        assert restored["source_hash"] == "e" * 64
+        assert restored["width"] == 800
+        assert restored["height"] == 600
+        assert restored["photo_path"] != src_photo_key
+        assert str(restored["photo_path"]).startswith(f"{target_user}/")
+        assert dst_storage.get(constants.PHOTO_STORAGE_AREA, str(restored["photo_path"])) == photo_bytes
+        assert dst_storage.get(constants.PHOTO_STORAGE_AREA, str(restored["thumb_path"])) == thumb_bytes
+
+    def test_restore_handles_legacy_archive_without_footprint_photos_section(self) -> None:
+        import zipfile
+        from unittest.mock import MagicMock
+
+        import modules.activities.activity.footprint_photo_profile_service as profile_service
+        import modules.users.users_profile.contracts as users_profile_contracts
+        import modules.users.users_profile.utils as profile_utils
+
+        zip_buf = io.BytesIO()
+        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zipf:
+            zipf.writestr("data/activities.json", "[]")
+
+        counts: dict[str, int] = {}
+        with zipfile.ZipFile(io.BytesIO(zip_buf.getvalue()), "r") as zipf:
+            reader = profile_utils.ZipArchiveReader(
+                zipf,
+                max_json_bytes=16 * 1024 * 1024,
+                max_uncompressed_bytes=64 * 1024 * 1024,
+                max_memory_mb=1024,
+                enable_memory_monitoring=False,
+            )
+            ctx = users_profile_contracts.ProfileImportContext(
+                user_id=uuid.uuid4(),
+                db=MagicMock(),
+                storage=MagicMock(),
+                archive=reader,
+                counts=counts,
+                ids={},
+                batch_size=50,
+                check_memory=lambda _op: None,
+                check_timeout=lambda: None,
+                check_activity_count=lambda _n: None,
+            )
+            assert profile_service.restore_profile(ctx) is None
+
+        assert counts["footprint_photos"] == 0
+        assert counts["footprint_photo_files"] == 0
+
+    def test_restore_skips_duplicate_source_hash_and_regenerates_missing_thumb(self, monkeypatch, tmp_path) -> None:
+        import zipfile
+        from unittest.mock import MagicMock
+
+        from jasil.backends.storage_local import LocalStorage
+
+        import modules.activities.activity.footprint_photo_constants as constants
+        import modules.activities.activity.footprint_photo_profile_service as profile_service
+        import modules.users.users_profile.contracts as users_profile_contracts
+        import modules.users.users_profile.utils as profile_utils
+
+        user_id = uuid.uuid4()
+        dup_id = uuid.uuid4()
+        fresh_id = uuid.uuid4()
+        photo_bytes = _jpeg(900, 600)
+
+        zip_buf = io.BytesIO()
+        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zipf:
+            zipf.writestr(
+                constants.PROFILE_ARCHIVE_PATH,
+                json.dumps(
+                    [
+                        {
+                            "id": str(dup_id),
+                            "latitude": 39.9,
+                            "longitude": 116.3,
+                            "photo_path": "old/dup.jpg",
+                            "thumb_path": "old/dup_thumb.jpg",
+                            "source_hash": "1" * 64,
+                        },
+                        {
+                            "id": str(fresh_id),
+                            "latitude": 39.91,
+                            "longitude": 116.31,
+                            "photo_path": "old/fresh.jpg",
+                            "thumb_path": "old/fresh_thumb.jpg",
+                            "source_hash": "2" * 64,
+                        },
+                    ]
+                ),
+            )
+            # Only the full photo is archived; the thumbnail is missing and should be rebuilt.
+            zipf.writestr(f"{constants.PROFILE_ARCHIVE_FOLDER}{fresh_id}.jpg", photo_bytes)
+
+        dst_storage = LocalStorage(tmp_path / "dst")
+        staged_rows: list[dict[str, object]] = []
+        monkeypatch.setattr(
+            profile_service.footprint_photo_crud,
+            "get_by_source_hash",
+            lambda uid, h, db: object() if h == "1" * 64 else None,
+        )
+        monkeypatch.setattr(
+            profile_service.footprint_photo_crud,
+            "create",
+            lambda db, **fields: staged_rows.append(fields) or fields,
+        )
+
+        counts: dict[str, int] = {}
+        with zipfile.ZipFile(io.BytesIO(zip_buf.getvalue()), "r") as zipf:
+            reader = profile_utils.ZipArchiveReader(
+                zipf,
+                max_json_bytes=16 * 1024 * 1024,
+                max_uncompressed_bytes=64 * 1024 * 1024,
+                max_memory_mb=1024,
+                enable_memory_monitoring=False,
+            )
+            ctx = users_profile_contracts.ProfileImportContext(
+                user_id=user_id,
+                db=MagicMock(),
+                storage=dst_storage,
+                archive=reader,
+                counts=counts,
+                ids={},
+                batch_size=50,
+                check_memory=lambda _op: None,
+                check_timeout=lambda: None,
+                check_activity_count=lambda _n: None,
+            )
+            after_import = profile_service.restore_profile(ctx)
+            assert after_import is not None
+            after_import()
+
+        assert counts["footprint_photos"] == 1
+        assert counts["footprint_photo_files"] == 2
+        assert len(staged_rows) == 1
+        rebuilt_thumb = dst_storage.get(constants.PHOTO_STORAGE_AREA, str(staged_rows[0]["thumb_path"]))
+        assert rebuilt_thumb is not None
+        with Image.open(io.BytesIO(rebuilt_thumb)) as thumb_img:
+            assert max(thumb_img.size) == 320

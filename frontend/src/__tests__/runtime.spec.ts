@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  buildVelocutActivityAppPath,
   getApiBaseUrl,
   getBackendAssetUrl,
   getVelocutActivityUrl,
   getVelocutUrl,
+  hasDesktopVelocutInstalled,
   hasSignIn,
+  openDesktopVelocut,
   refreshDesktopStatus,
+  wakeVelocutAndWait,
 } from '@/services/runtime'
 
 describe('runtime backend configuration', () => {
@@ -58,6 +62,7 @@ describe('runtime VeloCut configuration', () => {
   })
 
   afterEach(() => {
+    window.velotraceDesktop = undefined
     vi.unstubAllGlobals()
   })
 
@@ -102,6 +107,48 @@ describe('runtime VeloCut configuration', () => {
 
     expect(await refreshDesktopStatus()).toBeNull()
     expect(getVelocutUrl()).toBeNull()
+  })
+
+  it('builds the in-app activity path for cold-start launch', () => {
+    expect(buildVelocutActivityAppPath('3f2a/x')).toBe('/?velotrace_activity=3f2a%2Fx')
+  })
+
+  it('reports installed desktop VeloCut only in desktop mode via the preload bridge', async () => {
+    const hasVeloCutInstalled = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+    const openVeloCut = vi.fn<(path: string) => Promise<boolean>>().mockResolvedValue(true)
+    window.velotraceDesktop = { hasVeloCutInstalled, openVeloCut }
+
+    expect(await hasDesktopVelocutInstalled()).toBe(false)
+    expect(await openDesktopVelocut('/?velotrace_activity=1')).toBe(false)
+
+    window.env = { DESKTOP: '1' }
+    expect(await hasDesktopVelocutInstalled()).toBe(true)
+    expect(await openDesktopVelocut('/?velotrace_activity=1')).toBe(true)
+    expect(openVeloCut).toHaveBeenCalledWith('/?velotrace_activity=1')
+  })
+
+  it('cold-starts VeloCut and polls desktop status until its bridge comes online', async () => {
+    window.env = { DESKTOP: '1', VELOTRACE_HOST: 'http://127.0.0.1:9876' }
+    const openVeloCut = vi.fn<(path: string) => Promise<boolean>>().mockResolvedValue(true)
+    window.velotraceDesktop = {
+      hasVeloCutInstalled: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+      openVeloCut,
+    }
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ready: true, velocut_url: null }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ready: true, velocut_url: 'http://127.0.0.1:8765/' }), {
+          status: 200,
+        }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const resolved = await wakeVelocutAndWait('/', 500, 1)
+    expect(openVeloCut).toHaveBeenCalledWith('/')
+    expect(resolved).toBe('http://127.0.0.1:8765')
   })
 })
 

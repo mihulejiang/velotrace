@@ -53,6 +53,13 @@ describe('ActivityEditDialog name', () => {
     expect(wrapper.text()).toContain(i18n.global.t('activities.edit.nameRequired'))
     expect(apiFetch).not.toHaveBeenCalled()
   })
+
+  it('allows activity names up to 250 characters matching the backend schema', async () => {
+    const wrapper = await openDialog()
+    const name = wrapper.find('input')
+
+    expect(name.attributes('maxlength')).toBe('250')
+  })
 })
 
 describe('ActivityEditDialog from a list row', () => {

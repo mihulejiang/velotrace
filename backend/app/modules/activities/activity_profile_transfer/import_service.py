@@ -45,6 +45,8 @@ def restore_profile(ctx: users_profile_contracts.ProfileImportContext) -> users_
 
     ctx.check_timeout()
     activities_id_mapping = _restore_activities(ctx, ctx.ids.get(gear_constants.PROFILE_ARCHIVE_KEY, {}))
+    if activities_id_mapping:
+        ctx.ids[constants.PROFILE_ARCHIVE_KEY] = activities_id_mapping
 
     folders = (constants.ACTIVITY_FILES_FOLDER, constants.ACTIVITY_MEDIA_FOLDER)
     if not any(name.startswith(folders) for name in ctx.archive.names):

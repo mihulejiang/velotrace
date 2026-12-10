@@ -239,7 +239,7 @@ async function submit(): Promise<void> {
             :aria-describedby="describedBy"
             :aria-invalid="invalid"
             class="w-full"
-            :maxlength="45"
+            :maxlength="250"
             :disabled="isSaving"
             @blur="nameTouched = true"
           />

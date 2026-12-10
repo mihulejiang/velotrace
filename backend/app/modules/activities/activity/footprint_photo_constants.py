@@ -16,3 +16,9 @@ THUMB_MAX_DIMENSION = 320
 
 #: Most photos returned for one heatmap view, newest first.
 MAX_LISTED_PHOTOS = 5000
+
+#: Section key, JSON entry and blob folder in a profile archive.
+PROFILE_ARCHIVE_KEY = "footprint_photos"
+PROFILE_ARCHIVE_PATH = "data/footprint_photos.json"
+PROFILE_ARCHIVE_FOLDER = "footprint_photos/"
+PROFILE_ARCHIVE_FILES_COUNT_KEY = "footprint_photo_files"

@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ActivityDto, ActivityLapDto, ActivityStreamDto } from '@/features/activities/types'
 
-import { apiFetch } from '@/services/http'
+import { apiFetch, apiFetchDownload } from '@/services/http'
 import { queryKeys } from '@/services/queryKeys'
 import {
   deleteActivity,
+  downloadActivityFile,
   editActivity,
   fetchActivity,
   fetchActivityDetail,
@@ -41,7 +42,11 @@ vi.mock('@/services/http', () => {
       this.name = 'HttpError'
     }
   }
-  return { apiFetch: vi.fn<typeof apiFetch>(), HttpError }
+  return {
+    apiFetch: vi.fn<typeof apiFetch>(),
+    apiFetchDownload: vi.fn<typeof apiFetchDownload>(),
+    HttpError,
+  }
 })
 
 const activityDto: ActivityDto = {
@@ -63,6 +68,7 @@ const activityDto: ActivityDto = {
 
 beforeEach(() => {
   vi.mocked(apiFetch).mockReset()
+  vi.mocked(apiFetchDownload).mockReset()
 })
 
 describe('mapActivity', () => {
@@ -948,5 +954,44 @@ describe('conditional activity writes', () => {
 
   it('maps the version off the wire so it can be echoed back', async () => {
     expect(mapActivity({ ...activityDto, version: 9 }).version).toBe(9)
+  })
+})
+
+describe('gear filter and activity file download', () => {
+  it('passes gear_id when filtering activities by gear', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({ items: [], total: 0 })
+    const gearId = '11111111-1111-4111-8111-111111111111'
+
+    await fetchUserActivitiesPage({
+      userId: userUuid(7),
+      page: 1,
+      numRecords: 25,
+      filters: {
+        type: null,
+        gearId,
+        startDate: null,
+        endDate: null,
+        nameSearch: null,
+      },
+      sortBy: 'start_time',
+      sortOrder: 'desc',
+    })
+
+    const url = vi.mocked(apiFetch).mock.calls[0]?.[0] as string
+    const params = new URLSearchParams(url.split('?')[1])
+    expect(params.get('gear_id')).toBe(gearId)
+  })
+
+  it('downloads an activity file from /activities/{id}/file', async () => {
+    const expected = { blob: new Blob(['fit']), filename: 'ride.fit' }
+    vi.mocked(apiFetchDownload).mockResolvedValueOnce(expected)
+
+    const result = await downloadActivityFile(ACTIVITY_ID)
+
+    expect(apiFetchDownload).toHaveBeenCalledWith(
+      `/activities/${ACTIVITY_ID}/file`,
+      expect.objectContaining({ timeoutMs: 120_000 }),
+    )
+    expect(result).toBe(expected)
   })
 })

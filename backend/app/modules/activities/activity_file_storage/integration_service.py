@@ -9,8 +9,8 @@ the API node's filesystem.
 
 The database stores no key for these files: the key is derived from the activity
 id plus one of the known source extensions, so reads/deletes probe those
-extensions rather than reading a column. There is no servable URL — the retained
-file is only consumed in-process (profile export) and on cleanup, never served.
+extensions rather than reading a column. Retained files are consumed by profile
+export, owner download and deletion cleanup.
 """
 
 import uuid
@@ -108,12 +108,4 @@ def get_activity_file(
         A ``(key, data)`` tuple for the first stored extension found, or ``None``
         when the activity has no retained source file.
     """
-    for extension in activity_file_storage_files.STORED_EXTENSIONS:
-        key = activity_file_storage_files.activity_file_key(activity_id, extension)
-        data = storage.get(
-            activity_file_storage_constants.ACTIVITY_FILE_STORAGE_AREA,
-            activity_file_storage_files.processed_storage_key(key),
-        )
-        if data is not None:
-            return key, data
-    return None
+    return activity_file_storage_files.read_activity_file(activity_id, storage)
