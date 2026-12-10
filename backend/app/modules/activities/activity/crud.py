@@ -1365,6 +1365,31 @@ def replace_activity_thumbnail_keys(changes: Sequence[tuple[uuid.UUID, str, str]
     db.flush()
 
 
+def rewrite_average_speed_from_timer_time(activity_ids: Sequence[uuid.UUID], db: Session) -> None:
+    """Stage each activity's average speed as its distance over its timer (moving) time.
+
+    A Core ``UPDATE`` that leaves ``version`` alone: the value is derived, not a user edit. Activities with no timer
+    time or no stored average speed are left as they are; the caller commits.
+
+    Args:
+        activity_ids: The activities to rewrite.
+        db: Database session.
+    """
+    if not activity_ids:
+        return
+    activity = activity_models.Activity
+    db.execute(
+        sa_update(activity)
+        .where(
+            activity.id.in_(activity_ids),
+            activity.total_timer_time > 0,
+            activity.average_speed.isnot(None),
+        )
+        .values(average_speed=activity.distance / activity.total_timer_time)
+    )
+    db.flush()
+
+
 def get_activities_without_thumbnail(
     db: Session,
     *,

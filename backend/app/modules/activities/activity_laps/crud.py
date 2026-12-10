@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 
 from sqlalchemy import func, select
+from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
 import modules.activities.activity_laps.models as activity_laps_models
@@ -104,4 +105,27 @@ def create_activity_laps(
     laps = [activity_laps_serializers.to_orm(lap, activity_id) for lap in activity_laps]
 
     db.add_all(laps)
+    db.flush()
+
+
+def rewrite_lap_average_speed_from_timer_time(activity_ids: Sequence[uuid.UUID], db: Session) -> None:
+    """Stage each lap's average speed and pace as its distance over its timer time.
+
+    Laps with no timer time or no distance are left as they are; the caller commits.
+
+    Args:
+        activity_ids: The activities whose laps to rewrite.
+        db: Database session.
+    """
+    if not activity_ids:
+        return
+    lap = activity_laps_models.ActivityLaps
+    db.execute(
+        sa_update(lap)
+        .where(lap.activity_id.in_(activity_ids), lap.total_timer_time > 0, lap.total_distance > 0)
+        .values(
+            enhanced_avg_speed=lap.total_distance / lap.total_timer_time,
+            enhanced_avg_pace=lap.total_timer_time / lap.total_distance,
+        )
+    )
     db.flush()

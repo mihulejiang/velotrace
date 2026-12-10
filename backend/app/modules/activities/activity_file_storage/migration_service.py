@@ -7,3 +7,4 @@ ACTIVITY_FILE_STORAGE_AREA = activity_file_storage_constants.ACTIVITY_FILE_STORA
 STORED_EXTENSIONS = activity_file_storage_files.STORED_EXTENSIONS
 activity_file_key = activity_file_storage_files.activity_file_key
 processed_storage_key = activity_file_storage_files.processed_storage_key
+activity_id_of_processed_key = activity_file_storage_files.activity_id_of_processed_key

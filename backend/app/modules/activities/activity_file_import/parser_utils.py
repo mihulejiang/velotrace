@@ -412,8 +412,8 @@ def _compute_lap_metrics(
         cad: Full cadence stream.
         vel: Full velocity stream.
         measured_vel_indices: Positions in the velocity stream of samples that are
-            real measurements; average and max speed ignore the others. ``None``
-            treats every sample as measured.
+            real measurements; max speed ignores the others. ``None`` treats every
+            sample as measured.
 
     Returns:
         Dict with all computed lap metrics.
@@ -445,11 +445,14 @@ def _compute_lap_metrics(
             "cad",
         )
 
-    avg_speed, max_speed = None, None
-    # Placeholder samples (a segment's first point) are not speeds, so neither average nor max sees them.
+    elapsed = (_parse_utc(end_time) - _parse_utc(start_time)).total_seconds()
+
+    # Distance over time: a plain mean of the speed samples would overweight densely sampled stretches.
+    avg_speed = total_distance * 1000 / elapsed if elapsed > 0 else None
+    max_speed = None
+    # Placeholder samples (a segment's first point) are not speeds, so the max does not see them.
     measured_vel = measured_speed_samples(vel.waypoints, measured_vel_indices, lap_vel_indices)
     if measured_vel:
-        avg_speed, _ = activities_computation.calculate_avg_and_max(measured_vel, "vel")
         max_speed = activities_computation.calculate_robust_max([waypoint["vel"] for waypoint in measured_vel])
 
     avg_power, max_power, norm_power = None, None, None
@@ -459,8 +462,6 @@ def _compute_lap_metrics(
             "power",
         )
         norm_power = activities_computation.calculate_np(lap_power)
-
-    elapsed = (_parse_utc(end_time) - _parse_utc(start_time)).total_seconds()
 
     return {
         "start_time": start_time,

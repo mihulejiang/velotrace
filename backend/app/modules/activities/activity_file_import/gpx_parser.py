@@ -426,10 +426,10 @@ def _compute_derived_metrics(
             state.cad_waypoints = activities_computation.double_cadence_waypoints(state.cad_waypoints)
 
     if state.vel_waypoints:
-        state.avg_speed, state.max_speed = activities_computation.calculate_avg_and_max(
-            state.vel_waypoints,
-            "vel",
-        )
+        # Distance over moving time, like pace: a plain mean of the samples would overweight
+        # whatever stretch the recorder sampled most often.
+        timer_time = state.effective_timer_time()
+        state.avg_speed = state.distance / timer_time if timer_time > 0 else 0
         state.max_speed = activities_computation.calculate_robust_max(
             [
                 waypoint["vel"]
