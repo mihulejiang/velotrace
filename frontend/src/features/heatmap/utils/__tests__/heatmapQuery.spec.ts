@@ -50,10 +50,16 @@ describe('heatmap URL state', () => {
     expect(heatmapStateFromQuery({ mode: 'lines3d' }, BASEMAPS)).toEqual(state)
   })
 
+  it('keeps the photo gallery view in the URL', () => {
+    const state = { ...DEFAULT_HEATMAP_STATE, view: 'gallery' as const }
+    expect(heatmapStateToQuery(state)).toEqual({ view: 'gallery' })
+    expect(heatmapStateFromQuery({ view: 'gallery' }, BASEMAPS)).toEqual(state)
+  })
+
   it('ignores unknown or malformed values', () => {
     expect(
       heatmapStateFromQuery(
-        { sport: 'ski', range: 'decade', from: 'yesterday', mode: '3d', map: 'mars' },
+        { sport: 'ski', range: 'decade', from: 'yesterday', mode: '3d', map: 'mars', view: 'x' },
         BASEMAPS,
       ),
     ).toEqual(DEFAULT_HEATMAP_STATE)

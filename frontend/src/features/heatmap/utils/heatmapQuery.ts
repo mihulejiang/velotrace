@@ -11,6 +11,9 @@ import type { HeatmapDatePreset } from './dateRange'
  */
 export type HeatmapRenderMode = 'points' | 'lines' | 'lines3d'
 
+/** What the side panel shows: the rides' totals and list, or the photos grouped into a gallery. */
+export type HeatmapPanelView = 'tracks' | 'gallery'
+
 /** The heatmap view state that lives in the URL, so a view can be shared or returned to. */
 export interface HeatmapUrlState {
   sport: HeatmapSportFilter
@@ -21,6 +24,7 @@ export interface HeatmapUrlState {
   to: string
   mode: HeatmapRenderMode
   basemap: string
+  view: HeatmapPanelView
 }
 
 export const DEFAULT_HEATMAP_STATE: HeatmapUrlState = {
@@ -31,11 +35,13 @@ export const DEFAULT_HEATMAP_STATE: HeatmapUrlState = {
   to: '',
   mode: 'points',
   basemap: 'dark',
+  view: 'tracks',
 }
 
 const SPORTS: readonly HeatmapSportFilter[] = ['', 'bike', 'run', 'walk', 'hike', 'swim']
 const RANGES: readonly HeatmapDatePreset[] = ['all', 'year', '90d', '30d', 'custom']
 const MODES: readonly HeatmapRenderMode[] = ['points', 'lines', 'lines3d']
+const VIEWS: readonly HeatmapPanelView[] = ['tracks', 'gallery']
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 function scalar(value: unknown): string {
@@ -69,6 +75,7 @@ export function heatmapStateFromQuery(
     to: ISO_DATE.test(to) ? to : '',
     mode: oneOf(scalar(query.mode), MODES, d.mode),
     basemap: oneOf(scalar(query.map), basemaps, d.basemap),
+    view: oneOf(scalar(query.view), VIEWS, d.view),
   }
 }
 
@@ -91,5 +98,6 @@ export function heatmapStateToQuery(state: HeatmapUrlState): LocationQueryRaw {
   }
   if (state.mode !== d.mode) query.mode = state.mode
   if (state.basemap !== d.basemap) query.map = state.basemap
+  if (state.view !== d.view) query.view = state.view
   return query
 }

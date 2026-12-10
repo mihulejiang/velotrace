@@ -438,6 +438,41 @@
       "legendTitle": "Rides along here",
       "legendHint": "Warmer colours = ridden more often; the busiest stretches glow. Drag the compass, or right-drag / Ctrl-drag, to rotate and tilt.",
       "hovered": "{count} rides"
+    },
+    "view": {
+      "label": "Panel",
+      "tracks": "Tracks",
+      "gallery": "Gallery"
+    },
+    "sections": {
+      "summary": "Summary",
+      "display": "Display",
+      "photos": "Photos"
+    },
+    "gallery": {
+      "byPlace": "By place",
+      "byRide": "By ride",
+      "byMonth": "By month",
+      "groupingLabel": "Group photos",
+      "photos": "Photos",
+      "places": "Places",
+      "ridesWithPhotos": "Rides with photos",
+      "distance": "Distance",
+      "photoCount": "{count} photo | {count} photos",
+      "backPlace": "All places",
+      "backRide": "All rides",
+      "backMonth": "All months",
+      "rideRecords": "Rides",
+      "noRide": "Not on a ride",
+      "untitledRide": "Untitled ride",
+      "unnamedPlace": "Unnamed place",
+      "noTime": "No capture time",
+      "showMore": "Show more",
+      "open": "Open in gallery",
+      "emptyTitle": "No geotagged photos in this period",
+      "emptyDescription": "Import photos taken on your rides and they are sorted by place here.",
+      "error": "Could not load photos.",
+      "truncated": "Only the latest {count} photos are shown; narrow the date range to see earlier ones."
     }
   },
   "track": {

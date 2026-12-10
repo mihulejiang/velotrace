@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
+import type { RoutePlace } from '@/features/activities/utils/routePlaces'
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 import { detectBeats, filmBeats } from '../filmAudio'
 import { dayPart, hookSuggestions, season, titleSuggestions, type CopyFacts } from '../filmCopy'
 import { DEFAULT_FILM_EDITS, parseFilmEdits } from '../filmEdits'
 import { detectFilmEvents, type FilmEvent } from '../filmEvents'
-import { buildFilmPlaces, distinctPlaces, placeAtDistance, type RoutePlace } from '../filmPlaces'
+import { buildFilmPlaces, distinctPlaces, placeAtDistance } from '../filmPlaces'
 import {
   buildFilmScript,
   nearestBeat,
@@ -237,12 +238,47 @@ describe('templates and edits', () => {
 
 describe('places', () => {
   const pts: RoutePlace[] = [
-    { distanceM: 0, locality: '北京市', sublocality: '海淀区', region: null },
-    { distanceM: 1000, locality: '北京市', sublocality: '海淀区', region: null },
-    { distanceM: 2000, locality: '北京市', sublocality: null, region: null },
-    { distanceM: 3000, locality: '北京市', sublocality: '石景山区', region: null },
-    { distanceM: 4000, locality: null, sublocality: null, region: null },
-    { distanceM: 5000, locality: '北京市', sublocality: '海淀区', region: null },
+    {
+      distanceM: 0,
+      latitude: 0,
+      longitude: 0,
+      locality: '北京市',
+      sublocality: '海淀区',
+      region: null,
+    },
+    {
+      distanceM: 1000,
+      latitude: 0,
+      longitude: 0,
+      locality: '北京市',
+      sublocality: '海淀区',
+      region: null,
+    },
+    {
+      distanceM: 2000,
+      latitude: 0,
+      longitude: 0,
+      locality: '北京市',
+      sublocality: null,
+      region: null,
+    },
+    {
+      distanceM: 3000,
+      latitude: 0,
+      longitude: 0,
+      locality: '北京市',
+      sublocality: '石景山区',
+      region: null,
+    },
+    { distanceM: 4000, latitude: 0, longitude: 0, locality: null, sublocality: null, region: null },
+    {
+      distanceM: 5000,
+      latitude: 0,
+      longitude: 0,
+      locality: '北京市',
+      sublocality: '海淀区',
+      region: null,
+    },
   ]
 
   it('makes a card where the route enters a new place, not at the start', () => {

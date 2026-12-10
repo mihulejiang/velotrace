@@ -10,7 +10,8 @@ const props = withDefaults(
     options: ReadonlyArray<SegmentedOption<T>>
     /** Accessible name for the group. */
     label: string
-    size?: 'sm' | 'md'
+    /** `xs` packs a toolbar row: smaller side padding and icon gap than `sm`. */
+    size?: 'xs' | 'sm' | 'md'
     /** Stretch the segments to fill the available width. */
     block?: boolean
     class?: HTMLAttributes['class']
@@ -45,8 +46,12 @@ const SPRING = { type: 'spring', bounce: 0.28, duration: 0.5 } as const
       :aria-pressed="model === option.value"
       :class="
         cn(
-          'relative isolate inline-flex items-center justify-center gap-1.5 rounded-full font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-          size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-8 px-3.5 text-meta',
+          'relative isolate inline-flex items-center justify-center rounded-full font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+          size === 'xs'
+            ? 'h-7 gap-1 px-1.5 text-xs'
+            : size === 'sm'
+              ? 'h-7 gap-1.5 px-2.5 text-xs'
+              : 'h-8 gap-1.5 px-3.5 text-meta',
           block && 'flex-1',
           model === option.value
             ? 'text-primary-foreground'
