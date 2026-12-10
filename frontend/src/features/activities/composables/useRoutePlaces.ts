@@ -1,6 +1,8 @@
 import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 
+import { queryKeys } from '@/services/queryKeys'
+
 import { fetchRoutePlaces } from '../services/routePlaces'
 
 /** Requests made while some places are still missing, before giving up for this visit. */
@@ -20,7 +22,7 @@ export function useRoutePlaces(
 ) {
   const attempts = ref(0)
   const query = useQuery({
-    queryKey: computed(() => ['film', 'routePlaces', toValue(activityId)]),
+    queryKey: computed(() => queryKeys.activities.routePlaces(toValue(activityId))),
     queryFn: async ({ signal }) => {
       attempts.value += 1
       return fetchRoutePlaces(toValue(activityId)!, signal)

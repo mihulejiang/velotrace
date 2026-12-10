@@ -1,17 +1,6 @@
+import { placeLabel, placeName, type RoutePlace } from '@/features/activities/utils/routePlaces'
+
 import type { FilmPlace } from './filmScript'
-
-/** A sampled route point and the place it lies in, as the route-places API returns it. */
-export interface RoutePlace {
-  distanceM: number
-  locality: string | null
-  sublocality: string | null
-  region: string | null
-}
-
-/** The most specific name of a point: district, else town or city. */
-export function placeName(p: RoutePlace): string | null {
-  return p.sublocality?.trim() || p.locality?.trim() || null
-}
 
 /**
  * Place cards: one where the route enters a district or town it was not in at the previous point.
@@ -28,11 +17,7 @@ export function buildFilmPlaces(places: readonly RoutePlace[]): FilmPlace[] {
     const name = placeName(p)
     if (!name) return
     if (i > 0 && current !== null && name !== current) {
-      const label =
-        p.sublocality && p.locality && p.locality !== p.sublocality
-          ? `${p.locality} · ${name}`
-          : name
-      cards.push({ distanceM: p.distanceM, label })
+      cards.push({ distanceM: p.distanceM, label: placeLabel(p)! })
     }
     current = name
   })

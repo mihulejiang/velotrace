@@ -201,6 +201,8 @@ export const queryKeys = {
       ['activities', 'summary', 'power-curve', window] as const,
     /** One ride's best average power per duration. */
     activityPowerCurve: (id: string) => ['activities', 'detail', id, 'power-curve'] as const,
+    /** Place names along one ride's route (ride film place cards, heatmap photo places). */
+    routePlaces: (id: string | null) => ['activities', 'detail', id, 'route-places'] as const,
     /**
      * Aggregated GPS tracks for the `/heatmap` view. Under the `activities`
      * prefix so an `all()` invalidation after an upload/delete refetches it.

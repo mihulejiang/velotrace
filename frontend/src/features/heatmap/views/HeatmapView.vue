@@ -4,12 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import {
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Ellipsis,
   ExternalLink,
   Flame,
   Grid3x3,
-  ImagePlus,
   Images,
   Pause,
   Play,
@@ -77,6 +77,7 @@ import {
   formatSummaryElevation,
 } from '@/features/summary/utils/summaryFormat'
 import { useQueryClient } from '@tanstack/vue-query'
+import HeatmapGallery from '../components/HeatmapGallery.vue'
 import PhotoImportDialog from '../components/PhotoImportDialog.vue'
 import PhotoLightbox from '../components/PhotoLightbox.vue'
 import HeatmapTimeline from '../components/HeatmapTimeline.vue'
@@ -85,6 +86,7 @@ import {
   useFootprintPhotosQuery,
   useHeatmapQuery,
 } from '../composables/useHeatmapQuery'
+import { usePhotoGallery } from '../composables/usePhotoGallery'
 import { squareToGeoJson, tileBounds, tilesToGeoJson } from '../utils/explorerTiles'
 import {
   buildHeatTraces,
@@ -100,6 +102,7 @@ import { resolveHeatmapRange, type HeatmapDatePreset } from '../utils/dateRange'
 import {
   heatmapStateFromQuery,
   heatmapStateToQuery,
+  type HeatmapPanelView,
   type HeatmapRenderMode,
 } from '../utils/heatmapQuery'
 import { useRouteQueryReplacement } from '@/composables/useRouteQuery'
@@ -127,6 +130,9 @@ const customEnd = ref(initial.to)
 
 const renderMode = ref<RenderMode>(initial.mode)
 const basemap = ref<BasemapId>(initial.basemap as BasemapId)
+/** Side panel: the rides (totals, display, list) or the photo gallery. */
+const panelView = ref<HeatmapPanelView>(initial.view)
+const inGallery = computed(() => panelView.value === 'gallery')
 
 useRouteQueryReplacement(
   computed(() =>
@@ -139,6 +145,7 @@ useRouteQueryReplacement(
       to: customEnd.value,
       mode: renderMode.value,
       basemap: basemap.value,
+      view: panelView.value,
     }),
   ),
 )
@@ -218,6 +225,10 @@ const renderModeOptions = computed(() =>
     icon: RENDER_MODE_ICONS[m.value],
   })),
 )
+const panelViewOptions = computed(() => [
+  { value: 'tracks' as const, label: t('activities.heatmap.view.tracks'), icon: Route },
+  { value: 'gallery' as const, label: t('activities.heatmap.view.gallery'), icon: Images },
+])
 const dateOptions = computed(() =>
   DATE_CHIPS.map((c) => ({ value: c.value, label: t(c.labelKey) })),
 )
@@ -292,7 +303,7 @@ function tracksPadding(): { top: number; bottom: number; left: number; right: nu
     // Phones: clear the status bar and title, the tool strip on the right, and the bottom nav
     // with the collapsed sheet (totals + timeline) above it.
     top: isDesktop.value ? 72 : 110,
-    bottom: isDesktop.value ? 48 : 280,
+    bottom: isDesktop.value ? 48 : inGallery.value ? 470 : 280,
     left: isDesktop.value ? 48 : 28,
     right: panelOverMap.value ? 360 : isDesktop.value ? 48 : 68,
   }
@@ -325,21 +336,25 @@ function focusTrack(tr: HeatmapTrack): void {
   fitAllTracks([tr])
 }
 
+/** Rides drawn on top: the selected ride, or in the gallery the selected group's rides. */
+const highlightedTracks = computed<HeatmapTrack[]>(() => {
+  if (!inGallery.value) return selectedTrack.value ? [selectedTrack.value] : []
+  const group = gallery.selectedGroup.value
+  if (!group) return []
+  const ids = new Set(group.activityIds)
+  return tracks.value.filter((tr) => ids.has(tr.id))
+})
+
 function syncSelectedLayer(): void {
   if (!map || !styleReady) return
-  const sel = selectedTrack.value
   const src = map.getSource('heatmap-selected') as GeoJSONSource | undefined
   const geo: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
     type: 'FeatureCollection',
-    features: sel
-      ? [
-          {
-            type: 'Feature',
-            properties: {},
-            geometry: { type: 'LineString', coordinates: sel.points },
-          },
-        ]
-      : [],
+    features: highlightedTracks.value.map((tr) => ({
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'LineString', coordinates: tr.points },
+    })),
   }
   src?.setData(geo)
 }
@@ -598,6 +613,8 @@ function applyRenderPaint(): void {
   // Only line mode draws the brand-coloured tracks; the other modes keep them as a click target.
   const lines = renderMode.value === 'lines'
   const brand = themeToken('--primary')
+  // The gallery puts the photos first: the rides fade back, further when a group is picked.
+  const fade = !inGallery.value ? 1 : gallery.selectedGroup.value ? 0.25 : 0.45
   if (map.getLayer('footprint-dots')) map.setPaintProperty('footprint-dots', 'circle-color', brand)
   if (map.getLayer('heatmap-tracks-glow')) {
     map.setPaintProperty('heatmap-tracks-glow', 'line-color', brand)
@@ -621,11 +638,11 @@ function applyRenderPaint(): void {
         [17, 3.5 * size],
       ]),
     )
-    map.setPaintProperty('footprint-dots', 'circle-opacity', dotOpacity.value)
+    map.setPaintProperty('footprint-dots', 'circle-opacity', dotOpacity.value * fade)
   }
   if (map.getLayer('heatmap-tracks-glow')) {
     map.setLayoutProperty('heatmap-tracks-glow', 'visibility', lines ? 'visible' : 'none')
-    map.setPaintProperty('heatmap-tracks-glow', 'line-opacity', 0.12)
+    map.setPaintProperty('heatmap-tracks-glow', 'line-opacity', 0.12 * fade)
   }
   if (map.getLayer('heatmap-tracks-core')) {
     // Always laid out so a click still picks a track; transparent (a wide hit
@@ -642,7 +659,7 @@ function applyRenderPaint(): void {
             [15, 3.5],
           ]),
     )
-    map.setPaintProperty('heatmap-tracks-core', 'line-opacity', lines ? 0.4 : 0)
+    map.setPaintProperty('heatmap-tracks-core', 'line-opacity', lines ? 0.4 * fade : 0)
   }
 }
 
@@ -925,9 +942,13 @@ watch(tracks, () => {
 const queryClient = useQueryClient()
 const showPhotos = ref(true)
 const importOpen = ref(false)
-const photosQuery = useFootprintPhotosQuery(resolvedRange, showPhotos)
+const photosQuery = useFootprintPhotosQuery(
+  resolvedRange,
+  computed(() => showPhotos.value || inGallery.value),
+)
 const photos = computed<FootprintPhoto[]>(() => photosQuery.data.value?.photos ?? [])
 const photosById = computed(() => new Map(photos.value.map((p) => [p.id, p])))
+const gallery = usePhotoGallery(photos, tracks, inGallery)
 let photoLayer: PhotoMarkerLayer | null = null
 
 const lightboxPhotos = ref<FootprintPhoto[]>([])
@@ -937,14 +958,20 @@ const deletingPhoto = ref(false)
 function syncPhotoLayer(): void {
   if (!map || !styleReady || !photoLayer) return
   photoLayer.setData(photosToGeoJson(photos.value))
-  photoLayer.setVisible(showPhotos.value)
+  // The gallery always shows its photos on the map; the layer toggle is for the rides view.
+  photoLayer.setVisible(showPhotos.value || inGallery.value)
 }
 
-watch([photos, showPhotos], syncPhotoLayer)
+watch([photos, showPhotos, inGallery], syncPhotoLayer)
 
 function openPhoto(photoId: string): void {
   const photo = photosById.value.get(photoId)
   if (!photo) return
+  // In the gallery a pin picks the group it belongs to; its photos open from the panel.
+  if (inGallery.value) {
+    gallery.selectByPhoto(photoId)
+    return
+  }
   lightboxPhotos.value = [photo]
   lightboxIndex.value = 0
 }
@@ -960,6 +987,10 @@ async function openCluster(clusterId: number, center: [number, number]): Promise
   const ids = await photoLayer.clusterPhotoIds(clusterId, 200)
   const group = ids.map((id) => photosById.value.get(id)).filter((p): p is FootprintPhoto => !!p)
   if (group.length === 0) return
+  if (inGallery.value) {
+    gallery.selectByPhoto(group[0]!.id)
+    return
+  }
   lightboxPhotos.value = group
   lightboxIndex.value = 0
 }
@@ -980,6 +1011,44 @@ async function removePhoto(photo: FootprintPhoto): Promise<void> {
   }
 }
 
+/** Opens a gallery group's photos in the lightbox. */
+function openPhotos(list: FootprintPhoto[], index: number): void {
+  lightboxPhotos.value = list
+  lightboxIndex.value = Math.max(0, index)
+}
+
+/** Frames a photo group: its rides and its photos. */
+function fitGroup(): void {
+  const group = gallery.selectedGroup.value
+  if (!map || !group) return
+  const bounds = coordinateBounds([
+    ...highlightedTracks.value.flatMap((tr) => tr.points),
+    ...group.photos.map((p): [number, number] => [p.longitude, p.latitude]),
+  ])
+  if (!bounds) return
+  map.fitBounds(bounds, {
+    padding: tracksPadding(),
+    pitch: tilted() ? 52 : 0,
+    maxZoom: 13,
+    duration: 650,
+  })
+}
+
+watch(gallery.selectedGroup, (group, previous) => {
+  syncSelectedLayer()
+  applyRenderPaint()
+  if (group) fitGroup()
+  else if (previous) fitAllTracks()
+})
+
+// Each view keeps its own pick: the ride card belongs to the rides view, a group to the gallery.
+watch(panelView, () => {
+  selectedTrackId.value = null
+  gallery.selectedId.value = null
+  syncSelectedLayer()
+  applyRenderPaint()
+})
+
 function clearSelection(): void {
   selectedTrackId.value = null
   syncSelectedLayer()
@@ -988,6 +1057,15 @@ function clearSelection(): void {
 // Phones: picking a ride (on the map or in the list) folds the sheet so the ride stays in view.
 watch(selectedTrackId, (id) => {
   if (id && !isDesktop.value) sheetOpen.value = false
+})
+
+/** Phone gallery hero: the photo count, then places and rides. */
+const galleryMeta = computed(() => {
+  const totals = gallery.totals.value
+  return [
+    `${totals.places} ${t('activities.heatmap.gallery.places')}`,
+    t('activities.heatmap.totalsLine', { count: totals.rides }, totals.rides),
+  ].join(' · ')
 })
 
 /** Hero figure of the phone sheet: total distance for the current filter. */
@@ -1138,44 +1216,37 @@ function formatTrackDate(iso: string | null): string {
           </div>
         </div>
 
-        <!-- Floating toolbar (desktop): drawing mode, date range, terrain, basemap. -->
+        <!-- Floating toolbar (desktop), one row: drawing mode, date range, terrain and basemap,
+             layers. It only wraps when the map is too narrow for the row. -->
         <div
           v-if="isDesktop"
-          class="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-start gap-2 transition-[right] duration-300"
+          class="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-start gap-1.5 transition-[right] duration-300"
           :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : isDesktop ? 'right-14' : 'right-3'"
         >
-          <div
-            class="glass glass-liquid pointer-events-auto flex flex-wrap items-center gap-1 rounded-full p-1"
-          >
-            <span
-              class="hidden items-center gap-1.5 ps-2.5 pe-1 text-meta font-semibold text-foreground xl:inline-flex"
-            >
-              <Flame class="size-3.5 text-primary" aria-hidden="true" />
-              {{ t('activities.heatmap.title') }}
-            </span>
+          <div class="glass glass-liquid pointer-events-auto rounded-full p-0.5">
             <Segmented
               v-model="renderMode"
-              size="sm"
+              size="xs"
               :options="renderModeOptions"
               :label="t('activities.heatmap.modeLabel')"
             />
           </div>
 
-          <div class="glass glass-liquid pointer-events-auto rounded-full p-1">
+          <div class="glass glass-liquid pointer-events-auto rounded-full p-0.5">
             <Segmented
               v-model="datePreset"
-              size="sm"
+              size="xs"
               :options="dateOptions"
               :label="t('activities.heatmap.rangeLabel')"
             />
           </div>
 
           <div
-            class="glass glass-liquid pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1 [scrollbar-width:none]"
+            class="glass glass-liquid pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full p-0.5 [scrollbar-width:none]"
           >
             <button
               type="button"
-              class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
+              class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-colors"
               :class="
                 is3D
                   ? 'bg-primary text-primary-foreground'
@@ -1190,13 +1261,18 @@ function formatTrackDate(iso: string | null): string {
             <Segmented
               v-model="basemapModel"
               class="shrink-0"
-              size="sm"
+              size="xs"
               :options="basemapOptions"
               :label="t('activities.heatmap.basemapLabel')"
             />
+          </div>
+
+          <div
+            class="glass glass-liquid pointer-events-auto flex max-w-full items-center gap-0.5 rounded-full p-0.5"
+          >
             <button
               type="button"
-              class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
+              class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-colors"
               :class="
                 showExplorer
                   ? 'bg-primary text-primary-foreground'
@@ -1210,7 +1286,7 @@ function formatTrackDate(iso: string | null): string {
             </button>
             <button
               type="button"
-              class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors"
+              class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-colors"
               :class="
                 showPhotos
                   ? 'bg-primary text-primary-foreground'
@@ -1482,19 +1558,47 @@ function formatTrackDate(iso: string | null): string {
           <div v-if="!isDesktop" class="flex flex-col gap-3 px-4 pt-2 pb-3">
             <button
               type="button"
-              class="-mx-4 -mt-2 flex touch-none flex-col items-stretch gap-2 px-4 pt-2 text-start"
+              class="-mx-4 -mt-2 -mb-1 flex touch-none justify-center px-4 pt-2 pb-1"
               :aria-expanded="sheetOpen"
               :aria-label="t('activities.heatmap.moreOptions')"
               @pointerdown="onSheetPointerDown"
               @pointerup="onSheetPointerUp"
               @pointercancel="sheetDragY = null"
             >
-              <span class="mx-auto h-1 w-9 rounded-full bg-foreground/20" aria-hidden="true" />
-              <span
-                v-if="!(selectedTrack && !sheetOpen)"
-                class="flex items-end justify-between gap-3"
-              >
-                <span class="min-w-0">
+              <span class="h-1 w-9 rounded-full bg-foreground/20" aria-hidden="true" />
+            </button>
+            <Segmented
+              v-model="panelView"
+              block
+              size="sm"
+              class="bg-foreground/5"
+              :options="panelViewOptions"
+              :label="t('activities.heatmap.view.label')"
+            />
+            <button
+              v-if="inGallery || !(selectedTrack && !sheetOpen)"
+              type="button"
+              class="flex touch-none flex-col items-stretch text-start"
+              :aria-expanded="sheetOpen"
+              :aria-label="t('activities.heatmap.moreOptions')"
+              @pointerdown="onSheetPointerDown"
+              @pointerup="onSheetPointerUp"
+              @pointercancel="sheetDragY = null"
+            >
+              <span class="flex items-end justify-between gap-3">
+                <span v-if="inGallery" class="min-w-0">
+                  <span class="flex items-baseline gap-1.5">
+                    <span
+                      class="text-[30px] leading-none font-semibold tracking-[-0.02em] text-foreground tabular-nums"
+                      >{{ gallery.totals.value.photos }}</span
+                    >
+                    <span class="text-unit">{{ t('activities.heatmap.gallery.photos') }}</span>
+                  </span>
+                  <span class="mt-1.5 block truncate text-hint tabular-nums">{{
+                    galleryMeta
+                  }}</span>
+                </span>
+                <span v-else class="min-w-0">
                   <span v-if="heroDistance" class="flex items-baseline gap-1.5">
                     <span
                       class="text-[30px] leading-none font-semibold tracking-[-0.02em] text-foreground tabular-nums"
@@ -1515,7 +1619,7 @@ function formatTrackDate(iso: string | null): string {
             </button>
             <HeatmapTimeline
               v-if="
-                !(selectedTrack && !sheetOpen) &&
+                (inGallery || !(selectedTrack && !sheetOpen)) &&
                 replayTimes.length >= 2 &&
                 renderMode !== 'lines3d'
               "
@@ -1526,6 +1630,18 @@ function formatTrackDate(iso: string | null): string {
               @update:index="onTimelineScrub"
               @toggle="toggleReplay"
             />
+            <HeatmapGallery
+              v-if="inGallery && !sheetOpen"
+              compact
+              :gallery="gallery"
+              :loading="photosQuery.isPending.value"
+              :error="photosQuery.isError.value"
+              :truncated="photosQuery.data.value?.truncated ?? false"
+              :format-distance="distanceText"
+              @open-photos="openPhotos"
+              @import="importOpen = true"
+              @retry="() => photosQuery.refetch()"
+            />
           </div>
 
           <!-- Totals for the current filter -->
@@ -1533,19 +1649,16 @@ function formatTrackDate(iso: string | null): string {
             v-show="isDesktop || sheetOpen"
             class="flex flex-col gap-3 border-b border-[var(--glass-border)] p-3 max-lg:border-t"
           >
-            <div class="flex items-center justify-between gap-2">
-              <Select
-                v-model="typeFilter"
-                class="h-8 w-auto min-w-0 flex-1 bg-transparent text-xs"
-                :aria-label="t('summary.filters.type')"
-              >
-                <option value="">{{ t('activities.heatmap.allRideTypes') }}</option>
-                <option v-for="code in typeOptions" :key="code" :value="code">
-                  {{ t(presentActivityType(code).labelKey) }}
-                </option>
-              </Select>
+            <div v-if="isDesktop" class="flex items-center justify-between gap-2">
+              <Segmented
+                v-model="panelView"
+                block
+                size="sm"
+                class="bg-foreground/5"
+                :options="panelViewOptions"
+                :label="t('activities.heatmap.view.label')"
+              />
               <button
-                v-if="isDesktop"
                 type="button"
                 class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
                 :title="t('activities.heatmap.hidePanel')"
@@ -1555,50 +1668,71 @@ function formatTrackDate(iso: string | null): string {
                 <PanelRightClose class="size-4" aria-hidden="true" />
               </button>
             </div>
+            <Select
+              v-model="typeFilter"
+              class="h-8 w-auto min-w-0 flex-1 bg-transparent text-xs"
+              :aria-label="t('summary.filters.type')"
+            >
+              <option value="">{{ t('activities.heatmap.allRideTypes') }}</option>
+              <option v-for="code in typeOptions" :key="code" :value="code">
+                {{ t(presentActivityType(code).labelKey) }}
+              </option>
+            </Select>
 
-            <dl class="grid grid-cols-2 gap-x-3 gap-y-2.5 max-lg:hidden lg:grid-cols-2">
-              <div v-for="stat in panelStats" :key="stat.key" class="min-w-0">
-                <dt class="text-caption">{{ stat.label }}</dt>
-                <dd class="truncate text-metric font-semibold tabular-nums text-foreground">
-                  {{ stat.value
-                  }}<span v-if="stat.unit" class="ms-1 text-hint font-normal">{{ stat.unit }}</span>
-                </dd>
-              </div>
-            </dl>
+            <section v-if="!inGallery" class="flex flex-col gap-2 max-lg:hidden">
+              <h3 class="text-caption">{{ t('activities.heatmap.sections.summary') }}</h3>
+              <dl class="grid grid-cols-2 gap-x-3 gap-y-2.5">
+                <div v-for="stat in panelStats" :key="stat.key" class="min-w-0">
+                  <dt class="text-caption">{{ stat.label }}</dt>
+                  <dd class="truncate text-metric font-semibold tabular-nums text-foreground">
+                    {{ stat.value
+                    }}<span v-if="stat.unit" class="ms-1 text-hint font-normal">{{
+                      stat.unit
+                    }}</span>
+                  </dd>
+                </div>
+              </dl>
+            </section>
 
             <!-- Footprint tuning (points mode only) -->
-            <div
-              v-if="renderMode === 'points' && tracks.length > 0"
-              class="grid grid-cols-2 gap-3 text-xs"
+            <section
+              v-if="!inGallery && renderMode === 'points' && tracks.length > 0"
+              class="flex flex-col gap-2"
             >
-              <label class="flex flex-col gap-1">
-                <span class="text-muted-foreground">{{ t('activities.heatmap.intensity') }}</span>
-                <input
-                  v-model.number="dotOpacity"
-                  type="range"
-                  min="0.1"
-                  max="1"
-                  step="0.05"
-                  class="range-slim w-full"
-                  :style="{ '--range-pct': `${((dotOpacity - 0.1) / 0.9) * 100}%` }"
-                />
-              </label>
-              <label class="flex flex-col gap-1">
-                <span class="text-muted-foreground">{{ t('activities.heatmap.radius') }}</span>
-                <input
-                  v-model.number="heatRadius"
-                  type="range"
-                  min="0.5"
-                  max="2.5"
-                  step="0.1"
-                  class="range-slim w-full"
-                  :style="{ '--range-pct': `${((heatRadius - 0.5) / 2) * 100}%` }"
-                />
-              </label>
-            </div>
+              <h3 class="text-caption">{{ t('activities.heatmap.sections.display') }}</h3>
+              <div class="grid grid-cols-2 gap-3 text-xs">
+                <label class="flex flex-col gap-1">
+                  <span class="text-muted-foreground">{{ t('activities.heatmap.intensity') }}</span>
+                  <input
+                    v-model.number="dotOpacity"
+                    type="range"
+                    min="0.1"
+                    max="1"
+                    step="0.05"
+                    class="range-slim w-full"
+                    :style="{ '--range-pct': `${((dotOpacity - 0.1) / 0.9) * 100}%` }"
+                  />
+                </label>
+                <label class="flex flex-col gap-1">
+                  <span class="text-muted-foreground">{{ t('activities.heatmap.radius') }}</span>
+                  <input
+                    v-model.number="heatRadius"
+                    type="range"
+                    min="0.5"
+                    max="2.5"
+                    step="0.1"
+                    class="range-slim w-full"
+                    :style="{ '--range-pct': `${((heatRadius - 0.5) / 2) * 100}%` }"
+                  />
+                </label>
+              </div>
+            </section>
 
             <!-- Explorer scores -->
-            <div v-if="explorer && explorer.tileCount > 0" class="flex flex-col gap-1.5">
+            <div
+              v-if="!inGallery && explorer && explorer.tileCount > 0"
+              class="flex flex-col gap-1.5"
+            >
               <div class="flex items-center justify-between gap-2">
                 <span class="inline-flex items-center gap-1.5 text-caption">
                   <Grid3x3 class="size-3.5 text-primary" aria-hidden="true" />
@@ -1632,22 +1766,23 @@ function formatTrackDate(iso: string | null): string {
               </dl>
             </div>
 
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-hint">
+            <!-- Photos: the count and the way into the gallery, where they are imported too. -->
+            <div v-if="!inGallery" class="flex items-center justify-between gap-2">
+              <span class="inline-flex items-center gap-1.5 text-caption">
+                <Images class="size-3.5 text-primary" aria-hidden="true" />
                 {{ t('activities.heatmap.photos.count', { count: photos.length }) }}
               </span>
-              <Button
-                size="sm"
-                variant="outline"
-                class="h-7 rounded-full"
-                @click="importOpen = true"
+              <button
+                type="button"
+                class="inline-flex items-center text-hint text-primary hover:underline"
+                @click="panelView = 'gallery'"
               >
-                <ImagePlus class="size-3.5" aria-hidden="true" />
-                {{ t('activities.heatmap.photos.import') }}
-              </Button>
+                {{ t('activities.heatmap.gallery.open') }}
+                <ChevronRight class="size-3.5" aria-hidden="true" />
+              </button>
             </div>
 
-            <p v-if="data?.truncated" class="text-hint" role="status">
+            <p v-if="!inGallery && data?.truncated" class="text-hint" role="status">
               {{ t('activities.heatmap.truncated', { count: tracks.length }) }}
             </p>
           </div>
@@ -1655,7 +1790,7 @@ function formatTrackDate(iso: string | null): string {
           <!-- Selected track -->
           <AnimatePresence>
             <motion.div
-              v-if="selectedTrack"
+              v-if="selectedTrack && !inGallery"
               :key="selectedTrack.id"
               :initial="{ opacity: 0, height: 0 }"
               :animate="{ opacity: 1, height: 'auto' }"
@@ -1720,8 +1855,20 @@ function formatTrackDate(iso: string | null): string {
           </AnimatePresence>
 
           <!-- Track list -->
+          <HeatmapGallery
+            v-if="inGallery && (isDesktop || sheetOpen)"
+            :gallery="gallery"
+            :loading="photosQuery.isPending.value"
+            :error="photosQuery.isError.value"
+            :truncated="photosQuery.data.value?.truncated ?? false"
+            :format-distance="distanceText"
+            @open-photos="openPhotos"
+            @import="importOpen = true"
+            @retry="() => photosQuery.refetch()"
+          />
+
           <div
-            v-if="tracks.length > 0"
+            v-if="!inGallery && tracks.length > 0"
             v-show="isDesktop || sheetOpen"
             class="flex min-h-0 flex-1 flex-col"
           >
@@ -1744,7 +1891,19 @@ function formatTrackDate(iso: string | null): string {
                     <span class="block truncate text-meta font-medium text-foreground">{{
                       tr.name
                     }}</span>
-                    <span class="block text-caption">{{ formatTrackDate(tr.startTime) }}</span>
+                    <span class="block text-caption tabular-nums"
+                      >{{ formatTrackDate(tr.startTime)
+                      }}<template v-if="gallery.photosPerRide.value.get(tr.id)">
+                        ·
+                        {{
+                          t(
+                            'activities.heatmap.gallery.photoCount',
+                            { count: gallery.photosPerRide.value.get(tr.id)! },
+                            gallery.photosPerRide.value.get(tr.id)!,
+                          )
+                        }}</template
+                      ></span
+                    >
                   </span>
                   <span
                     class="shrink-0 text-xs font-semibold tabular-nums"

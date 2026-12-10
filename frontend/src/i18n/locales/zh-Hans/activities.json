@@ -438,6 +438,41 @@
       "legendTitle": "经过次数",
       "legendHint": "颜色越暖，代表骑过的次数越多，最常骑的路段会发光。拖动指南针，或右键 / 按住 Ctrl 拖动可旋转、俯仰。",
       "hovered": "此处 {count} 次"
+    },
+    "view": {
+      "label": "侧栏内容",
+      "tracks": "轨迹",
+      "gallery": "图库"
+    },
+    "sections": {
+      "summary": "汇总",
+      "display": "显示",
+      "photos": "照片"
+    },
+    "gallery": {
+      "byPlace": "按地点",
+      "byRide": "按骑行",
+      "byMonth": "按月份",
+      "groupingLabel": "照片分组",
+      "photos": "照片",
+      "places": "地点",
+      "ridesWithPhotos": "有照片的骑行",
+      "distance": "里程",
+      "photoCount": "{count} 张",
+      "backPlace": "全部地点",
+      "backRide": "全部骑行",
+      "backMonth": "全部月份",
+      "rideRecords": "骑行记录",
+      "noRide": "未关联骑行",
+      "untitledRide": "未命名骑行",
+      "unnamedPlace": "未命名地点",
+      "noTime": "无拍摄时间",
+      "showMore": "显示更多",
+      "open": "在图库查看",
+      "emptyTitle": "这段时间还没有带位置的照片",
+      "emptyDescription": "导入骑行途中拍的照片，它们会按地点整理在这里。",
+      "error": "照片加载失败。",
+      "truncated": "只显示了最近 {count} 张照片，缩小日期范围可查看更早的照片。"
     }
   },
   "track": {
