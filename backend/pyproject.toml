@@ -1,6 +1,6 @@
 [project]
 name = "velotrace"
-version = "1.0.0"
+version = "1.0.1"
 description = "VeloTrace API — cycling route 3D visualization and activity analytics"
 authors = [{name = "mihulejiang"}]
 # readme intentionally omitted — internal app, not published to PyPI
