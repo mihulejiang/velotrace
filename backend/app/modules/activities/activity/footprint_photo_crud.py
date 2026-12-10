@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 import core.exceptions as core_exceptions
 import modules.activities.activity.constants as activity_constants
+import modules.activities.activity.contracts as activity_contracts
 import modules.activities.activity.models as activity_models
 import modules.activities.activity.query as activity_query
 
@@ -262,3 +263,21 @@ def list_for_user(
         stmt = stmt.where(and_(*conditions))
     stmt = stmt.order_by(when.desc().nullslast(), Photo.created_at.desc()).limit(limit)
     return [PhotoRow(**row._asdict()) for row in db.execute(stmt).all()]
+
+
+def list_archive_records(user_id: uuid.UUID, db: Session) -> list[activity_contracts.FootprintPhotoArchiveRecord]:
+    """Return every footprint photo of a user in stable creation order, for profile export.
+
+    Args:
+        user_id: Owner of the photos.
+        db: Database session.
+
+    Returns:
+        The user's footprint photo records.
+    """
+    rows = (
+        db.execute(select(Photo).where(Photo.user_id == user_id).order_by(Photo.created_at.asc(), Photo.id.asc()))
+        .scalars()
+        .all()
+    )
+    return [activity_contracts.FootprintPhotoArchiveRecord.model_validate(row) for row in rows]

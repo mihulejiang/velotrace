@@ -7,6 +7,7 @@
   "openInStrava": "Open in Strava",
   "openInGarmin": "Open in Garmin Connect",
   "openInVelocut": "Edit a vlog in VeloCut",
+  "openInVelocutError": "Could not launch VeloCut. Check that VeloCut is installed.",
   "list": {
     "title": "Activities",
     "subtitle": "Browse, filter, and sort all your activities.",
@@ -16,6 +17,8 @@
     "filters": {
       "type": "Activity type",
       "allTypes": "All types",
+      "gear": "Gear",
+      "allGears": "All gear",
       "fromDate": "From",
       "toDate": "To",
       "clear": "Clear filters"
@@ -153,6 +156,10 @@
   },
   "actions": {
     "menu": "Activity actions",
+    "download": "Download file / GPX",
+    "downloading": "Downloading…",
+    "downloadNotFound": "No original file or GPS route is available to download for this activity.",
+    "downloadError": "Couldn't download the activity file",
     "delete": "Delete activity",
     "edit": "Edit activity",
     "deleteTitle": "Delete activity",

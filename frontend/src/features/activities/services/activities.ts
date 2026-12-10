@@ -1,6 +1,6 @@
 import type { Schemas } from '@/types'
 
-import { apiFetch } from '@/services/http'
+import { apiFetch, apiFetchDownload, type ApiDownloadResult } from '@/services/http'
 import { isProblem } from '@/services/problems'
 import { ifMatchHeaders, rowVersion } from '@/services/ifMatch'
 import { followJob, JobTimeoutError, type JobOf } from '@/services/jobStatus'
@@ -401,6 +401,8 @@ export type ActivitySortOrder = 'asc' | 'desc'
 export interface ActivityListFilters {
   /** Activity type, or `null` for all types. */
   type: ActivityType | null
+  /** Gear UUID, or `null` / omitted for all gears. */
+  gearId?: string | null
   /** Inclusive start date (`YYYY-MM-DD`), or `null`. */
   startDate: string | null
   /** Inclusive end date (`YYYY-MM-DD`), or `null`. */
@@ -435,6 +437,9 @@ export interface ActivityListParams {
 function appendActivityFilters(params: URLSearchParams, filters: ActivityListFilters): void {
   if (filters.type !== null) {
     params.set('type', filters.type)
+  }
+  if (filters.gearId) {
+    params.set('gear_id', filters.gearId)
   }
   if (filters.startDate) {
     params.set('start_date', filters.startDate)
@@ -711,6 +716,22 @@ export async function setActivityGear(
     headers: ifMatchHeaders(activity.version),
   })
   return mapActivity(dto)
+}
+
+/**
+ * Downloads an owned activity's original uploaded workout file (FIT/GPX/TCX), or an on-the-fly
+ * GPX 1.1 export generated from its recorded streams when no original file is retained.
+ *
+ * @param id - Activity identifier.
+ * @param signal - Optional abort signal for cancellation.
+ * @returns The file blob and server-suggested filename.
+ * @throws {HttpError} `404` when not owned or when neither an original file nor GPS data exists.
+ */
+export async function downloadActivityFile(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ApiDownloadResult> {
+  return apiFetchDownload(`/activities/${id}/file`, { signal, timeoutMs: 120_000 })
 }
 
 /**

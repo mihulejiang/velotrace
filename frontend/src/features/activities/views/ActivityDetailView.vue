@@ -11,9 +11,16 @@ import { Card } from '@/components/ui/card'
 import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useToasts } from '@/composables/useToasts'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
-import { buildVelocutActivityUrl, useVelocutUrl } from '@/services/runtime'
+import {
+  buildVelocutActivityAppPath,
+  buildVelocutActivityUrl,
+  openDesktopVelocut,
+  useVelocutInstalled,
+  useVelocutUrl,
+} from '@/services/runtime'
 import ActivityDetailHeader from '@/features/activities/components/ActivityDetailHeader.vue'
 import ActivityGallery from '@/features/activities/components/ActivityGallery.vue'
 import ActivityGearCard from '@/features/activities/components/ActivityGearCard.vue'
@@ -64,10 +71,13 @@ import { isUuid } from '@/utils/validation'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+const toasts = useToasts()
 const { unitLabel } = useUnitFormat()
 const { data: currentUser } = useCurrentUser()
 const units = useDisplayUnits()
 const velocutOrigin = useVelocutUrl()
+const velocutInstalled = useVelocutInstalled()
+const launchingVelocut = ref(false)
 
 /** Navigates back when in-app history exists; otherwise falls back to the home feed. */
 function goBack(): void {
@@ -104,6 +114,23 @@ const velocutUrl = computed(() =>
     ? buildVelocutActivityUrl(velocutOrigin.value, activity.value.id)
     : null,
 )
+/** Cold-start launch fallback when VeloCut is installed on desktop but not currently running. */
+const canLaunchVelocut = computed(
+  () => !!activity.value && isOwner.value && !velocutUrl.value && velocutInstalled.value,
+)
+
+async function openInVelocut(): Promise<void> {
+  if (!activity.value || launchingVelocut.value) return
+  launchingVelocut.value = true
+  try {
+    const launched = await openDesktopVelocut(buildVelocutActivityAppPath(activity.value.id))
+    if (!launched) {
+      toasts.error(t('activities.openInVelocutError'))
+    }
+  } finally {
+    launchingVelocut.value = false
+  }
+}
 
 const ownerQuery = useActivityOwnerQuery(activity)
 const owner = computed<ActivityOwner | null>(() => {
@@ -466,6 +493,16 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
                 <Scissors class="size-4" />
                 {{ t('activities.openInVelocut') }}
               </a>
+            </Button>
+            <Button
+              v-else-if="canLaunchVelocut"
+              variant="outline"
+              size="sm"
+              :disabled="launchingVelocut"
+              @click="openInVelocut"
+            >
+              <Scissors class="size-4" />
+              {{ t('activities.openInVelocut') }}
             </Button>
           </div>
         </Card>

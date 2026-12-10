@@ -183,6 +183,7 @@
     "downloading": "Downloading {percent}%",
     "imported": "Imported {n} clips from VeloCut.",
     "connecting": "Connecting to VeloCut…",
+    "launching": "Launching VeloCut…",
     "close": "Close",
     "send": "Send to VeloCut",
     "sendTitle": "Send the film to VeloCut",
@@ -199,7 +200,8 @@
       "unreachable": "Cannot reach VeloCut at {url}. Is it running?",
       "incompatible": "{url} is not a VeloCut version this page can talk to.",
       "http": "VeloCut refused: {detail}",
-      "invalid": "VeloCut sent an answer this page cannot read."
+      "invalid": "VeloCut sent an answer this page cannot read.",
+      "launchFailed": "Could not start VeloCut automatically. Open VeloCut manually and try again."
     }
   },
   "recap": {

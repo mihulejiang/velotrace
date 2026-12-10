@@ -11,6 +11,7 @@ import { GEAR_QUERY_STALE_TIME_MS } from '@/features/gears/constants'
 import {
   createGear,
   deleteGear,
+  fetchAllGears,
   fetchGearById,
   fetchGears,
   searchGearsByNickname,
@@ -55,6 +56,23 @@ export function useGearsQuery(
       ),
     staleTime: GEAR_QUERY_STALE_TIME_MS,
     placeholderData: keepPreviousData,
+    enabled: isAuthenticated,
+  })
+}
+
+/**
+ * Every gear owned by the authenticated user (active and retired), used by selectors such as
+ * the activities list gear filter. Gated on authentication.
+ *
+ * @returns The TanStack Query result for all user gears.
+ */
+export function useAllGearsQuery() {
+  const { isAuthenticated } = storeToRefs(useAuthStore())
+
+  return useQuery<Gear[]>({
+    queryKey: queryKeys.gears.list({ all: true }),
+    queryFn: ({ signal }) => fetchAllGears(signal),
+    staleTime: GEAR_QUERY_STALE_TIME_MS,
     enabled: isAuthenticated,
   })
 }

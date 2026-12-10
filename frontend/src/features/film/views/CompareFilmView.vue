@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Download, Music, Pause, Play, RotateCcw, X } from '@lucide/vue'
+import { ArrowLeft, Download, Music, Pause, Play, RotateCcw, Send, X } from '@lucide/vue'
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -30,9 +30,11 @@ import {
 import type { Activity } from '@/features/activities/types'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import { useHeatmapQuery } from '@/features/heatmap/composables/useHeatmapQuery'
+import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
 import { formatZonedDateTime, rideLocalDay } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
+import VelocutSendDialog from '../components/VelocutSendDialog.vue'
 import { useFilmMusic } from '../composables/useFilmMusic'
 import { buildCompareFrames, buildCompareScript, type CompareFrame } from '../utils/compareFilm'
 import { drawCompareHud, type CompareHudContent, type CompareHudState } from '../utils/compareHud'
@@ -429,7 +431,39 @@ async function onMusicFile(event: Event): Promise<void> {
 // --- Export ---
 const exporting = ref(false)
 const exportProgress = ref(0)
+/** The last exported compare film, kept so it can also be sent to VeloCut. */
+const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
 let exportAbort: AbortController | null = null
+
+// --- VeloCut bridge ---
+const velocutUrl = useVelocutUrl()
+const velocutInstalled = useVelocutInstalled()
+const canUseVelocut = computed(() => Boolean(velocutUrl.value || velocutInstalled.value))
+const launchingVelocut = ref(false)
+const velocutSendOpen = ref(false)
+
+async function openVelocutSend(): Promise<void> {
+  if (velocutUrl.value) {
+    velocutSendOpen.value = true
+    return
+  }
+  if (!velocutInstalled.value || launchingVelocut.value) return
+  launchingVelocut.value = true
+  try {
+    const resolved = await wakeVelocutAndWait('/')
+    if (!resolved) {
+      toasts.error(t('film.velocut.errors.launchFailed'))
+      return
+    }
+    velocutSendOpen.value = true
+  } finally {
+    launchingVelocut.value = false
+  }
+}
+
+watch([aId, bId, clockMode, durationS, aspect, basemap, () => music.mixed.value], () => {
+  exportedFilm.value = null
+})
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
   if (!exporting.value) return
@@ -444,7 +478,7 @@ onBeforeRouteLeave(() => {
 
 function onKeyDown(event: KeyboardEvent): void {
   if (event.code !== 'Space' || event.ctrlKey || event.metaKey || event.altKey) return
-  if (!mapReady.value || exporting.value) return
+  if (!mapReady.value || exporting.value || velocutSendOpen.value) return
   const target = event.target
   if (target instanceof HTMLElement) {
     const tag = target.tagName
@@ -495,7 +529,9 @@ async function startExport(): Promise<void> {
     link.href = url
     const day = (a: Activity | null | undefined) =>
       rideLocalDay(a?.startTime ?? null, a?.timezone ?? null)
-    link.download = `velotrace-compare-${day(activityA.value)}-vs-${day(activityB.value)}.mp4`
+    const filename = `velotrace-compare-${day(activityA.value)}-vs-${day(activityB.value)}.mp4`
+    exportedFilm.value = { blob: result.blob, filename }
+    link.download = filename
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 5000)
     if (result.incompleteFrames > 0)
@@ -569,6 +605,15 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
         <p class="text-body">{{ t('film.compare.subtitle') }}</p>
       </div>
       <div class="flex items-center gap-2">
+        <Button
+          v-if="canUseVelocut && exportedFilm && !exporting"
+          variant="outline"
+          :disabled="launchingVelocut"
+          @click="openVelocutSend"
+        >
+          <Send class="size-4" />
+          {{ launchingVelocut ? t('film.velocut.launching') : t('film.velocut.send') }}
+        </Button>
         <Button v-if="exporting" variant="outline" @click="exportAbort?.abort()">
           <X class="size-4" />
           {{ t('film.export.cancel') }}
@@ -818,5 +863,12 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
         </div>
       </Card>
     </div>
+    <VelocutSendDialog
+      v-if="velocutUrl && exportedFilm"
+      v-model:open="velocutSendOpen"
+      :base="velocutUrl"
+      :activity-id="aId"
+      :film="exportedFilm"
+    />
   </section>
 </template>

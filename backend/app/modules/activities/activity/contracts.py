@@ -23,7 +23,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from pydantic import field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 import core.timezone as core_timezone
 import modules.activities.activity.schema as activity_schema
@@ -293,3 +293,37 @@ class ParsedFile:
 
     activities: list[ParsedActivity] = field(default_factory=list)
     components: dict[str, object] = field(default_factory=dict)
+
+
+class FootprintPhotoArchiveRecord(BaseModel):
+    """One footprint photo row serialized in a profile archive.
+
+    Attributes:
+        id: Photo identifier.
+        activity_id: Linked activity identifier, if any.
+        latitude: Latitude in degrees (WGS-84).
+        longitude: Longitude in degrees (WGS-84).
+        taken_at: Capture instant (UTC), when known.
+        taken_local: Camera wall-clock capture time, when known.
+        photo_path: Storage key of the full photo.
+        thumb_path: Storage key of the map thumbnail.
+        source_hash: SHA-256 hex digest of the original image file.
+        width: Stored photo width in pixels.
+        height: Stored photo height in pixels.
+        created_at: When the photo was imported.
+    """
+
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    id: uuid.UUID
+    activity_id: uuid.UUID | None = None
+    latitude: float
+    longitude: float
+    taken_at: datetime | None = None
+    taken_local: datetime | None = None
+    photo_path: str
+    thumb_path: str
+    source_hash: str
+    width: int | None = None
+    height: int | None = None
+    created_at: datetime | None = None

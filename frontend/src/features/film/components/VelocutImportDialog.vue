@@ -90,10 +90,14 @@ async function pick(exp: HighlightExport): Promise<void> {
   }
 }
 
-watch(open, (value) => {
-  if (value) void load()
-  else abort?.abort()
-})
+watch(
+  open,
+  (value) => {
+    if (value) void load()
+    else abort?.abort()
+  },
+  { immediate: true },
+)
 onBeforeUnmount(() => abort?.abort())
 </script>
 

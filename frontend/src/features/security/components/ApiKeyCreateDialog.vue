@@ -22,6 +22,7 @@ import {
   apiKeyScopeLabelKey,
   apiKeyScopesOf,
 } from '@/features/security/services/security'
+import { isDesktopApp } from '@/services/runtime'
 
 const open = defineModel<boolean>('open', { required: true })
 // The identity-provider sign-in proof, used when the account has no password.
@@ -46,6 +47,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+// The desktop app signs its only account in locally and never displays a password,
+// so the backend bypasses step-up verification in DESKTOP_MODE.
+const proofRequired = !isDesktopApp()
 
 const name = ref('')
 const expiresAt = ref('')
@@ -76,9 +81,10 @@ const canSubmit = computed(
   () =>
     name.value.trim().length > 0 &&
     selectedScopes.value.length > 0 &&
-    (!props.requirePassword || password.value.length > 0) &&
-    (props.requirePassword || reauth.value !== null) &&
-    (!props.requireMfa || mfaCode.value.trim().length > 0),
+    (!proofRequired ||
+      ((!props.requirePassword || password.value.length > 0) &&
+        (props.requirePassword || reauth.value !== null) &&
+        (!props.requireMfa || mfaCode.value.trim().length > 0))),
 )
 
 // Restored with the draft so the identity-provider round-trip loses nothing typed.
@@ -105,9 +111,9 @@ function onSubmit(): void {
     name: name.value.trim(),
     scopes: selectedScopes.value,
     expiresAt: expiresAt.value || null,
-    currentPassword: props.requirePassword ? password.value : null,
-    mfaCode: props.requireMfa ? normalizeMfaCode(mfaCode.value) : null,
-    idpReauth: props.requirePassword ? null : reauth.value,
+    currentPassword: proofRequired && props.requirePassword ? password.value : null,
+    mfaCode: proofRequired && props.requireMfa ? normalizeMfaCode(mfaCode.value) : null,
+    idpReauth: proofRequired && !props.requirePassword ? reauth.value : null,
   })
 }
 </script>
@@ -175,14 +181,14 @@ function onSubmit(): void {
       </div>
 
       <IdpStepUpSection
-        v-if="!requirePassword"
+        v-if="proofRequired && !requirePassword"
         v-model:reauth="reauth"
         action="api_key_create"
         :pending-context="pendingContext"
         :disabled="pending"
       />
 
-      <div v-if="requirePassword" class="flex flex-col gap-1.5">
+      <div v-if="proofRequired && requirePassword" class="flex flex-col gap-1.5">
         <Label for="apikey-password">{{ t('settings.security.password.current') }}</Label>
         <PasswordInput
           id="apikey-password"
@@ -192,7 +198,10 @@ function onSubmit(): void {
         />
       </div>
 
-      <div v-if="requireMfa && (requirePassword || reauth)" class="flex flex-col gap-1.5">
+      <div
+        v-if="proofRequired && requireMfa && (requirePassword || reauth)"
+        class="flex flex-col gap-1.5"
+      >
         <Label for="apikey-mfa">{{ t('settings.security.mfaCode') }}</Label>
         <Input
           id="apikey-mfa"

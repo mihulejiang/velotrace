@@ -16,6 +16,8 @@ After you decline a request, the same user cannot ask you again for 7 days: thei
 
 `DELETE /notifications/{notification_id}` deletes one of your notifications (`204`, or `404` when it is not yours). `POST /notifications/read` with `{"ids": [...]}` (1 to 100 ids) marks those as read and answers `204`; an id that is not yours is skipped. Sent without a body it marks every unread notification. Both need `notifications:write`.
 
+`GET /activities/{activity_id}/file` downloads the original uploaded FIT, GPX or TCX file for an activity you own when it was retained, or generates a GPX 1.1 file from its stored GPS and sensor streams (`activities:read`; another user's activity or one with neither a retained file nor GPS data answers `404`).
+
 A notification's `options` depend on its `type`, and the schema names each shape (the notification is a union discriminated by `type`):
 
 | `type` | `options` |

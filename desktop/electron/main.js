@@ -1,5 +1,5 @@
 // VeloTrace desktop shell: runs desktop/launcher.py (private PostgreSQL + API) and shows the app in a native window.
-const { app, BrowserWindow, Menu, dialog, nativeTheme, net, session, shell } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, net, session, shell } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -29,6 +29,7 @@ let win = null
 let splashWin = null
 let shuttingDown = false
 let pendingPath = null // app link path received before the backend was ready
+let backupInProgress = false
 
 // Packaged: the bundled Python and app under Resources/velotrace. Unpacked: the repo checkout and its backend venv.
 function launcherCommand() {
@@ -75,7 +76,12 @@ function createSplashWindow() {
     frame: false,
     show: true,
     backgroundColor: bg,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+    },
   })
   splashWin.on('closed', () => {
     splashWin = null
@@ -111,7 +117,12 @@ function startBackend() {
         return
       }
       if (message && message.event === 'ready' && !ready) {
-        ready = { url: message.url, data_dir: message.data_dir }
+        ready = {
+          url: message.url,
+          data_dir: message.data_dir,
+          pg_port: typeof message.pg_port === 'number' ? message.pg_port : null,
+          pg_bin: typeof message.pg_bin === 'string' ? message.pg_bin : null,
+        }
         resolve(ready)
       }
     })
@@ -209,16 +220,8 @@ function openOutside(url, protocols) {
   else if (protocols.includes(target.protocol)) shell.openExternal(url).catch(() => {})
 }
 
-// The path of a `velotrace://open?path=...` link, or null. API paths and path traversal are refused: any web page can fire a link.
-function appLinkPath(link) {
-  let url
-  try {
-    url = new URL(link)
-  } catch {
-    return null
-  }
-  if (url.protocol !== `${SCHEME}:` || url.host !== 'open') return null
-  const linkPath = url.searchParams.get('path')
+// Normalizes a safe in-app path for `<scheme>://open?path=...`, rejecting traversal and `/api`.
+function normalizeAppPath(linkPath) {
   if (typeof linkPath !== 'string' || !linkPath.startsWith('/')) return null
   if (linkPath.startsWith('//') || linkPath.startsWith('/\\') || linkPath.includes('\\')) return null
   let normalized
@@ -259,6 +262,74 @@ function appLinkPath(link) {
   return normalized.pathname + normalized.search + normalized.hash
 }
 
+// Whether VeloCut appears installed on this machine (via URL scheme registration or default install paths).
+function isVelocutInstalled() {
+  try {
+    const appName = app.getApplicationNameForProtocol(`${PEER}://`)
+    if (typeof appName === 'string' && appName.trim().length > 0) return true
+  } catch {
+    // Protocol lookup is unavailable on some platforms; fall back to standard install locations.
+  }
+  if (isMac) {
+    return [
+      '/Applications/VeloCut.app',
+      path.join(os.homedir(), 'Applications', 'VeloCut.app'),
+    ].some((candidate) => fs.existsSync(candidate))
+  }
+  if (isWin) {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
+    return fs.existsSync(path.join(localAppData, 'Programs', 'VeloCut', 'VeloCut.exe'))
+  }
+  return false
+}
+
+// Cold-starts or focuses VeloCut on a validated in-app path.
+async function openVelocutPath(peerPath) {
+  const safePath = normalizeAppPath(peerPath)
+  if (!safePath) return false
+  const link = `${PEER}://open?path=${encodeURIComponent(safePath)}`
+  try {
+    await shell.openExternal(link)
+    return true
+  } catch {
+    try {
+      const record = JSON.parse(fs.readFileSync(path.join(registryDir(), `${PEER}.json`), 'utf8'))
+      if (
+        record?.format === 'velo.instance' &&
+        record.format_version === 1 &&
+        record.app === PEER &&
+        typeof record.url === 'string' &&
+        /^http:\/\/(127\.0\.0\.1|localhost):/.test(record.url)
+      ) {
+        await shell.openExternal(record.url.replace(/\/+$/, '') + safePath)
+        return true
+      }
+    } catch {}
+    return false
+  }
+}
+
+function isTrustedSender(event) {
+  if (!ready || !event.senderFrame?.url) return false
+  try {
+    return new URL(event.senderFrame.url).origin === new URL(ready.url).origin
+  } catch {
+    return false
+  }
+}
+
+// The path of a `velotrace://open?path=...` link, or null. API paths and path traversal are refused: any web page can fire a link.
+function appLinkPath(link) {
+  let url
+  try {
+    url = new URL(link)
+  } catch {
+    return null
+  }
+  if (url.protocol !== `${SCHEME}:` || url.host !== 'open') return null
+  return normalizeAppPath(url.searchParams.get('path'))
+}
+
 // Shows an app link's path in the window, or keeps it for the first window while the backend starts.
 function handleAppLink(link) {
   const linkPath = appLinkPath(link)
@@ -293,7 +364,12 @@ function createWindow(url = ready.url) {
     autoHideMenuBar: true,
     // The frontend's --background token; its theme follows the system until the user picks one.
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111311' : '#f3f2ed',
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(__dirname, 'preload.js'),
+    },
   })
   win.once('ready-to-show', () => {
     closeSplash()
@@ -394,6 +470,181 @@ async function checkForUpdates(manual) {
   }
 }
 
+function isPathInsideOrEqual(parent, child) {
+  const resolvedParent = path.resolve(parent)
+  const resolvedChild = path.resolve(child)
+  const normParent = isWin ? resolvedParent.toLowerCase() : resolvedParent
+  const normChild = isWin ? resolvedChild.toLowerCase() : resolvedChild
+  return normChild === normParent || normChild.startsWith(normParent + path.sep)
+}
+
+function resolveLivePgPort(dataDir) {
+  if (ready && Number.isInteger(ready.pg_port) && ready.pg_port > 0) return ready.pg_port
+  try {
+    const lines = fs.readFileSync(path.join(dataDir, 'pgdata', 'postmaster.pid'), 'utf8').split(/\r?\n/)
+    const parsed = Number.parseInt((lines[3] || '').trim(), 10)
+    if (Number.isInteger(parsed) && parsed > 0) return parsed
+  } catch {}
+  return null
+}
+
+function resolvePgDumpExecutable() {
+  if (!ready?.pg_bin) return null
+  const candidate = path.join(ready.pg_bin, isWin ? 'pg_dump.exe' : 'pg_dump')
+  return fs.existsSync(candidate) ? candidate : null
+}
+
+function runPgDump(pgDumpBin, port, dbPassword, dumpPath) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      pgDumpBin,
+      ['-h', '127.0.0.1', '-p', String(port), '-U', 'velotrace', '-F', 'c', '-f', dumpPath, 'velotrace'],
+      {
+        env: { ...process.env, PGPASSWORD: dbPassword },
+        stdio: ['ignore', 'ignore', 'pipe'],
+        windowsHide: true,
+      },
+    )
+    let stderr = ''
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk)
+    })
+    child.on('error', reject)
+    child.on('exit', (code) => {
+      if (code === 0) resolve()
+      else reject(new Error(stderr.trim() || `pg_dump exited with code ${code}`))
+    })
+  })
+}
+
+function formatBackupStamp(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
+}
+
+// Backs up user data safely while PostgreSQL is running: never hot-copies live pgdata/ files.
+async function backupDataDirectory() {
+  if (!ready?.data_dir || backupInProgress) return
+  const zh = app.getLocale().startsWith('zh')
+  const pgDumpBin = resolvePgDumpExecutable()
+  const pgPort = resolveLivePgPort(ready.data_dir)
+  const canSnapshot = Boolean(pgDumpBin && pgPort)
+
+  const { response } = await messageBox({
+    type: 'info',
+    buttons: canSnapshot
+      ? zh
+        ? ['导出完整档案（推荐）', '保存一致性快照…', '取消']
+        : ['Export Portable Archive (Recommended)', 'Save Consistent Snapshot…', 'Cancel']
+      : zh
+        ? ['导出完整档案（推荐）', '打开自动备份目录', '取消']
+        : ['Export Portable Archive (Recommended)', 'Open Backups Folder', 'Cancel'],
+    defaultId: 0,
+    cancelId: 2,
+    message: zh ? '备份 VeloTrace 数据' : 'Back Up VeloTrace Data',
+    detail: canSnapshot
+      ? zh
+        ? '导出完整档案会生成可直接导入恢复的 ZIP 归档（含轨迹、媒体、足迹照片、装备与健康记录）。一致性快照则通过 pg_dump 导出运行中的数据库并复制 data/ 媒体文件，不会热拷正在运行的 pgdata/ 目录。'
+        : 'Exporting a portable archive creates a re-importable ZIP backup (rides, media, footprint photos, gear and health records). Saving a consistent snapshot runs pg_dump against the live database and copies data/ files without hot-copying live pgdata/.'
+      : zh
+        ? '推荐前往设置页导出完整 ZIP 档案（可直接导入恢复）。为避免损坏运行中的数据库，应用不会热拷正在运行的 pgdata/ 文件。'
+        : 'Use Settings to export a portable ZIP archive that can be re-imported later. To protect database integrity, live pgdata/ files are never hot-copied while running.',
+  })
+
+  if (response === 0) {
+    const targetUrl = new URL('/settings/profile?tab=privacy', ready.url).toString()
+    if (!win) createWindow(targetUrl)
+    else {
+      win.loadURL(targetUrl)
+      showWindow()
+    }
+    return
+  }
+
+  if (response !== 1) return
+
+  if (!canSnapshot) {
+    const backupsDir = path.join(ready.data_dir, 'backups')
+    fs.mkdirSync(backupsDir, { recursive: true })
+    shell.openPath(backupsDir)
+    return
+  }
+
+  const pick = await (win
+    ? dialog.showOpenDialog(win, {
+        title: zh ? '选择快照保存位置' : 'Choose Snapshot Destination',
+        properties: ['openDirectory', 'createDirectory'],
+      })
+    : dialog.showOpenDialog({
+        title: zh ? '选择快照保存位置' : 'Choose Snapshot Destination',
+        properties: ['openDirectory', 'createDirectory'],
+      }))
+  if (pick.canceled || !pick.filePaths[0]) return
+
+  const chosenDir = pick.filePaths[0]
+  if (isPathInsideOrEqual(ready.data_dir, chosenDir)) {
+    await messageBox({
+      type: 'warning',
+      message: zh ? '不能备份到数据目录内部' : 'Cannot Back Up Inside the Data Folder',
+      detail: zh
+        ? '请选择数据目录之外的文件夹来保存快照。'
+        : 'Choose a destination folder outside the VeloTrace data directory.',
+    })
+    return
+  }
+
+  backupInProgress = true
+  const destDir = path.join(chosenDir, `velotrace-backup-${formatBackupStamp()}`)
+  try {
+    const secrets = JSON.parse(fs.readFileSync(path.join(ready.data_dir, 'secrets.json'), 'utf8'))
+    if (typeof secrets?.DB_PASSWORD !== 'string' || !secrets.DB_PASSWORD) {
+      throw new Error('DB_PASSWORD is missing in secrets.json')
+    }
+    await fs.promises.mkdir(destDir, { recursive: true })
+    const dumpPath = path.join(destDir, 'velotrace.dump')
+    await runPgDump(pgDumpBin, pgPort, secrets.DB_PASSWORD, dumpPath)
+
+    const sourceData = path.join(ready.data_dir, 'data')
+    if (fs.existsSync(sourceData)) {
+      await fs.promises.cp(sourceData, path.join(destDir, 'data'), { recursive: true, errorOnExist: true })
+    }
+    await fs.promises.writeFile(
+      path.join(destDir, 'backup-manifest.json'),
+      JSON.stringify(
+        {
+          format: 'velotrace.desktop-snapshot',
+          format_version: 1,
+          app_version: app.getVersion(),
+          created_at: new Date().toISOString(),
+          includes: ['velotrace.dump', 'data'],
+          excludes: ['pgdata', 'secrets.json'],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    const done = await messageBox({
+      type: 'info',
+      buttons: zh ? ['打开快照目录', '完成'] : ['Open Backup Folder', 'Done'],
+      defaultId: 0,
+      cancelId: 1,
+      message: zh ? '数据快照已保存' : 'Backup Snapshot Saved',
+      detail: destDir,
+    })
+    if (done.response === 0) shell.openPath(destDir)
+  } catch (error) {
+    await fs.promises.rm(destDir, { recursive: true, force: true }).catch(() => {})
+    await messageBox({
+      type: 'error',
+      message: zh ? '创建备份快照失败' : 'Could Not Create Backup Snapshot',
+      detail: error instanceof Error ? error.message : String(error),
+    })
+  } finally {
+    backupInProgress = false
+  }
+}
+
 function buildMenu() {
   const zh = app.getLocale().startsWith('zh')
   const view = [
@@ -416,6 +667,12 @@ function buildMenu() {
           label: zh ? '打开数据目录' : 'Open Data Folder',
           click: () => {
             if (ready?.data_dir) shell.openPath(ready.data_dir)
+          },
+        },
+        {
+          label: zh ? '备份数据目录…' : 'Back Up Data Folder…',
+          click: () => {
+            void backupDataDirectory()
           },
         },
         { type: 'separator' },
@@ -487,6 +744,8 @@ if (!app.requestSingleInstanceLock()) {
     if (!isMac) app.quit()
   })
   const backendReady = startBackend()
+  ipcMain.handle('velocut:is-installed', (event) => (isTrustedSender(event) ? isVelocutInstalled() : false))
+  ipcMain.handle('velocut:open', (event, peerPath) => (isTrustedSender(event) ? openVelocutPath(peerPath) : false))
   app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
       callback(ALLOWED_PERMISSIONS.has(permission))

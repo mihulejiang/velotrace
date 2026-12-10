@@ -150,7 +150,7 @@ class TestRestoreProfile:
             restore_files()
 
         files.assert_called_once_with(ctx, {_OLD_ACT: _NEW_ACT})
-        assert ctx.ids == {}
+        assert ctx.ids == {"activities": {_OLD_ACT: _NEW_ACT}}
 
     def test_the_gear_ids_published_by_the_gear_section_are_read(self) -> None:
         ctx = _ctx({"data/activities.json": []}, ids={"gears": {_OLD_GEAR: _NEW_GEAR}})

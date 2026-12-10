@@ -147,6 +147,9 @@ describe('VeloCut bridge', () => {
       { name: 'lake', title: 'lake', activityId: ACTIVITY, hasFilm: true },
       { name: 'other', title: 'Other', activityId: null, hasFilm: false },
     ])
+
+    const recapEpisodes = await listEpisodes(BASE, null)
+    expect(recapEpisodes.map((ep) => ep.name)).toEqual(['other', 'lake'])
   })
 
   it('posts the film to the episode', async () => {

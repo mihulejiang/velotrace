@@ -33,6 +33,7 @@ import {
   useUserActivitiesQuery,
   useUserActivityTypesQuery,
 } from '@/features/activities/composables/useActivities'
+import { useAllGearsQuery } from '@/features/gears/composables/useGears'
 import {
   ACTIVITY_METRIC_COLUMNS,
   sortByToExtraColumn,
@@ -42,6 +43,7 @@ import {
   presentActivityType,
   sortActivityTypesByLabel,
 } from '@/features/activities/utils/activityType'
+import { isUuid } from '@/utils/validation'
 
 const { t, locale } = useI18n()
 const { data: currentUser } = useCurrentUser()
@@ -69,12 +71,19 @@ function parsePageParam(value: unknown): number {
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : 1
 }
 
+/** Parses the `gearId` query param, falling back to `''` for unknown/missing/invalid values. */
+function parseGearIdParam(value: unknown): string {
+  const raw = getScalarQueryString(value)
+  return isUuid(raw) ? raw.toLowerCase() : ''
+}
+
 const page = ref(parsePageParam(route.query.page))
 
-// Filter state. `typeFilter` uses the empty string as the "all types" sentinel; the dates are ISO `YYYY-MM-DD` strings straight from the native pickers.
+// Filter state. `typeFilter` and `gearFilter` use the empty string as the "all" sentinel; the dates are ISO `YYYY-MM-DD` strings straight from the native pickers.
 // Initial values are read from the URL query so that navigating to an activity
 // and back doesn't reset the list back to its defaults.
 const typeFilter = ref(parseActivityTypeFilterQuery(route.query.type))
+const gearFilter = ref(parseGearIdParam(route.query.gearId))
 const startDate = ref(parseIsoDateQuery(route.query.startDate))
 const endDate = ref(parseIsoDateQuery(route.query.endDate))
 const searchTerm = ref(getScalarQueryString(route.query.q))
@@ -124,6 +133,7 @@ function clearSearch(): void {
 /** The active server-side filters, recomputed whenever any input changes. */
 const filters = computed<ActivityListFilters>(() => ({
   type: typeFilter.value || null,
+  gearId: gearFilter.value || null,
   startDate: startDate.value || null,
   endDate: endDate.value || null,
   nameSearch: debouncedSearch.value.trim() || null,
@@ -132,6 +142,7 @@ const filters = computed<ActivityListFilters>(() => ({
 const hasActiveFilters = computed(
   () =>
     typeFilter.value !== '' ||
+    gearFilter.value !== '' ||
     startDate.value !== '' ||
     endDate.value !== '' ||
     debouncedSearch.value.trim() !== '',
@@ -140,6 +151,7 @@ const hasActiveFilters = computed(
 /** Resets every filter and the search back to their defaults. */
 function clearFilters(): void {
   typeFilter.value = ''
+  gearFilter.value = ''
   startDate.value = ''
   endDate.value = ''
   clearSearch()
@@ -149,6 +161,14 @@ const typesQuery = useUserActivityTypesQuery()
 /** Distinct activity types the user owns, ordered by label, for the type filter. */
 const typeOptions = computed(() =>
   sortActivityTypesByLabel(typesQuery.data.value ?? [], t, locale.value),
+)
+
+const gearsQuery = useAllGearsQuery()
+/** User's gears ordered alphabetically by nickname, for the gear filter. */
+const gearOptions = computed(() =>
+  [...(gearsQuery.data.value ?? [])].sort((a, b) =>
+    a.nickname.localeCompare(b.nickname, locale.value),
+  ),
 )
 
 const listQuery = useUserActivitiesQuery(userId, page, recordsPerPage, filters, sortBy, sortOrder)
@@ -214,6 +234,9 @@ const activitiesQueryState = computed<Record<string, string>>(() => {
   }
   if (typeFilter.value) {
     params.type = typeFilter.value
+  }
+  if (gearFilter.value) {
+    params.gearId = gearFilter.value
   }
   if (startDate.value) {
     params.startDate = startDate.value
@@ -283,6 +306,21 @@ useRouteQueryReplacement(activitiesQueryState)
               <option value="">{{ t('activities.list.filters.allTypes') }}</option>
               <option v-for="code in typeOptions" :key="code" :value="code">
                 {{ t(presentActivityType(code).labelKey) }}
+              </option>
+            </Select>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <Label for="activity-gear-filter">{{ t('activities.list.filters.gear') }}</Label>
+            <Select
+              id="activity-gear-filter"
+              v-model="gearFilter"
+              class="w-full"
+              :aria-label="t('activities.list.filters.gear')"
+            >
+              <option value="">{{ t('activities.list.filters.allGears') }}</option>
+              <option v-for="gear in gearOptions" :key="gear.id" :value="gear.id">
+                {{ gear.nickname }}
               </option>
             </Select>
           </div>

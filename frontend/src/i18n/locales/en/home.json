@@ -2,7 +2,13 @@
   "addActivity": "Add activity",
   "upload": {
     "uploading": "Importing…",
+    "uploadingBatch": "Importing {done} / {total}…",
     "success": "Activity uploaded successfully",
+    "batchSuccess": "Uploaded {count} activities successfully",
+    "batchPartial": "Uploaded {succeeded} of {total} activities ({failed} failed)",
+    "batchFailed": "Could not upload any of the {count} files",
+    "dropTitle": "Drop activity files to import",
+    "dropHint": "Supports FIT, GPX, and TCX files — drop one or multiple files",
     "error": "Could not upload the activity file",
     "tooLarge": "That file is too large",
     "tooManyInProgress": "You already have uploads in progress. Wait for one to finish, then try again.",

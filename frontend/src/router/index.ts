@@ -284,7 +284,6 @@ const router = createRouter({
           path: 'security',
           name: 'settings-security',
           component: () => import('@/features/security/views/SecuritySettingsView.vue'),
-          meta: { accountManagement: true },
         },
         {
           path: 'integrations',

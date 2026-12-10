@@ -140,6 +140,18 @@ async function fetchGearsMatching(
 }
 
 /**
+ * Fetches every gear owned by the authenticated user (active and retired), following all pages.
+ * Used to populate list filters such as the activity list's gear selector.
+ *
+ * @param signal - Optional abort signal for cancellation.
+ * @returns All of the user's gears, mapped to the clean model.
+ * @throws {HttpError} When the request fails.
+ */
+export async function fetchAllGears(signal?: AbortSignal): Promise<Gear[]> {
+  return fetchGearsMatching({}, signal)
+}
+
+/**
  * Searches the user's gears whose nickname contains the given term.
  *
  * @param nickname - The search term.

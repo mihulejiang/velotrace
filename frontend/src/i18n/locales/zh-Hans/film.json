@@ -183,6 +183,7 @@
     "downloading": "下载中 {percent}%",
     "imported": "已从 VeloCut 导入 {n} 段片段。",
     "connecting": "正在连接 VeloCut…",
+    "launching": "正在启动 VeloCut…",
     "close": "关闭",
     "send": "发送到 VeloCut",
     "sendTitle": "发送影片到 VeloCut",
@@ -199,7 +200,8 @@
       "unreachable": "无法连接 {url} 上的 VeloCut，请确认它已启动。",
       "incompatible": "{url} 不是本页面支持的 VeloCut 版本。",
       "http": "VeloCut 拒绝了请求：{detail}",
-      "invalid": "VeloCut 返回了无法识别的内容。"
+      "invalid": "VeloCut 返回了无法识别的内容。",
+      "launchFailed": "无法自动启动 VeloCut，请手动打开 VeloCut 后重试。"
     }
   },
   "recap": {

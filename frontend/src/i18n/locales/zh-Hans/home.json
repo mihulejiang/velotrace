@@ -2,7 +2,13 @@
   "addActivity": "添加活动",
   "upload": {
     "uploading": "上传中…",
+    "uploadingBatch": "正在导入 {done} / {total}…",
     "success": "活动上传成功",
+    "batchSuccess": "成功上传 {count} 个活动",
+    "batchPartial": "已上传 {succeeded} / {total} 个活动（{failed} 个失败）",
+    "batchFailed": "{count} 个文件全部上传失败",
+    "dropTitle": "松开即可导入活动文件",
+    "dropHint": "支持 FIT、GPX、TCX 格式，可一次拖入单个或多个文件",
     "error": "无法上传活动文件",
     "tooLarge": "该文件过大",
     "tooManyInProgress": "您已有上传正在进行中。请等其中一个完成后再重试。",

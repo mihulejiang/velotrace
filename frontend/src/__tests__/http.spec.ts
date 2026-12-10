@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearAuthTokens, getAccessToken, setAuthTokens } from '@/services/authTokens'
-import { apiFetch, HttpError } from '@/services/http'
+import {
+  apiFetch,
+  apiFetchDownload,
+  HttpError,
+  parseContentDispositionFilename,
+} from '@/services/http'
 import { onMfaEnrolmentRequired } from '@/services/mfaEnrolment'
 import { onSessionExpired } from '@/services/sessionExpiry'
 
@@ -482,5 +487,50 @@ describe('apiFetch when the server requires MFA enrolment', () => {
     fetchMock.mockResolvedValue(jsonResponse({ type: ENROLMENT_REQUIRED, detail: 'Set up' }, 403))
 
     await expect(apiFetch('/data')).rejects.toBeInstanceOf(HttpError)
+  })
+})
+
+describe('parseContentDispositionFilename & apiFetchDownload', () => {
+  it('prefers RFC 5987 UTF-8 filename* and falls back to quoted filename', () => {
+    expect(
+      parseContentDispositionFilename(
+        `attachment; filename="ride.gpx"; filename*=UTF-8''%E6%99%A8%E9%AA%91.gpx`,
+      ),
+    ).toBe('晨骑.gpx')
+    expect(parseContentDispositionFilename('attachment; filename="morning-ride.fit"')).toBe(
+      'morning-ride.fit',
+    )
+    expect(parseContentDispositionFilename('attachment; filename="../escape/evil.gpx"')).toBe(
+      '.._escape_evil.gpx',
+    )
+    expect(parseContentDispositionFilename(null)).toBeNull()
+  })
+
+  it('returns the downloaded blob with its parsed filename and retries once on expired token', async () => {
+    let attempts = 0
+    fetchMock.mockImplementation((url: string) => {
+      if (url === '/auth/refresh') {
+        return Promise.resolve(jsonResponse(refreshTokenResponse))
+      }
+      attempts += 1
+      if (attempts === 1) {
+        return Promise.resolve(jsonResponse({ type: INVALID_TOKEN }, 401))
+      }
+      return Promise.resolve(
+        new Response('gpx-data', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/gpx+xml',
+            'Content-Disposition': 'attachment; filename="ride.gpx"',
+          },
+        }),
+      )
+    })
+
+    const result = await apiFetchDownload('/activities/123/file')
+
+    expect(result.filename).toBe('ride.gpx')
+    expect(await result.blob.text()).toBe('gpx-data')
+    expect(attempts).toBe(2)
   })
 })

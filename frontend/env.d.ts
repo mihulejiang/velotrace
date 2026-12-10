@@ -23,6 +23,13 @@ interface Window {
     /** `'1'` when served by the desktop app, which has no sign-in and no accounts to manage. */
     DESKTOP?: string
   }
+  /** Desktop shell bridge exposed via Electron's preload script. */
+  velotraceDesktop?: {
+    /** Reports whether VeloCut is installed on this machine (even when not running). */
+    hasVeloCutInstalled: () => Promise<boolean>
+    /** Launches or focuses VeloCut at the given in-app path (e.g. `/?velotrace_activity=...`). */
+    openVeloCut: (peerPath: string) => Promise<boolean>
+  }
 }
 
 declare module '@fontsource-variable/inter'

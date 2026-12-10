@@ -11,6 +11,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Send,
   X,
 } from '@lucide/vue'
 
@@ -29,12 +30,14 @@ import {
 } from '@/features/activities/utils/map3d'
 import { formatHmsDuration } from '@/features/activities/utils/format'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
+import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
 import { parseIsoDate, rideStartMs, todayIsoDate, toIsoDate } from '@/utils/datetime'
 import {
   useFootprintPhotosQuery,
   useHeatmapQuery,
 } from '@/features/heatmap/composables/useHeatmapQuery'
 
+import VelocutSendDialog from '../components/VelocutSendDialog.vue'
 import { useFilmMusic } from '../composables/useFilmMusic'
 import type { FilmCamera } from '../utils/filmCamera'
 import { exportFilm, FilmExportError } from '../utils/filmExport'
@@ -550,7 +553,53 @@ async function onMusicFile(event: Event): Promise<void> {
 // --- Export ---
 const exporting = ref(false)
 const exportProgress = ref(0)
+/** The last exported recap film, kept so it can also be sent to VeloCut. */
+const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
 let exportAbort: AbortController | null = null
+
+// --- VeloCut bridge ---
+const velocutUrl = useVelocutUrl()
+const velocutInstalled = useVelocutInstalled()
+const canUseVelocut = computed(() => Boolean(velocutUrl.value || velocutInstalled.value))
+const launchingVelocut = ref(false)
+const velocutSendOpen = ref(false)
+
+async function openVelocutSend(): Promise<void> {
+  if (velocutUrl.value) {
+    velocutSendOpen.value = true
+    return
+  }
+  if (!velocutInstalled.value || launchingVelocut.value) return
+  launchingVelocut.value = true
+  try {
+    const resolved = await wakeVelocutAndWait('/')
+    if (!resolved) {
+      toasts.error(t('film.velocut.errors.launchFailed'))
+      return
+    }
+    velocutSendOpen.value = true
+  } finally {
+    launchingVelocut.value = false
+  }
+}
+
+watch(
+  [
+    mode,
+    year,
+    fromDate,
+    toDate,
+    excluded,
+    tripTitle,
+    durationS,
+    aspect,
+    basemap,
+    () => music.mixed.value,
+  ],
+  () => {
+    exportedFilm.value = null
+  },
+)
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
   if (!exporting.value) return
@@ -565,7 +614,7 @@ onBeforeRouteLeave(() => {
 
 function onKeyDown(event: KeyboardEvent): void {
   if (event.code !== 'Space' || event.ctrlKey || event.metaKey || event.altKey) return
-  if (!mapReady.value || exporting.value) return
+  if (!mapReady.value || exporting.value || velocutSendOpen.value) return
   const target = event.target
   if (target instanceof HTMLElement) {
     const tag = target.tagName
@@ -617,7 +666,9 @@ async function startExport(): Promise<void> {
     const link = document.createElement('a')
     link.href = url
     const period = mode.value === 'year' ? String(year.value) : `${fromDate.value}_${toDate.value}`
-    link.download = `velotrace-${mode.value === 'trip' ? 'trip' : 'recap'}-${period}-${aspect.value}-${durationS.value}s.mp4`
+    const filename = `velotrace-${mode.value === 'trip' ? 'trip' : 'recap'}-${period}-${aspect.value}-${durationS.value}s.mp4`
+    exportedFilm.value = { blob: result.blob, filename }
+    link.download = filename
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 5000)
     if (result.incompleteFrames > 0)
@@ -690,6 +741,15 @@ const chip = (active: boolean) =>
         <p class="text-body">{{ t('film.recap.pageSubtitle') }}</p>
       </div>
       <div class="flex items-center gap-2">
+        <Button
+          v-if="canUseVelocut && exportedFilm && !exporting"
+          variant="outline"
+          :disabled="launchingVelocut"
+          @click="openVelocutSend"
+        >
+          <Send class="size-4" />
+          {{ launchingVelocut ? t('film.velocut.launching') : t('film.velocut.send') }}
+        </Button>
         <Button v-if="exporting" variant="outline" @click="exportAbort?.abort()">
           <X class="size-4" />
           {{ t('film.export.cancel') }}
@@ -974,5 +1034,12 @@ const chip = (active: boolean) =>
         </div>
       </Card>
     </div>
+    <VelocutSendDialog
+      v-if="velocutUrl && exportedFilm"
+      v-model:open="velocutSendOpen"
+      :base="velocutUrl"
+      :activity-id="null"
+      :film="exportedFilm"
+    />
   </section>
 </template>

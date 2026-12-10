@@ -46,12 +46,16 @@ describe('accessibleSettingsZones', () => {
       window.env = undefined
     })
 
-    it('leaves out the zones that manage accounts or sign-in', () => {
+    it('leaves out account/IdP management zones while keeping API keys accessible', () => {
       window.env = { DESKTOP: '1' }
-      const names = accessibleSettingsZones(true).map((zone) => zone.name)
+      const zones = accessibleSettingsZones(true)
+      const names = zones.map((zone) => zone.name)
       expect(names).not.toContain('settings-users')
       expect(names).not.toContain('settings-idp')
-      expect(names).not.toContain('settings-security')
+      expect(names).toContain('settings-security')
+      expect(zones.find((zone) => zone.name === 'settings-security')?.labelKey).toBe(
+        'settings.nav.apiKeys',
+      )
       expect(names).toContain('settings-server')
       expect(names).toContain('settings-profile')
       expect(names).toContain('settings-integrations')

@@ -7,6 +7,7 @@
   "openInStrava": "在 Strava 中打开",
   "openInGarmin": "在 Garmin Connect 中打开",
   "openInVelocut": "用这次骑行剪 vlog",
+  "openInVelocutError": "无法启动 VeloCut，请确认本机已安装 VeloCut。",
   "list": {
     "title": "活动",
     "subtitle": "浏览、筛选和排序您的所有活动。",
@@ -16,6 +17,8 @@
     "filters": {
       "type": "活动类型",
       "allTypes": "所有类型",
+      "gear": "装备",
+      "allGears": "全部装备",
       "fromDate": "从",
       "toDate": "至",
       "clear": "清除筛选"
@@ -153,6 +156,10 @@
   },
   "actions": {
     "menu": "活动操作",
+    "download": "下载原件 / 导出 GPX",
+    "downloading": "正在下载…",
+    "downloadNotFound": "该活动没有可供下载的原始文件或 GPS 轨迹。",
+    "downloadError": "无法下载活动文件",
     "delete": "删除活动",
     "edit": "编辑活动",
     "deleteTitle": "删除活动",

@@ -50,6 +50,31 @@ def processed_storage_key(key: str) -> str:
     return f"{_PROCESSED_KEY_PREFIX}/{key}"
 
 
+def read_activity_file(
+    activity_id: uuid.UUID,
+    storage: platform_providers.StorageProvider,
+) -> tuple[str, bytes] | None:
+    """Read an activity's retained source file, probing the known extensions.
+
+    Args:
+        activity_id: The owning activity id.
+        storage: The blob-storage provider.
+
+    Returns:
+        A ``(key, data)`` tuple for the first stored extension found, or ``None``
+        when the activity has no retained source file.
+    """
+    for extension in STORED_EXTENSIONS:
+        key = activity_file_key(activity_id, extension)
+        data = storage.get(
+            activity_file_storage_constants.ACTIVITY_FILE_STORAGE_AREA,
+            processed_storage_key(key),
+        )
+        if data is not None:
+            return key, data
+    return None
+
+
 def delete_activity_file(
     activity_id: uuid.UUID,
     storage: platform_providers.StorageProvider,

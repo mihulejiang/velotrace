@@ -179,6 +179,7 @@ class TestConfigureUserContributors:
             "gears",
             "gear_components",
             "activities",
+            "footprint_photos",
             "health_weight",
             "health_targets",
             "health_sleep",
