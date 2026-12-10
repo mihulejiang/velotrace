@@ -11,6 +11,7 @@ import migrations.migration_11 as migrations_migration_11
 import migrations.migration_12 as migrations_migration_12
 import migrations.migration_13 as migrations_migration_13
 import migrations.migration_14 as migrations_migration_14
+import migrations.migration_15 as migrations_migration_15
 
 logger = core_logger.get_logger(__name__)
 
@@ -20,6 +21,7 @@ _SYNC_MIGRATIONS: dict[int, Callable[[Session], None]] = {
     12: migrations_migration_12.process_migration_12,
     13: migrations_migration_13.process_migration_13,
     14: migrations_migration_14.process_migration_14,
+    15: migrations_migration_15.process_migration_15,
 }
 
 

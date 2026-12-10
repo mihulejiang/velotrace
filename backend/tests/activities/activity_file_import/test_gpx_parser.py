@@ -1147,6 +1147,42 @@ def _segments_gpx(segments: list[list[tuple[float, str]]]) -> str:
     return f'<gpx version="1.1" creator="pytest"><trk><type>Run</type>{body}</trk></gpx>'
 
 
+class TestParseGpxAverageSpeed:
+    """Average speed is distance over moving time, whatever the sampling rate."""
+
+    _STEP = 0.0000269  # ~3 m at the equator
+
+    def _uneven_track(self) -> str:
+        """~3 m/s sampled every second for 60 s, then ~1 m/s sampled every 5 s for 300 s, in one segment."""
+        points = [(i * self._STEP, f"00:{i // 60:02d}:{i % 60:02d}") for i in range(61)]
+        lon = 60 * self._STEP
+        for k in range(1, 61):
+            seconds = 60 + 5 * k
+            points.append((lon + k * 5 * self._STEP / 3, f"00:{seconds // 60:02d}:{seconds % 60:02d}"))
+        return _segments_gpx([points])
+
+    def test_uneven_sampling_does_not_overweight_the_densely_sampled_stretch(self, tmp_path, monkeypatch):
+        _patch_parser_side_effects(monkeypatch)
+        path = _write_gpx(tmp_path, self._uneven_track())
+
+        result = gpx_parser.parse_gpx_file(path, user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+
+        activity = result["activity"]
+        assert activity.total_timer_time == pytest.approx(360)
+        assert activity.average_speed == pytest.approx(activity.distance / activity.total_timer_time, rel=0.01)
+        assert activity.average_speed == pytest.approx(1 / activity.pace, rel=0.01)
+
+    def test_each_lap_averages_its_distance_over_its_time(self, tmp_path, monkeypatch):
+        _patch_parser_side_effects(monkeypatch)
+        path = _write_gpx(tmp_path, self._uneven_track())
+
+        result = gpx_parser.parse_gpx_file(path, user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+
+        for lap in result["laps"]:
+            assert lap["enhanced_avg_speed"] == pytest.approx(lap["total_distance"] / lap["total_timer_time"])
+            assert lap["enhanced_avg_pace"] == pytest.approx(lap["total_timer_time"] / lap["total_distance"])
+
+
 class TestParseGpxMaxSpeedSegmentPlaceholders:
     """The 0 placeholder at each segment start is not a measured speed."""
 
@@ -1168,7 +1204,7 @@ class TestParseGpxMaxSpeedSegmentPlaceholders:
 
         assert result["activity"].max_speed == pytest.approx(3, abs=0.5)
 
-    def test_stored_stream_and_average_still_include_the_placeholders(self, tmp_path, monkeypatch):
+    def test_stored_stream_keeps_the_placeholders_and_the_average_is_distance_over_time(self, tmp_path, monkeypatch):
         _patch_parser_side_effects(monkeypatch)
         path = _write_gpx(tmp_path, self._short_segments())
 
@@ -1178,7 +1214,8 @@ class TestParseGpxMaxSpeedSegmentPlaceholders:
         assert len(vels) == 15
         assert vels.count(0) == 10
         assert set(result["vel_waypoints"][0]) == {"time", "vel"}
-        assert result["activity"].average_speed == pytest.approx(sum(vels) / len(vels))
+        activity = result["activity"]
+        assert activity.average_speed == pytest.approx(activity.distance / activity.total_timer_time, rel=0.01)
 
     def test_a_lap_starting_at_a_segment_start_reports_the_measured_speed(self, tmp_path, monkeypatch):
         _patch_parser_side_effects(monkeypatch)
@@ -1240,7 +1277,9 @@ class TestParseGpxMaxSpeedSegmentPlaceholders:
         result = gpx_parser.parse_gpx_file(path, user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
 
         assert result["activity"].max_speed == pytest.approx(3, abs=0.5)
-        assert result["laps"][0]["enhanced_avg_speed"] == pytest.approx(1.5, abs=0.3)
+        assert result["laps"][0]["enhanced_avg_speed"] == pytest.approx(
+            result["laps"][0]["total_distance"] / result["laps"][0]["total_timer_time"]
+        )
         assert result["laps"][0]["enhanced_avg_pace"] is not None
 
 
@@ -1253,11 +1292,11 @@ class TestGenerateLapsMeasuredSamples:
             lat_lon, [], [], [], [], vel, measured_vel_indices=measured_vel_indices
         )
 
-    def test_unmeasured_samples_are_left_out_of_the_lap_max_and_average(self):
+    def test_unmeasured_samples_are_left_out_of_the_lap_max(self):
         laps = self._laps({3, 4})
 
         assert laps[0]["enhanced_max_speed"] == 3
-        assert laps[0]["enhanced_avg_speed"] == pytest.approx(3)
+        assert laps[0]["enhanced_avg_speed"] == pytest.approx(laps[0]["total_distance"] / laps[0]["total_timer_time"])
 
     def test_without_measured_times_every_sample_counts(self):
         assert self._laps(None)[0]["enhanced_max_speed"] == 0

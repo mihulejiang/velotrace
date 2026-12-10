@@ -198,7 +198,7 @@ def test_a_fresh_install_upgrades_to_head_and_matches_the_models(upgrade_db):
     assert alembic_chain.schema_differences(upgrade_db) == []
     alembic_chain.bootstrap_substrate(upgrade_db)
     assert alembic_chain.schema_differences(upgrade_db) == []
-    assert _migrations_state(upgrade_db) == {7: True, 11: False, 12: False, 13: False, 14: False}
+    assert _migrations_state(upgrade_db) == {7: True, 11: False, 12: False, 13: False, 14: False, 15: False}
     assert _scalar(upgrade_db, "SELECT count(*) FROM uuid_migration_ids") == 0
     assert _scalar(upgrade_db, "SELECT to_regclass('cadence_spm_migration_rows')") is None
 
@@ -218,11 +218,11 @@ def test_a_seeded_v0_20_install_upgrades_to_head_keeping_every_row(upgrade_db):
     after = alembic_chain.row_counts(upgrade_db)
     assert after == {
         **before,
-        "migrations": before["migrations"] - 9 + 2,
+        "migrations": before["migrations"] - 9 + 3,
         **dict.fromkeys(_TABLES_EMPTIED_BY_THE_CHAIN, 0),
         **dict.fromkeys(alembic_chain.VELOTRACE_TABLES, 0),
     }
-    assert set(_migrations_state(upgrade_db)) == {7, 11, 12, 13, 14}
+    assert set(_migrations_state(upgrade_db)) == {7, 11, 12, 13, 14, 15}
     assert _scalar(upgrade_db, "SELECT to_regclass('cadence_spm_migration_rows')") is None
     assert _scalar(upgrade_db, "SELECT start_time FROM activity_sets WHERE duration = 30").isoformat() == (
         "2024-05-01T10:00:00+00:00"

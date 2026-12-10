@@ -65,21 +65,20 @@ class TestGenerateActivityLapsElevation:
 
 
 class TestGenerateActivityLapsSpeed:
-    """Lap average speed ignores placeholder velocity samples."""
+    """Lap average speed is lap distance over lap time; max speed ignores placeholder samples."""
 
-    def test_first_point_placeholder_zero_speed_is_not_averaged_into_lap_one(self):
-        """A constant-speed track gives every lap the same average speed, lap 1 included."""
+    def test_lap_average_is_distance_over_time_whatever_the_speed_samples_say(self):
         lat_lon, _ = _straight_track(25, lambda _i: None)
-        speed = 111.2 / 10
-        vel = [{"time": point["time"], "vel": speed if i else 0} for i, point in enumerate(lat_lon)]
-        measured = set(range(1, len(vel)))
+        vel = [{"time": point["time"], "vel": 2.0} for point in lat_lon]
 
-        laps = afi_utils.generate_activity_laps(lat_lon, [], [], [], [], vel, measured_vel_indices=measured)
+        laps = afi_utils.generate_activity_laps(lat_lon, [], [], [], [], vel)
 
         assert len(laps) >= 2
-        assert [lap["enhanced_avg_speed"] for lap in laps] == [pytest.approx(speed)] * len(laps)
+        for lap in laps:
+            assert lap["enhanced_avg_speed"] == pytest.approx(lap["total_distance"] / lap["total_timer_time"])
+            assert lap["enhanced_avg_speed"] == pytest.approx(111.03 / 10, rel=0.01)
 
-    def test_repeated_timestamp_placeholder_is_not_averaged_into_the_lap(self):
+    def test_placeholder_samples_do_not_lower_the_lap_max(self):
         lat_lon, _ = _straight_track(25, lambda _i: None)
         speed = 111.2 / 10
         vel = []
@@ -93,7 +92,7 @@ class TestGenerateActivityLapsSpeed:
         laps = afi_utils.generate_activity_laps(lat_lon, [], [], [], [], vel, measured_vel_indices=measured)
 
         assert len(laps) >= 2
-        assert [lap["enhanced_avg_speed"] for lap in laps] == [pytest.approx(speed)] * len(laps)
+        assert all(lap["enhanced_max_speed"] == pytest.approx(speed) for lap in laps)
 
     def test_sub_second_samples_in_one_second_are_all_measured(self):
         lat_lon, _ = _straight_track(25, lambda _i: None)
@@ -106,17 +105,7 @@ class TestGenerateActivityLapsSpeed:
         laps = afi_utils.generate_activity_laps(lat_lon, [], [], [], [], vel, measured_vel_indices=measured)
 
         assert len(laps) >= 2
-        assert [lap["enhanced_avg_speed"] for lap in laps] == [pytest.approx(speed / 2, rel=0.1)] * len(laps)
         assert all(lap["enhanced_max_speed"] == pytest.approx(speed) for lap in laps)
-
-    def test_every_sample_is_averaged_without_measured_times(self):
-        """Sources without placeholder samples keep averaging every sample."""
-        lat_lon, _ = _straight_track(25, lambda _i: None)
-        vel = [{"time": point["time"], "vel": 2.0} for point in lat_lon]
-
-        laps = afi_utils.generate_activity_laps(lat_lon, [], [], [], [], vel)
-
-        assert all(lap["enhanced_avg_speed"] == pytest.approx(2.0) for lap in laps)
 
 
 class TestComputeDistanceFromWaypoints:
