@@ -221,7 +221,7 @@ class TestUtilsTcx:
 
         activity = result["activity"]
         # Zeros excluded: mean([150, 160]) = 155, max = 160.
-        assert activity.average_hr == 155
+        assert activity.average_hr == 151  # each sample holds until the next, as for Normalized Power
         assert activity.max_hr == 160
 
     def test_parse_tcx_file_derives_distance_from_gps_track_when_missing(self):
@@ -727,7 +727,7 @@ class TestUtilsTcx:
 
         activity = result["activity"]
         # mean([84, 86, 88, 90]) = 87 rpm, max 90 rpm.
-        assert activity.average_cad == 174
+        assert activity.average_cad == 172  # each sample holds until the next, as for Normalized Power
         assert activity.max_cad == 180
         assert [wp["cad"] for wp in result["cad_waypoints"]] == [168, 172, 176, 180]
         assert result["laps"][0]["avg_cadence"] == 174
@@ -737,7 +737,7 @@ class TestUtilsTcx:
         """RunCadence is per-leg by format, so a high value is doubled too."""
         result = self._parse_run_cadence_file(tmp_path, (120, 122, 124, 126))
 
-        assert result["activity"].average_cad == 246
+        assert result["activity"].average_cad == 244  # each sample holds until the next, as for Normalized Power
         assert result["activity"].max_cad == 252
 
 

@@ -15,6 +15,7 @@ import {
   gradeColor,
   movingSpeedKmh,
   sampleAtTime,
+  timeWeightedMean,
 } from '@/features/activities/utils/trackTelemetry'
 
 function makeClimbStreams(): ActivityStream[] {
@@ -131,6 +132,19 @@ describe('time-based alignment', () => {
     expect(aligned[5]!.hr).toBeCloseTo(110)
   })
 
+  it('reads the measured sample at a repeated timestamp, not the placeholder recorded after it', () => {
+    // GPX import stores a 0 speed for a point whose timestamp repeats the previous one's.
+    const seconds = [0, 1, 2, 2, 3]
+    const map = seconds.map((t, i) => ({ lat: 40 + i * 0.0001, lon: 116, time: iso(t) }))
+    const speed = [0, 8, 8, 0, 11].map((vel, i) => ({ vel, time: iso(seconds[i]!) }))
+    const aligned = buildAlignedTrack([
+      { id: 'm', streamType: 'map', waypoints: map, hrZones: null },
+      { id: 's', streamType: 'speed', waypoints: speed, hrZones: null },
+    ])
+
+    expect(aligned.map((p) => p.speedKmh)).toEqual([0, 8 * 3.6, 8 * 3.6, 8 * 3.6, 11 * 3.6])
+  })
+
   it('leaves a metric empty across a sensor dropout longer than the gap limit', () => {
     expect(sampleAtTime({ times: [0, 60_000], values: [100, 160] }, 30_000)).toBeNull()
     expect(sampleAtTime({ times: [0, 60_000], values: [100, 160] }, 4_000)).toBe(100)
@@ -214,5 +228,59 @@ describe('movingSpeedKmh', () => {
 
   it('is null for a track without timestamps', () => {
     expect(movingSpeedKmh(buildAlignedTrack(makeClimbStreams()), null)).toBeNull()
+  })
+})
+
+describe('timeWeightedMean', () => {
+  const iso = (s: number) => new Date(Date.UTC(2026, 10, 1, 8, 0, s)).toISOString().slice(0, 19)
+  /** A track whose points carry the given power readings at the given seconds. */
+  const track = (samples: [number, number][]) =>
+    buildAlignedTrack([
+      {
+        id: 'm',
+        streamType: 'map',
+        waypoints: samples.map(([t], i) => ({ lat: 40 + i * 0.00009, lon: 116, time: iso(t) })),
+        hrZones: null,
+      },
+      {
+        id: 'p',
+        streamType: 'power',
+        waypoints: samples.map(([t, power]) => ({ power, time: iso(t) })),
+        hrZones: null,
+      },
+    ])
+
+  it('holds each sample until the next one, as the activity average does', () => {
+    // 200 W logged once and held for 8 s, then 0 W logged every second for 8 s.
+    const points = track([
+      [0, 200],
+      ...Array.from({ length: 8 }, (_, i): [number, number] => [8 + i, 0]),
+    ])
+
+    expect(timeWeightedMean(points, 'power', null)).toBeCloseTo((200 * 8) / 16)
+  })
+
+  it('counts a pause over 30 s as one second', () => {
+    const points = track([
+      [0, 100],
+      [5, 100],
+      [65, 160],
+    ])
+
+    expect(timeWeightedMean(points, 'power', null)).toBeCloseTo((100 * 5 + 100 + 160) / 7)
+  })
+
+  it('covers only the selected range', () => {
+    const points = track([
+      [0, 100],
+      [1, 200],
+      [2, 300],
+    ])
+
+    expect(timeWeightedMean(points, 'power', [1, 2])).toBeCloseTo(250)
+  })
+
+  it('is null for a track without timestamps', () => {
+    expect(timeWeightedMean(buildAlignedTrack(makeClimbStreams()), 'power', null)).toBeNull()
   })
 })

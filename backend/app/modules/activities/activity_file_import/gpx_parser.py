@@ -314,17 +314,14 @@ def _process_trackpoint(
     if state.first_waypoint_time is None:
         state.first_waypoint_time = time
 
-    heart_rate, cadence, raw_power = _extract_extension_data(point)
-    power: int | None = raw_power
+    heart_rate, cadence, power = _extract_extension_data(point)
 
     if heart_rate is not None and heart_rate != 0:
         state.is_heart_rate_set = True
     if cadence is not None and cadence != 0:
         state.is_cadence_set = True
-    if raw_power is not None and raw_power != 0:
+    if power is not None and power != 0:
         state.is_power_set = True
-    else:
-        power = None
 
     instant_speed = activities_computation.calculate_instant_speed(
         state.prev_waypoint_time,
@@ -439,6 +436,10 @@ def _compute_derived_metrics(
             ],
         )
 
+    # A 0 W reading is coasting and counts toward average and normalized power, as in FIT
+    # and TCX; a track whose every reading is 0 carries no power meter at all.
+    if not state.is_power_set:
+        state.power_waypoints.clear()
     if state.power_waypoints:
         (
             state.avg_power,

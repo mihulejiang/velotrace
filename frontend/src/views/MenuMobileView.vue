@@ -16,7 +16,7 @@ import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { useSignOut } from '@/features/auth/composables/useSignOut'
 import { useUpdateCheck } from '@/features/core/composables/useUpdateCheck'
-import { isDesktopApp } from '@/services/runtime'
+import { hasSignIn } from '@/services/runtime'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -24,8 +24,7 @@ const auth = useAuthStore()
 const { signOut } = useSignOut()
 const { data: currentUser } = useCurrentUser()
 const { updateAvailable, latestVersion } = useUpdateCheck()
-// The desktop app has no sign-in, so there is nothing to sign out of.
-const canSignOut = !isDesktopApp()
+const canSignOut = hasSignIn()
 
 /**
  * The current user's public profile page. Falls back to profile settings while

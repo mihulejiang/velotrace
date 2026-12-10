@@ -743,7 +743,7 @@ class TestParseGpxFile:
 
         assert result["is_cadence_set"] is True
         assert [wp["cad"] for wp in result["cad_waypoints"]] == [80, 90]
-        assert result["activity"].average_cad == 85
+        assert result["activity"].average_cad == 80  # each sample holds until the next, as for Normalized Power
 
     def test_parse_gpx_file_doubles_running_cadence_to_spm(
         self,
@@ -784,7 +784,7 @@ class TestParseGpxFile:
 
         assert result["activity"].activity_type == "run"
         assert [wp["cad"] for wp in result["cad_waypoints"]] == [170, 190]
-        assert result["activity"].average_cad == 180
+        assert result["activity"].average_cad == 172  # each sample holds until the next, as for Normalized Power
         assert result["activity"].max_cad == 190
 
     def test_parse_gpx_file_with_all_zero_hr_creates_no_hr_stream(
@@ -1181,6 +1181,42 @@ class TestParseGpxAverageSpeed:
         for lap in result["laps"]:
             assert lap["enhanced_avg_speed"] == pytest.approx(lap["total_distance"] / lap["total_timer_time"])
             assert lap["enhanced_avg_pace"] == pytest.approx(lap["total_timer_time"] / lap["total_distance"])
+
+
+class TestParseGpxPower:
+    """Zero-watt samples are coasting, so they count toward average and normalized power as in FIT and TCX."""
+
+    @staticmethod
+    def _power_track(watts: list[int]) -> str:
+        """One point per second along the equator, ~3 m apart, carrying the given power readings."""
+        points = "".join(
+            f'<trkpt lat="0.0" lon="{i * 0.0000269:.7f}"><time>2025-01-01T00:{i // 60:02d}:{i % 60:02d}Z</time>'
+            f"<extensions><TrackPointExtension><power>{w}</power></TrackPointExtension></extensions></trkpt>"
+            for i, w in enumerate(watts)
+        )
+        return f'<gpx version="1.1" creator="pytest"><trk><type>Ride</type><trkseg>{points}</trkseg></trk></gpx>'
+
+    def test_coasting_zeros_count_toward_average_power(self, tmp_path, monkeypatch):
+        _patch_parser_side_effects(monkeypatch)
+        path = _write_gpx(tmp_path, self._power_track([200] * 30 + [0] * 30))
+
+        result = gpx_parser.parse_gpx_file(path, user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+
+        assert len(result["power_waypoints"]) == 60
+        assert result["activity"].average_power == 100
+        assert result["activity"].max_power == 200
+        for lap in result["laps"]:
+            assert lap["avg_power"] == 100
+
+    def test_a_track_whose_power_is_all_zero_has_no_power(self, tmp_path, monkeypatch):
+        _patch_parser_side_effects(monkeypatch)
+        path = _write_gpx(tmp_path, self._power_track([0] * 60))
+
+        result = gpx_parser.parse_gpx_file(path, user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+
+        assert result["is_power_set"] is False
+        assert result["power_waypoints"] == []
+        assert result["activity"].average_power is None
 
 
 class TestParseGpxMaxSpeedSegmentPlaceholders:

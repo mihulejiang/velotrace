@@ -124,7 +124,9 @@ function extractTimedSeries(
   for (const wp of match.waypoints) {
     const t = parseStreamTime(wp.time)
     const v = validNumber(wp[field])
-    if (t !== null && v !== null) {
+    // A repeated timestamp keeps its first sample: GPX import records a 0 speed placeholder for
+    // a point whose time repeats the previous one's, and a series has one value per moment.
+    if (t !== null && v !== null && t !== times[times.length - 1]) {
       times.push(t)
       values.push(v)
     }
@@ -354,6 +356,44 @@ export function movingSpeedKmh(
     seconds += Math.max(0, dt)
   }
   return seconds > 0 ? (distanceM / seconds) * 3.6 : null
+}
+
+/** A gap longer than this is a pause that counts for one second (the backend's `_SERIES_MAX_SAMPLE_GAP_SECONDS`). */
+const SERIES_MAX_SAMPLE_GAP_S = 30
+
+/**
+ * Average of a metric over a range of the track by time, the way the activity's averages are:
+ * each sample holds until the next one, at whole seconds, and a gap over
+ * {@link SERIES_MAX_SAMPLE_GAP_S} counts for one second. A sample mean would overweight the
+ * stretches a smart-recording device logs most often.
+ *
+ * @param points - Aligned track points.
+ * @param key - Metric to average; a 0 heart rate is a sensor dropout and is left out.
+ * @param range - Inclusive point range, or `null` for the whole track.
+ * @returns The average, or `null` without timestamps or values.
+ */
+export function timeWeightedMean(
+  points: readonly AlignedTrackPoint[],
+  key: 'hr' | 'power' | 'cadence',
+  range: readonly [number, number] | null,
+): number | null {
+  if (points.some((p) => p.timeS === null)) return null
+  const [from, to] = range ?? [0, points.length - 1]
+  const samples = points
+    .slice(from, to + 1)
+    .filter((p) => p[key] !== null && !(key === 'hr' && p[key] === 0))
+  if (samples.length === 0) return null
+  let sum = 0
+  let seconds = 0
+  samples.forEach((p, i) => {
+    const next = samples[i + 1]
+    const gap = next ? Math.round(next.timeS!) - Math.round(p.timeS!) : 1
+    if (gap <= 0) return
+    const weight = gap <= SERIES_MAX_SAMPLE_GAP_S ? gap : 1
+    sum += p[key]! * weight
+    seconds += weight
+  })
+  return seconds > 0 ? sum / seconds : null
 }
 
 /**
