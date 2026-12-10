@@ -76,6 +76,24 @@ def store_activity_file_for_ids(
         store_activity_file(activity_id, extension, data, storage)
 
 
+def activity_file_exists(activity_id: uuid.UUID, extension: str, storage: platform_providers.StorageProvider) -> bool:
+    """Check for an activity's retained source without downloading its bytes.
+
+    Args:
+        activity_id: The owning activity id.
+        extension: The retained source extension.
+        storage: The blob-storage provider.
+
+    Returns:
+        Whether the source object exists.
+    """
+    key = activity_file_storage_files.activity_file_key(activity_id, extension)
+    return storage.exists(
+        activity_file_storage_constants.ACTIVITY_FILE_STORAGE_AREA,
+        activity_file_storage_files.processed_storage_key(key),
+    )
+
+
 def get_activity_file(
     activity_id: uuid.UUID,
     storage: platform_providers.StorageProvider,

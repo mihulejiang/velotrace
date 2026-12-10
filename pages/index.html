@@ -7,6 +7,7 @@
   <meta name="description" content="VeloTrace：同步 Strava / Garmin，上传 GPX / FIT / TCX，用热力图、3D 回放和训练负荷看自己的每一次骑行。提供网页版（Docker 自托管）与桌面版（macOS / Windows）。">
   <link rel="icon" href="assets/favicon.ico" sizes="any">
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+  <script defer src="assets/downloads.js"></script>
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
@@ -84,17 +85,17 @@
         <article class="card">
           <h3>macOS</h3>
           <p>macOS 14 及以上，Apple 芯片。</p>
-          <a class="btn primary" href="https://github.com/mihulejiang/velotrace/releases/latest/download/VeloTrace-1.0.0-macos-arm64.dmg">下载 .dmg</a>
-          <p class="note">安装包未做代码签名：拖进「应用程序」后打开，被拦截时到「系统设置 → 隐私与安全性」点「仍要打开」。</p>
+          <a class="btn primary" data-installer="-macos-arm64.dmg" data-label="下载 .dmg" href="https://github.com/mihulejiang/velotrace/releases/latest">在发布页选择 .dmg</a>
+          <p class="note">安装包采用本地签名，尚未经过 Apple 公证。拖进「应用程序」后打开，被拦截时到「系统设置 → 隐私与安全性」点「仍要打开」。</p>
         </article>
         <article class="card">
           <h3>Windows <span class="tag">未实测</span></h3>
           <p>Windows 10 / 11，x64。</p>
-          <a class="btn" href="https://github.com/mihulejiang/velotrace/releases/latest/download/VeloTrace-1.0.0-windows-x64-setup.exe">下载 .exe</a>
+          <a class="btn" data-installer="-windows-x64-setup.exe" data-label="下载 .exe" href="https://github.com/mihulejiang/velotrace/releases/latest">在发布页选择 .exe</a>
           <p class="note">SmartScreen 提示时点「更多信息 → 仍要运行」。安装不需要管理员权限。</p>
         </article>
       </div>
-      <p class="hint">首次启动会打开注册页创建账号，之后自动登录。数据目录：macOS <code>~/Library/Application Support/VeloTrace</code>，Windows <code>%LOCALAPPDATA%\VeloTrace</code>。全部版本见 <a href="https://github.com/mihulejiang/velotrace/releases">Releases</a>。</p>
+      <p class="hint">首次启动会创建本机账号并自动登录；如需手动设置，窗口会打开初始化向导。数据目录：macOS <code>~/Library/Application Support/VeloTrace</code>，Windows <code>%LOCALAPPDATA%\VeloTrace</code>。全部版本见 <a href="https://github.com/mihulejiang/velotrace/releases">Releases</a>。</p>
     </section>
 
     <section class="wrap" id="docker">

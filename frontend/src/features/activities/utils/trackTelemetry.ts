@@ -28,6 +28,10 @@ export interface AlignedTrackPoint {
   bearing: number
   /** Seconds since the first GPS sample, or `null` when the track has no timestamps. */
   timeS: number | null
+  /** Wall-clock time used to select the corresponding interval in independent sensor streams. */
+  timestampMs?: number | null
+  /** A new GPS segment or a pause starts before this sample. */
+  breakBefore?: boolean
 }
 
 /** Climb / flat / descent breakdown derived from smoothed track gradients. */
@@ -119,19 +123,65 @@ function extractTimedSeries(
 ): TimedSeries | null {
   const match = streams.find((s) => s.streamType === streamType)
   if (!match) return null
+  const samples = match.waypoints
+    .flatMap((wp) => {
+      const time = parseStreamTime(wp.time)
+      const value = validNumber(wp[field])
+      return time !== null && value !== null ? [{ time, value }] : []
+    })
+    .sort((a, b) => a.time - b.time)
   const times: number[] = []
   const values: number[] = []
-  for (const wp of match.waypoints) {
-    const t = parseStreamTime(wp.time)
-    const v = validNumber(wp[field])
-    // A repeated timestamp keeps its first sample: GPX import records a 0 speed placeholder for
-    // a point whose time repeats the previous one's, and a series has one value per moment.
-    if (t !== null && v !== null && t !== times[times.length - 1]) {
-      times.push(t)
-      values.push(v)
+  for (const { time, value } of samples) {
+    if (time === times[times.length - 1]) {
+      if (field !== 'vel') values[values.length - 1] = value
+    } else {
+      times.push(time)
+      values.push(value)
     }
   }
-  return times.length > 0 ? { times, values } : null
+  return times.length ? { times, values } : null
+}
+
+interface SegmentRange {
+  start: number
+  end: number // exclusive
+}
+
+/** Continuous runs in the original order; a lone fix is a segment too. */
+export function trackSegments(
+  count: number,
+  startsSegment: (index: number) => boolean,
+): SegmentRange[] {
+  const ranges: SegmentRange[] = []
+  let start = 0
+  for (let i = 1; i < count; i++) {
+    if (startsSegment(i)) {
+      ranges.push({ start, end: i })
+      start = i
+    }
+  }
+  if (start < count) ranges.push({ start, end: count })
+  return ranges
+}
+
+function timeIndex(times: readonly number[], time: number, after: boolean): number {
+  let lo = 0
+  let hi = times.length
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (after ? times[mid]! <= time : times[mid]! < time) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+/** Retain an empty timed series when a segment contains no readings, so legacy fallback stays off. */
+function segmentSeries(series: TimedSeries | null, start: number, end: number): TimedSeries | null {
+  if (!series) return null
+  const a = timeIndex(series.times, start, false)
+  const b = timeIndex(series.times, end, true)
+  return { times: series.times.slice(a, b), values: series.values.slice(a, b) }
 }
 
 /**
@@ -146,6 +196,7 @@ export function sampleAtTime(series: TimedSeries, t: number): number | null {
   const { times, values } = series
   let lo = 0
   let hi = times.length - 1
+  if (hi < 0) return null
   if (t <= times[0]!) return times[0]! - t <= MAX_SAMPLE_GAP_S * 1000 ? values[0]! : null
   if (t >= times[hi]!) return t - times[hi]! <= MAX_SAMPLE_GAP_S * 1000 ? values[hi]! : null
   while (hi - lo > 1) {
@@ -194,12 +245,18 @@ export function buildAlignedTrack(
     return []
   }
 
-  const rawCoords: Array<{ lat: number; lng: number; time: number | null }> = []
+  const rawCoords: Array<{ lat: number; lng: number; time: number | null; segmentStart: boolean }> =
+    []
   for (const wp of gpsStream.waypoints) {
     const lat = validNumber(wp.lat)
     const lng = validNumber(wp.lon)
     if (lat !== null && lng !== null) {
-      rawCoords.push({ lat, lng, time: parseStreamTime(wp.time) })
+      rawCoords.push({
+        lat,
+        lng,
+        time: parseStreamTime(wp.time),
+        segmentStart: wp.segment_start === true,
+      })
     }
   }
   if (rawCoords.length === 0) {
@@ -217,15 +274,14 @@ export function buildAlignedTrack(
   // metric is read at the same share of its own samples.
   const timed = rawCoords.every((c) => c.time !== null)
   const startTime = timed ? rawCoords[0]!.time! : null
-  const timedSeries = timed
-    ? {
-        ele: extractTimedSeries(streams, STREAM_TYPE.elevation, 'ele'),
-        vel: extractTimedSeries(streams, STREAM_TYPE.velocity, 'vel'),
-        hr: extractTimedSeries(streams, STREAM_TYPE.hr, 'hr'),
-        power: extractTimedSeries(streams, STREAM_TYPE.power, 'power'),
-        cad: extractTimedSeries(streams, STREAM_TYPE.cadence, 'cad'),
-      }
-    : null
+  const sources = {
+    ele: timed ? extractTimedSeries(streams, STREAM_TYPE.elevation, 'ele') : null,
+    vel: timed ? extractTimedSeries(streams, STREAM_TYPE.velocity, 'vel') : null,
+    hr: timed ? extractTimedSeries(streams, STREAM_TYPE.hr, 'hr') : null,
+    power: timed ? extractTimedSeries(streams, STREAM_TYPE.power, 'power') : null,
+    cad: timed ? extractTimedSeries(streams, STREAM_TYPE.cadence, 'cad') : null,
+  }
+  let timedSeries = sources
   const read = (
     key: 'ele' | 'vel' | 'hr' | 'power' | 'cad',
     fallback: readonly (number | null)[],
@@ -238,13 +294,17 @@ export function buildAlignedTrack(
   }
 
   const count = rawCoords.length
+  const gaps = rawCoords
+    .slice(1)
+    .map((coord, i) => (timed ? (coord.time! - rawCoords[i]!.time!) / 1000 : 0))
+  const pauseThreshold = pauseThresholdSeconds(gaps.filter((dt) => dt > 0))
+  const breaks = rawCoords.map((c, i) => i > 0 && (c.segmentStart || gaps[i - 1]! > pauseThreshold))
   const cumDistances: number[] = [0]
   for (let i = 1; i < count; i += 1) {
     const prev = rawCoords[i - 1]!
     const curr = rawCoords[i]!
-    cumDistances.push(
-      cumDistances[i - 1]! + haversineMeters(prev.lat, prev.lng, curr.lat, curr.lng),
-    )
+    const step = breaks[i] ? 0 : haversineMeters(prev.lat, prev.lng, curr.lat, curr.lng)
+    cumDistances.push(cumDistances[i - 1]! + step)
   }
 
   // If haversine sum is 0 (e.g. stationary), fall back to activity distance.
@@ -252,11 +312,21 @@ export function buildAlignedTrack(
   const fallbackTotal = activity?.distance ?? 0
   const scaleFactor = totalGeoDist > 10 && fallbackTotal > 10 ? fallbackTotal / totalGeoDist : 1
 
+  const segments = trackSegments(count, (i) => breaks[i]!)
+  let segmentIndex = 0
   const points: AlignedTrackPoint[] = rawCoords.map((coord, i) => {
+    if (breaks[i]) segmentIndex++
+    const { start, end } = segments[segmentIndex]!
+    if (timed && segments.length > 1 && i === start) {
+      timedSeries = { ...sources }
+      for (const key of Object.keys(sources) as (keyof typeof sources)[]) {
+        timedSeries[key] = segmentSeries(sources[key], coord.time!, rawCoords[end - 1]!.time!)
+      }
+    }
     const frac = count === 1 ? 0 : i / (count - 1)
     const velMs = read('vel', velSeries, coord.time, frac)
-    const nextCoord = rawCoords[Math.min(count - 1, i + 2)] ?? coord
-    const prevCoord = rawCoords[Math.max(0, i - 2)] ?? coord
+    const nextCoord = rawCoords[Math.min(end - 1, i + 2)] ?? coord
+    const prevCoord = rawCoords[Math.max(start, i - 2)] ?? coord
     const bearing =
       nextCoord.lat !== prevCoord.lat || nextCoord.lng !== prevCoord.lng
         ? computeBearing(prevCoord.lng, prevCoord.lat, nextCoord.lng, nextCoord.lat)
@@ -274,6 +344,8 @@ export function buildAlignedTrack(
       power: read('power', powerSeries, coord.time, frac),
       cadence: read('cad', cadSeries, coord.time, frac),
       bearing,
+      timestampMs: coord.time,
+      breakBefore: breaks[i]!,
       timeS: startTime !== null && coord.time !== null ? (coord.time - startTime) / 1000 : null,
     }
   })
@@ -282,13 +354,19 @@ export function buildAlignedTrack(
   const hasElevation = points.some((p) => p.elevationM !== null)
   if (hasElevation && count >= 3) {
     const halfWin = Math.max(2, Math.min(8, Math.round(count / 120)))
+    let segmentStart = 0
+    let segmentEnd = -1
     for (let i = 0; i < count; i += 1) {
-      let lo = Math.max(0, i - halfWin)
-      let hi = Math.min(count - 1, i + halfWin)
-      while (hi < count - 1 && points[hi]!.distanceM - points[lo]!.distanceM < 35) {
+      if (i > segmentEnd) {
+        segmentStart = segmentEnd = i
+        while (segmentEnd + 1 < count && !breaks[segmentEnd + 1]) segmentEnd++
+      }
+      let lo = Math.max(segmentStart, i - halfWin)
+      let hi = Math.min(segmentEnd, i + halfWin)
+      while (hi < segmentEnd && points[hi]!.distanceM - points[lo]!.distanceM < 35) {
         hi += 1
       }
-      while (lo > 0 && points[hi]!.distanceM - points[lo]!.distanceM < 35) {
+      while (lo > segmentStart && points[hi]!.distanceM - points[lo]!.distanceM < 35) {
         lo -= 1
       }
       const pLo = points[lo]!
@@ -304,6 +382,96 @@ export function buildAlignedTrack(
   }
 
   return points
+}
+
+/**
+ * Place original sensor samples on the distance axis between GPS fixes. The chart and elevation
+ * profile share this timeline; each row retains the nearest map index and each fix its chart index.
+ * @param gps - The viewer's aligned GPS track.
+ * @param streams - Only the streams the viewer may see.
+ * @returns Chart rows and the corresponding row index for each GPS fix.
+ */
+export function buildChartTrack(gps: AlignedTrackPoint[], streams: readonly ActivityStream[]) {
+  // No shared clock means the existing fraction-aligned GPS samples are the available axis.
+  if (!gps.every((point) => point.timeS !== null)) {
+    return {
+      points: gps.map((p) => (p.hr === 0 ? { ...p, hr: null } : p)),
+      gpsIndices: gps.map((p) => p.index),
+    }
+  }
+  const points: AlignedTrackPoint[] = []
+  const gpsIndices: number[] = []
+  const speed = extractTimedSeries(streams, STREAM_TYPE.velocity, 'vel')
+  const hr = extractTimedSeries(streams, STREAM_TYPE.hr, 'hr')
+  const power = extractTimedSeries(streams, STREAM_TYPE.power, 'power')
+  const cadence = extractTimedSeries(streams, STREAM_TYPE.cadence, 'cad')
+  const segments = trackSegments(gps.length, (i) => !!gps[i]!.breakBefore)
+  let segmentIndex = 0
+  let localSpeed = speed,
+    localHr = hr,
+    localPower = power,
+    localCadence = cadence
+  const times = new Set<number>()
+  for (const series of [speed, hr, power, cadence]) {
+    if (!series) continue
+    for (let i = 0; i < series.times.length; i++) {
+      const time = series.times[i]!
+      times.add(time)
+      // Draw a gap even when the GPS recorder also missed the entire sensor dropout.
+      const next = series.times[i + 1]
+      if (next !== undefined && next - time > MAX_SAMPLE_GAP_S * 2000) {
+        times.add((time + next) / 2)
+      }
+    }
+  }
+  const timeline = [...times].sort((a, b) => a - b)
+  let j = 0
+  const lerp = (a: number | null, b: number | null, f: number) =>
+    a === null || b === null ? null : a + (b - a) * f
+  for (let i = 0; i < gps.length; i++) {
+    const curr = gps[i]!
+    const prev = gps[i - 1]
+    if (curr.breakBefore && i > 0) segmentIndex++
+    const segment = segments[segmentIndex]!
+    if (segments.length > 1 && i === segment.start) {
+      const from = curr.timestampMs!
+      const to = gps[segment.end - 1]!.timestampMs!
+      localSpeed = segmentSeries(speed, from, to)
+      localHr = segmentSeries(hr, from, to)
+      localPower = segmentSeries(power, from, to)
+      localCadence = segmentSeries(cadence, from, to)
+    }
+    const end = curr.timestampMs
+    const start = prev?.timestampMs
+    if (prev && start != null && end != null && start < end && !curr.breakBefore) {
+      while (j < timeline.length && timeline[j]! < end) {
+        const t = timeline[j++]!
+        if (t <= start) continue
+        const f = (t - start) / (end - start)
+        const closest = f <= 0.5 ? prev : curr
+        const velocity = localSpeed && sampleAtTime(localSpeed, t)
+        const heartRate = localHr ? sampleAtTime(localHr, t) : closest.hr
+        points.push({
+          ...closest,
+          lat: prev.lat + (curr.lat - prev.lat) * f,
+          lng: prev.lng + (((curr.lng - prev.lng + 540) % 360) - 180) * f,
+          distanceM: prev.distanceM + (curr.distanceM - prev.distanceM) * f,
+          timeS: lerp(prev.timeS, curr.timeS, f),
+          timestampMs: t,
+          breakBefore: false,
+          elevationM: lerp(prev.elevationM, curr.elevationM, f),
+          gradePct: lerp(prev.gradePct, curr.gradePct, f),
+          speedKmh: speed ? (velocity === null ? null : velocity * 3.6) : closest.speedKmh,
+          hr: heartRate === 0 ? null : heartRate,
+          power: localPower ? sampleAtTime(localPower, t) : closest.power,
+          cadence: localCadence ? sampleAtTime(localCadence, t) : closest.cadence,
+        })
+      }
+    }
+    gpsIndices.push(points.length)
+    points.push(curr.hr === 0 ? { ...curr, hr: null } : curr)
+  }
+  return { points, gpsIndices }
 }
 
 /** Shortest gap that counts as a pause, whatever the sampling rate (GPX import's `PAUSE_DETECTION_THRESHOLD_SECONDS`). */
@@ -344,14 +512,20 @@ export function movingSpeedKmh(
 ): number | null {
   if (points.length < 2 || points.some((p) => p.timeS === null)) return null
   const gapBefore = (i: number) => points[i]!.timeS! - points[i - 1]!.timeS!
-  const gaps = points.slice(1).map((_, k) => gapBefore(k + 1))
-  const threshold = pauseThresholdSeconds(gaps.filter((dt) => dt > 0))
+  const threshold = points.some((p) => p.breakBefore === undefined)
+    ? pauseThresholdSeconds(
+        points
+          .slice(1)
+          .map((_, k) => gapBefore(k + 1))
+          .filter((dt) => dt > 0),
+      )
+    : Infinity
   const [from, to] = range ?? [0, points.length - 1]
   let distanceM = 0
   let seconds = 0
   for (let i = Math.max(1, from + 1); i <= to; i += 1) {
     const dt = gapBefore(i)
-    if (dt > threshold) continue
+    if (points[i]!.breakBefore || dt > threshold) continue
     distanceM += points[i]!.distanceM - points[i - 1]!.distanceM
     seconds += Math.max(0, dt)
   }
@@ -361,39 +535,185 @@ export function movingSpeedKmh(
 /** A gap longer than this is a pause that counts for one second (the backend's `_SERIES_MAX_SAMPLE_GAP_SECONDS`). */
 const SERIES_MAX_SAMPLE_GAP_S = 30
 
-/**
- * Average of a metric over a range of the track by time, the way the activity's averages are:
- * each sample holds until the next one, at whole seconds, and a gap over
- * {@link SERIES_MAX_SAMPLE_GAP_S} counts for one second. A sample mean would overweight the
- * stretches a smart-recording device logs most often.
- *
- * @param points - Aligned track points.
- * @param key - Metric to average; a 0 heart rate is a sensor dropout and is left out.
- * @param range - Inclusive point range, or `null` for the whole track.
- * @returns The average, or `null` without timestamps or values.
- */
-export function timeWeightedMean(
-  points: readonly AlignedTrackPoint[],
-  key: 'hr' | 'power' | 'cadence',
-  range: readonly [number, number] | null,
-): number | null {
-  if (points.some((p) => p.timeS === null)) return null
-  const [from, to] = range ?? [0, points.length - 1]
-  const samples = points
-    .slice(from, to + 1)
-    .filter((p) => p[key] !== null && !(key === 'hr' && p[key] === 0))
-  if (samples.length === 0) return null
+/** Round seconds from the first sensor reading to the nearest even integer on a half-second tie, as in the importer. */
+function sampleSecond(milliseconds: number): number {
+  const seconds = milliseconds / 1000
+  const floor = Math.floor(seconds)
+  return seconds - floor === 0.5 && floor % 2 === 0 ? floor : Math.round(seconds)
+}
+
+/** Summarize the original readings whose measured intervals overlap the inclusive selection. */
+function measuredStats(
+  series: TimedSeries,
+  key: SensorMetric | 'velocity',
+  bounds: readonly [number, number] | null,
+  origin = series.times[0]!,
+  count = series.times.length,
+) {
+  const start = bounds ? sampleSecond(bounds[0] - origin) : -Infinity
+  const end = bounds ? sampleSecond(bounds[1] - origin) + 1 : Infinity
   let sum = 0
-  let seconds = 0
-  samples.forEach((p, i) => {
-    const next = samples[i + 1]
-    const gap = next ? Math.round(next.timeS!) - Math.round(p.timeS!) : 1
-    if (gap <= 0) return
-    const weight = gap <= SERIES_MAX_SAMPLE_GAP_S ? gap : 1
-    sum += p[key]! * weight
-    seconds += weight
-  })
-  return seconds > 0 ? sum / seconds : null
+  let duration = 0
+  let max: number | null = null
+  for (let i = 0; i < count; i++) {
+    const at = sampleSecond(series.times[i]! - origin)
+    const next = series.times[i + 1]
+    const gap = next === undefined ? 1 : sampleSecond(next - origin) - at
+    const value = series.values[i]!
+    // A zero heart-rate sample terminates the preceding reading's interval.
+    if (key === 'hr' && value <= 0) continue
+    const t = series.times[i]!
+    if (!bounds || (bounds[0] <= t && t <= bounds[1])) max = Math.max(max ?? value, value)
+    if (gap <= 0) continue
+    const length = gap <= SERIES_MAX_SAMPLE_GAP_S ? gap : 1
+    const until = next !== undefined && gap <= SERIES_MAX_SAMPLE_GAP_S ? next : t + 1000
+    // Test the original timestamps before rounding weights: a future subsecond spike
+    // must not count in either statistic, even if it rounds into the last selected second.
+    if (bounds && (t > bounds[1] || until <= bounds[0])) continue
+    if (key !== 'velocity') max = Math.max(max ?? value, value)
+    const overlap = Math.max(0, Math.min(end, at + length) - Math.max(start, at))
+    sum += value * overlap
+    duration += overlap
+  }
+  return { sum, duration, max }
+}
+
+type SensorMetric = 'hr' | 'power' | 'cadence'
+
+/** Average and maximum measurements shared by the selection strip and the metric charts. */
+export interface TrackMetricSummary {
+  avgSpeedKmh: number | null
+  avgHr: number | null
+  avgPower: number | null
+  avgCadence: number | null
+  maxSpeedKmh: number | null
+  maxHr: number | null
+  maxPower: number | null
+  maxCadence: number | null
+}
+
+/**
+ * Summarize visible measurements over the selected GPS interval. Chart interpolation is for display only.
+ * @param points - Privacy-filtered aligned GPS points.
+ * @param streams - Recorded sensor streams.
+ * @param range - Inclusive indices or null for the entire recording.
+ * @param recorded - Whole-session averages reported by the importer or device.
+ * @returns Averages and peaks for speed, heart rate, power and cadence in metric units.
+ */
+export function summarizeTrackMetrics(
+  points: readonly AlignedTrackPoint[],
+  streams: readonly ActivityStream[],
+  range: readonly [number, number] | null,
+  recorded?: Pick<
+    Activity,
+    'averageSpeed' | 'averageHr' | 'averagePower' | 'averageCadence'
+  > | null,
+): TrackMetricSummary {
+  const session = range ? null : recorded
+  const selected = range ? points.slice(range[0], range[1] + 1) : points
+  const start = selected[0]?.timestampMs
+  const end = selected[selected.length - 1]?.timestampMs
+  const bounds = range && start != null && end != null ? ([start, end] as const) : null
+  const timedTrack = points.every((p) => p.timeS !== null)
+  const segments = trackSegments(points.length, (i) => timedTrack && !!points[i]!.breakBefore)
+  const sampleStats = (values: readonly (number | null)[], ignoreZero: boolean) => {
+    let total = 0
+    let count = 0
+    let max: number | null = null
+    for (const v of values) {
+      if (v === null || (ignoreZero && v <= 0)) continue
+      total += v
+      count++
+      max = Math.max(max ?? v, v)
+    }
+    return { avg: count ? total / count : null, max }
+  }
+  type MetricStats = { avg: number | null; max: number | null; unlocated?: boolean }
+  const metric = (key: SensorMetric | 'velocity'): MetricStats => {
+    const pointKey = key === 'velocity' ? 'speedKmh' : key
+    // The full chart includes original visible measurements between GPS fixes. A selected
+    // range can be entirely inside a held reading even when no new measurement falls in it.
+    if (!points.some((p) => p[pointKey] !== null)) return { avg: null, max: null }
+    const field = key === 'cadence' ? 'cad' : key === 'velocity' ? 'vel' : key
+    const source = extractTimedSeries(streams, STREAM_TYPE[key], field)
+    const asDisplayUnits = (v: number | null) => (key === 'velocity' && v !== null ? v * 3.6 : v)
+    if (source && (!range || bounds)) {
+      let sum = 0
+      let duration = 0
+      let locatedCount = 0
+      let max: number | null = null
+      for (const { start, end } of segments) {
+        if (range && (end <= range[0] || start > range[1])) continue
+        const from = points[start]!.timestampMs
+        const to = points[end - 1]!.timestampMs
+        const split = segments.length > 1 && from != null && to != null
+        if (split && bounds && (to < bounds[0] || from > bounds[1])) continue
+        const local = split ? segmentSeries(source, from, to)! : source
+        // A timestamp shared by two touching endpoints belongs to the next run if both are selected.
+        const shared =
+          to != null &&
+          points[end]?.timestampMs === to &&
+          (!range || end <= range[1]) &&
+          local.times[local.times.length - 1] === to
+        const count = local.times.length - (shared ? 1 : 0)
+        locatedCount += count
+        const measured = measuredStats(local, key, bounds, source.times[0]!, count)
+        sum += measured.sum
+        duration += measured.duration
+        if (measured.max !== null) max = Math.max(max ?? measured.max, measured.max)
+      }
+      return {
+        avg: asDisplayUnits(duration ? sum / duration : null),
+        max: asDisplayUnits(max),
+        unlocated: locatedCount < source.times.length,
+      }
+    }
+    const raw = extractSeries(streams, STREAM_TYPE[key], field)
+    if (raw.length) {
+      // Legacy streams without usable timestamps are positioned by normalized track index.
+      const last = points[points.length - 1]!.index || 1
+      const firstRaw = range ? Math.ceil((selected[0]!.index / last) * (raw.length - 1)) : 0
+      const lastRaw = range
+        ? Math.floor((selected[selected.length - 1]!.index / last) * (raw.length - 1))
+        : raw.length - 1
+      const sampled = sampleStats(raw.slice(firstRaw, lastRaw + 1), key === 'hr')
+      return { avg: asDisplayUnits(sampled.avg), max: asDisplayUnits(sampled.max) }
+    }
+    return sampleStats(
+      selected.map((p) => p[pointKey]),
+      key === 'hr',
+    )
+  }
+  const hr = metric('hr')
+  const power = metric('power')
+  const cadence = metric('cadence')
+  const speed = metric('velocity')
+  let avgSpeedKmh = speed.avg
+  if (points.some((p) => p.speedKmh !== null) && start != null && end != null) {
+    avgSpeedKmh = movingSpeedKmh(points, range)
+  }
+  // A device average covers the whole recording, including readings inside a GPS break.
+  // Use it only when the same measurements belong to the distance chart.
+  const average = (
+    metric: MetricStats,
+    recordedValue: number | null | undefined,
+    fallback = metric.avg,
+  ) =>
+    metric.avg !== null && !metric.unlocated && recordedValue != null ? recordedValue : fallback
+  return {
+    avgSpeedKmh: average(
+      speed,
+      session?.averageSpeed != null ? session.averageSpeed * 3.6 : null,
+      avgSpeedKmh,
+    ),
+    avgPower: average(power, session?.averagePower),
+    avgHr: average(hr, session?.averageHr && session.averageHr > 0 ? session.averageHr : null),
+    avgCadence: average(cadence, session?.averageCadence),
+    maxSpeedKmh: speed.max,
+    maxPower: power.max,
+    maxHr: hr.max,
+    maxCadence: cadence.max,
+  }
 }
 
 /**
@@ -600,23 +920,19 @@ export function buildColoredTrackGeoJson(
     }
   }
 
+  const segments = trackSegments(points.length, (i) => !!points[i]!.breakBefore)
   if (mode === 'solid') {
-    return {
-      geojson: {
-        type: 'FeatureCollection',
-        features: [
-          {
-            type: 'Feature',
-            properties: { color: solidColor },
-            geometry: {
-              type: 'LineString',
-              coordinates: points.map((p) => [p.lng, p.lat]),
-            },
-          },
-        ],
-      },
-      legend: { mode, stops: [] },
-    }
+    const features: GeoJSON.Feature<GeoJSON.LineString, { color: string }>[] = segments
+      .filter(({ start, end }) => end - start >= 2)
+      .map(({ start, end }) => ({
+        type: 'Feature',
+        properties: { color: solidColor },
+        geometry: {
+          type: 'LineString',
+          coordinates: points.slice(start, end).map((p) => [p.lng, p.lat]),
+        },
+      }))
+    return { geojson: { type: 'FeatureCollection', features }, legend: { mode, stops: [] } }
   }
 
   const pickValue = (p: AlignedTrackPoint): number | null => {
@@ -637,8 +953,8 @@ export function buildColoredTrackGeoJson(
   }
 
   const values = points.map(pickValue).filter((v): v is number => v !== null)
-  const minVal = values.length > 0 ? Math.min(...values) : 0
-  const maxVal = values.length > 0 ? Math.max(...values) : 1
+  const minVal = values.reduce((min, value) => Math.min(min, value), values[0] ?? 0)
+  const maxVal = values.reduce((max, value) => Math.max(max, value), values[0] ?? 1)
   const span = Math.max(1e-6, maxVal - minVal)
 
   const colorAt = (p: AlignedTrackPoint): string => {
@@ -650,29 +966,23 @@ export function buildColoredTrackGeoJson(
 
   // Merge consecutive points that share the exact same colour bucket so GeoJSON stays compact.
   const features: Array<GeoJSON.Feature<GeoJSON.LineString, { color: string }>> = []
-  let runColor = colorAt(points[0]!)
-  let runCoords: [number, number][] = [[points[0]!.lng, points[0]!.lat]]
-
-  for (let i = 1; i < points.length; i += 1) {
-    const pt = points[i]!
-    const nextColor = colorAt(pt)
-    runCoords.push([pt.lng, pt.lat])
-    if (nextColor !== runColor) {
+  for (const { start, end } of segments) {
+    let run = start
+    let color = colorAt(points[start]!)
+    for (let i = start + 1; i < end; i++) {
+      const nextColor = colorAt(points[i]!)
+      if (i < end - 1 && nextColor === color) continue
       features.push({
         type: 'Feature',
-        properties: { color: runColor },
-        geometry: { type: 'LineString', coordinates: runCoords },
+        properties: { color },
+        geometry: {
+          type: 'LineString',
+          coordinates: points.slice(run, i + 1).map((p) => [p.lng, p.lat]),
+        },
       })
-      runColor = nextColor
-      runCoords = [[pt.lng, pt.lat]]
+      run = i
+      color = nextColor
     }
-  }
-  if (runCoords.length >= 2) {
-    features.push({
-      type: 'Feature',
-      properties: { color: runColor },
-      geometry: { type: 'LineString', coordinates: runCoords },
-    })
   }
 
   const unitSuffix =

@@ -69,6 +69,8 @@ export type StreamMetric = keyof typeof STREAM_TYPE
 export interface StreamWaypoint {
   /** UTC sample time, as `YYYY-MM-DDTHH:MM:SS` or epoch seconds (every backend stream carries it). */
   time?: string | number | null
+  /** First waypoint after a recorded GPX segment boundary. */
+  segment_start?: boolean | null
   /** Heart rate in bpm. */
   hr?: number | null
   /** Power in watts. */

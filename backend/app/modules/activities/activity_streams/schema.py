@@ -160,10 +160,16 @@ class MapWaypoint(StreamWaypoint):
     Attributes:
         lat: Latitude in decimal degrees.
         lon: Longitude in decimal degrees.
+        segment_start: True at a recorded break in the GPS track.
     """
 
     lat: _Number | None = Field(default=None, description="Latitude in decimal degrees")
     lon: _Number | None = Field(default=None, description="Longitude in decimal degrees")
+    segment_start: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="True when a new segment begins; the gap from the previous point contributes no distance or time",
+    )
 
 
 class TemperatureWaypoint(StreamWaypoint):

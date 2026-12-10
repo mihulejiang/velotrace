@@ -457,3 +457,8 @@ class TestRunningCadenceNormalization:
             {"time": "t1", "cad": None},
             {"time": "t2", "cad": 175},
         ]
+
+
+def test_hr_disconnect_ends_the_previous_reading():
+    samples = [{"time": i, "hr": hr} for i, hr in enumerate([180] + [0] * 9 + [100] * 10)]
+    assert calculate_avg_and_max(samples, "hr") == pytest.approx(((180 + 100 * 10) / 11, 180))

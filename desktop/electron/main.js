@@ -96,7 +96,7 @@ function startBackend() {
   const defaultLogs = path.join(isWin ? winAppData : app.getPath('appData'), 'VeloTrace', 'logs')
   const startFailed = `VeloTrace could not start.\n\nSee launcher.log in the log folder (default: ${defaultLogs}).`
   return new Promise((resolve) => {
-    backend = spawn(python, ['-I', launcher, '--shell'], {
+    backend = spawn(python, ['-I', '-B', launcher, '--shell'], {
       cwd: path.dirname(launcher),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,

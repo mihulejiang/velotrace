@@ -14,9 +14,12 @@ const props = defineProps<{
   color: string
   /** Distance column in display units, one entry per track point. */
   distance: number[]
+  breaks: number[]
   values: (number | null)[]
   /** Average over the selected range when the metric has a better one than the sample mean. */
-  average?: number | null
+  average: number | null
+  /** Maximum original reading over the same range. */
+  maximum: number | null
   /** Decimal places for the tick and summary values. */
   digits: number
   activeIndex: number | null
@@ -31,28 +34,27 @@ const emit = defineEmits<{
 const el = ref<HTMLElement | null>(null)
 
 const data = computed<uPlot.AlignedData>(() => [props.distance, props.values])
+const segmentStarts = computed(() => new Set(props.breaks))
+const isolatedPoints = computed(() =>
+  props.values.flatMap((v, i, values) =>
+    v !== null &&
+    (values[i - 1] == null || segmentStarts.value.has(i)) &&
+    (values[i + 1] == null || segmentStarts.value.has(i + 1))
+      ? [i]
+      : [],
+  ),
+)
 const series = computed<uPlot.Series>(() => ({
   stroke: props.color,
   width: 1.5,
-  spanGaps: true,
+  spanGaps: false,
+  points: {
+    show: true,
+    size: 4,
+    filter: () => isolatedPoints.value,
+  },
   fill: `${props.color}22`,
 }))
-
-/** Average and maximum over the selected range, or the whole track without one. */
-const summary = computed(() => {
-  const [from, to] = props.selection ?? [0, props.values.length - 1]
-  let sum = 0
-  let count = 0
-  let max: number | null = null
-  for (let i = from; i <= to; i += 1) {
-    const v = props.values[i]
-    if (v === null || v === undefined) continue
-    sum += v
-    count += 1
-    if (max === null || v > max) max = v
-  }
-  return count > 0 ? { avg: props.average ?? sum / count, max: max! } : null
-})
 
 /** The hovered or marked value, shown in place of the summary while pointing at the track. */
 const current = computed(() => {
@@ -65,6 +67,7 @@ useTrackChart({
   el,
   data: () => data.value,
   series: () => series.value,
+  breaks: () => props.breaks,
   showXAxis: false,
   formatY: (v) => v.toFixed(props.digits),
   activeIndex: () => props.activeIndex,
@@ -85,11 +88,11 @@ useTrackChart({
         <template v-if="current !== null">
           <span class="font-medium text-foreground">{{ current.toFixed(digits) }}</span> {{ unit }}
         </template>
-        <template v-else-if="summary">
+        <template v-else-if="average !== null || maximum !== null">
           {{ $t('activities.track.avg') }}
-          <span class="font-medium text-foreground">{{ summary.avg.toFixed(digits) }}</span>
+          <span class="font-medium text-foreground">{{ average?.toFixed(digits) ?? '—' }}</span>
           · {{ $t('activities.track.max') }}
-          <span class="font-medium text-foreground">{{ summary.max.toFixed(digits) }}</span>
+          <span class="font-medium text-foreground">{{ maximum?.toFixed(digits) ?? '—' }}</span>
           {{ unit }}
         </template>
       </span>

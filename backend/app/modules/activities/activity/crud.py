@@ -2,7 +2,7 @@
 
 import uuid
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -1012,6 +1012,43 @@ def get_activity_by_dedup_key(dedup_key: str, user_id: uuid.UUID, db: Session) -
     return activity_serializers.to_read_schema(activity)
 
 
+# Dedicated to the short insert-or-reuse transaction for alternative file encodings.
+_EQUIVALENT_FILE_LOCK_NAMESPACE = 7312
+
+
+def get_equivalent_file_activity(
+    user_id: uuid.UUID, start_time: datetime, digest: str, alternatives: Collection[str], db: Session
+) -> tuple[activity_schema.ActivityRead, str] | None:
+    """Find a prior equivalent file while serialising equivalent imports for this owner until commit.
+
+    Args:
+        user_id: Owner whose activities may match.
+        start_time: Exact UTC start of the parsed activity.
+        digest: Full SHA-256 of the incoming file.
+        alternatives: Full hashes of demonstrably equivalent files.
+        db: The activity insertion transaction.
+
+    Returns:
+        The prior activity and its original file digest, or None for the normal exact-file ingestion path.
+    """
+    core_database.lock_user_scope(_EQUIVALENT_FILE_LOCK_NAMESPACE, user_id, db)
+    model = activity_models.Activity
+    stamp = int(start_time.timestamp())
+    exact = f"file:{digest}:{stamp}"
+    candidates = (
+        select(model)
+        .where(model.user_id == user_id, model.start_time == start_time, model.dedup_key.like("file:%"))
+        .order_by((model.dedup_key == exact).desc(), model.created_at, model.id)
+    )
+    for row in db.scalars(candidates):
+        if row.dedup_key == exact:
+            return None
+        candidate_hash, _, suffix = (row.dedup_key or "").removeprefix("file:").partition(":")
+        if suffix == str(stamp) and candidate_hash in alternatives:
+            return activity_serializers.to_read_schema(row), candidate_hash
+    return None
+
+
 def get_activity_by_id_from_user_id(
     activity_id: uuid.UUID, user_id: uuid.UUID, db: Session
 ) -> activity_schema.ActivityRead | None:
@@ -1865,3 +1902,54 @@ def prune_activity_deletions(before: datetime, db: Session) -> int:
         How many were removed.
     """
     return core_sync.prune_tombstones(db, activity_models.ActivityDeletion, before)
+
+
+def repair_gpx_metrics(
+    activity_id: uuid.UUID, source: activity_contracts.ActivityCore, digest: str, reclassify: bool, db: Session
+) -> bool:
+    """Update derived GPX metrics under the parent row lock, preserving owner edits and dependencies.
+
+    Args:
+        activity_id: Owner of the retained source file.
+        source: Metrics parsed from the retained bytes.
+        digest: SHA-256 of those bytes.
+        reclassify: The source had no sport and the activity was created after edits became versioned.
+        db: The repair transaction.
+
+    Returns:
+        Whether the stored row still belongs to the parsed source.
+    """
+    model = activity_models.Activity
+    row = db.scalar(select(model).where(model.id == activity_id).with_for_update())
+    if row is None or source.start_time is None or row.user_id != source.user_id:
+        return False
+    if (
+        core_timezone.to_utc_aware(row.start_time) != source.start_time
+        or core_timezone.to_utc_aware(row.end_time) != source.end_time
+    ):
+        return False
+    file_key = f"file:{digest}:{int(source.start_time.timestamp())}"
+    if row.dedup_key and row.dedup_key.startswith("file:") and row.dedup_key != file_key:
+        return False
+
+    changes: dict[str, Any] = {
+        "average_speed": source.average_speed,
+        "average_hr": source.average_hr,
+        "average_cad": source.average_cad,
+        "average_power": source.average_power,
+        "max_power": source.max_power,
+        "normalized_power": source.normalized_power,
+    }
+    # A versioned, content-addressed upload still on its original revision is the
+    # only case that certifies Workout came from the old parser, not a later edit.
+    if (
+        reclassify
+        and row.activity_type == activity_constants.ActivityType.WORKOUT.stored
+        and row.version == 1
+        and row.dedup_key == file_key
+        and row.strava_activity_id is None
+        and row.garminconnect_activity_id is None
+    ):
+        changes.update(activity_type=activity_constants.ActivityType.RIDE.stored, version=row.version + 1)
+    db.execute(sa_update(model).where(model.id == activity_id).values(**changes))
+    return True

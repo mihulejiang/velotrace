@@ -54,3 +54,11 @@ def test_migrations_run_in_order_and_a_failure_stops_the_rest():
         _run({1: lambda _db: order.append(1), 2: fail, 3: lambda _db: order.append(3)}, _pending(1, 2, 3))
 
     assert order == [1, 2]
+
+
+def test_gpx_repairs_wait_for_retained_files_to_be_renamed():
+    order = []
+    handlers = {n: lambda _db, n=n: order.append(n) for n in (13, 14, 15, 16)}
+    # Handler 13 logs a storage failure and returns with its tracking row still pending.
+    _run(handlers, _pending(16, 15, 14, 13))
+    assert order == [13, 14]

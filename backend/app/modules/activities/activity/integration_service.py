@@ -7,7 +7,7 @@ Writes that publish events (bulk deletes, bulk re-gearing, ingestion) delegate t
 """
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date, datetime
 
 from jasil.providers import StateProvider
@@ -288,6 +288,24 @@ def restore_activity(
         The staged activity, with its generated id.
     """
     return activity_crud.create_activity(activity, db)
+
+
+def get_equivalent_file_activity(
+    user_id: uuid.UUID, start_time: datetime, digest: str, alternatives: Collection[str], db: Session
+) -> tuple[activity_schema.ActivityRead, str] | None:
+    """Resolve a proven alternative file before storing the activity in this transaction.
+
+    Args:
+        user_id: Owner of the incoming file.
+        start_time: Start instant of its activity.
+        digest: SHA-256 of the incoming file.
+        alternatives: SHA-256 values for equivalent source bytes.
+        db: Database session.
+
+    Returns:
+        The existing activity and original file digest for a matched alternative, if present.
+    """
+    return activity_crud.get_equivalent_file_activity(user_id, start_time, digest, alternatives, db)
 
 
 def store_parsed_activity(

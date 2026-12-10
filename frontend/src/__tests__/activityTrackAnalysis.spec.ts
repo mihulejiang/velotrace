@@ -1,0 +1,67 @@
+import { mount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+
+import i18n from '@/i18n'
+import ActivityMetricTrack from '@/features/activities/components/ActivityMetricTrack.vue'
+import ActivityTrackAnalysis from '@/features/activities/components/ActivityTrackAnalysis.vue'
+import type { ActivityStream } from '@/features/activities/types'
+import {
+  buildAlignedTrack,
+  buildChartTrack,
+  summarizeTrackMetrics,
+} from '@/features/activities/utils/trackTelemetry'
+
+vi.mock('@/features/activities/composables/useTrackChart', () => ({
+  useTrackChart: vi.fn<() => void>(),
+}))
+
+describe('linked metric tracks', () => {
+  it('renders the measured trace, whole and selected peaks, and a cursor between GPS fixes', async () => {
+    const streams: ActivityStream[] = [
+      {
+        id: 'm',
+        streamType: 'map',
+        hrZones: null,
+        waypoints: [0, 40, 80, 120].map((time) => ({ lat: 0, lon: time / 111195, time })),
+      },
+      {
+        id: 'p',
+        streamType: 'power',
+        hrZones: null,
+        waypoints: [
+          { time: 15, power: 100 },
+          { time: 16, power: 400 },
+          { time: 20, power: 0 },
+        ],
+      },
+    ]
+    const { points, gpsIndices } = buildChartTrack(buildAlignedTrack(streams), streams)
+    const power = mount(ActivityTrackAnalysis, {
+      props: {
+        summary: summarizeTrackMetrics(points, streams, null),
+        telemetry: points,
+        units: 'metric',
+        activeIndex: null,
+        selection: null,
+      },
+      global: { plugins: [i18n] },
+    })
+    const metric = power.getComponent(ActivityMetricTrack)
+    expect(metric.text()).toContain('400 W')
+    const peak = points.findIndex((p) => p.timeS === 16)
+    expect(metric.props('values')[peak]).toBe(400)
+    expect(metric.props('distance')[peak]).toBeCloseTo(0.016, 5)
+    const from = points.findIndex((p) => p.timeS === 20)
+    const selected = [from, gpsIndices[1]!] as const
+    await power.setProps({
+      selection: selected,
+      summary: summarizeTrackMetrics(points, streams, selected),
+    })
+    expect(metric.text()).toContain('0 W')
+    expect(metric.text()).not.toContain('400')
+    await power.setProps({ activeIndex: peak })
+    expect(metric.text()).toContain('400 W')
+    await power.setProps({ telemetry: buildAlignedTrack([streams[0]!]), activeIndex: null })
+    expect(power.findComponent(ActivityMetricTrack).exists()).toBe(false)
+  })
+})

@@ -1,9 +1,9 @@
-import type { StreamMetric } from '../types'
-import type { AlignedTrackPoint } from './trackTelemetry'
-import { gradeColor } from './trackTelemetry'
+import type { ActivityStream, StreamMetric } from '../types'
+import type { AlignedTrackPoint, TrackMetricSummary } from './trackTelemetry'
+import { gradeColor, summarizeTrackMetrics } from './trackTelemetry'
 
 /** Summary of one stretch of an aligned track (e.g. a range selected on the elevation profile). */
-export interface SegmentStats {
+export interface SegmentStats extends TrackMetricSummary {
   /** Distance covered between the two ends, in metres. */
   distanceM: number
   /** Total ascent in metres, or `null` without elevation data. */
@@ -14,24 +14,6 @@ export interface SegmentStats {
   avgGradePct: number | null
   /** Steepest smoothed grade in the stretch, or `null`. */
   maxGradePct: number | null
-  /** Mean of the speed samples in km/h, or `null`. */
-  avgSpeedKmh: number | null
-  /** Mean of the heart-rate samples in bpm, or `null`. */
-  avgHr: number | null
-  /** Mean of the power samples in watts, or `null`. */
-  avgPower: number | null
-}
-
-function mean(values: readonly (number | null)[]): number | null {
-  let sum = 0
-  let count = 0
-  for (const v of values) {
-    if (v !== null) {
-      sum += v
-      count += 1
-    }
-  }
-  return count > 0 ? sum / count : null
 }
 
 /**
@@ -41,12 +23,14 @@ function mean(values: readonly (number | null)[]): number | null {
  * @param points - Aligned track points.
  * @param from - One end index.
  * @param to - The other end index.
+ * @param streams - Original streams used to average measurements within the selection.
  * @returns Stats for the stretch, or `null` when it holds fewer than two points.
  */
 export function computeSegmentStats(
   points: readonly AlignedTrackPoint[],
   from: number,
   to: number,
+  streams: readonly ActivityStream[] = [],
 ): SegmentStats | null {
   const start = Math.max(0, Math.min(from, to))
   const end = Math.min(points.length - 1, Math.max(from, to))
@@ -63,6 +47,7 @@ export function computeSegmentStats(
   let lastEle: number | null = null
   let maxGrade: number | null = null
   for (const p of slice) {
+    if (p.breakBefore) prevEle = null
     if (p.elevationM !== null) {
       if (prevEle !== null) {
         const delta = p.elevationM - prevEle
@@ -83,11 +68,9 @@ export function computeSegmentStats(
     distanceM,
     gainM: hasEle ? gain : null,
     lossM: hasEle ? loss : null,
-    avgGradePct: hasEle && distanceM > 0 ? ((lastEle! - firstEle!) / distanceM) * 100 : null,
+    avgGradePct: hasEle && distanceM > 0 ? ((gain - loss) / distanceM) * 100 : null,
     maxGradePct: maxGrade,
-    avgSpeedKmh: mean(slice.map((p) => p.speedKmh)),
-    avgHr: mean(slice.map((p) => p.hr)),
-    avgPower: mean(slice.map((p) => p.power)),
+    ...summarizeTrackMetrics(points, streams, [start, end]),
   }
 }
 

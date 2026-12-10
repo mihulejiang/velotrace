@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy import update as sa_update
@@ -129,3 +130,30 @@ def rewrite_lap_average_speed_from_timer_time(activity_ids: Sequence[uuid.UUID],
         )
     )
     db.flush()
+
+
+def gpx_lap_windows(activity_id: uuid.UUID, db: Session) -> list[tuple[uuid.UUID, datetime, float]]:
+    """Read the original lap bounds so repair also respects mile splits and older import settings.
+
+    Args:
+        activity_id: The locked parent.
+        db: The repair transaction.
+
+    Returns:
+        Each lap ID, start and elapsed seconds, excluding laps without a known duration.
+    """
+    lap = activity_laps_models.ActivityLaps
+    rows = db.execute(select(lap.id, lap.start_time, lap.total_elapsed_time).where(lap.activity_id == activity_id))
+    return [(key, start, float(elapsed)) for key, start, elapsed in rows if elapsed is not None and elapsed >= 0]
+
+
+def update_gpx_lap_sensors(lap_id: uuid.UUID, metrics: Mapping[str, object], db: Session) -> None:
+    """Stage the recalculated GPX lap sensor values.
+
+    Args:
+        lap_id: The existing lap ID.
+        metrics: The sensor fields derived from that lap's time window.
+        db: The repair transaction.
+    """
+    lap = activity_laps_models.ActivityLaps
+    db.execute(sa_update(lap).where(lap.id == lap_id).values(**metrics))

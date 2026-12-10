@@ -41,6 +41,7 @@ import {
 import {
   availableColorModes,
   buildColoredTrackGeoJson,
+  trackSegments,
 } from '@/features/activities/utils/trackTelemetry'
 import { nearestProjectedIndex } from '@/features/activities/utils/trackSegment'
 import {
@@ -142,7 +143,38 @@ const trackPoints = computed<AlignedTrackPoint[]>(() => {
   }))
 })
 
-const cameraPath = computed(() => buildCameraPath(trackPoints.value, CAMERA_PATH))
+// The rider, camera and fading trail all follow the same continuous piece of the route.
+const playbackSegments = computed(() => {
+  const points = trackPoints.value
+  const ranges = trackSegments(points.length, (i) => !!points[i]!.breakBefore)
+  return ranges.map(({ start, end }) => {
+    const run = points.slice(start, end)
+    return {
+      start,
+      end,
+      path: buildCameraPath(run, CAMERA_PATH),
+      trail: buildColoredTrackGeoJson(run, 'solid').geojson,
+    }
+  })
+})
+const playbackSegment = computed(() => {
+  const segments = playbackSegments.value
+  const index = playProgress.value
+  let lo = 0
+  let hi = segments.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (segments[mid]!.end <= index) lo = mid + 1
+    else hi = mid
+  }
+  return segments[Math.min(lo, segments.length - 1)]
+})
+let drawnTrail: GeoJSON.FeatureCollection<GeoJSON.LineString> | undefined
+function playbackCamera(progress: number) {
+  const segment = playbackSegment.value
+  if (!segment) return null
+  return cameraAtDistance(segment.path, pathDistanceAtIndex(segment.path, progress - segment.start))
+}
 
 /** Rider position at a fractional track index, interpolated between the samples around it. */
 function positionAt(progress: number): { lng: number; lat: number; distanceM: number } | null {
@@ -150,12 +182,12 @@ function positionAt(progress: number): { lng: number; lat: number; distanceM: nu
   const last = pts.length - 1
   if (last < 0) return null
   const x = Math.min(last, Math.max(0, progress))
-  const k = Math.min(Math.max(0, last - 1), Math.floor(x))
+  const k = Math.floor(x)
   const a = pts[k]!
   const b = pts[Math.min(last, k + 1)]!
-  const f = last > 0 ? x - k : 0
+  const f = b.breakBefore ? 0 : x - k
   return {
-    lng: a.lng + (b.lng - a.lng) * f,
+    lng: a.lng + bearingDelta(a.lng, b.lng) * f,
     lat: a.lat + (b.lat - a.lat) * f,
     distanceM: a.distanceM + (b.distanceM - a.distanceM) * f,
   }
@@ -261,43 +293,12 @@ function buildEndpointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point, { rol
 /** Builds GeoJSON for the selected stretch, drawn as a halo under the coloured route. */
 function buildHighlightGeoJson(): GeoJSON.FeatureCollection<GeoJSON.LineString> {
   const range = props.highlightRange
-  const coords = range
-    ? trackPoints.value.slice(range[0], range[1] + 1).map((p) => [p.lng, p.lat])
-    : []
-  return {
-    type: 'FeatureCollection',
-    features:
-      coords.length >= 2
-        ? [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: { type: 'LineString', coordinates: coords },
-            },
-          ]
-        : [],
-  }
+  return range
+    ? buildColoredTrackGeoJson(trackPoints.value.slice(range[0], range[1] + 1), 'solid').geojson
+    : { type: 'FeatureCollection', features: [] }
 }
 
 const TRAIL_RGB = '56,189,248'
-
-/** The whole route as one line with line metrics, which the playback tail is painted onto. */
-function buildTrailGeoJson(): GeoJSON.FeatureCollection<GeoJSON.LineString> {
-  const coords = trackPoints.value.map((p) => [p.lng, p.lat])
-  return {
-    type: 'FeatureCollection',
-    features:
-      coords.length >= 2
-        ? [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: { type: 'LineString', coordinates: coords },
-            },
-          ]
-        : [],
-  }
-}
 
 /** GeoJSON for the cursor dot at a (fractional while playing) track index. */
 function buildCursorGeoJson(idx: number): GeoJSON.FeatureCollection<GeoJSON.Point> {
@@ -319,10 +320,12 @@ function buildCursorGeoJson(idx: number): GeoJSON.FeatureCollection<GeoJSON.Poin
 /** The fading tail at the current playback position, or a clear line before playback starts. */
 function currentTrailGradient() {
   const pts = trackPoints.value
-  const total = pts[pts.length - 1]?.distanceM ?? 0
+  const segment = playbackSegment.value
+  const from = segment ? pts[segment.start]!.distanceM : 0
+  const total = segment ? pts[segment.end - 1]!.distanceM - from : 0
   const shown = isPlaying.value || playProgress.value > 0
   const at = positionAt(playProgress.value)
-  const progress = shown && at && total > 0 ? at.distanceM / total : 0
+  const progress = shown && at && total > 0 ? (at.distanceM - from) / total : 0
   return trailGradient(progress, total, TRAIL_RGB)
 }
 
@@ -398,15 +401,17 @@ function syncMapLayers(): void {
     })
   }
 
+  drawnTrail = playbackSegment.value?.trail
+  const trailData = drawnTrail ?? { type: 'FeatureCollection' as const, features: [] }
   const trailSource = map.getSource('playback-trail') as GeoJSONSource | undefined
   if (trailSource) {
-    trailSource.setData(buildTrailGeoJson())
+    trailSource.setData(trailData)
   } else {
     // lineMetrics enables line-gradient, so each frame repaints the tail instead of rebuilding a
     // growing line.
     map.addSource('playback-trail', {
       type: 'geojson',
-      data: buildTrailGeoJson(),
+      data: trailData,
       lineMetrics: true,
     })
     map.addLayer({
@@ -511,6 +516,12 @@ function syncMapLayers(): void {
 /** Updates only the animated trail & cursor sources for 60 FPS playback. */
 function syncPlaybackOverlay(): void {
   if (!map || !styleReady) return
+  const trail = playbackSegment.value?.trail
+  if (trail && trail !== drawnTrail) {
+    const source = map.getSource('playback-trail') as GeoJSONSource | undefined
+    source?.setData(trail)
+    drawnTrail = trail
+  }
   const gradient = currentTrailGradient()
   if (map.getLayer('playback-trail-line')) {
     map.setPaintProperty('playback-trail-line', 'line-gradient', gradient)
@@ -537,8 +548,8 @@ function updateCamera(progress: number, dtSec: number): void {
     map.setCenterClampedToGround(true)
     return
   }
-  const path = cameraPath.value
-  const cam = cameraAtDistance(path, pathDistanceAtIndex(path, progress))
+  const cam = playbackCamera(progress)
+  if (!cam) return
   // In 3D, hold the camera at the smoothed route height instead of the terrain under the centre,
   // which would lift and drop the view over every bump in the elevation model.
   const elevation = is3D.value && cam.groundM !== null ? cam.groundM * exaggeration.value : null
@@ -582,10 +593,12 @@ function stepAnimation(ts: number): void {
   // their real share of the replay. A track without timestamps plays evenly by point instead, as if
   // it were a one-hour ride.
   playClock += dtSec * playbackSpeed.value
-  const next = indexAtTime(trackPoints.value, playClock) ?? (playClock / 3600) * maxIdx
+  let next = indexAtTime(trackPoints.value, playClock) ?? (playClock / 3600) * maxIdx
+  if (trackPoints.value[Math.floor(next) + 1]?.breakBefore) next = Math.floor(next)
 
   if (next >= maxIdx) {
     playProgress.value = maxIdx
+    updateCamera(maxIdx, dtSec)
     isPlaying.value = false
     stopLoop()
     emit('update:activeIndex', maxIdx)
@@ -614,9 +627,8 @@ function togglePlay(): void {
     playProgress.value = 0
   }
   playClock = clockAtIndex(playProgress.value)
-  if (trackPoints.value.length > 0) {
-    const path = cameraPath.value
-    const start = cameraAtDistance(path, pathDistanceAtIndex(path, playProgress.value))
+  const start = playbackCamera(playProgress.value)
+  if (start) {
     smoothedBearing = start.bearing
     if (cameraMode.value === 'fly' && map) {
       map.easeTo({

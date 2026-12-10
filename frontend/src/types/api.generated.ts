@@ -11472,6 +11472,7 @@ export interface components {
          *     Attributes:
          *         lat: Latitude in decimal degrees.
          *         lon: Longitude in decimal degrees.
+         *         segment_start: True at a recorded break in the GPS track.
          */
         MapWaypoint: {
             /**
@@ -11484,6 +11485,11 @@ export interface components {
              * @description Longitude in decimal degrees
              */
             lon?: number | null;
+            /**
+             * Segment Start
+             * @description True when a new segment begins; the gap from the previous point contributes no distance or time
+             */
+            segment_start?: boolean | null;
             /**
              * Time
              * @description When the sample was taken: a UTC timestamp, or seconds from the start for a Strava stream
