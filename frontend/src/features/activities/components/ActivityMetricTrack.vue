@@ -15,6 +15,8 @@ const props = defineProps<{
   /** Distance column in display units, one entry per track point. */
   distance: number[]
   values: (number | null)[]
+  /** Average over the selected range when the metric has a better one than the sample mean. */
+  average?: number | null
   /** Decimal places for the tick and summary values. */
   digits: number
   activeIndex: number | null
@@ -49,7 +51,7 @@ const summary = computed(() => {
     count += 1
     if (max === null || v > max) max = v
   }
-  return count > 0 ? { avg: sum / count, max: max! } : null
+  return count > 0 ? { avg: props.average ?? sum / count, max: max! } : null
 })
 
 /** The hovered or marked value, shown in place of the summary while pointing at the track. */

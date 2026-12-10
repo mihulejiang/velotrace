@@ -304,6 +304,58 @@ export function buildAlignedTrack(
   return points
 }
 
+/** Shortest gap that counts as a pause, whatever the sampling rate (GPX import's `PAUSE_DETECTION_THRESHOLD_SECONDS`). */
+const PAUSE_MIN_S = 15
+/** A gap this many times the usual gap is a pause (GPX import's `PAUSE_DETECTION_SAMPLING_FACTOR`). */
+const PAUSE_SAMPLING_FACTOR = 3
+/** Fewer positive gaps than this give no usual gap (GPX import's `PAUSE_DETECTION_MIN_GAPS_FOR_MEDIAN`). */
+const PAUSE_MIN_GAPS_FOR_MEDIAN = 3
+
+/**
+ * The gap above which the recording paused, by the rule GPX import uses for moving time: three
+ * times the median gap, but at least {@link PAUSE_MIN_S}.
+ *
+ * @param gaps - Positive gaps between consecutive samples, in seconds.
+ * @returns The pause threshold in seconds.
+ */
+function pauseThresholdSeconds(gaps: readonly number[]): number {
+  if (gaps.length < PAUSE_MIN_GAPS_FOR_MEDIAN) return PAUSE_MIN_S
+  const sorted = [...gaps].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  const median = sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
+  return Math.max(PAUSE_MIN_S, PAUSE_SAMPLING_FACTOR * median)
+}
+
+/**
+ * Average speed over a range of the track as moving distance over moving time, the way the
+ * activity's average speed is, rather than a mean of the speed samples (which overweights densely
+ * sampled stretches and reads repeated timestamps' placeholder zeros). Pauses are told apart over
+ * the whole track as GPX import tells them; a pause adds neither distance nor time.
+ *
+ * @param points - Aligned track points.
+ * @param range - Inclusive point range, or `null` for the whole track.
+ * @returns Speed in km/h, or `null` without timestamps or moving time.
+ */
+export function movingSpeedKmh(
+  points: readonly AlignedTrackPoint[],
+  range: readonly [number, number] | null,
+): number | null {
+  if (points.length < 2 || points.some((p) => p.timeS === null)) return null
+  const gapBefore = (i: number) => points[i]!.timeS! - points[i - 1]!.timeS!
+  const gaps = points.slice(1).map((_, k) => gapBefore(k + 1))
+  const threshold = pauseThresholdSeconds(gaps.filter((dt) => dt > 0))
+  const [from, to] = range ?? [0, points.length - 1]
+  let distanceM = 0
+  let seconds = 0
+  for (let i = Math.max(1, from + 1); i <= to; i += 1) {
+    const dt = gapBefore(i)
+    if (dt > threshold) continue
+    distanceM += points[i]!.distanceM - points[i - 1]!.distanceM
+    seconds += Math.max(0, dt)
+  }
+  return seconds > 0 ? (distanceM / seconds) * 3.6 : null
+}
+
 /**
  * Computes climb/flat/descent statistics from aligned track points.
  *

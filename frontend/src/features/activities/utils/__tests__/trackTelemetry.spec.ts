@@ -13,6 +13,7 @@ import {
   computeGradeSummary,
   computePowerZones,
   gradeColor,
+  movingSpeedKmh,
   sampleAtTime,
 } from '@/features/activities/utils/trackTelemetry'
 
@@ -169,5 +170,49 @@ describe('computePowerZones by time', () => {
     })!
     expect(result.ftpSource).toBe('estimated')
     expect(result.referenceFtp).toBe(210)
+  })
+})
+
+describe('movingSpeedKmh', () => {
+  const iso = (s: number) => new Date(Date.UTC(2026, 10, 1, 8, 0, s)).toISOString().slice(0, 19)
+  /** A straight track, ~10 m per point, at the given seconds. */
+  const track = (seconds: number[]) =>
+    buildAlignedTrack([
+      {
+        id: 'm',
+        streamType: 'map',
+        waypoints: seconds.map((t, i) => ({ lat: 40 + i * 0.00009, lon: 116, time: iso(t) })),
+        hrZones: null,
+      },
+    ])
+  const kmh = (points: ReturnType<typeof track>, steps: number[], seconds: number) =>
+    (steps.reduce((sum, i) => sum + points[i]!.distanceM - points[i - 1]!.distanceM, 0) / seconds) *
+    3.6
+
+  it('is distance over time, so a densely sampled stretch does not outweigh a sparse one', () => {
+    // Four 1 s steps, then two 5 s steps, all ~10 m: a sample mean would say ~27 km/h.
+    const points = track([0, 1, 2, 3, 4, 9, 14])
+
+    expect(movingSpeedKmh(points, null)).toBeCloseTo(kmh(points, [1, 2, 3, 4, 5, 6], 14))
+  })
+
+  it('leaves pauses out the way GPX import does: over 15 s, or over three times the usual gap', () => {
+    // Usual gap 1 s: the 14 s gap is still moving, the 16 s gap is a pause.
+    const points = track([0, 1, 2, 3, 17, 18, 34])
+    expect(movingSpeedKmh(points, null)).toBeCloseTo(kmh(points, [1, 2, 3, 4, 5], 18))
+
+    // Usual gap 10 s: the threshold rises to 30 s.
+    const sparse = track([0, 10, 20, 30, 55, 65, 100])
+    expect(movingSpeedKmh(sparse, null)).toBeCloseTo(kmh(sparse, [1, 2, 3, 4, 5], 65))
+  })
+
+  it('covers only the selected range', () => {
+    const points = track([0, 1, 2, 3, 4, 9, 14])
+
+    expect(movingSpeedKmh(points, [4, 6])).toBeCloseTo(kmh(points, [5, 6], 10))
+  })
+
+  it('is null for a track without timestamps', () => {
+    expect(movingSpeedKmh(buildAlignedTrack(makeClimbStreams()), null)).toBeNull()
   })
 })
