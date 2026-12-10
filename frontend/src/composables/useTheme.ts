@@ -10,8 +10,8 @@ const theme = ref<Theme>('light')
 let initialized = false
 
 /**
- * Tells whether the page runs inside the native iOS shell (Capacitor), which
- * uses its own palette and starts dark.
+ * Tells whether the page runs inside the native mobile shell (Capacitor iOS/Android),
+ * which uses its own palette and starts dark.
  *
  * @returns `true` inside the native app.
  */
@@ -19,21 +19,49 @@ export function isNativeShell(): boolean {
   return typeof window !== 'undefined' && 'Capacitor' in window
 }
 
-interface StatusBarPlugin {
+interface SystemBarStylePlugin {
   setStyle(options: { style: 'DARK' | 'LIGHT' }): Promise<void>
 }
 
+interface SystemThemePlugin {
+  setBackground(options: { dark: boolean; color?: string }): Promise<void>
+}
+
 /**
- * Keeps the iOS status bar text readable on the current theme. The plugin is
- * reached through the bridge global, so the web build needs no Capacitor import.
+ * Keeps native system bar icons (status bar and Android navigation bar) and
+ * the padded window backdrop readable on the current theme. Reached through
+ * the Capacitor bridge global so the web build needs no Capacitor import.
  *
  * @param value - The active theme.
  */
-function syncStatusBar(value: Theme): void {
-  const plugins = (window as { Capacitor?: { Plugins?: { StatusBar?: StatusBarPlugin } } })
-    .Capacitor?.Plugins
-  // DARK = light text for dark backgrounds.
-  void plugins?.StatusBar?.setStyle({ style: value === 'dark' ? 'DARK' : 'LIGHT' }).catch(() => {})
+function syncSystemBars(value: Theme): void {
+  const plugins = (
+    window as {
+      Capacitor?: {
+        Plugins?: {
+          SystemBars?: SystemBarStylePlugin
+          StatusBar?: SystemBarStylePlugin
+          SystemTheme?: SystemThemePlugin
+        }
+      }
+    }
+  ).Capacitor?.Plugins
+  const dark = value === 'dark'
+  const barPlugin = plugins?.SystemBars ?? plugins?.StatusBar
+  const systemTheme = plugins?.SystemTheme
+  const color = getComputedStyle(document.documentElement).getPropertyValue('--background').trim()
+  const applyBackdrop = () => {
+    void systemTheme?.setBackground(color ? { dark, color } : { dark }).catch(() => {})
+  }
+  // DARK = light icons for dark backgrounds.
+  if (barPlugin) {
+    void barPlugin
+      .setStyle({ style: dark ? 'DARK' : 'LIGHT' })
+      .catch(() => {})
+      .finally(applyBackdrop)
+  } else {
+    applyBackdrop()
+  }
 }
 
 /**
@@ -44,7 +72,7 @@ function syncStatusBar(value: Theme): void {
 function applyTheme(value: Theme): void {
   theme.value = value
   document.documentElement.classList.toggle('dark', value === 'dark')
-  if (isNativeShell()) syncStatusBar(value)
+  if (isNativeShell()) syncSystemBars(value)
 }
 
 /**

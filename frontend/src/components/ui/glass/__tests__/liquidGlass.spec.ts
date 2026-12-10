@@ -24,6 +24,10 @@ describe('liquid glass support', () => {
     expect(supportsLiquidGlass(env({ reducedTransparency: true }))).toBe(false)
   })
 
+  it('stays off inside a native mobile shell so Android matches iOS glass', () => {
+    expect(supportsLiquidGlass(env({ nativeShell: true }))).toBe(false)
+  })
+
   it('ships the displacement map as an SVG data URI', () => {
     expect(LIQUID_MAP_URI.startsWith('data:image/svg+xml,')).toBe(true)
     expect(decodeURIComponent(LIQUID_MAP_URI)).toContain('mix-blend-mode:screen')
