@@ -4,7 +4,11 @@ import { useI18n } from 'vue-i18n'
 
 import type { ActivityType } from '@/features/activities/types'
 import { cadenceUnitLabel, type Units } from '@/features/activities/utils/format'
-import { movingSpeedKmh, type AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
+import {
+  movingSpeedKmh,
+  timeWeightedMean,
+  type AlignedTrackPoint,
+} from '@/features/activities/utils/trackTelemetry'
 
 import ActivityMetricTrack from '@/features/activities/components/ActivityMetricTrack.vue'
 import { useUnitFormat } from '@/composables/useUnitFormat'
@@ -44,7 +48,7 @@ interface TrackDef {
   color: string
   digits: number
   values: (number | null)[]
-  /** Average over the selection when it is not the sample mean (speed: moving distance over moving time). */
+  /** Average over the selection, computed the way the activity's own average is. */
   average?: number | null
 }
 
@@ -71,6 +75,7 @@ const tracks = computed<TrackDef[]>(() => {
       color: themeColor('--color-hr'),
       digits: 0,
       values: pts.map((p) => p.hr),
+      average: timeWeightedMean(pts, 'hr', props.selection),
     },
     {
       key: 'power',
@@ -79,6 +84,7 @@ const tracks = computed<TrackDef[]>(() => {
       color: themeColor('--color-effort'),
       digits: 0,
       values: pts.map((p) => p.power),
+      average: timeWeightedMean(pts, 'power', props.selection),
     },
     {
       key: 'cadence',
@@ -87,6 +93,7 @@ const tracks = computed<TrackDef[]>(() => {
       color: themeColor('--color-cadence'),
       digits: 0,
       values: pts.map((p) => p.cadence),
+      average: timeWeightedMean(pts, 'cadence', props.selection),
     },
   ]
   return defs.filter((d) => d.values.some((v) => v !== null))

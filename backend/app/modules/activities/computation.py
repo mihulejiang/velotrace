@@ -357,23 +357,22 @@ def calculate_avg_and_max(
         Tuple of (avg, max), or (0, 0) when no values are present.
     """
     try:
-        # Get the values from the data
-        values = [float(waypoint[stream_type]) for waypoint in data if waypoint.get(stream_type) is not None]
+        entries = [
+            (waypoint, float(waypoint[stream_type])) for waypoint in data if waypoint.get(stream_type) is not None
+        ]
     except (ValueError, KeyError, TypeError):
         # If there are no valid values, return 0
         return 0, 0
 
     if exclude_zeros or stream_type == "hr":
-        values = [v for v in values if v != 0]
+        entries = [(waypoint, value) for waypoint, value in entries if value != 0]
 
-    if not values:
+    if not entries:
         return 0, 0
 
-    # Calculate the average and max values
-    avg_value = mean(values)
-    max_value = max(values)
-
-    return avg_value, max_value
+    # Averaged over time like Normalized Power: a smart-recording device logs more samples
+    # when values change, so a plain sample mean would overweight those stretches.
+    return mean(_series_1hz(entries)), max(value for _, value in entries)
 
 
 def calculate_robust_max(values: list[float], window: int = 5) -> float:
@@ -399,19 +398,19 @@ def calculate_robust_max(values: list[float], window: int = 5) -> float:
 
 
 NP_ROLLING_WINDOW_SECONDS = 30
-_NP_MAX_SAMPLE_GAP_SECONDS = 30
-_NP_MAX_RESAMPLED_SECONDS = 48 * 3600
+_SERIES_MAX_SAMPLE_GAP_SECONDS = 30
+_SERIES_MAX_RESAMPLED_SECONDS = 48 * 3600
 
 
-def _power_series_1hz(entries: list[tuple[Mapping[str, Any], float]]) -> list[float]:
-    """Expand valid ``(waypoint, watts)`` entries to a 1 Hz series when timed, or keep 1 Hz point spacing.
+def _series_1hz(entries: list[tuple[Mapping[str, Any], float]]) -> list[float]:
+    """Expand valid ``(waypoint, value)`` entries to a 1 Hz series when timed, or keep 1 Hz point spacing.
 
-    Small gaps up to :data:`_NP_MAX_SAMPLE_GAP_SECONDS` hold the previous sample (smart recording);
+    Small gaps up to :data:`_SERIES_MAX_SAMPLE_GAP_SECONDS` hold the previous sample (smart recording);
     larger gaps (pauses or corrupted timestamps) hold for a single second so pauses neither deflate
-    Normalized Power nor allocate unbounded memory. Total resampled output is capped at
-    :data:`_NP_MAX_RESAMPLED_SECONDS`.
+    averages and Normalized Power nor allocate unbounded memory. Total resampled output is capped at
+    :data:`_SERIES_MAX_RESAMPLED_SECONDS`.
     """
-    fallback = [watts for _, watts in entries[:_NP_MAX_RESAMPLED_SECONDS]]
+    fallback = [value for _, value in entries[:_SERIES_MAX_RESAMPLED_SECONDS]]
     dt_times: list[datetime] = []
     num_times: list[float] = []
     for waypoint, _ in entries:
@@ -452,15 +451,15 @@ def _power_series_1hz(entries: list[tuple[Mapping[str, Any], float]]) -> list[fl
 
     series: list[float] = []
     for (at, watts), (next_at, _) in pairwise(timed):
-        remaining = _NP_MAX_RESAMPLED_SECONDS - len(series) - 1
+        remaining = _SERIES_MAX_RESAMPLED_SECONDS - len(series) - 1
         if remaining <= 0:
             break
         gap = max(round(next_at) - round(at), 0)
         if gap == 0:
             continue
-        repeat = min(gap if gap <= _NP_MAX_SAMPLE_GAP_SECONDS else 1, remaining)
+        repeat = min(gap if gap <= _SERIES_MAX_SAMPLE_GAP_SECONDS else 1, remaining)
         series.extend([watts] * repeat)
-    if timed and len(series) < _NP_MAX_RESAMPLED_SECONDS:
+    if timed and len(series) < _SERIES_MAX_RESAMPLED_SECONDS:
         series.append(timed[-1][1])
     return series
 
@@ -494,7 +493,7 @@ def calculate_np(data: Sequence[Mapping[str, Any]]) -> float:
     if not entries:
         return 0
 
-    series = _power_series_1hz(entries)
+    series = _series_1hz(entries)
     if not series:
         return 0
 

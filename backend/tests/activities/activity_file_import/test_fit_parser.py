@@ -142,7 +142,7 @@ class TestUtilsFit:
 
         activity = activities_list[0]["activity"]
         # Zeros excluded: mean([150, 160]) = 155, max = 160.
-        assert activity.average_hr == 155
+        assert activity.average_hr == 151  # each sample holds until the next, as for Normalized Power
         assert activity.max_hr == 160
 
     def test_create_activity_objects_computes_avg_speed_from_distance(self):
@@ -179,7 +179,7 @@ class TestUtilsFit:
 
         activity = activities_list[0]["activity"]
         # mean([2, 4]) = 3.0, max = 4.0.
-        assert activity.average_speed == 3.0
+        assert activity.average_speed == 2.25  # each sample holds until the next, as for Normalized Power
         assert activity.max_speed == 4.0
 
     def test_create_activity_objects_keeps_device_speed(self):
@@ -213,7 +213,7 @@ class TestUtilsFit:
 
         activity = activities_list[0]["activity"]
         # mean([80, 90]) = 85, max = 90.
-        assert activity.average_cad == 85
+        assert activity.average_cad == 81  # each sample holds until the next, as for Normalized Power
         assert activity.max_cad == 90
 
     def test_create_activity_objects_keeps_device_cadence(self):
@@ -287,7 +287,7 @@ class TestUtilsFit:
         payload = fit_parser.create_activity_objects([record], user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)[0]
 
         # mean([84, 90]) * 2 = 174 ; 90 * 2 = 180.
-        assert payload["activity"].average_cad == 174
+        assert payload["activity"].average_cad == 170  # each sample holds until the next, as for Normalized Power
         assert payload["activity"].max_cad == 180
 
     def test_create_activity_objects_doubles_running_cadence_whatever_its_value(self):
@@ -334,7 +334,7 @@ class TestUtilsFit:
             "activity"
         ]
 
-        assert activity.average_cad == 82
+        assert activity.average_cad == 81  # each sample holds until the next, as for Normalized Power
         assert activity.max_cad == 85
 
     def test_create_activity_objects_keeps_cycling_cadence_as_rpm(self):

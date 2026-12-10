@@ -263,6 +263,26 @@ class TestCalculateAvgAndMax:
         assert avg == 250.0
         assert max_val == 300.0
 
+    def test_timed_samples_average_over_time_not_over_samples(self):
+        # Smart recording: 200 W held for 10 s (one sample), then 0 W logged every second for 10 s.
+        # Each sample holds until the next one, as for Normalized Power.
+        data = [{"time": "2025-01-01T00:00:00Z", "power": 200}] + [
+            {"time": f"2025-01-01T00:00:{10 + i:02d}Z", "power": 0} for i in range(10)
+        ]
+        avg, max_val = calculate_avg_and_max(data, "power")
+        assert avg == pytest.approx(2000 / 20)
+        assert max_val == 200.0
+
+    def test_timed_average_counts_a_pause_as_one_second(self):
+        data = [
+            {"time": "2025-01-01T00:00:00Z", "hr": 100},
+            {"time": "2025-01-01T00:00:10Z", "hr": 100},
+            {"time": "2025-01-01T00:10:00Z", "hr": 160},
+        ]
+        avg, _ = calculate_avg_and_max(data, "hr")
+        # 100 bpm for 10 s, 1 s across the pause, then the last sample's second.
+        assert avg == pytest.approx((100 * 10 + 100 + 160) / 12)
+
 
 class TestCalculateNP:
     def test_returns_zero_for_empty_data(self):
