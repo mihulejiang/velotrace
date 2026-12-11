@@ -12,11 +12,13 @@ import {
   useBulkImportFromFolderMutation,
   useBulkImportJob,
 } from '@/features/import/composables/useImport'
-import { isTerminalIngestionJob } from '@/features/upload/types'
+import { type ActivityIngestionJob, isTerminalIngestionJob } from '@/features/upload/types'
 import { isProblem } from '@/services/problems'
+import { isLocalMobileMode } from '@/services/runtime'
 
 const { t } = useI18n()
 const toasts = useToasts()
+const localMobile = isLocalMobileMode()
 
 const fromFolder = useBulkImportFromFolderMutation()
 const fromArchive = useBulkImportFromArchiveMutation()
@@ -31,7 +33,14 @@ const running = computed(
     (job.value !== null && !isTerminalIngestionJob(job.value)),
 )
 
-function onAccepted(): void {
+function onAccepted(acceptedJob: ActivityIngestionJob): void {
+  if (isTerminalIngestionJob(acceptedJob) && acceptedJob.status === 'succeeded') {
+    const total = acceptedJob.files_total ?? 0
+    const done = acceptedJob.files_done ?? 0
+    const failed = acceptedJob.files_failed ?? 0
+    toasts.success(t('settings.import.job.finished', { done, failed, total, count: total }))
+    return
+  }
   toasts.info(t('settings.import.bulk.started'))
 }
 
@@ -85,12 +94,17 @@ function onArchiveChosen(event: Event): void {
         <input
           ref="archiveInput"
           type="file"
-          accept=".zip,application/zip"
+          accept=".zip,application/zip,application/x-zip-compressed"
           class="hidden"
           :aria-label="t('settings.import.bulk.uploadButton')"
           @change="onArchiveChosen"
         />
-        <Button variant="outline" size="sm" :disabled="running" @click="chooseArchive">
+        <Button
+          :variant="localMobile ? 'default' : 'outline'"
+          size="sm"
+          :disabled="running"
+          @click="chooseArchive"
+        >
           <LoaderCircle
             v-if="fromArchive.isPending.value"
             class="size-4 animate-spin"
@@ -99,7 +113,7 @@ function onArchiveChosen(event: Event): void {
           <Upload v-else class="size-4" aria-hidden="true" />
           {{ t('settings.import.bulk.uploadButton') }}
         </Button>
-        <Button size="sm" :disabled="running" @click="importFromFolder">
+        <Button v-if="!localMobile" size="sm" :disabled="running" @click="importFromFolder">
           <LoaderCircle
             v-if="fromFolder.isPending.value"
             class="size-4 animate-spin"

@@ -5,7 +5,7 @@ import type { PublicUser } from '@/features/users/types'
 
 import { Card } from '@/components/ui/card'
 import UserAvatar from '@/components/UserAvatar.vue'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 
 defineProps<{
   /** The public user whose identity to render. */
@@ -13,7 +13,7 @@ defineProps<{
 }>()
 
 // The desktop app sets its account up by itself: the username is not the user's to see.
-const showUsername = !isDesktopApp()
+const showUsername = !isLocalApp()
 </script>
 
 <template>

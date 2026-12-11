@@ -2,7 +2,15 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, ChevronLeft, Clapperboard, ImageDown, LayoutGrid, Scissors } from '@lucide/vue'
+import {
+  ArrowLeft,
+  Bike,
+  ChevronLeft,
+  Clapperboard,
+  ImageDown,
+  LayoutGrid,
+  Scissors,
+} from '@lucide/vue'
 
 import type { ActivityOwner } from '@/features/activities/types'
 
@@ -18,8 +26,10 @@ import {
   buildVelocutActivityAppPath,
   buildVelocutActivityUrl,
   openDesktopVelocut,
+  openDesktopVeloRealm,
   useVelocutInstalled,
   useVelocutUrl,
+  useVeloRealmInstalled,
 } from '@/services/runtime'
 import ActivityDetailHeader from '@/features/activities/components/ActivityDetailHeader.vue'
 import ActivityGallery from '@/features/activities/components/ActivityGallery.vue'
@@ -78,6 +88,8 @@ const units = useDisplayUnits()
 const velocutOrigin = useVelocutUrl()
 const velocutInstalled = useVelocutInstalled()
 const launchingVelocut = ref(false)
+const veloRealmInstalled = useVeloRealmInstalled()
+const launchingVeloRealm = ref(false)
 
 /** Navigates back when in-app history exists; otherwise falls back to the home feed. */
 function goBack(): void {
@@ -129,6 +141,19 @@ async function openInVelocut(): Promise<void> {
     }
   } finally {
     launchingVelocut.value = false
+  }
+}
+
+async function replayInVeloRealm(): Promise<void> {
+  if (!activity.value || launchingVeloRealm.value) return
+  launchingVeloRealm.value = true
+  try {
+    const launched = await openDesktopVeloRealm(activity.value.id)
+    if (!launched) {
+      toasts.error(t('activities.openInVeloRealmError'))
+    }
+  } finally {
+    launchingVeloRealm.value = false
   }
 }
 
@@ -201,6 +226,11 @@ const showMap = computed(
     !!activity.value &&
     canViewField(activity.value, 'hideMap', currentUserId.value) &&
     trackPoints.value.length > 0,
+)
+const hasGpsRoute = computed(() => trackPoints.value.length > 0)
+/** Indoor-replay action in desktop mode when VeloRealm is installed and the activity carries a GPS route. */
+const canReplayInVeloRealm = computed(
+  () => !!activity.value && isOwner.value && hasGpsRoute.value && veloRealmInstalled.value,
 )
 const hasProfile = computed(
   () => showMap.value && alignedTrack.value.some((p) => p.elevationM !== null),
@@ -503,6 +533,16 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
             >
               <Scissors class="size-4" />
               {{ t('activities.openInVelocut') }}
+            </Button>
+            <Button
+              v-if="canReplayInVeloRealm"
+              variant="outline"
+              size="sm"
+              :disabled="launchingVeloRealm"
+              @click="replayInVeloRealm"
+            >
+              <Bike class="size-4" />
+              {{ t('activities.replayInVeloRealm') }}
             </Button>
           </div>
         </Card>

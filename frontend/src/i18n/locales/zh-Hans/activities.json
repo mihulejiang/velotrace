@@ -8,6 +8,10 @@
   "openInGarmin": "在 Garmin Connect 中打开",
   "openInVelocut": "用这次骑行剪 vlog",
   "openInVelocutError": "无法启动 VeloCut，请确认本机已安装 VeloCut。",
+  "replayInVeloRealm": "在 VeloRealm 室内复骑",
+  "openInVeloRealm": "打开 VeloRealm",
+  "openInVeloRealmError": "无法启动 VeloRealm，请确认本机已安装 VeloRealm。",
+  "sourceVeloRealm": "VeloRealm",
   "list": {
     "title": "活动",
     "subtitle": "浏览、筛选和排序您的所有活动。",

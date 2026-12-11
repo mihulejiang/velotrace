@@ -17,6 +17,7 @@ import { installNativeBackHandler } from './lib/nativeBack'
 import { onSessionEndedElsewhere } from './lib/sessionChannel'
 import { onMfaEnrolmentRequired } from './services/mfaEnrolment'
 import { onSessionExpired } from './services/sessionExpiry'
+import { isLocalMobileMode } from './services/runtime'
 import { useAuthStore } from './features/auth/stores/auth'
 
 // Apply the theme synchronously, before any async work, to avoid a flash of
@@ -32,6 +33,10 @@ async function bootstrap(): Promise<void> {
   if (import.meta.env.VITE_DEMO === 'true') {
     const { installDemo } = await import('./demo/install')
     await installDemo()
+  } else if (isLocalMobileMode()) {
+    // Local mobile mode answers every API call from on-device SQLite and sandbox files.
+    const { installLocalMobile } = await import('./local/install')
+    await installLocalMobile()
   }
 
   const initialLocale = getInitialLocale()
@@ -90,6 +95,24 @@ async function bootstrap(): Promise<void> {
   installNativeBackHandler(router)
 
   app.mount('#app')
+
+  if (isLocalMobileMode()) {
+    const { installIncomingFileListener } = await import('./local/incomingFiles')
+    installIncomingFileListener({
+      router,
+      onSuccess: () => useToasts().success(i18n.global.t('home.upload.success')),
+      onArchiveSuccess: (result) =>
+        useToasts().success(
+          i18n.global.t('settings.import.incomingArchiveSummary', {
+            created: result.createdCount,
+            duplicates: result.duplicateCount,
+            gears: result.gearsCreated,
+            failed: result.failedCount,
+          }),
+        ),
+      onError: () => useToasts().error(i18n.global.t('home.upload.error')),
+    })
+  }
 }
 
 void bootstrap().catch((error: unknown) => {

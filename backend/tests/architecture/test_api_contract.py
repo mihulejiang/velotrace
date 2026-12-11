@@ -50,10 +50,7 @@ _METHODS = ("get", "post", "put", "patch", "delete")
 _NOT_READABLE_ITEMS: dict[str, str] = {
     "/activities/{activity_id}/media/{media_id}": "media is served as a file by the signed media route",
     "/profile/api-keys/{api_key_id}": "an API key is revoked, never read back after creation",
-    "/profile/blocked-users/{user_id}": "a block is a relationship, read through the list",
-    "/profile/follow-requests/{follower_id}": "a follow request is a relationship, read through the list",
     "/profile/sessions/{session_id}": "a session is revoked, read through the session list",
-    "/users/{user_id}/followers/{follower_id}": "a follower link is a relationship, read through the lists",
 }
 
 #: A ``202`` that names no status resource, by design. Permanent; the value is the reason.
@@ -114,7 +111,6 @@ _DOCSTRING_SECTIONS: dict[str, int] = {
     "modules/health/health_targets/router.py": 2,
     "modules/health/health_water/router.py": 5,
     "modules/health/health_weight/router.py": 5,
-    "modules/notifications/router.py": 2,
     "modules/server_settings/logs_router.py": 2,
     "modules/server_settings/public_router.py": 3,
     "modules/server_settings/router.py": 7,
@@ -682,7 +678,7 @@ class TestApiContract:
     def test_the_only_session_bound_route_a_key_can_hold_the_scopes_of_is_the_websocket_ticket(self):
         """A route that acts for a signed-in session needs a scope no API key holds, so a key never reaches it.
 
-        The exception is the WebSocket ticket: ``notifications:read`` is a key's to hold, but the ticket is bound
+        The exception is the WebSocket ticket: ``account`` is a key's to hold, but the ticket is bound
         to the session that asked for it, so a key reaches the route and is refused there with ``403``.
         """
         import modules.auth.api_keys.constants as api_keys_constants

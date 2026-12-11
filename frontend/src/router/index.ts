@@ -17,7 +17,7 @@ import { accessibleSettingsZones } from '@/features/settings/settingsNav'
 import { queryClient } from '@/plugins/vueQuery'
 import { fetchOnboardingStatus } from '@/features/auth/services/onboarding'
 import { queryKeys } from '@/services/queryKeys'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp, isLocalMobileMode } from '@/services/runtime'
 import { isChunkLoadError, reloadForStaleChunk } from '@/lib/staleChunkReload'
 
 declare module 'vue-router' {
@@ -41,9 +41,9 @@ declare module 'vue-router' {
 }
 
 const router = createRouter({
-  // The static online demo has no server to answer deep links, so it routes by hash.
+  // Static builds (online demo & local mobile shell) have no HTTP server for deep links, so they route by hash.
   history:
-    import.meta.env.VITE_DEMO === 'true'
+    import.meta.env.VITE_DEMO === 'true' || isLocalMobileMode()
       ? createWebHashHistory(import.meta.env.BASE_URL)
       : createWebHistory(import.meta.env.BASE_URL),
   // Restore the saved position on back/forward, otherwise scroll to top so a
@@ -397,8 +397,8 @@ export async function authGuard(to: RouteLocationNormalized) {
     return true
   }
 
-  // The desktop app has no sign-in: a session that ended (an expiry, say) is replaced at once.
-  if (!auth.isAuthenticated && isDesktopApp()) {
+  // Local apps have no sign-in: a session that ended (an expiry, say) is replaced at once.
+  if (!auth.isAuthenticated && isLocalApp()) {
     await auth.signInLocally()
   }
 
@@ -422,7 +422,7 @@ export async function authGuard(to: RouteLocationNormalized) {
     return { name: 'home' }
   }
 
-  if (to.meta.accountManagement && isDesktopApp()) {
+  if (to.meta.accountManagement && isLocalApp()) {
     return { name: 'home' }
   }
 

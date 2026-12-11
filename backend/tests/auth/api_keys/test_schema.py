@@ -16,16 +16,12 @@ _ALLOWED = {
     "activities:read",
     "activities:write",
     "activities:upload",
-    "followers:read",
-    "followers:write",
     "gears:read",
     "gears:write",
     "health:read",
     "health:write",
     "health-targets:read",
     "health-targets:write",
-    "notifications:read",
-    "notifications:write",
     "users:read",
 }
 #: The scopes an API key never holds.
@@ -154,7 +150,19 @@ class TestUsersApiKeyCreate:
         assert _ALLOWED.isdisjoint(_EXCLUDED)
         assert set(auth_constants.SCOPE_DICT) == _ALLOWED | _EXCLUDED
 
-    @pytest.mark.parametrize("scope", ["profile", "profile:export", "profile:security", "health_targets:read"])
+    @pytest.mark.parametrize(
+        "scope",
+        [
+            "profile",
+            "profile:export",
+            "profile:security",
+            "health_targets:read",
+            "followers:read",
+            "followers:write",
+            "notifications:read",
+            "notifications:write",
+        ],
+    )
     def test_create_with_a_former_scope_name_fails(self, scope):
         """The names scopes had before their renames are refused like any unknown scope."""
         with pytest.raises(ValidationError):

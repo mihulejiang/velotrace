@@ -16,7 +16,7 @@ import { GEAR_TYPE } from '@/features/gears/utils/gearType'
 
 import type { ActivityBadgeType } from '@/components/ui/activity-type-badge'
 
-import type { ActivityType } from '../types'
+import type { ActivitySummary, ActivityType } from '../types'
 
 /**
  * Maps each backend activity type to its i18n label key under the
@@ -279,6 +279,29 @@ export function activityTypeToGearType(type: ActivityType): GearType | null {
 /** @returns Whether the type is a virtual run/ride (shows a "virtual" badge). */
 export function activityTypeIsVirtual(type: ActivityType): boolean {
   return VIRTUAL_TYPES.has(type)
+}
+
+/**
+ * Tells whether an activity was recorded by VeloRealm, including legacy exports written with
+ * FIT's development manufacturer (`development`/`255`) and product `0` on virtual or indoor rides.
+ *
+ * @param activity - Activity type and tracker metadata.
+ * @returns `true` when the activity originates from VeloRealm.
+ */
+export function isVeloRealmActivity(
+  activity: Pick<ActivitySummary, 'activityType' | 'trackerManufacturer' | 'trackerModel'>,
+): boolean {
+  const manufacturer = activity.trackerManufacturer?.trim().toLowerCase() ?? ''
+  const model = activity.trackerModel?.trim().toLowerCase() ?? ''
+  if (manufacturer.startsWith('velorealm') || model.startsWith('velorealm')) {
+    return true
+  }
+  const isLegacyDevelopmentExport =
+    (manufacturer === 'development' || manufacturer === '255') && model === '0'
+  return (
+    isLegacyDevelopmentExport &&
+    (activity.activityType === 'virtual_ride' || activity.activityType === 'indoor_ride')
+  )
 }
 
 /**

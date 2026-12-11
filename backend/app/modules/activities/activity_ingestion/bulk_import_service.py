@@ -133,6 +133,17 @@ def _heartbeat(job_id: uuid.UUID) -> Generator[None]:
         thread.join()
 
 
+def _archive_path_parts(member_name: str) -> tuple[str, ...] | None:
+    """Split an archive member path into clean segments, rejecting OS metadata and hidden folders."""
+    normalized = member_name.replace("\\", "/").strip("/")
+    if not normalized:
+        return None
+    parts = tuple(normalized.split("/"))
+    if parts[0] == "__MACOSX" or any(not part or part.startswith(".") for part in parts):
+        return None
+    return parts
+
+
 def _is_supported_member(member_name: str) -> bool:
     """Whether an archive member is an activity file the generic format imports.
 
@@ -142,10 +153,10 @@ def _is_supported_member(member_name: str) -> bool:
     Returns:
         True for a file with a supported extension that is not OS metadata.
     """
-    base = os.path.basename(member_name)
-    if not base or base.startswith(".") or member_name.startswith("__MACOSX/"):
+    parts = _archive_path_parts(member_name)
+    if parts is None:
         return False
-    return os.path.splitext(base)[1].lower() in core_config.SUPPORTED_FILE_FORMATS
+    return os.path.splitext(parts[-1])[1].lower() in core_config.SUPPORTED_FILE_FORMATS
 
 
 def _generic_format() -> activity_ingestion_contracts.BulkImportFormat:
@@ -775,10 +786,30 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
     return False
 
 
+def _single_wrapper_prefix(members: dict[str, core_file_uploads.ZipMember]) -> str | None:
+    """Return ``"<dir>/"`` when every non-metadata archive member sits inside one top-level folder."""
+    prefixes: set[str] = set()
+    for name in members:
+        parts = _archive_path_parts(name)
+        if parts is None:
+            continue
+        if len(parts) < 2:
+            return None
+        prefixes.add(parts[0])
+        if len(prefixes) > 1:
+            return None
+    if len(prefixes) != 1:
+        return None
+    return f"{next(iter(prefixes))}/"
+
+
 def _member_reader(
     archive: zipfile.ZipFile, members: dict[str, core_file_uploads.ZipMember]
 ) -> activity_ingestion_contracts.ArchiveMemberReader:
     """Build the reader a format uses to reach its manifest and sidecar files.
+
+    Resolves exact archive paths first and falls back to a single common top-level
+    wrapper folder (e.g. ``export_123/activities.csv``) when one wraps the export.
 
     Args:
         archive: The open archive.
@@ -787,6 +818,7 @@ def _member_reader(
     Returns:
         A callable returning a member's bytes, or ``None`` when it is absent.
     """
+    wrapper_prefix = _single_wrapper_prefix(members)
 
     def read(member_name: str) -> bytes | None:
         """Read one archive member.
@@ -800,8 +832,13 @@ def _member_reader(
         Raises:
             PayloadTooLargeError: When the member is larger than the read limit.
         """
+        member = members.get(member_name)
+        if member is None and wrapper_prefix is not None:
+            member = members.get(f"{wrapper_prefix}{member_name}")
+        if member is None:
+            return None
         try:
-            info = archive.getinfo(members[member_name].stored_name)
+            info = archive.getinfo(member.stored_name)
         except KeyError:
             return None
         if info.file_size > core_file_uploads.MAX_READ_MEMBER_BYTES:

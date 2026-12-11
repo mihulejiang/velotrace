@@ -47,6 +47,7 @@ import modules.activities.activity.router as activity_router
 import modules.activities.activity.summary_router as activity_summary_router
 import modules.activities.activity_detail.public_router as activity_detail_public_router
 import modules.activities.activity_exercise_titles.public_router as activity_exercise_titles_public_router
+import modules.activities.activity_file_storage.router as activity_file_storage_router
 import modules.activities.activity_ingestion.router as ingestion_router
 import modules.activities.activity_laps.public_router as activity_laps_public_router
 import modules.activities.activity_media.public_router as activity_media_public_router
@@ -74,9 +75,6 @@ import modules.auth.onboarding.public_router as onboarding_public_router
 import modules.auth.password_reset_tokens.public_router as password_reset_router
 import modules.auth.sessions.router as auth_sessions_router
 import modules.auth.sign_up_tokens.public_router as sign_up_tokens_router
-import modules.followers.blocks_router as followers_blocks_router
-import modules.followers.router as followers_router
-import modules.followers.user_router as followers_user_router
 import modules.garmin.router as garmin_router
 import modules.gears.gear.router as gear_router
 import modules.gears.gear_components.router as gear_components_router
@@ -89,7 +87,6 @@ import modules.health.health_targets.router as health_targets_router
 import modules.health.health_water.router as health_water_router
 import modules.health.health_weight.router as health_weight_router
 import modules.jobs.router as jobs_router
-import modules.notifications.router as notifications_router
 import modules.server_settings.logs_router as server_settings_logs_router
 import modules.server_settings.public_router as server_settings_public_router
 import modules.server_settings.router as server_settings_router
@@ -310,12 +307,6 @@ _TIERED_ENDPOINTS = [
         activity_heatmap_router.read_activity_route_preview, core_rate_limit.DEFAULT, id="activity-route-preview"
     ),
     pytest.param(websocket_router.issue_ws_ticket, core_rate_limit.WRITE, id="websocket-ticket"),
-    pytest.param(followers_user_router.follow_user, core_rate_limit.WRITE, id="follow-user"),
-    pytest.param(followers_router.accept_follow_request, core_rate_limit.WRITE, id="accept-follow-request"),
-    pytest.param(followers_router.reject_follow_request, core_rate_limit.WRITE, id="reject-follow-request"),
-    pytest.param(followers_user_router.delete_follow_relationship, core_rate_limit.WRITE, id="unfollow"),
-    pytest.param(followers_blocks_router.block_user, core_rate_limit.WRITE, id="block-user"),
-    pytest.param(followers_blocks_router.unblock_user, core_rate_limit.WRITE, id="unblock-user"),
     pytest.param(health_fasting_router.create_health_fasting, core_rate_limit.WRITE, id="health-fasting-create"),
     pytest.param(health_fasting_router.edit_health_fasting, core_rate_limit.WRITE, id="health-fasting-edit"),
     pytest.param(health_fasting_router.complete_health_fasting, core_rate_limit.WRITE, id="health-fasting-complete"),
@@ -342,11 +333,6 @@ _TIERED_ENDPOINTS = [
     pytest.param(gear_components_router.create_gear_component, core_rate_limit.WRITE, id="gear-component-create"),
     pytest.param(gear_components_router.edit_gear_component, core_rate_limit.WRITE, id="gear-component-edit"),
     pytest.param(gear_components_router.delete_component_gear, core_rate_limit.WRITE, id="gear-component-delete"),
-    pytest.param(notifications_router.mark_notification_as_read, core_rate_limit.WRITE, id="notification-mark-read"),
-    pytest.param(
-        notifications_router.mark_notifications_as_read, core_rate_limit.WRITE, id="notification-mark-read-many"
-    ),
-    pytest.param(notifications_router.delete_notification, core_rate_limit.WRITE, id="notification-delete"),
     pytest.param(
         activity_summary_router.read_activity_summary, core_rate_limit.EXPENSIVE_READ, id="activity-summary-read"
     ),
@@ -360,6 +346,11 @@ _TIERED_ENDPOINTS = [
     ),
     pytest.param(activity_heatmap_router.read_explorer_tiles, core_rate_limit.EXPENSIVE_READ, id="explorer-tiles-read"),
     pytest.param(activity_power_curve_router.read_power_curve, core_rate_limit.EXPENSIVE_READ, id="power-curve-read"),
+    pytest.param(
+        activity_file_storage_router.download_activity_file,
+        core_rate_limit.EXPENSIVE_READ,
+        id="activity-file-download",
+    ),
     pytest.param(
         activity_ride_package_router.read_ride_package, core_rate_limit.EXPENSIVE_READ, id="ride-package-read"
     ),

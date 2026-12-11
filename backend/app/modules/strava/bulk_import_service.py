@@ -17,6 +17,7 @@ drops them, and how to build the source that answers those three questions.
 
 import csv
 import os
+import re
 import tempfile
 import uuid
 from collections.abc import Callable
@@ -33,12 +34,15 @@ import core.file_uploads as file_uploads
 import core.logger as core_logger
 import core.text_imports as core_text_imports
 import core.timezone as core_timezone
+import modules.activities.activity.constants as activity_constants
 import modules.activities.activity.contracts as activity_contracts
 import modules.activities.activity.schema as activity_schema
 import modules.activities.activity_ingestion.integration_service as activity_ingestion_integration
 import modules.activities.activity_media.integration_service as activity_media_integration
 import modules.gears.gear.integration_service as gears_integration
+import modules.gears.gear.schema as gears_schema
 import modules.strava.constants as strava_constants
+import modules.strava.gear_service as strava_gear_service
 
 logger = core_logger.get_logger(__name__)
 
@@ -48,26 +52,207 @@ _ACTIVITIES_FOLDER = "activities"
 #: The folder of an export holding the activity photos.
 MEDIA_FOLDER = "media"
 
-#: How ``activities.csv`` writes an activity's start, e.g. ``Oct 21, 2023, 8:13:28 AM``.
+#: How English ``activities.csv`` writes an activity's start, e.g. ``Oct 21, 2023, 8:13:28 AM``.
 _STRAVA_CSV_DATE_FORMAT = "%b %d, %Y, %I:%M:%S %p"
+_STRAVA_CSV_DATE_FORMAT_24H = "%b %d, %Y, %H:%M:%S"
 
-#: The ``activities.csv`` rows keyed by each activity's filename, each row keyed by column header.
+# Matches ``2026年12月10日 12:20:14``, ``2026年3月8日 上午 9:13:52``, and ``2026年3月8日, 上午9:13:52``.
+_CHINESE_DATE_RE = re.compile(
+    r"^(?P<year>\d{4})年(?P<month>\d{1,2})月(?P<day>\d{1,2})日"
+    r"(?:\s*[,\uff0c])?\s*(?:(?P<meridiem>上午|下午)\s*)?"
+    r"(?P<hour>\d{1,2}):(?P<minute>\d{2}):(?P<second>\d{2})$"
+)
+
+#: The ``activities.csv`` rows keyed by each activity's filename, each row keyed by canonical English header.
 type StravaActivitiesManifest = dict[str, dict[str, str]]
 
+#: English, Simplified Chinese, and Traditional Chinese header aliases mapped to canonical English keys.
+_STRAVA_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
+    "Filename": ("Filename", "文件名", "檔案名稱"),
+    "Activity ID": ("Activity ID", "活动 ID", "活動 ID"),
+    "Activity Date": ("Activity Date", "活动日期", "活動日期"),
+    "Activity Name": ("Activity Name", "活动名称", "活動名稱"),
+    "Activity Type": ("Activity Type", "活动类型", "活動類型"),
+    "Activity Description": ("Activity Description", "活动描述", "活動描述"),
+    "Activity Gear": ("Activity Gear", "活动装备", "活動裝備"),
+    "Media": ("Media", "媒体", "媒體"),
+}
+
+_HEADER_ALIAS_TO_CANONICAL: dict[str, str] = {
+    alias: canonical for canonical, aliases in _STRAVA_HEADER_ALIASES.items() for alias in aliases
+}
+
+# Core headers required for a valid Strava manifest. ``Media`` is optional for older exports.
 _STRAVA_ACTIVITIES_HEADERS = {
     "Filename",
     "Activity Description",
     "Activity Gear",
     "Activity ID",
-    "Media",
     "Activity Date",
     "Activity Name",
     "Activity Type",
 }
 
+#: Localized Chinese Strava sport names normalized to standard English Strava activity type names.
+_STRAVA_ZH_ACTIVITY_TYPES: dict[str, str] = {
+    "骑行": "Ride",
+    "騎行": "Ride",
+    "虚拟骑行": "VirtualRide",
+    "虛擬騎行": "VirtualRide",
+    "砾石骑行": "GravelRide",
+    "礫石騎行": "GravelRide",
+    "山地骑行": "MountainBikeRide",
+    "山地騎行": "MountainBikeRide",
+    "电动自行车骑行": "EBikeRide",
+    "電動自行車騎行": "EBikeRide",
+    "电动山地自行车骑行": "EMountainBikeRide",
+    "電動山地自行車騎行": "EMountainBikeRide",
+    "室内骑行": "IndoorRide",
+    "室內騎行": "IndoorRide",
+    "通勤骑行": "CommutingRide",
+    "通勤騎行": "CommutingRide",
+    "跑步": "Run",
+    "越野跑": "TrailRun",
+    "越野跑步": "TrailRun",
+    "虚拟跑步": "VirtualRun",
+    "虛擬跑步": "VirtualRun",
+    "健走": "Walk",
+    "步行": "Walk",
+    "远足": "Hike",
+    "遠足": "Hike",
+    "徒步": "Hike",
+    "健行": "Hike",
+    "游泳": "Swim",
+    "划船": "Rowing",
+    "划船机": "Rowing",
+    "划船機": "Rowing",
+    "椭圆机": "Elliptical",
+    "橢圓機": "Elliptical",
+    "跳台阶": "StairStepper",
+    "跳台階": "StairStepper",
+    "登阶机": "StairStepper",
+    "登階機": "StairStepper",
+    "举重训练": "WeightTraining",
+    "舉重訓練": "WeightTraining",
+    "力量训练": "WeightTraining",
+    "力量訓練": "WeightTraining",
+    "瑜伽": "Yoga",
+    "体能训练": "Workout",
+    "體能訓練": "Workout",
+    "锻炼": "Workout",
+    "鍛煉": "Workout",
+    "高山滑雪": "AlpineSki",
+    "滑雪": "AlpineSki",
+    "越野滑雪": "NordicSki",
+    "单板滑雪": "Snowboard",
+    "單板滑雪": "Snowboard",
+    "网球": "Tennis",
+    "網球": "Tennis",
+    "乒乓球": "TableTennis",
+    "羽毛球": "Badminton",
+    "足球": "Soccer",
+    "滑冰": "IceSkate",
+    "轮滑": "InlineSkate",
+    "直排輪": "InlineSkate",
+    "高强度间歇训练": "HighIntensityIntervalTraining",
+    "高強度間歇訓練": "HighIntensityIntervalTraining",
+    "跳绳": "JumpRope",
+    "跳繩": "JumpRope",
+    "风帆冲浪": "Windsurf",
+    "風帆衝浪": "Windsurf",
+    "冲浪": "Surfing",
+    "衝浪": "Surfing",
+    "立桨冲浪": "StandUpPaddling",
+    "立槳衝浪": "StandUpPaddling",
+    "皮划艇": "Kayaking",
+    "獨木舟": "Kayaking",
+    "帆船": "Sailing",
+    "雪鞋健行": "Snowshoe",
+}
+
+_EXPORT_ROOT_CSV_FILES = frozenset(
+    {
+        strava_constants.BULK_IMPORT_ACTIVITIES_FILE,
+        strava_constants.BULK_IMPORT_BIKES_FILE,
+        strava_constants.BULK_IMPORT_SHOES_FILE,
+    }
+)
+
+
+def normalize_strava_activity_type(raw_type: str | None) -> str:
+    """Normalize a localized Strava activity type name to its standard English Strava name.
+
+    Args:
+        raw_type: Raw ``Activity Type`` value from ``activities.csv``.
+
+    Returns:
+        Standard English Strava activity type name, or the trimmed original string when no alias applies.
+    """
+    cleaned = (raw_type or "").strip()
+    if not cleaned:
+        return ""
+    return _STRAVA_ZH_ACTIVITY_TYPES.get(cleaned, cleaned)
+
+
+def parse_strava_csv_date(raw_date: str) -> datetime:
+    """Parse an activity start timestamp from English, Chinese, or ISO-8601 Strava ``activities.csv``.
+
+    Args:
+        raw_date: The ``Activity Date`` / ``活动日期`` cell text.
+
+    Returns:
+        UTC-aware datetime.
+
+    Raises:
+        ValueError: When the string does not match any supported Strava date format.
+    """
+    cleaned = raw_date.strip()
+    if not cleaned:
+        raise ValueError("Empty Strava activity date")
+
+    for fmt in (_STRAVA_CSV_DATE_FORMAT, _STRAVA_CSV_DATE_FORMAT_24H):
+        try:
+            return datetime.strptime(cleaned, fmt).replace(tzinfo=UTC)
+        except ValueError:
+            pass
+
+    zh_match = _CHINESE_DATE_RE.match(cleaned)
+    if zh_match:
+        year = int(zh_match.group("year"))
+        month = int(zh_match.group("month"))
+        day = int(zh_match.group("day"))
+        hour = int(zh_match.group("hour"))
+        minute = int(zh_match.group("minute"))
+        second = int(zh_match.group("second"))
+        meridiem = zh_match.group("meridiem")
+        if meridiem == "上午":
+            if hour == 12:
+                hour = 0
+        elif meridiem == "下午" and 1 <= hour <= 11:
+            hour += 12
+        return datetime(year, month, day, hour, minute, second, tzinfo=UTC)
+
+    iso_dt = datetime.fromisoformat(cleaned)
+    return iso_dt.astimezone(UTC) if iso_dt.tzinfo is not None else iso_dt.replace(tzinfo=UTC)
+
+
+def _normalize_manifest_row(row: dict[str, str]) -> dict[str, str | None]:
+    """Map English or Chinese ``activities.csv`` headers in one row to canonical English keys."""
+    normalized: dict[str, str | None] = {}
+    for raw_key, value in row.items():
+        if raw_key is None:
+            continue
+        stripped = raw_key.strip()
+        canonical = _HEADER_ALIAS_TO_CANONICAL.get(stripped)
+        if canonical is not None:
+            normalized[canonical] = value
+        else:
+            normalized[stripped] = value
+    return normalized
+
 
 def parse_activities_manifest(manifest_path: str) -> StravaActivitiesManifest | None:
-    """Parses a Strava ``activities.csv`` manifest.
+    """Parses an English or Chinese Strava ``activities.csv`` manifest.
 
     Args:
         manifest_path: Path of the manifest file.
@@ -80,7 +265,8 @@ def parse_activities_manifest(manifest_path: str) -> StravaActivitiesManifest | 
     strava_activities_file_name = os.path.basename(manifest_path)
     try:
         strava_activities_dict: StravaActivitiesManifest = {}
-        for row in core_text_imports.read_bounded_csv(manifest_path):
+        for raw_row in core_text_imports.read_bounded_csv(manifest_path):
+            row = _normalize_manifest_row(raw_row)
             # Check to see if file has headers that will be used during parsing of the file.
             missing_headers = _STRAVA_ACTIVITIES_HEADERS - row.keys()
             if missing_headers:
@@ -91,15 +277,21 @@ def parse_activities_manifest(manifest_path: str) -> StravaActivitiesManifest | 
                     ),
                 )
                 return None
-            if row["Filename"] is None:
-                # DictReader leaves the fields a short row lacks as None.
+            filename_cell = row["Filename"]
+            if filename_cell is None:
+                # DictReader leaves fields a truncated row lacks as None; skip the damaged row
+                # instead of discarding every valid activity in the archive.
                 logger.warning(
-                    "Aborting Strava bulk activities import: a row has no filename",
+                    "Strava bulk activities import: skipping a truncated row without a filename",
                     extra=core_logger.context(console=True, file_name=strava_activities_file_name),
                 )
-                return None
-            _, strava_act_file_name = os.path.split(row["Filename"])  # strips path, returns filename with extension.
-            strava_activities_dict[strava_act_file_name] = row
+                continue
+            cleaned_row: dict[str, str] = {key: (value or "") for key, value in row.items()}
+            cleaned_row.setdefault("Media", "")
+            _, strava_act_file_name = os.path.split(filename_cell.replace("\\", "/"))
+            if not strava_act_file_name:
+                continue
+            strava_activities_dict[strava_act_file_name] = cleaned_row
         logger.info(
             "Strava bulk import: activities.csv parsed",
             extra=core_logger.context(console=True, row_count=len(strava_activities_dict)),
@@ -137,6 +329,9 @@ def create_gear_dictionary_for_bulk_import(user_id: uuid.UUID, db: Session) -> d
     gear_by_name: dict[str, list[uuid.UUID]] = {}
     for item in gears_integration.get_gear_user(user_id, db) or []:
         gear_by_name[item.nickname] = [item.id]
+        stripped_nickname = (item.nickname or "").strip()
+        if stripped_nickname:
+            gear_by_name.setdefault(stripped_nickname, [item.id])
         # Strava apparently exports shoe names as a smoosh of "{brand} {model} {name}", so adding that as a
         # second key for each gear item
         strava_name_smoosh = " ".join(
@@ -188,7 +383,7 @@ def build_metadata_dict(
     # attached after the activity exists.
     strava_activity_metadata["name"] = row["Activity Name"]
     strava_activity_metadata["description"] = row["Activity Description"]
-    strava_activity_metadata["activity type"] = row["Activity Type"]
+    strava_activity_metadata["activity type"] = normalize_strava_activity_type(row["Activity Type"])
     # Needed for checking for duplicates within multi-file .fit file Strava bulk imports
     strava_activity_metadata["activity date"] = row["Activity Date"]
 
@@ -270,10 +465,7 @@ def does_activity_start_time_match_the_data_in_strava_activities_csv(
     velotrace_parsed_file_start_date = core_timezone.to_utc_aware(activity.start_time)
     if velotrace_parsed_file_start_date is None:
         return False
-    strava_csv_start_date = datetime.strptime(activity_metadata_dict["activity date"], _STRAVA_CSV_DATE_FORMAT)
-    # Ensure both are tz-aware (or both naive) for comparison
-    if strava_csv_start_date.tzinfo is None:
-        strava_csv_start_date = strava_csv_start_date.replace(tzinfo=UTC)
+    strava_csv_start_date = parse_strava_csv_date(activity_metadata_dict["activity date"])
     return velotrace_parsed_file_start_date == strava_csv_start_date
 
 
@@ -316,8 +508,11 @@ def import_media_from_strava_bulk_export(
             extra=core_logger.context(console=True, file_name=file_base_name),
         )
         return
-    for media_item in media_string.split("|"):
-        media_file_base_name = os.path.basename(media_item)
+    for raw_media_item in media_string.split("|"):
+        media_item = raw_media_item.strip()
+        if not media_item:
+            continue
+        media_file_base_name = os.path.basename(media_item.replace("\\", "/"))
         if not media_file_base_name:
             continue
         data = read_member(f"{MEDIA_FOLDER}/{media_file_base_name}")
@@ -458,6 +653,40 @@ class StravaBulkImportSource(activity_ingestion_integration.BulkImportSource):
         )
         return False
 
+    def apply_metadata(
+        self,
+        activity: activity_contracts.ActivityCore,
+        activity_metadata: dict[str, Any],
+    ) -> None:
+        """Apply Strava manifest metadata, including normalized activity types, to a parsed activity.
+
+        Args:
+            activity: The parsed activity to enrich, mutated in place.
+            activity_metadata: Metadata from :meth:`metadata_for`.
+        """
+        super().apply_metadata(activity, activity_metadata)
+        raw_type = activity_metadata.get("activity type")
+        if not isinstance(raw_type, str) or not raw_type.strip():
+            return
+        mapped_id = activity_constants.lookup_activity_type_id(raw_type)
+        if mapped_id is None:
+            return
+        # Preserve more specific FIT cycling/running subtypes when Strava only states generic Ride/Run.
+        current_id = activity.activity_type.stored
+        if (
+            mapped_id == activity_constants.ActivityType.RIDE.stored
+            and current_id in activity_constants.PRODUCT_ACTIVITY_TYPE_IDS
+            and current_id != mapped_id
+        ):
+            return
+        if (
+            mapped_id == activity_constants.ActivityType.RUN.stored
+            and current_id in activity_constants.RUNNING_CADENCE_TYPE_IDS
+            and current_id != mapped_id
+        ):
+            return
+        activity.activity_type = activity_constants.ActivityType.from_stored(mapped_id)
+
     def import_side_artifacts(
         self,
         created_activities: list[activity_schema.ActivityRead],
@@ -487,8 +716,22 @@ class StravaBulkImportSource(activity_ingestion_integration.BulkImportSource):
         )
 
 
+def _export_path_parts(member_name: str) -> tuple[str, ...] | None:
+    """Split an archive path into clean segments, rejecting OS metadata and hidden entries."""
+    normalized = member_name.replace("\\", "/").strip("/")
+    if not normalized:
+        return None
+    parts = tuple(normalized.split("/"))
+    if parts[0] == "__MACOSX" or any(not part or part.startswith(".") for part in parts):
+        return None
+    return parts
+
+
 def _is_activity_member(member_name: str) -> bool:
     """Whether an archive member is an activity file of a Strava export.
+
+    Accepts files directly inside ``activities/`` or inside a single top-level wrapper
+    folder (``<export>/activities/``).
 
     Args:
         member_name: The member's path inside the archive.
@@ -496,30 +739,52 @@ def _is_activity_member(member_name: str) -> bool:
     Returns:
         True for a supported file directly inside the export's ``activities`` folder.
     """
-    base = os.path.basename(member_name)
-    folder = os.path.dirname(member_name).split("/")[-1]
-    return (
-        folder == _ACTIVITIES_FOLDER
-        and not base.startswith(".")
-        and os.path.splitext(base)[1].lower() in core_config.SUPPORTED_FILE_FORMATS
-    )
+    parts = _export_path_parts(member_name)
+    if parts is None or len(parts) not in (2, 3):
+        return False
+    folder, base = parts[-2], parts[-1]
+    return folder == _ACTIVITIES_FOLDER and os.path.splitext(base)[1].lower() in core_config.SUPPORTED_FILE_FORMATS
 
 
 def _is_export_member(member_name: str) -> bool:
-    """Whether a file in the drop folder belongs to a Strava export.
+    """Whether a file in the drop folder or archive belongs to a Strava export.
 
     Args:
-        member_name: The file's path relative to the folder.
+        member_name: The file's path relative to the export root (or wrapped one directory deep).
 
     Returns:
-        True for the manifest, an activity file or a photo.
+        True for the activity/gear manifests, an activity file or a photo.
     """
-    top = member_name.split("/", 1)[0]
-    return (
-        member_name == strava_constants.BULK_IMPORT_ACTIVITIES_FILE
-        or _is_activity_member(member_name)
-        or (top == MEDIA_FOLDER and "/" in member_name)
-    )
+    parts = _export_path_parts(member_name)
+    if parts is None:
+        return False
+    if len(parts) in (1, 2) and parts[-1] in _EXPORT_ROOT_CSV_FILES:
+        return True
+    if _is_activity_member(member_name):
+        return True
+    return len(parts) in (2, 3) and parts[-2] == MEDIA_FOLDER
+
+
+def _import_bundled_gear_csvs(
+    user_id: uuid.UUID,
+    read_member: activity_ingestion_integration.ArchiveMemberReader,
+    db: Session,
+) -> None:
+    """Idempotently import ``bikes.csv`` and ``shoes.csv`` from a Strava archive when present."""
+    for filename, gear_type in (
+        (strava_constants.BULK_IMPORT_BIKES_FILE, gears_schema.GearType.BIKE),
+        (strava_constants.BULK_IMPORT_SHOES_FILE, gears_schema.GearType.SHOES),
+    ):
+        gear_csv = read_member(filename)
+        if not gear_csv:
+            continue
+        try:
+            strava_gear_service.import_gears_from_csv_bytes(user_id, gear_type, gear_csv, db)
+        except core_exceptions.DomainError as err:
+            logger.warning(
+                "Strava bulk import: skipping unreadable gear CSV in archive",
+                extra=core_logger.context(console=True, user_id=user_id, file_name=filename, detail=err.detail),
+            )
 
 
 def _build_source(
@@ -528,6 +793,10 @@ def _build_source(
     read_member: activity_ingestion_integration.ArchiveMemberReader,
 ) -> StravaBulkImportSource:
     """Build the source for one batch from the export's manifest and the user's gear.
+
+    When ``bikes.csv`` or ``shoes.csv`` ships in the same export archive, missing gear
+    is created idempotently before building the gear lookup table so every activity
+    resolves its gear in one upload.
 
     Args:
         user_id: The importing user.
@@ -552,6 +821,7 @@ def _build_source(
         raise core_exceptions.InvalidInputError("The export's activities.csv could not be read")
 
     with core_database.SessionLocal() as db:
+        _import_bundled_gear_csvs(user_id, read_member, db)
         gear = create_gear_dictionary_for_bulk_import(user_id, db)
 
     return StravaBulkImportSource(

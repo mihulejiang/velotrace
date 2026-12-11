@@ -1114,8 +1114,10 @@
     },
     "strava": {
       "title": "Strava import",
-      "subtitle": "Import from a Strava bulk export: upload its ZIP, or use the files in your folder on the server",
+      "subtitle": "Upload an English or Chinese Strava export ZIP to import gear, activities, and photos in one step, or use the folder/CSV options.",
       "import": "Import",
+      "uploadZipButton": "Upload Strava ZIP",
+      "moreOptions": "More",
       "activities": "Import activities",
       "bikes": "Import bikes (upload bikes.csv)",
       "shoes": "Import shoes (upload shoes.csv)",
@@ -1128,6 +1130,7 @@
       "activitiesUpload": "Import activities (upload ZIP)",
       "activitiesFolder": "Import activities (server folder)"
     },
+    "incomingArchiveSummary": "Archive imported: {created} new, {duplicates} skipped, {gears} gear added, {failed} failed.",
     "job": {
       "preparing": "Preparing the import…",
       "progress": "Imported {done} of {total} file ({failed} failed)… | Imported {done} of {total} files ({failed} failed)…",

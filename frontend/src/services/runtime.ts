@@ -24,6 +24,9 @@ function normalizeHttpUrl(value: unknown): string | null {
  * @returns The configured backend host, or `null` when not set.
  */
 export function getRuntimeBackendHost(): string | null {
+  // Local mobile mode (`VITE_LOCAL_MOBILE=true`) answers all `/api/v1/*` requests on-device
+  // via the same-origin fetch interceptor and must ignore any default `VELOTRACE_HOST` in `env.js`.
+  if (isLocalMobileMode()) return null
   const host = window.env?.VELOTRACE_HOST?.trim()
   return host ? trimTrailingSlash(host) : null
 }
@@ -39,6 +42,26 @@ export function isDesktopApp(): boolean {
 }
 
 /**
+ * Tells whether the app is built in local mobile mode (`VITE_LOCAL_MOBILE=true`), where every
+ * `/api/v1/*` request is served on-device by the local SQLite + TypeScript engine.
+ *
+ * @returns `true` in local mobile mode.
+ */
+export function isLocalMobileMode(): boolean {
+  return import.meta.env.VITE_LOCAL_MOBILE === 'true'
+}
+
+/**
+ * Tells whether the app runs as a single-user local application (desktop or local mobile),
+ * sharing auto local sign-in and hiding multi-user/account management screens.
+ *
+ * @returns `true` in desktop or local mobile mode.
+ */
+export function isLocalApp(): boolean {
+  return isDesktopApp() || isLocalMobileMode()
+}
+
+/**
  * Tells whether this is the online demo (built with `VITE_DEMO=true`), which answers every request
  * from recorded data, with no account or deployment behind it.
  *
@@ -49,13 +72,13 @@ export function isOnlineDemo(): boolean {
 }
 
 /**
- * Tells whether the user signed in and so can sign out: neither the desktop app nor the online demo
+ * Tells whether the user signed in and so can sign out: neither a local app nor the online demo
  * has a sign-in.
  *
  * @returns `true` for a server-hosted web app.
  */
 export function hasSignIn(): boolean {
-  return !isDesktopApp() && !isOnlineDemo()
+  return !isLocalApp() && !isOnlineDemo()
 }
 
 /**
@@ -73,6 +96,7 @@ export function getVelocutUrl(): string | null {
  */
 const reactiveVelocutUrl = ref<string | null>(null)
 const reactiveVelocutInstalled = ref(false)
+const reactiveVeloRealmInstalled = ref(false)
 let statusProbeInFlight: Promise<string | null> | null = null
 
 /**
@@ -160,6 +184,74 @@ export function useVelocutInstalled(): Ref<boolean> {
   })
 
   return reactiveVelocutInstalled
+}
+
+/**
+ * Checks via the Electron preload bridge whether VeloRealm is installed locally on this desktop
+ * machine so indoor-replay and source links can launch it directly.
+ *
+ * @returns `true` only in desktop mode when the preload bridge confirms VeloRealm is installed.
+ */
+export async function hasDesktopVeloRealmInstalled(): Promise<boolean> {
+  if (!isDesktopApp()) {
+    reactiveVeloRealmInstalled.value = false
+    return false
+  }
+  const bridge = window.velotraceDesktop
+  if (!bridge || typeof bridge.hasVeloRealmInstalled !== 'function') {
+    reactiveVeloRealmInstalled.value = false
+    return false
+  }
+  try {
+    const installed = (await bridge.hasVeloRealmInstalled()) === true
+    reactiveVeloRealmInstalled.value = installed
+    return installed
+  } catch {
+    reactiveVeloRealmInstalled.value = false
+    return false
+  }
+}
+
+/**
+ * Asks the desktop shell to launch or focus VeloRealm, optionally opening one activity for indoor replay.
+ *
+ * @param activityId - Optional VeloTrace activity id to replay indoors in VeloRealm.
+ * @returns `true` when the desktop shell accepted the launch request.
+ */
+export async function openDesktopVeloRealm(activityId?: string): Promise<boolean> {
+  if (!isDesktopApp()) return false
+  const bridge = window.velotraceDesktop
+  if (!bridge || typeof bridge.openVeloRealm !== 'function') return false
+  try {
+    return (await bridge.openVeloRealm(activityId)) === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Reactive flag reporting whether VeloRealm is installed locally in desktop mode.
+ * Always `false` outside the desktop app so web/server deployments keep existing behavior.
+ */
+export function useVeloRealmInstalled(): Ref<boolean> {
+  function onWindowFocus() {
+    void hasDesktopVeloRealmInstalled()
+  }
+
+  onMounted(() => {
+    if (!isDesktopApp()) {
+      reactiveVeloRealmInstalled.value = false
+      return
+    }
+    void hasDesktopVeloRealmInstalled()
+    window.addEventListener('focus', onWindowFocus)
+  })
+
+  onUnmounted(() => {
+    window.removeEventListener('focus', onWindowFocus)
+  })
+
+  return reactiveVeloRealmInstalled
 }
 
 /**
@@ -287,7 +379,7 @@ export function getApiBaseUrl(): string {
  * @returns Absolute URL when runtime host exists, otherwise same-origin path.
  */
 export function getBackendAssetUrl(path: string): string {
-  if (/^https?:\/\//i.test(path)) {
+  if (/^(?:https?:|blob:|data:)/i.test(path)) {
     return path
   }
   const normalizedPath = path.replace(/^\/+/, '')

@@ -1112,12 +1112,14 @@
     },
     "strava": {
       "title": "Strava 匯入",
-      "subtitle": "從放置於伺服器 Strava 匯入資料夾中的 Strava 批量匯出進行匯入",
+      "subtitle": "上傳中/英文 Strava 匯出壓縮包（.zip），一鍵自動匯入裝備、活動與照片；亦可單獨匯入資料夾或裝備 CSV。",
       "import": "匯入",
+      "uploadZipButton": "上傳壓縮包（一鍵匯入）",
+      "moreOptions": "更多",
       "activities": "匯入活動",
       "bikes": "匯入自行車",
       "shoes": "匯入跑鞋",
-      "activitiesQueued": "Strava 活動已排入匯入佇列，請查看日誌了解狀態…",
+      "activitiesQueued": "Strava 活動已排入匯入佇列，可離開此頁繼續背景匯入。",
       "activitiesError": "無法將 Strava 活動排入匯入佇列，請再試一次。",
       "bikesSuccess": "Strava 自行車已匯入",
       "bikesError": "無法匯入 Strava 自行車，請再試一次。",
@@ -1126,6 +1128,7 @@
       "activitiesUpload": "匯入活動（上傳 ZIP）",
       "activitiesFolder": "匯入活動（伺服器資料夾）"
     },
+    "incomingArchiveSummary": "壓縮包匯入完成：新增 {created} 筆活動、{gears} 件裝備，略過 {duplicates} 筆重複，{failed} 個失敗。",
     "job": {
       "preparing": "正在準備匯入…",
       "progress": "已匯入 {done}/{total} 個檔案（{failed} 個失敗）…",

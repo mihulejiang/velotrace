@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToasts } from '@/composables/useToasts'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 import { formatMediumDate } from '@/utils/datetime'
 import { cmToFeetInches } from '@/utils/units'
 import {
@@ -34,7 +34,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const isEditOpen = ref(false)
 const isDeletePhotoOpen = ref(false)
 // The desktop app's account is set up by the app itself: its username and email are not the user's to see.
-const showAccountIdentity = !isDesktopApp()
+const showAccountIdentity = !isLocalApp()
 
 /** Formatted height respecting the user's unit system, or `null` when unset. */
 const heightDisplay = computed<string | null>(() => {

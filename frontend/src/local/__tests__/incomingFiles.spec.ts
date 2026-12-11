@@ -1,0 +1,401 @@
+import { deflateRawSync } from 'node:zlib'
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { uint8ToBase64 } from '@/local/db/crypto'
+import { LocalDatabase } from '@/local/db/database'
+import { MemoryLocalSqlDriver } from '@/local/db/driver'
+import type { BulkImportArchiveResult } from '@/local/handlers/bulkImport'
+import {
+  installIncomingFileListener,
+  type NativeIncomingFilePayload,
+  type NativeIncomingFilePlugin,
+} from '@/local/incomingFiles'
+import { LocalApiEngine } from '@/local/router'
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc ^= bytes[i]!
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function makeZip(entries: Array<{ name: string; data: Uint8Array | string }>): Uint8Array {
+  const enc = new TextEncoder()
+  const localParts: Uint8Array[] = []
+  const centralParts: Uint8Array[] = []
+  let offset = 0
+  for (const entry of entries) {
+    const nameBytes = enc.encode(entry.name)
+    const raw = typeof entry.data === 'string' ? enc.encode(entry.data) : entry.data
+    const payload = new Uint8Array(deflateRawSync(raw))
+    const checksum = crc32(raw)
+
+    const lh = new Uint8Array(30 + nameBytes.length)
+    const lv = new DataView(lh.buffer)
+    lv.setUint32(0, 0x04034b50, true)
+    lv.setUint16(4, 20, true)
+    lv.setUint16(6, 0x0800, true)
+    lv.setUint16(8, 8, true)
+    lv.setUint32(14, checksum, true)
+    lv.setUint32(18, payload.length, true)
+    lv.setUint32(22, raw.length, true)
+    lv.setUint16(26, nameBytes.length, true)
+    lh.set(nameBytes, 30)
+    localParts.push(lh, payload)
+
+    const ch = new Uint8Array(46 + nameBytes.length)
+    const cv = new DataView(ch.buffer)
+    cv.setUint32(0, 0x02014b50, true)
+    cv.setUint16(4, 20, true)
+    cv.setUint16(6, 20, true)
+    cv.setUint16(8, 0x0800, true)
+    cv.setUint16(10, 8, true)
+    cv.setUint32(16, checksum, true)
+    cv.setUint32(20, payload.length, true)
+    cv.setUint32(24, raw.length, true)
+    cv.setUint16(28, nameBytes.length, true)
+    cv.setUint32(42, offset, true)
+    ch.set(nameBytes, 46)
+    centralParts.push(ch)
+    offset += lh.length + payload.length
+  }
+  const cdStart = offset
+  const cdSize = centralParts.reduce((sum, p) => sum + p.length, 0)
+  const eocd = new Uint8Array(22)
+  const ev = new DataView(eocd.buffer)
+  ev.setUint32(0, 0x06054b50, true)
+  ev.setUint16(8, entries.length, true)
+  ev.setUint16(10, entries.length, true)
+  ev.setUint32(12, cdSize, true)
+  ev.setUint32(16, cdStart, true)
+
+  const out = new Uint8Array(offset + cdSize + eocd.length)
+  let pos = 0
+  for (const part of [...localParts, ...centralParts, eocd]) {
+    out.set(part, pos)
+    pos += part.length
+  }
+  return out
+}
+
+const SAMPLE_GPX = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1">
+  <trk><name>Shared From WeChat</name><type>cycling</type><trkseg>
+    <trkpt lat="31.2300" lon="121.4700"><ele>10</ele><time>2026-12-07T08:00:00Z</time></trkpt>
+    <trkpt lat="31.2350" lon="121.4750"><ele>18</ele><time>2026-12-07T08:02:00Z</time></trkpt>
+  </trkseg></trk>
+</gpx>`
+
+function makeMockIncomingPlugin(initial: NativeIncomingFilePayload[] = []) {
+  const queue = [...initial]
+  const deletedIds: string[] = []
+  let listener: ((event: { count: number }) => void) | null = null
+
+  const plugin: NativeIncomingFilePlugin = {
+    async getPending() {
+      return { files: [...queue] }
+    },
+    async deletePending({ id }) {
+      const idx = queue.findIndex((f) => f.id === id)
+      if (idx >= 0) queue.splice(idx, 1)
+      deletedIds.push(id)
+      return { deleted: idx >= 0 }
+    },
+    async addListener(_event, cb) {
+      listener = cb
+      return {
+        async remove() {
+          listener = null
+        },
+      }
+    },
+  }
+
+  return {
+    plugin,
+    deletedIds,
+    pushFile(item: NativeIncomingFilePayload) {
+      queue.push(item)
+      listener?.({ count: queue.length })
+    },
+  }
+}
+
+describe('installIncomingFileListener', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('imports cold-start and warm-resume files into SQLite, deletes staged copy, toasts, and navigates', async () => {
+    const db = new LocalDatabase(new MemoryLocalSqlDriver({ persistKey: null }))
+    await db.init()
+    const engine = new LocalApiEngine(db)
+
+    const bytes = new TextEncoder().encode(SAMPLE_GPX)
+    const mock = makeMockIncomingPlugin([
+      {
+        id: 'cold-1',
+        name: 'wechat-ride.gpx',
+        mimeType: 'application/gpx+xml',
+        size: bytes.byteLength,
+        dataBase64: uint8ToBase64(bytes),
+      },
+    ])
+
+    const pushedRoutes: Array<{ name: string; params?: { id: string } }> = []
+    const onSuccess = vi.fn<(activityId: string, duplicate: boolean) => void>()
+    const onError = vi.fn<(error: unknown, filename: string) => void>()
+
+    const handle = installIncomingFileListener({
+      engine,
+      plugin: mock.plugin,
+      router: {
+        async push(to) {
+          pushedRoutes.push(to)
+        },
+      },
+      onSuccess,
+      onError,
+    })
+
+    expect(handle).not.toBeNull()
+    await handle!.drainNow()
+
+    expect(onError).not.toHaveBeenCalled()
+    expect(onSuccess).toHaveBeenCalledTimes(1)
+    expect(mock.deletedIds).toEqual(['cold-1'])
+    expect(pushedRoutes).toHaveLength(1)
+    expect(pushedRoutes[0]!.name).toBe('activity')
+
+    const importedId = pushedRoutes[0]!.params!.id
+    const res = await engine.handleRequest(
+      new Request(`http://local.velotrace/api/v1/activities/${importedId}`),
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { name: string }
+    expect(body.name).toBe('Shared From WeChat')
+
+    // Warm-resume event with an invalid file reports error and cleans up staged copy.
+    mock.pushFile({
+      id: 'bad-2',
+      name: 'corrupt.fit',
+      mimeType: 'application/octet-stream',
+      size: 4,
+      dataBase64: uint8ToBase64(new Uint8Array([1, 2, 3, 4])),
+    })
+    await handle!.drainNow()
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(mock.deletedIds).toContain('bad-2')
+
+    handle!.dispose()
+  })
+
+  it('reads large .zip archives via nativePath binary fetch and auto-routes Strava vs generic ZIPs', async () => {
+    const db = new LocalDatabase(new MemoryLocalSqlDriver({ persistKey: null }))
+    await db.init()
+    const engine = new LocalApiEngine(db)
+
+    const stravaZip = makeZip([
+      {
+        name: 'activities.csv',
+        data:
+          '\uFEFF活动 ID,活动日期,活动名称,活动类型,活动描述,活动装备,文件名,媒体\n' +
+          '501,2026年12月7日 08:00:00,微信分享Strava包,骑行,测试描述,公路车Z,activities/501.gpx,\n',
+      },
+      {
+        name: 'bikes.csv',
+        data: '\uFEFF自行车名,自行车品牌,自行车型号\n公路车Z,BrandZ,ModelZ\n',
+      },
+      { name: 'activities/501.gpx', data: SAMPLE_GPX },
+    ])
+
+    const genericZip = makeZip([
+      {
+        name: 'generic-ride.gpx',
+        data: SAMPLE_GPX.replace('2026-12-07T08:00:00Z', '2026-12-08T08:00:00Z').replace(
+          '2026-12-07T08:02:00Z',
+          '2026-12-08T08:02:00Z',
+        ),
+      },
+    ])
+
+    const nativeFiles = new Map<string, Uint8Array>([
+      ['capacitor://localhost/_capacitor_file_/sandbox/strava.zip', stravaZip],
+      ['capacitor://localhost/_capacitor_file_/sandbox/generic.zip', genericZip],
+    ])
+
+    const mock = makeMockIncomingPlugin([
+      {
+        id: 'zip-strava-1',
+        name: 'export_demo.zip',
+        mimeType: 'application/zip',
+        size: stravaZip.byteLength,
+        nativePath: '/sandbox/strava.zip',
+      },
+    ])
+
+    const pushedRoutes: Array<{ name: string; params?: { id: string } }> = []
+    const archiveResults: BulkImportArchiveResult[] = []
+    const onError = vi.fn<(error: unknown, filename: string) => void>()
+
+    const handle = installIncomingFileListener({
+      engine,
+      plugin: mock.plugin,
+      convertFileSrc: (path) => `capacitor://localhost/_capacitor_file_${path}`,
+      fetchBinary: (async (input: RequestInfo | URL) => {
+        const key = String(input)
+        const payload = nativeFiles.get(key)
+        if (!payload) return new Response(null, { status: 404 })
+        const copy = new Uint8Array(payload.byteLength)
+        copy.set(payload)
+        return new Response(copy, { status: 200 })
+      }) as typeof fetch,
+      router: {
+        async push(to) {
+          pushedRoutes.push(to)
+        },
+      },
+      onArchiveSuccess: (res) => archiveResults.push(res),
+      onError,
+    })
+
+    await handle!.drainNow()
+
+    expect(onError).not.toHaveBeenCalled()
+    expect(mock.deletedIds).toEqual(['zip-strava-1'])
+    expect(archiveResults).toHaveLength(1)
+    expect(archiveResults[0]!.source).toBe('strava')
+    expect(archiveResults[0]!.createdCount).toBe(1)
+    expect(archiveResults[0]!.gearsCreated).toBe(1)
+    expect(pushedRoutes[0]!.name).toBe('settings-import')
+
+    // Now push a generic ZIP via warm-resume event
+    mock.pushFile({
+      id: 'zip-generic-2',
+      name: 'batch-tracks.zip',
+      mimeType: 'application/zip',
+      size: genericZip.byteLength,
+      nativePath: '/sandbox/generic.zip',
+    })
+    await handle!.drainNow()
+
+    expect(onError).not.toHaveBeenCalled()
+    expect(mock.deletedIds).toEqual(['zip-strava-1', 'zip-generic-2'])
+    expect(archiveResults).toHaveLength(2)
+    expect(archiveResults[1]!.source).toBe('generic')
+    expect(archiveResults[1]!.createdCount).toBe(1)
+
+    handle!.dispose()
+  })
+
+  it('re-drains concurrent warm-resume files without dropping them and aborts crash-looping pending ids', async () => {
+    const db = new LocalDatabase(new MemoryLocalSqlDriver({ persistKey: null }))
+    await db.init()
+    const engine = new LocalApiEngine(db)
+
+    // 1. Crash-loop guard: pre-seed crash marker matching pending id -> deleted immediately, never parsed.
+    const crashStoreMap = new Map<string, string>([
+      ['velotrace_incoming_in_flight_id', 'oom-crash-zip'],
+    ])
+    const crashStorage = {
+      getItem: (k: string) => crashStoreMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        crashStoreMap.set(k, v)
+      },
+      removeItem: (k: string) => {
+        crashStoreMap.delete(k)
+      },
+    }
+    const fetchSpy = vi.fn<typeof fetch>()
+    const onError = vi.fn<(error: unknown, filename: string) => void>()
+
+    const crashMock = makeMockIncomingPlugin([
+      {
+        id: 'oom-crash-zip',
+        name: 'huge-bad.zip',
+        mimeType: 'application/zip',
+        size: 500_000_000,
+        nativePath: '/sandbox/huge-bad.zip',
+      },
+    ])
+
+    const handleCrash = installIncomingFileListener({
+      engine,
+      plugin: crashMock.plugin,
+      crashStorage,
+      fetchBinary: fetchSpy,
+      router: { async push() {} },
+      onError,
+    })
+    await handleCrash!.drainNow()
+
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(crashMock.deletedIds).toEqual(['oom-crash-zip'])
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(crashStoreMap.size).toBe(0)
+    handleCrash!.dispose()
+
+    // 2. Concurrent arrival during an in-flight drain triggers rerunRequested instead of being dropped.
+    const gpx1 = new TextEncoder().encode(SAMPLE_GPX)
+    const gpx2 = new TextEncoder().encode(
+      SAMPLE_GPX.replace('2026-12-07T08:00:00Z', '2026-12-09T08:00:00Z').replace(
+        '2026-12-07T08:02:00Z',
+        '2026-12-09T08:02:00Z',
+      ),
+    )
+
+    let releaseFirstFetch!: () => void
+    const firstFetchGate = new Promise<void>((resolve) => {
+      releaseFirstFetch = resolve
+    })
+    const concurrentMock = makeMockIncomingPlugin([
+      {
+        id: 'concurrent-1',
+        name: 'first.gpx',
+        mimeType: 'application/gpx+xml',
+        size: gpx1.byteLength,
+        nativePath: '/sandbox/first.gpx',
+      },
+    ])
+
+    const onSuccess = vi.fn<(activityId: string, duplicate: boolean) => void>()
+    const handleConcurrent = installIncomingFileListener({
+      engine,
+      plugin: concurrentMock.plugin,
+      crashStorage,
+      convertFileSrc: (p) => p,
+      fetchBinary: (async (input: RequestInfo | URL) => {
+        const key = String(input)
+        if (key === '/sandbox/first.gpx') {
+          await firstFetchGate
+          return new Response(gpx1, { status: 200 })
+        }
+        return new Response(gpx2, { status: 200 })
+      }) as typeof fetch,
+      router: { async push() {} },
+      onSuccess,
+      onError,
+    })
+
+    // While first.gpx is blocked in-flight, arrive second.gpx via warm-resume event.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    concurrentMock.pushFile({
+      id: 'concurrent-2',
+      name: 'second.gpx',
+      mimeType: 'application/gpx+xml',
+      size: gpx2.byteLength,
+      nativePath: '/sandbox/second.gpx',
+    })
+    releaseFirstFetch()
+    await handleConcurrent!.drainNow()
+
+    expect(concurrentMock.deletedIds).toEqual(['concurrent-1', 'concurrent-2'])
+    expect(onSuccess).toHaveBeenCalledTimes(2)
+    handleConcurrent!.dispose()
+  })
+})

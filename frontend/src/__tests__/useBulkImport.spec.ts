@@ -155,6 +155,30 @@ describe('useBulkImportJob scoping', () => {
     await flushPromises()
     expect(job.value?.status).toBe('succeeded')
   })
+
+  it('shows a synchronous completed job returned immediately by archive submission', async () => {
+    vi.mocked(listJobs).mockResolvedValue({ items: [], num_records: 0 })
+    const immediateFinished = {
+      ...finished,
+      id: '00000000-0000-4000-8000-0000000000c2',
+      import_source: 'strava',
+      files_total: 4,
+      files_done: 4,
+      files_failed: 0,
+    } as unknown as ActivityIngestionJob
+    vi.mocked(bulkImportFromArchive).mockResolvedValue(immediateFinished)
+    vi.mocked(fetchJob).mockResolvedValue(immediateFinished as never)
+
+    const { job, archive } = mountComposables(new QueryClient(), 'strava')
+    await flushPromises()
+    expect(job.value).toBeNull()
+
+    await archive.mutateAsync({ file: new File(['zip'], 'export.zip'), source: 'strava' })
+    await flushPromises()
+
+    expect(job.value?.id).toBe('00000000-0000-4000-8000-0000000000c2')
+    expect(job.value?.status).toBe('succeeded')
+  })
 })
 
 describe('archive import idempotency', () => {

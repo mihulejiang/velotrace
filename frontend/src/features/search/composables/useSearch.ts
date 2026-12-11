@@ -7,7 +7,7 @@ import type { GearType } from '@/features/gears/types'
 import type { SearchScope } from '@/features/search/types'
 
 import { queryKeys } from '@/services/queryKeys'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 import { searchActivitiesByName } from '@/features/activities/services/activities'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { useGearSearchQuery } from '@/features/gears/composables/useGears'
@@ -55,7 +55,7 @@ function useActivitySearchQuery(term: MaybeRefOrGetter<string>) {
  */
 export function useSearch() {
   // The desktop app has a single account, so there are no users to search there.
-  const scope = ref<SearchScope>(isDesktopApp() ? 'activities' : 'users')
+  const scope = ref<SearchScope>(isLocalApp() ? 'activities' : 'users')
   const searchTerm = ref('')
   const debouncedSearch = ref('')
 

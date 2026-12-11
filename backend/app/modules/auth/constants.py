@@ -76,23 +76,11 @@ ACTIVITIES_SCOPE: Final[tuple[str, ...]] = (
 # The full provider configuration (client ids, endpoints, user mapping, disabled providers) is for administrators;
 # regular users see the public listing instead.
 IDENTITY_PROVIDERS_ADMIN_SCOPE: Final[tuple[str, ...]] = ("identity-providers:read", "identity-providers:write")
-# The social graph gets its own scopes rather than riding the broad ``account``
-# scope: following/unfollowing is a distinct, externally visible action, and an
-# integration token issued to edit a profile should not silently be able to
-# rearrange who the user follows (least privilege, OWASP A01).
-FOLLOWERS_SCOPE: Final[tuple[str, ...]] = (
-    "followers:read",
-    "followers:write",
-)
 HEALTH_SCOPE: Final[tuple[str, ...]] = (
     "health:read",
     "health:write",
     "health-targets:read",
     "health-targets:write",
-)
-NOTIFICATIONS_REGULAR_SCOPE: Final[tuple[str, ...]] = (
-    "notifications:read",
-    "notifications:write",
 )
 SERVER_SETTINGS_REGULAR_SCOPE: Final[tuple[str, ...]] = ()
 SERVER_SETTINGS_ADMIN_SCOPE: Final[tuple[str, ...]] = (
@@ -121,14 +109,10 @@ SCOPE_DICT: Final[dict[str, str]] = {
     "activities:read": "Read privileges over activities",
     "activities:write": "Write privileges over activities",
     "activities:upload": "Upload privileges over activities",
-    "followers:read": "Read privileges over the follower/following graph",
-    "followers:write": "Follow, unfollow, accept and remove followers",
     "health:read": "Read privileges over health data",
     "health:write": "Write privileges over health data",
     "health-targets:read": "Read privileges over health targets data",
     "health-targets:write": "Write privileges over health targets data",
-    "notifications:read": "Read privileges over notifications",
-    "notifications:write": "Write privileges over notifications",
     "server-settings:read": "Read privileges over server settings",
     "server-settings:write": "Write privileges over server settings",
     "server-settings:logs": "Read privileges over the server logs",
@@ -138,13 +122,7 @@ SCOPE_DICT: Final[dict[str, str]] = {
 }
 
 REGULAR_ACCESS_SCOPE: Final[tuple[str, ...]] = (
-    USERS_REGULAR_SCOPE
-    + ACTIVITIES_SCOPE
-    + FOLLOWERS_SCOPE
-    + GEARS_SCOPE
-    + HEALTH_SCOPE
-    + NOTIFICATIONS_REGULAR_SCOPE
-    + SERVER_SETTINGS_REGULAR_SCOPE
+    USERS_REGULAR_SCOPE + ACTIVITIES_SCOPE + GEARS_SCOPE + HEALTH_SCOPE + SERVER_SETTINGS_REGULAR_SCOPE
 )
 ADMIN_ACCESS_SCOPE: Final[tuple[str, ...]] = (
     REGULAR_ACCESS_SCOPE + USERS_ADMIN_SCOPE + IDENTITY_PROVIDERS_ADMIN_SCOPE + SERVER_SETTINGS_ADMIN_SCOPE

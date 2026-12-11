@@ -199,6 +199,22 @@ class FitFileId(TypedDict, total=False):
     time_created: datetime | None
 
 
+class FitDeviceInfo(TypedDict, total=False):
+    """A FIT device-info message's identifying fields.
+
+    Attributes:
+        device_index: Device index (``0`` or ``"creator"`` for the recording device).
+        manufacturer: The device manufacturer.
+        product: The device product.
+        product_name: Free-text device or application name.
+    """
+
+    device_index: FitEnum | None
+    manufacturer: FitEnum | None
+    product: FitEnum | None
+    product_name: str | None
+
+
 class FitMonitoringSteps(TypedDict):
     """A step sample of a FIT monitoring message.
 
@@ -719,6 +735,25 @@ def parse_frame_file_id(frame: fitdecode.FitDataMessage) -> FitFileId:
         "product": get_value_from_frame(frame, "product"),
         "serial_number": get_value_from_frame(frame, "serial_number"),
         "time_created": get_value_from_frame(frame, "time_created"),
+    }
+
+
+def parse_frame_device_info(frame: fitdecode.FitDataMessage) -> FitDeviceInfo:
+    """Extract device identification fields from a FIT device-info frame.
+
+    Args:
+        frame: The decoded FIT data message.
+
+    Returns:
+        The device-info fields as a dict.
+    """
+    raw_product_name = get_value_from_frame(frame, "product_name")
+    product_name = raw_product_name.replace("\x00", "").strip() or None if isinstance(raw_product_name, str) else None
+    return {
+        "device_index": get_value_from_frame(frame, "device_index"),
+        "manufacturer": get_value_from_frame(frame, "manufacturer"),
+        "product": get_value_from_frame(frame, "product"),
+        "product_name": product_name,
     }
 
 

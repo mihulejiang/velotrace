@@ -44,9 +44,6 @@ import modules.auth.onboarding.public_router as onboarding_public_router
 import modules.auth.password_reset_tokens.public_router as password_reset_tokens_router
 import modules.auth.sessions.router as auth_sessions_router
 import modules.auth.sign_up_tokens.public_router as sign_up_tokens_router
-import modules.followers.blocks_router as followers_blocks_router
-import modules.followers.router as followers_router
-import modules.followers.user_router as followers_user_router
 import modules.garmin.router as garmin_router
 import modules.gears.gear.router as gears_router
 import modules.gears.gear_components.gear_router as gear_components_gear_router
@@ -60,7 +57,6 @@ import modules.health.health_targets.router as health_targets_router
 import modules.health.health_water.router as health_water_router
 import modules.health.health_weight.router as health_weight_router
 import modules.jobs.router as jobs_router
-import modules.notifications.router as notifications_router
 import modules.server_settings.logs_router as server_settings_logs_router
 import modules.server_settings.public_router as server_settings_public_router
 import modules.server_settings.router as server_settings_router
@@ -117,7 +113,6 @@ OPENAPI_TAGS = [
     {"name": "api-keys", "description": "API keys of the signed-in user, and their administration for other users."},
     {"name": "auth", "description": "Sign in, sign out, refresh, multi-factor authentication and SSO."},
     {"name": "core", "description": "Server metadata and health."},
-    {"name": "followers", "description": "Follow requests, followers and following."},
     {"name": "garmin", "description": "Link a Garmin Connect account and poll the link."},
     {"name": "gear_components", "description": "Components of a gear item, such as a chain or tyres."},
     {"name": "gears", "description": "Bikes, shoes and other gear."},
@@ -132,7 +127,6 @@ OPENAPI_TAGS = [
     {"name": "jobs", "description": "Background jobs: read one by id or list your own."},
     {"name": "identity_providers", "description": "Administration of SSO identity providers."},
     {"name": "identity_providers_public", "description": "Public SSO sign-in flow and provider icons."},
-    {"name": "notifications", "description": "Notifications of the signed-in user."},
     {"name": "password_reset_tokens", "description": "Request and use a password reset."},
     {"name": "profile", "description": "The signed-in user's profile, goals, default gear, sessions and export."},
     {"name": "public_activities", "description": "Activities shared publicly, readable without signing in."},
@@ -150,7 +144,7 @@ OPENAPI_TAGS = [
     {"name": "strava", "description": "Link a Strava account and import its gear."},
     {"name": "sync", "description": "What changed in your records since a cursor, for a local copy."},
     {"name": "users", "description": "Users: list, read, edit, create, delete and their photos."},
-    {"name": "websocket", "description": "Tickets to open the notification websocket."},
+    {"name": "websocket", "description": "Tickets to open the realtime updates websocket."},
 ]
 
 router = APIRouter()
@@ -325,18 +319,6 @@ router.include_router(
     tags=["auth"],
 )
 router.include_router(
-    followers_blocks_router.router,
-    prefix=core_config.ROOT_PATH + "/profile/blocked-users",
-    tags=["followers"],
-    dependencies=[Depends(auth_dependencies.authenticate)],
-)
-router.include_router(
-    followers_router.router,
-    prefix=core_config.ROOT_PATH + "/profile/follow-requests",
-    tags=["followers"],
-    dependencies=[Depends(auth_dependencies.authenticate)],
-)
-router.include_router(
     sync_router.router,
     prefix=core_config.ROOT_PATH + "/sync",
     tags=["sync"],
@@ -423,15 +405,6 @@ router.include_router(
     prefix=core_config.ROOT_PATH + "/identity-providers",
     tags=["identity_providers"],
     dependencies=[Depends(auth_dependencies.authenticate)],
-)
-router.include_router(
-    notifications_router.router,
-    prefix=core_config.ROOT_PATH + "/notifications",
-    tags=["notifications"],
-    dependencies=[
-        Depends(auth_dependencies.authenticate),
-        Security(auth_dependencies.check_scopes, scopes=["account"]),
-    ],
 )
 router.include_router(
     password_reset_tokens_router.router,
@@ -544,12 +517,6 @@ router.include_router(
     activity_user_router.router,
     prefix=core_config.ROOT_PATH + "/users",
     tags=["activities"],
-    dependencies=[Depends(auth_dependencies.authenticate)],
-)
-router.include_router(
-    followers_user_router.router,
-    prefix=core_config.ROOT_PATH + "/users",
-    tags=["followers"],
     dependencies=[Depends(auth_dependencies.authenticate)],
 )
 router.include_router(
