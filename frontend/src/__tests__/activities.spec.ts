@@ -108,6 +108,16 @@ describe('mapActivity', () => {
     const activity = mapActivity({ ...activityDto, visibility: null })
     expect(activity.visibility).toBe('public')
   })
+
+  it('maps tracker manufacturer and model metadata', () => {
+    const activity = mapActivity({
+      ...activityDto,
+      tracker_manufacturer: 'VeloRealm',
+      tracker_model: 'VeloRealm',
+    })
+    expect(activity.trackerManufacturer).toBe('VeloRealm')
+    expect(activity.trackerModel).toBe('VeloRealm')
+  })
 })
 
 describe('mapActivitySummary', () => {

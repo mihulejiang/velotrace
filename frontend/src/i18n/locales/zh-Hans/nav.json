@@ -9,6 +9,7 @@
   "health": "健康",
   "alerts": "通知",
   "settings": "设置",
+  "importData": "导入数据（Strava / 压缩包）",
   "profile": "个人资料",
   "logout": "退出登录",
   "logoutFailed": "无法退出登录。请检查网络连接后重试。",

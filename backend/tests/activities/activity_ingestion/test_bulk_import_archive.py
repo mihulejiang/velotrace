@@ -192,6 +192,26 @@ class TestAcceptArchive:
         with pytest.raises(core_exceptions.InvalidInputError):
             bulk.accept_archive(_USER, "export.zip", MagicMock(), "polar", storage, factory())
 
+    def test_member_reader_resolves_single_top_level_wrapper_folder(self, tmp_path):
+        archive_path = _zip(
+            tmp_path,
+            {
+                "export_wrapped/activities.csv": b"manifest-bytes",
+                "export_wrapped/bikes.csv": b"bikes-bytes",
+                "export_wrapped/media/photo.jpg": b"jpg-bytes",
+                "__MACOSX/export_wrapped/._activities.csv": b"appledouble",
+                ".Spotlight-V100/Store-V2/index.fit": b"hidden-os-metadata",
+            },
+        )
+        listed = {m.name: m for m in core_file_uploads.list_zip_members(archive_path)}
+        assert not bulk._is_supported_member(".Spotlight-V100/Store-V2/index.fit")
+        with zipfile.ZipFile(archive_path) as zf:
+            read = bulk._member_reader(zf, listed)
+            assert read("activities.csv") == b"manifest-bytes"
+            assert read("bikes.csv") == b"bikes-bytes"
+            assert read("media/photo.jpg") == b"jpg-bytes"
+            assert read("shoes.csv") is None
+
 
 class TestRunLocally:
     """Without durable jobs there is no queue to yield to: one unbudgeted pass."""

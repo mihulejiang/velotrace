@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 import fitdecode
 
@@ -158,6 +158,7 @@ class FitParsePayload(TypedDict):
     workout_steps: list[activity_workout_steps_contracts.ActivityWorkoutStepsCreate]
     lengths: list[activity_file_import_fit_frames.FitLength]
     file_id: activity_file_import_fit_frames.FitFileId
+    device_product_name: NotRequired[str | None]
     intraday_steps: list[activity_file_import_fit_frames.FitMonitoringSteps]
     intraday_heart_rate: list[activity_file_import_fit_frames.FitMonitoringHeartRate]
     resting_heart_rate: activity_file_import_fit_frames.FitRestingHeartRate | None
@@ -205,6 +206,51 @@ class FitSessionRecord(TypedDict):
     sets: list[list[object]]
     lengths: list[activity_file_import_fit_frames.FitLength]
     file_id: activity_file_import_fit_frames.FitFileId
+    device_product_name: NotRequired[str | None]
+
+
+def _is_development_manufacturer(manufacturer: activity_file_import_fit_frames.FitEnum | None) -> bool:
+    """Return whether a FIT manufacturer field identifies the development manufacturer (255).
+
+    Args:
+        manufacturer: Decoded FIT manufacturer enum name or numeric id.
+
+    Returns:
+        ``True`` when the manufacturer is ``"development"`` or ``255``.
+    """
+    if manufacturer == 255:
+        return True
+    return isinstance(manufacturer, str) and manufacturer.strip().lower() in {"development", "255"}
+
+
+def _resolve_tracker_identity(
+    file_id: activity_file_import_fit_frames.FitFileId,
+    device_product_name: str | None,
+) -> tuple[str | None, str | None]:
+    """Resolve tracker manufacturer and model from ``file_id`` and ``device_info.product_name``.
+
+    Development-manufacturer files with product ``0`` (such as VeloRealm exports) carry no registered FIT
+    manufacturer or product id, so their ``device_info.product_name`` identifies the recording app instead.
+
+    Args:
+        file_id: Parsed FIT ``file_id`` fields.
+        device_product_name: Creator ``device_info.product_name``, when present.
+
+    Returns:
+        A ``(tracker_manufacturer, tracker_model)`` pair.
+    """
+    manufacturer = file_id.get("manufacturer")
+    product = file_id.get("product")
+    manufacturer_str = str(manufacturer) if manufacturer is not None else None
+    model_str = str(product) if product is not None else None
+
+    is_zero_product = product in (0, "0")
+    cleaned_name = device_product_name.strip() if isinstance(device_product_name, str) else ""
+    if _is_development_manufacturer(manufacturer) and is_zero_product and cleaned_name:
+        if cleaned_name.lower().startswith("velorealm"):
+            return "VeloRealm", cleaned_name
+        return cleaned_name, cleaned_name
+    return manufacturer_str, model_str
 
 
 def _fill_missing_lap_elevation(
@@ -454,6 +500,11 @@ def create_activity_objects(
                 if ele_loss is None and computed_loss is not None:
                     ele_loss = round(computed_loss)
 
+            tracker_manufacturer, tracker_model = _resolve_tracker_identity(
+                session_record["file_id"],
+                session_record.get("device_product_name"),
+            )
+
             activity = activity_contracts.ActivityCore(
                 user_id=user_id,
                 name=activity_name,
@@ -484,12 +535,8 @@ def create_activity_objects(
                 calories=session_record["session"]["calories"],
                 strava_gear_id=None,
                 strava_activity_id=None,
-                tracker_manufacturer=(
-                    str(manufacturer)
-                    if (manufacturer := session_record["file_id"].get("manufacturer")) is not None
-                    else None
-                ),
-                tracker_model=(str(model) if (model := session_record["file_id"].get("product")) is not None else None),
+                tracker_manufacturer=tracker_manufacturer,
+                tracker_model=tracker_model,
                 total_cycles=session_record["session"]["total_cycles"],
             )
 
@@ -678,6 +725,7 @@ def split_records_by_activity(parsed_data: FitParsePayload) -> list[FitSessionRe
             "sets": sets_records,
             "lengths": lengths_records,
             "file_id": parsed_data["file_id"],
+            "device_product_name": parsed_data.get("device_product_name"),
         }
 
         # Each stream flagged as set is cut to the session's time range.
@@ -787,6 +835,9 @@ class FitParseState:
     file_id: activity_file_import_fit_frames.FitFileId = field(
         default_factory=activity_file_import_fit_frames.FitFileId
     )
+    device_product_name: str | None = None
+    # 0 = unset, 1 = non-creator dev/unknown peripheral, 2 = omitted device_index, 3 = explicit creator (0/"creator").
+    device_product_name_priority: int = 0
     lat_lon_waypoints: list[activity_streams_contracts.LatLonWaypoint] = field(default_factory=list)
     ele_waypoints: list[activity_streams_contracts.ElevationWaypoint] = field(default_factory=list)
     hr_waypoints: list[activity_streams_contracts.HeartRateWaypoint] = field(default_factory=list)
@@ -844,6 +895,7 @@ class FitParseState:
             "workout_steps": self.workout_steps,
             "lengths": self.lengths,
             "file_id": self.file_id,
+            "device_product_name": self.device_product_name,
             "intraday_steps": self.intraday_steps,
             "intraday_heart_rate": self.intraday_heart_rate,
             "resting_heart_rate": self.resting_heart_rate,
@@ -1086,6 +1138,37 @@ def _handle_monitoring_frame(frame: fitdecode.FitDataMessage, state: FitParseSta
     state.intraday_heart_rate.extend(heart_rate)
 
 
+def _handle_device_info_frame(frame: fitdecode.FitDataMessage, state: FitParseState) -> None:
+    """Record the creator device's ``product_name`` from a FIT ``device_info`` message.
+
+    Uses a strict 3-tier priority so a paired peripheral cannot override the recording device:
+    explicit creator (``device_index`` of ``0`` or ``"creator"``) > omitted ``device_index`` >
+    other development/unattributed peripherals.
+
+    Args:
+        frame: The decoded FIT device-info message.
+        state: Mutable parse state for the current file.
+    """
+    info = activity_file_import_fit_frames.parse_frame_device_info(frame)
+    product_name = info.get("product_name")
+    if not product_name:
+        return
+    device_index = info.get("device_index")
+    manufacturer = info.get("manufacturer")
+    if device_index in (0, "creator"):
+        priority = 3
+    elif device_index is None:
+        priority = 2
+    elif manufacturer is None or _is_development_manufacturer(manufacturer):
+        priority = 1
+    else:
+        return
+
+    if priority > state.device_product_name_priority:
+        state.device_product_name = product_name
+        state.device_product_name_priority = priority
+
+
 def _dispatch_data_message(frame: fitdecode.FitDataMessage, state: FitParseState, last_timestamp: int) -> None:
     """Route a FIT data message to the appropriate handler.
 
@@ -1125,6 +1208,8 @@ def _dispatch_data_message(frame: fitdecode.FitDataMessage, state: FitParseState
         state.lengths.append(activity_file_import_fit_frames.parse_frame_length(frame))
     elif name == "file_id":
         state.file_id = activity_file_import_fit_frames.parse_frame_file_id(frame)
+    elif name == "device_info":
+        _handle_device_info_frame(frame, state)
     elif name == "monitoring":
         _handle_monitoring_frame(frame, state, last_timestamp)
     elif name == "monitoring_hr_data":

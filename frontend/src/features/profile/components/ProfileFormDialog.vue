@@ -15,7 +15,7 @@ import { Select } from '@/components/ui/select'
 import { useForm } from '@/composables/useForm'
 import { applyServerFieldErrors } from '@/services/fieldErrors'
 import { isStaleWrite } from '@/services/ifMatch'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 import { toNumberOrNull } from '@/utils/number'
 import { cmToFeetInches } from '@/utils/units'
 import { compose, maxLength, required } from '@/utils/validators'
@@ -99,7 +99,7 @@ function detectBrowserTimezone(): string {
  * app has none: it sets its account up by itself.
  */
 const managedFields = computed(() =>
-  isDesktopApp()
+  isLocalApp()
     ? []
     : [
         {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Globe, Lock, Users, type LucideIcon } from '@lucide/vue'
 
@@ -7,16 +7,20 @@ import type { Activity, ActivityOwner, ActivityVisibility } from '@/features/act
 import type { Units } from '@/features/activities/utils/format'
 
 import { ActivityTypeBadge } from '@/components/ui/activity-type-badge'
-import { Badge } from '@/components/ui/badge'
+import { Badge, badgeVariants } from '@/components/ui/badge'
 import { SafeHtml } from '@/components/federation'
 import UserAvatar from '@/components/UserAvatar.vue'
+import { useToasts } from '@/composables/useToasts'
 import ActivityActionsMenu from '@/features/activities/components/ActivityActionsMenu.vue'
 import { INTEGRATION_LOGOS } from '@/constants/integrationLogos'
 import {
   activityTypeIsVirtual,
+  isVeloRealmActivity,
   presentActivityType,
 } from '@/features/activities/utils/activityType'
 import { canViewField, isActivityOwner } from '@/features/activities/utils/privacy'
+import { cn } from '@/lib/utils'
+import { openDesktopVeloRealm, useVeloRealmInstalled } from '@/services/runtime'
 import { formatZonedDateTime } from '@/utils/datetime'
 
 const props = defineProps<{
@@ -29,9 +33,26 @@ const props = defineProps<{
 }>()
 
 const { t, locale } = useI18n()
+const toasts = useToasts()
+const veloRealmInstalled = useVeloRealmInstalled()
+const launchingVeloRealm = ref(false)
 
 const presentation = computed(() => presentActivityType(props.activity.activityType))
 const isVirtual = computed(() => activityTypeIsVirtual(props.activity.activityType))
+const isFromVeloRealm = computed(() => isVeloRealmActivity(props.activity))
+
+async function openVeloRealm(): Promise<void> {
+  if (launchingVeloRealm.value) return
+  launchingVeloRealm.value = true
+  try {
+    const launched = await openDesktopVeloRealm()
+    if (!launched) {
+      toasts.error(t('activities.openInVeloRealmError'))
+    }
+  } finally {
+    launchingVeloRealm.value = false
+  }
+}
 
 const VISIBILITY_LABEL_KEYS: Record<ActivityVisibility, string> = {
   public: 'activities.visibility.public',
@@ -108,6 +129,25 @@ const showPrivateNotes = computed(
               {{ t(presentation.labelKey) }}
             </ActivityTypeBadge>
             <Badge v-if="isVirtual" variant="outline">{{ t('activities.virtual') }}</Badge>
+            <button
+              v-if="isFromVeloRealm && veloRealmInstalled"
+              type="button"
+              :disabled="launchingVeloRealm"
+              :aria-label="t('activities.openInVeloRealm')"
+              :title="t('activities.openInVeloRealm')"
+              :class="
+                cn(
+                  badgeVariants({ variant: 'outline' }),
+                  'cursor-pointer transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50',
+                )
+              "
+              @click="openVeloRealm"
+            >
+              {{ t('activities.sourceVeloRealm') }}
+            </button>
+            <Badge v-else-if="isFromVeloRealm" variant="outline">
+              {{ t('activities.sourceVeloRealm') }}
+            </Badge>
             <Badge v-if="activity.visibility !== 'private'" variant="secondary" class="gap-1">
               <component :is="visibilityIcon" class="size-3.5 shrink-0" aria-hidden="true" />
               {{ t(visibilityLabel) }}

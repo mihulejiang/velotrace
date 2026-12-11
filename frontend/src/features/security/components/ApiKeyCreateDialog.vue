@@ -22,7 +22,7 @@ import {
   apiKeyScopeLabelKey,
   apiKeyScopesOf,
 } from '@/features/security/services/security'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 
 const open = defineModel<boolean>('open', { required: true })
 // The identity-provider sign-in proof, used when the account has no password.
@@ -50,7 +50,7 @@ const { t } = useI18n()
 
 // The desktop app signs its only account in locally and never displays a password,
 // so the backend bypasses step-up verification in DESKTOP_MODE.
-const proofRequired = !isDesktopApp()
+const proofRequired = !isLocalApp()
 
 const name = ref('')
 const expiresAt = ref('')

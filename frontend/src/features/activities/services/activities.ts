@@ -113,6 +113,8 @@ export function mapActivitySummary(dto: ActivitySummaryDto): ActivitySummary {
 
     stravaActivityId: dto.strava_activity_id ?? null,
     garminActivityId: dto.garminconnect_activity_id ?? null,
+    trackerManufacturer: dto.tracker_manufacturer ?? null,
+    trackerModel: dto.tracker_model ?? null,
 
     mapThumbnailUrl: dto.map_thumbnail_url ?? null,
     media: (dto.media ?? []).map(mapActivityMedia),

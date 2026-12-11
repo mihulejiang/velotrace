@@ -6,11 +6,11 @@ import { FormField } from '@/components/ui/form-field'
 import { Select } from '@/components/ui/select'
 import LoginPhotoCard from '@/features/serverSettings/components/LoginPhotoCard.vue'
 import { useServerSettingsFormContext } from '@/features/serverSettings/composables/useServerSettingsForm'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 
 const { t } = useI18n()
 const { values, isSubmitting, handleSubmit, settings } = useServerSettingsFormContext()
-const showLoginPhoto = !isDesktopApp()
+const showLoginPhoto = !isLocalApp()
 
 /** Records-per-page options offered in the list (mirrors v1). */
 const NUM_RECORDS_OPTIONS = [5, 10, 25, 50, 100] as const

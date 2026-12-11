@@ -8,6 +8,8 @@ interface ImportMetaEnv {
   readonly VITE_VELOCUT_URL?: string
   /** `'true'` builds the static online demo that replays recorded synthetic data (`src/demo/`). */
   readonly VITE_DEMO?: string
+  /** `'true'` enables the local mobile engine (`src/local/`) backed by on-device SQLite and files. */
+  readonly VITE_LOCAL_MOBILE?: string
 }
 
 interface ImportMeta {
@@ -29,6 +31,10 @@ interface Window {
     hasVeloCutInstalled: () => Promise<boolean>
     /** Launches or focuses VeloCut at the given in-app path (e.g. `/?velotrace_activity=...`). */
     openVeloCut: (peerPath: string) => Promise<boolean>
+    /** Reports whether VeloRealm is installed on this machine (even when not running). */
+    hasVeloRealmInstalled?: () => Promise<boolean>
+    /** Launches or focuses VeloRealm, optionally opening one VeloTrace activity for indoor replay. */
+    openVeloRealm?: (activityId?: string) => Promise<boolean>
   }
 }
 

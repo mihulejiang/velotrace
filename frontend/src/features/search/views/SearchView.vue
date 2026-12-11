@@ -16,7 +16,7 @@ import { ListPanel } from '@/components/ui/list-panel'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSearch } from '@/features/search/composables/useSearch'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 
 const { t } = useI18n()
 
@@ -41,7 +41,7 @@ const SCOPE_OPTIONS: ReadonlyArray<{ value: SearchScope; labelKey: string; icon:
   { value: 'users' as const, labelKey: 'search.scopes.users', icon: UsersIcon },
   { value: 'activities' as const, labelKey: 'search.scopes.activities', icon: ActivityIcon },
   { value: 'gears' as const, labelKey: 'search.scopes.gears', icon: Wrench },
-].filter((option) => !(isDesktopApp() && option.value === 'users'))
+].filter((option) => !(isLocalApp() && option.value === 'users'))
 
 /**
  * String proxy for the Tabs primitive (its model is a plain `string`), keeping

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown } from '@lucide/vue'
+import { ChevronDown, LoaderCircle, Upload } from '@lucide/vue'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -23,13 +23,18 @@ import {
   useImportStravaBikesMutation,
   useImportStravaShoesMutation,
 } from '@/features/import/composables/useImport'
-import { isTerminalIngestionJob } from '@/features/upload/types'
+import { type ActivityIngestionJob, isTerminalIngestionJob } from '@/features/upload/types'
 import { isProblem } from '@/services/problems'
+import { isLocalMobileMode } from '@/services/runtime'
 
-type PendingChoice = 'archive' | 'bikes' | 'shoes'
+type CsvChoice = 'bikes' | 'shoes'
+
+const ZIP_ACCEPT = '.zip,application/zip,application/x-zip-compressed'
+const CSV_ACCEPT = '.csv,text/csv'
 
 const { t } = useI18n()
 const toasts = useToasts()
+const localMobile = isLocalMobileMode()
 
 const fromFolder = useBulkImportFromFolderMutation()
 const fromArchive = useBulkImportFromArchiveMutation()
@@ -37,8 +42,9 @@ const bikesMutation = useImportStravaBikesMutation()
 const shoesMutation = useImportStravaShoesMutation()
 
 const job = useBulkImportJob('strava')
-const fileInput = ref<HTMLInputElement | null>(null)
-const pendingChoice = ref<PendingChoice | null>(null)
+const zipFileInput = ref<HTMLInputElement | null>(null)
+const csvFileInput = ref<HTMLInputElement | null>(null)
+const pendingCsvChoice = ref<CsvChoice | null>(null)
 
 const importing = computed(
   () =>
@@ -49,11 +55,15 @@ const importing = computed(
 const isPending = computed(
   () => importing.value || bikesMutation.isPending.value || shoesMutation.isPending.value,
 )
-const accept = computed(() =>
-  pendingChoice.value === 'archive' ? '.zip,application/zip' : '.csv,text/csv',
-)
 
-function onAccepted(): void {
+function onAccepted(acceptedJob: ActivityIngestionJob): void {
+  if (isTerminalIngestionJob(acceptedJob) && acceptedJob.status === 'succeeded') {
+    const total = acceptedJob.files_total ?? 0
+    const done = acceptedJob.files_done ?? 0
+    const failed = acceptedJob.files_failed ?? 0
+    toasts.success(t('settings.import.job.finished', { done, failed, total, count: total }))
+    return
+  }
   toasts.info(t('settings.import.strava.activitiesQueued'))
 }
 
@@ -72,27 +82,39 @@ function importFromFolder(): void {
   })
 }
 
-function choose(choice: PendingChoice): void {
-  pendingChoice.value = choice
-  // The input's `accept` is bound to the choice, so let Vue apply it first.
-  void Promise.resolve().then(() => fileInput.value?.click())
+function chooseArchive(): void {
+  // Call .click() synchronously inside the user gesture so iOS Safari/WKWebView never blocks the picker.
+  zipFileInput.value?.click()
 }
 
-function onFileChosen(event: Event): void {
+function chooseCsv(choice: CsvChoice): void {
+  pendingCsvChoice.value = choice
+  csvFileInput.value?.click()
+}
+
+function onZipFileChosen(event: Event): void {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  const choice = pendingChoice.value
   input.value = ''
-  pendingChoice.value = null
+  if (!file) {
+    return
+  }
+  fromArchive.mutate(
+    { file, source: 'strava' },
+    { onSuccess: onAccepted, onError: onActivitiesError },
+  )
+}
+
+function onCsvFileChosen(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  const choice = pendingCsvChoice.value
+  input.value = ''
+  pendingCsvChoice.value = null
   if (!file || choice === null) {
     return
   }
-  if (choice === 'archive') {
-    fromArchive.mutate(
-      { file, source: 'strava' },
-      { onSuccess: onAccepted, onError: onActivitiesError },
-    )
-  } else if (choice === 'bikes') {
+  if (choice === 'bikes') {
     bikesMutation.mutate(file, {
       onSuccess: () => toasts.success(t('settings.import.strava.bikesSuccess')),
       onError: () => toasts.error(t('settings.import.strava.bikesError')),
@@ -124,31 +146,56 @@ function onFileChosen(event: Event): void {
         </div>
       </div>
 
-      <input ref="fileInput" type="file" :accept="accept" class="hidden" @change="onFileChosen" />
+      <input
+        ref="zipFileInput"
+        type="file"
+        :accept="ZIP_ACCEPT"
+        class="hidden"
+        @change="onZipFileChosen"
+      />
+      <input
+        ref="csvFileInput"
+        type="file"
+        :accept="CSV_ACCEPT"
+        class="hidden"
+        @change="onCsvFileChosen"
+      />
 
-      <DropdownMenu>
-        <DropdownMenuTrigger as-child>
-          <Button variant="outline" size="sm" :disabled="isPending">
-            {{ t('settings.import.strava.import') }}
-            <ChevronDown class="size-4" aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" class="w-64">
-          <DropdownMenuItem @select="choose('archive')">
-            {{ t('settings.import.strava.activitiesUpload') }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @select="importFromFolder">
-            {{ t('settings.import.strava.activitiesFolder') }}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem @select="choose('bikes')">
-            {{ t('settings.import.strava.bikes') }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @select="choose('shoes')">
-            {{ t('settings.import.strava.shoes') }}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <div class="flex flex-wrap items-center gap-2">
+        <Button size="sm" :disabled="isPending" @click="chooseArchive">
+          <LoaderCircle
+            v-if="fromArchive.isPending.value"
+            class="size-4 animate-spin"
+            aria-hidden="true"
+          />
+          <Upload v-else class="size-4" aria-hidden="true" />
+          {{ t('settings.import.strava.uploadZipButton') }}
+        </Button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button variant="outline" size="sm" :disabled="isPending">
+              {{ t('settings.import.strava.moreOptions') }}
+              <ChevronDown class="size-4" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" class="w-64">
+            <DropdownMenuItem @select="chooseArchive">
+              {{ t('settings.import.strava.activitiesUpload') }}
+            </DropdownMenuItem>
+            <DropdownMenuItem v-if="!localMobile" @select="importFromFolder">
+              {{ t('settings.import.strava.activitiesFolder') }}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem @select="chooseCsv('bikes')">
+              {{ t('settings.import.strava.bikes') }}
+            </DropdownMenuItem>
+            <DropdownMenuItem @select="chooseCsv('shoes')">
+              {{ t('settings.import.strava.shoes') }}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     </div>
 
     <BulkImportProgress v-if="job" :job="job" />

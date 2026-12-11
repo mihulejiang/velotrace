@@ -25,7 +25,7 @@ router = APIRouter()
     response_model=websocket_schema.WsTicketRead,
     status_code=status.HTTP_201_CREATED,
     responses={201: {"headers": core_openapi_contract.NO_STORE_RESPONSE_HEADERS}},
-    dependencies=[Security(auth_dependencies.check_scopes, scopes=["notifications:read"])],
+    dependencies=[Security(auth_dependencies.check_scopes, scopes=["account"])],
 )
 @core_rate_limit.limiter.limit(core_rate_limit.WRITE)
 def issue_ws_ticket(

@@ -2,6 +2,7 @@
 
 import csv
 import functools
+import os
 import tempfile
 import uuid
 from collections.abc import Callable
@@ -30,10 +31,24 @@ import modules.users.users_integrations.schema as user_integrations_schema
 
 logger = core_logger.get_logger(__name__)
 
-# The name, brand and model columns of each gear type's CSV in a Strava export.
+# Canonical name, brand and model columns of each gear type's CSV in a Strava export.
 _CSV_COLUMNS = {
     gears_schema.GearType.BIKE: ("Bike Name", "Bike Brand", "Bike Model"),
     gears_schema.GearType.SHOES: ("Shoe Name", "Shoe Brand", "Shoe Model"),
+}
+
+# Accepted localized header tuples (English, Simplified Chinese, Traditional Chinese) per gear type.
+_CSV_COLUMN_ALIASES: dict[gears_schema.GearType, tuple[tuple[str, str, str], ...]] = {
+    gears_schema.GearType.BIKE: (
+        ("Bike Name", "Bike Brand", "Bike Model"),
+        ("自行车名", "自行车品牌", "自行车型号"),
+        ("自行車名", "自行車品牌", "自行車型號"),
+    ),
+    gears_schema.GearType.SHOES: (
+        ("Shoe Name", "Shoe Brand", "Shoe Model"),
+        ("鞋名", "鞋品牌", "鞋型号"),
+        ("鞋名", "鞋品牌", "鞋型號"),
+    ),
 }
 
 # The export file each gear type is imported from, as the audit trail names it.
@@ -261,15 +276,26 @@ def get_user_gear(user_id: uuid.UUID, rate_limits: strava_rate_limit_store.Strav
     return True
 
 
+def _match_gear_columns(
+    headers: set[str],
+    gear_type: gears_schema.GearType,
+) -> tuple[str, str, str] | None:
+    """Return the first localized ``(name, brand, model)`` header tuple present in ``headers``."""
+    for candidate in _CSV_COLUMN_ALIASES[gear_type]:
+        if set(candidate) <= headers:
+            return candidate
+    return None
+
+
 def parse_gear_csv(path: str, gear_type: gears_schema.GearType) -> list[dict[str, str]]:
-    """Read a Strava gear CSV and check it has the columns its gear type needs.
+    """Read a Strava gear CSV and normalize English or Chinese headers to canonical columns.
 
     Args:
         path: Path of the uploaded CSV.
         gear_type: Which export file it is: bikes or shoes.
 
     Returns:
-        One dictionary per data row, keyed by column header.
+        One dictionary per data row, keyed by canonical column header.
 
     Raises:
         InvalidInputError: When the file cannot be parsed or lacks the required columns.
@@ -280,15 +306,36 @@ def parse_gear_csv(path: str, gear_type: gears_schema.GearType) -> list[dict[str
         logger.debug("Unreadable Strava gear CSV", extra=core_logger.context(gear_type=gear_type), exc_info=err)
         raise core_exceptions.InvalidInputError("The Strava gear CSV could not be parsed") from err
 
-    required = _CSV_COLUMNS[gear_type]
-    if rows and not set(required) <= rows[0].keys():
+    canonical = _CSV_COLUMNS[gear_type]
+    if not rows:
+        logger.info("Strava gear CSV parsed", extra=core_logger.context(gear_type=gear_type, row_count=0))
+        return []
+
+    raw_headers = {key.strip() for key in rows[0] if key is not None}
+    matched = _match_gear_columns(raw_headers, gear_type)
+    if matched is None:
         logger.debug(
             "Strava gear import refused: required columns missing",
-            extra=core_logger.context(gear_type=gear_type, required=required),
+            extra=core_logger.context(gear_type=gear_type, required=canonical),
         )
-        raise core_exceptions.InvalidInputError(f"Invalid file. Required columns not found: {', '.join(required)}")
-    logger.info("Strava gear CSV parsed", extra=core_logger.context(gear_type=gear_type, row_count=len(rows)))
-    return rows
+        raise core_exceptions.InvalidInputError(f"Invalid file. Required columns not found: {', '.join(canonical)}")
+
+    alias_to_canonical = dict(zip(matched, canonical, strict=True))
+    normalized_rows: list[dict[str, str]] = []
+    for row in rows:
+        normalized: dict[str, str] = {}
+        for raw_key, value in row.items():
+            if raw_key is None:
+                continue
+            stripped_key = raw_key.strip()
+            target_key = alias_to_canonical.get(stripped_key, stripped_key)
+            normalized[target_key] = value
+        normalized_rows.append(normalized)
+
+    logger.info(
+        "Strava gear CSV parsed", extra=core_logger.context(gear_type=gear_type, row_count=len(normalized_rows))
+    )
+    return normalized_rows
 
 
 def _clean(value: str | None) -> str | None:
@@ -398,6 +445,149 @@ def _save_gear_csv(file: UploadFile) -> tuple[tempfile.TemporaryDirectory[str], 
         work_dir.cleanup()
         raise
     return work_dir, path
+
+
+def _transform_csv_shoe_gear_for_idempotent_import(
+    rows: list[dict[str, str]],
+    user_id: uuid.UUID,
+) -> list[tuple[gears_schema.GearCreate, bool]]:
+    """Build deterministic shoe candidates for idempotent archive imports.
+
+    Unnamed shoes receive CSV-local sequential names (``Unnamed Shoe 1..k``), avoiding only
+    nicknames explicitly listed in the same CSV rather than jumping over existing DB gear.
+    Repeated imports or multi-batch bulk runs therefore generate the exact same nicknames and
+    match existing gear cleanly without creating duplicates.
+
+    Args:
+        rows: Parsed ``shoes.csv`` rows.
+        user_id: The user the shoes belong to.
+
+    Returns:
+        Pairs of ``(GearCreate, was_unnamed)`` in CSV order.
+    """
+    name_column, brand_column, model_column = _CSV_COLUMNS[gears_schema.GearType.SHOES]
+    csv_named = {_clean(row[name_column]) for row in rows if (row[name_column] or "").replace("+", " ").strip()}
+    next_number = 1
+    results: list[tuple[gears_schema.GearCreate, bool]] = []
+    for row in rows:
+        raw_name = row[name_column] or ""
+        cleaned_name = _clean(raw_name) if raw_name.replace("+", " ").strip() else None
+        was_unnamed = cleaned_name is None
+        if cleaned_name is None:
+            while f"{strava_constants.UNNAMED_SHOE_NICKNAME_PREFIX}{next_number}" in csv_named:
+                next_number += 1
+            cleaned_name = f"{strava_constants.UNNAMED_SHOE_NICKNAME_PREFIX}{next_number}"
+            next_number += 1
+        results.append(
+            (
+                gears_schema.GearCreate(
+                    user_id=user_id,
+                    brand=_clean(row[brand_column]),
+                    model=_clean(row[model_column]),
+                    nickname=cleaned_name,
+                    gear_type=gears_schema.GearType.SHOES,
+                    active=True,
+                    strava_gear_id=None,
+                ),
+                was_unnamed,
+            )
+        )
+    return results
+
+
+def import_gears_from_csv_bytes(
+    user_id: uuid.UUID,
+    gear_type: gears_schema.GearType,
+    data: bytes,
+    db: Session,
+) -> int:
+    """Idempotently create missing bikes or shoes from raw Strava gear CSV bytes.
+
+    Skips any entry whose ``(gear_type, nickname.strip())`` already exists for the user, and
+    matches unnamed shoes deterministically by CSV-local index or existing unnamed
+    ``(brand, model)`` so multi-batch or repeated archive imports never duplicate gear.
+
+    Args:
+        user_id: The user the gear belongs to.
+        gear_type: Which export file it is: bikes or shoes.
+        data: Raw CSV file bytes (UTF-8 with optional BOM).
+        db: Database session.
+
+    Returns:
+        The number of newly created gear entries.
+
+    Raises:
+        PayloadTooLargeError: When ``data`` exceeds ``GEAR_CSV_MAX_BYTES``.
+        InvalidInputError: When the CSV cannot be parsed or lacks required headers.
+    """
+    if len(data) > strava_constants.GEAR_CSV_MAX_BYTES:
+        raise core_exceptions.PayloadTooLargeError("Strava gear CSV exceeds maximum allowed size")
+    if not data.strip():
+        return 0
+
+    with tempfile.TemporaryDirectory(prefix="strava-gear-") as work_dir:
+        path = os.path.join(work_dir, "gear.csv")
+        with open(path, "wb") as handle:
+            handle.write(data)
+        rows = parse_gear_csv(path, gear_type)
+
+    if not rows:
+        return 0
+
+    existing = gears_integration.get_gear_user(user_id, db) or []
+    existing_keys = {(item.gear_type, (item.nickname or "").strip()) for item in existing}
+    existing_unnamed_shoe_specs: dict[tuple[str | None, str | None], int] = {}
+    for item in existing:
+        if item.gear_type == gears_schema.GearType.SHOES and (item.nickname or "").strip().startswith(
+            strava_constants.UNNAMED_SHOE_NICKNAME_PREFIX
+        ):
+            spec = ((item.brand or "").strip() or None, (item.model or "").strip() or None)
+            if spec != (None, None):
+                existing_unnamed_shoe_specs[spec] = existing_unnamed_shoe_specs.get(spec, 0) + 1
+
+    if gear_type == gears_schema.GearType.BIKE:
+        candidates: list[tuple[gears_schema.GearCreate, bool]] = [
+            (gear, False) for gear in transform_csv_bike_gear_to_schema_gear(rows, user_id)
+        ]
+    else:
+        candidates = _transform_csv_shoe_gear_for_idempotent_import(rows, user_id)
+
+    if not candidates:
+        return 0
+
+    new_gears: list[gears_schema.GearCreate] = []
+    for candidate, was_unnamed in candidates:
+        key = (candidate.gear_type, candidate.nickname.strip())
+        if key in existing_keys:
+            if was_unnamed:
+                spec = ((candidate.brand or "").strip() or None, (candidate.model or "").strip() or None)
+                if existing_unnamed_shoe_specs.get(spec, 0) > 0:
+                    existing_unnamed_shoe_specs[spec] -= 1
+            continue
+        if was_unnamed:
+            spec = ((candidate.brand or "").strip() or None, (candidate.model or "").strip() or None)
+            if spec != (None, None) and existing_unnamed_shoe_specs.get(spec, 0) > 0:
+                existing_unnamed_shoe_specs[spec] -= 1
+                continue
+        existing_keys.add(key)
+        new_gears.append(candidate)
+
+    skipped = len(candidates) - len(new_gears)
+    if new_gears:
+        gears_integration.create_multiple_gears(new_gears, user_id, db)
+        db.commit()
+
+    logger.info(
+        "Strava bulk gear CSV processed",
+        extra=core_logger.context(
+            console=True,
+            user_id=user_id,
+            gear_type=gear_type,
+            created=len(new_gears),
+            skipped=skipped,
+        ),
+    )
+    return len(new_gears)
 
 
 def import_gear(file: UploadFile, user_id: uuid.UUID, gear_type: gears_schema.GearType, db: Session) -> int:

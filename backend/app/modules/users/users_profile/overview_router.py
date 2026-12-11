@@ -19,7 +19,7 @@ router = APIRouter()
     dependencies=[
         Security(
             auth_dependencies.check_scopes,
-            scopes=["users:read", "activities:read", "followers:read"],
+            scopes=["users:read", "activities:read"],
         )
     ],
 )

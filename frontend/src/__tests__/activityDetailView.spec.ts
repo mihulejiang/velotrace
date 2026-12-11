@@ -6,8 +6,10 @@ import { ref } from 'vue'
 
 import { apiFetch } from '@/services/http'
 import i18n from '@/i18n'
+import ActivityDetailHeader from '@/features/activities/components/ActivityDetailHeader.vue'
 import ActivityDetailView from '@/features/activities/views/ActivityDetailView.vue'
-import { activityUuid, userUuid } from './fixtures/activity'
+import { isVeloRealmActivity } from '@/features/activities/utils/activityType'
+import { activityUuid, makeActivity, userUuid } from './fixtures/activity'
 
 const { route, currentUser } = vi.hoisted(() => ({
   route: { params: {} as Record<string, unknown> },
@@ -170,5 +172,258 @@ describe('ActivityDetailView', () => {
 
     const wrapper = await mountView(DETAIL_STUBS)
     expect(wrapper.text()).not.toContain(i18n.global.t('activities.openInVelocut'))
+  })
+
+  it('exposes the VeloRealm indoor replay button in desktop mode when VeloRealm is installed and GPS exists', async () => {
+    const id = activityUuid(6)
+    const ownerId = userUuid(7)
+    route.params = { id }
+    currentUser.current = { id: ownerId }
+    window.env = { DESKTOP: '1', VELOTRACE_HOST: 'http://127.0.0.1:9876' }
+    const openVeloRealm = vi.fn<(activityId?: string) => Promise<boolean>>().mockResolvedValue(true)
+    window.velotraceDesktop = {
+      hasVeloCutInstalled: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
+      openVeloCut: vi.fn<(peerPath: string) => Promise<boolean>>().mockResolvedValue(false),
+      hasVeloRealmInstalled: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+      openVeloRealm,
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ ready: true, velocut_url: null }), { status: 200 }),
+        ),
+    )
+    vi.mocked(apiFetch).mockImplementation(async (path) => {
+      if (path === `/activities/${id}/detail`) {
+        return {
+          activity: {
+            id,
+            user_id: ownerId,
+            version: 1,
+            name: 'Hill climb',
+            activity_type: 'ride',
+            distance: 25000,
+            is_hidden: false,
+            visibility: 'public',
+          },
+          laps: { items: [], next: null },
+          sets: { items: [], next: null },
+          workout_steps: { items: [], next: null },
+          owner: null,
+        }
+      }
+      if (path.startsWith(`/activities/${id}/streams`)) {
+        return {
+          items: [
+            {
+              id: activityUuid(61),
+              stream_type: 'map',
+              stream_waypoints: [
+                { time: '2026-06-20T08:00:00', lat: 31.23, lon: 121.47 },
+                { time: '2026-06-20T08:01:00', lat: 31.24, lon: 121.48 },
+              ],
+              zone_percentages: null,
+            },
+          ],
+          next: null,
+        }
+      }
+      return { items: [], next: null }
+    })
+
+    const wrapper = await mountView(DETAIL_STUBS)
+    const button = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes(i18n.global.t('activities.replayInVeloRealm')))
+    expect(button).toBeDefined()
+
+    await button!.trigger('click')
+    await flushPromises()
+
+    expect(openVeloRealm).toHaveBeenCalledWith(id)
+  })
+
+  it('hides the VeloRealm indoor replay button when the activity has no GPS route', async () => {
+    const id = activityUuid(7)
+    const ownerId = userUuid(7)
+    route.params = { id }
+    currentUser.current = { id: ownerId }
+    window.env = { DESKTOP: '1', VELOTRACE_HOST: 'http://127.0.0.1:9876' }
+    window.velotraceDesktop = {
+      hasVeloCutInstalled: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
+      openVeloCut: vi.fn<(peerPath: string) => Promise<boolean>>().mockResolvedValue(false),
+      hasVeloRealmInstalled: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+      openVeloRealm: vi.fn<(activityId?: string) => Promise<boolean>>().mockResolvedValue(true),
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ ready: true, velocut_url: null }), { status: 200 }),
+        ),
+    )
+    vi.mocked(apiFetch).mockImplementation(async (path) => {
+      if (path === `/activities/${id}/detail`) {
+        return {
+          activity: {
+            id,
+            user_id: ownerId,
+            version: 1,
+            name: 'Trainer workout',
+            activity_type: 'indoor_ride',
+            distance: 10000,
+            is_hidden: false,
+            visibility: 'public',
+          },
+          laps: { items: [], next: null },
+          sets: { items: [], next: null },
+          workout_steps: { items: [], next: null },
+          owner: null,
+        }
+      }
+      return { items: [], next: null }
+    })
+
+    const wrapper = await mountView(DETAIL_STUBS)
+    expect(wrapper.text()).not.toContain(i18n.global.t('activities.replayInVeloRealm'))
+  })
+})
+
+describe('VeloRealm source recognition and header badge', () => {
+  afterEach(() => {
+    window.env = undefined
+    window.velotraceDesktop = undefined
+  })
+
+  it('recognizes explicit VeloRealm tracker metadata and legacy development indoor/virtual rides', () => {
+    expect(
+      isVeloRealmActivity(
+        makeActivity({
+          activityType: 'ride',
+          trackerManufacturer: 'VeloRealm',
+          trackerModel: null,
+        }),
+      ),
+    ).toBe(true)
+    expect(
+      isVeloRealmActivity(
+        makeActivity({
+          activityType: 'ride',
+          trackerManufacturer: null,
+          trackerModel: 'VeloRealm',
+        }),
+      ),
+    ).toBe(true)
+    expect(
+      isVeloRealmActivity(
+        makeActivity({
+          activityType: 'virtual_ride',
+          trackerManufacturer: 'development',
+          trackerModel: '0',
+        }),
+      ),
+    ).toBe(true)
+    expect(
+      isVeloRealmActivity(
+        makeActivity({
+          activityType: 'indoor_ride',
+          trackerManufacturer: '255',
+          trackerModel: '0',
+        }),
+      ),
+    ).toBe(true)
+    expect(
+      isVeloRealmActivity(
+        makeActivity({
+          activityType: 'ride',
+          trackerManufacturer: 'development',
+          trackerModel: '0',
+        }),
+      ),
+    ).toBe(false)
+    expect(
+      isVeloRealmActivity(
+        makeActivity({
+          activityType: 'virtual_ride',
+          trackerManufacturer: 'garmin',
+          trackerModel: 'edge_840',
+        }),
+      ),
+    ).toBe(false)
+  })
+
+  it('renders a clickable VeloRealm source badge in desktop mode when VeloRealm is installed', async () => {
+    const openVeloRealm = vi.fn<(activityId?: string) => Promise<boolean>>().mockResolvedValue(true)
+    window.env = { DESKTOP: '1' }
+    window.velotraceDesktop = {
+      hasVeloCutInstalled: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
+      openVeloCut: vi.fn<(peerPath: string) => Promise<boolean>>().mockResolvedValue(false),
+      hasVeloRealmInstalled: vi.fn<() => Promise<boolean>>().mockResolvedValue(true),
+      openVeloRealm,
+    }
+
+    const wrapper = mount(ActivityDetailHeader, {
+      props: {
+        activity: makeActivity({
+          activityType: 'virtual_ride',
+          trackerManufacturer: 'VeloRealm',
+          trackerModel: 'VeloRealm',
+        }),
+        units: 'metric',
+        currentUserId: userUuid(7),
+      },
+      global: {
+        plugins: [i18n],
+        stubs: {
+          ActivityActionsMenu: { template: '<div />' },
+          SafeHtml: { template: '<div />' },
+        },
+      },
+    })
+    await flushPromises()
+
+    const badgeButton = wrapper
+      .findAll('button')
+      .find((b) => b.text().trim() === i18n.global.t('activities.sourceVeloRealm'))
+    expect(badgeButton).toBeDefined()
+
+    await badgeButton!.trigger('click')
+    await flushPromises()
+
+    expect(openVeloRealm).toHaveBeenCalledWith(undefined)
+  })
+
+  it('renders a static VeloRealm source badge outside desktop mode', async () => {
+    window.env = undefined
+
+    const wrapper = mount(ActivityDetailHeader, {
+      props: {
+        activity: makeActivity({
+          activityType: 'virtual_ride',
+          trackerManufacturer: 'development',
+          trackerModel: '0',
+        }),
+        units: 'metric',
+        currentUserId: userUuid(7),
+      },
+      global: {
+        plugins: [i18n],
+        stubs: {
+          ActivityActionsMenu: { template: '<div />' },
+          SafeHtml: { template: '<div />' },
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(i18n.global.t('activities.sourceVeloRealm'))
+    expect(
+      wrapper
+        .findAll('button')
+        .find((b) => b.text().trim() === i18n.global.t('activities.sourceVeloRealm')),
+    ).toBeUndefined()
   })
 })

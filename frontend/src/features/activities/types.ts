@@ -278,6 +278,8 @@ export interface ActivitySummary {
 
   stravaActivityId: number | null
   garminActivityId: number | null
+  trackerManufacturer: string | null
+  trackerModel: string | null
 
   /**
    * Servable URL of the pre-rendered static map thumbnail, when one exists and

@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from '@lucide/vue'
 
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 
 /**
  * One entry in the settings sidebar. Each zone is a nested child route under
@@ -82,7 +82,7 @@ export const SETTINGS_ZONES: readonly SettingsZone[] = [
  * @returns The accessible settings zones, in sidebar order.
  */
 export function accessibleSettingsZones(isAdmin: boolean): SettingsZone[] {
-  const desktop = isDesktopApp()
+  const desktop = isLocalApp()
   return SETTINGS_ZONES.filter(
     (zone) => (!zone.adminOnly || isAdmin) && !(desktop && zone.accountManagement),
   ).map((zone) =>

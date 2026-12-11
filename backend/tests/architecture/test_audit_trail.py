@@ -29,7 +29,6 @@ _ACTION_MODULES = tuple(_dotted(path) for path in sorted(_MODULES_ROOT.rglob("au
 #: Why a write route records no audit action; the routes below cite these, or say why in their own words.
 _PERSONAL = "the user's own personal record, not security-relevant"
 _ROUTINE = "routine sync or refresh, traced by its events"
-_NO_ACCESS = "grants or removes no access: a follow request or its decline"
 _MFA_SETUP = "only stores a pending MFA secret; enabling MFA is audited"
 
 #: Router files in which every write is a personal record.
@@ -45,7 +44,6 @@ _UNAUDITED_ROUTERS: dict[str, str] = {
     "health/health_targets/router.py": _PERSONAL,
     "health/health_water/router.py": _PERSONAL,
     "health/health_weight/router.py": _PERSONAL,
-    "notifications/router.py": _PERSONAL,
     "users/users_default_gear/router.py": _PERSONAL,
     "users/users_goals/router.py": _PERSONAL,
 }
@@ -167,10 +165,6 @@ _AUDITED_WRITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("auth/sign_up_tokens/public_router.py", "confirm_sign_up"): ("auth.sign_up.confirm",),
     ("auth/sign_up_tokens/public_router.py", "confirm_email_change"): ("auth.sign_up.confirm", "users.email.change"),
     ("auth/sign_up_tokens/public_router.py", "cancel_email_change"): ("auth.email_change.cancel",),
-    ("followers/blocks_router.py", "block_user"): ("followers.block.add",),
-    ("followers/blocks_router.py", "unblock_user"): ("followers.block.remove",),
-    ("followers/router.py", "accept_follow_request"): ("followers.follow.accept",),
-    ("followers/user_router.py", "delete_follow_relationship"): ("followers.follow.remove",),
     ("garmin/router.py", "garminconnect_link"): ("garmin.account.link",),
     ("garmin/router.py", "garminconnect_unlink"): ("garmin.account.unlink",),
     ("server_settings/logs_router.py", "clear_logs"): ("server_settings.logs.clear",),
@@ -244,8 +238,6 @@ _UNAUDITED_WRITES: dict[tuple[str, str], str] = {
         "auth/password_reset_tokens/public_router.py",
         "validate_password_reset_token",
     ): "checks that a reset token is still usable and changes nothing; the reset is audited by confirm_password_reset",
-    ("followers/router.py", "reject_follow_request"): _NO_ACCESS,
-    ("followers/user_router.py", "follow_user"): _NO_ACCESS,
     (
         "garmin/router.py",
         "garminconnect_mfa_code",

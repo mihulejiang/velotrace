@@ -1272,3 +1272,151 @@ class TestFitPowerAndMultiSessionFixes:
         assert sessions[1]["split_summary"][0]["total_timer_time"] == 900.0
         assert len(sessions[0]["workout_steps"]) == 1
         assert len(sessions[1]["workout_steps"]) == 0
+
+
+class _NamedMockFrame(_MockFrame):
+    """Mock FIT frame with a message ``name`` for dispatch tests."""
+
+    def __init__(self, name: str, **values):
+        super().__init__(**values)
+        self.name = name
+
+
+class TestVeloRealmDeviceInfo:
+    """FIT ``device_info.product_name`` identifies development-manufacturer exports such as VeloRealm."""
+
+    def test_parse_frame_device_info_strips_nuls_and_whitespace(self):
+        frame = _MockFrame(
+            device_index="creator", manufacturer="development", product=0, product_name=" VeloRealm\x00 "
+        )
+
+        parsed = fit_frames.parse_frame_device_info(frame)  # type: ignore[arg-type]
+
+        assert parsed == {
+            "device_index": "creator",
+            "manufacturer": "development",
+            "product": 0,
+            "product_name": "VeloRealm",
+        }
+
+    def test_dispatch_prefers_creator_device_info_over_peripheral_sensors(self):
+        state = fit_parser.FitParseState()
+
+        fit_parser._dispatch_data_message(
+            _NamedMockFrame("device_info", device_index=1, manufacturer="wahoo_fitness", product_name="KICKR"),  # type: ignore[arg-type]
+            state,
+            0,
+        )
+        fit_parser._dispatch_data_message(
+            _NamedMockFrame(
+                "device_info", device_index="creator", manufacturer="development", product_name="VeloRealm"
+            ),  # type: ignore[arg-type]
+            state,
+            0,
+        )
+        fit_parser._dispatch_data_message(
+            _NamedMockFrame("device_info", device_index=2, manufacturer="garmin", product_name="HRM-Pro"),  # type: ignore[arg-type]
+            state,
+            0,
+        )
+
+        assert state.to_payload()["device_product_name"] == "VeloRealm"
+
+    def test_dispatch_explicit_creator_beats_omitted_device_index_and_dev_peripheral(self):
+        state = fit_parser.FitParseState()
+
+        # Priority 1: non-creator development peripheral
+        fit_parser._dispatch_data_message(
+            _NamedMockFrame("device_info", device_index=1, manufacturer="development", product_name="DevSensor"),  # type: ignore[arg-type]
+            state,
+            0,
+        )
+        assert state.to_payload()["device_product_name"] == "DevSensor"
+
+        # Priority 2: omitted device_index beats priority 1
+        fit_parser._dispatch_data_message(
+            _NamedMockFrame("device_info", device_index=None, manufacturer="garmin", product_name="FallbackApp"),  # type: ignore[arg-type]
+            state,
+            0,
+        )
+        assert state.to_payload()["device_product_name"] == "FallbackApp"
+
+        # Priority 3: explicit creator beats omitted device_index
+        fit_parser._dispatch_data_message(
+            _NamedMockFrame(
+                "device_info", device_index="creator", manufacturer="development", product_name="VeloRealm"
+            ),  # type: ignore[arg-type]
+            state,
+            0,
+        )
+        assert state.to_payload()["device_product_name"] == "VeloRealm"
+
+        # Another omitted device_index afterwards cannot overwrite explicit creator
+        fit_parser._dispatch_data_message(
+            _NamedMockFrame("device_info", device_index=None, manufacturer="garmin", product_name="LateSensor"),  # type: ignore[arg-type]
+            state,
+            0,
+        )
+        assert state.to_payload()["device_product_name"] == "VeloRealm"
+
+    @pytest.mark.parametrize("manufacturer", ["development", 255, "255"])
+    def test_create_activity_objects_identifies_velorealm_from_development_product_zero(self, manufacturer):
+        record = _session_record(manufacturer, product=0)
+        record["device_product_name"] = "VeloRealm"
+
+        activities = fit_parser.create_activity_objects([record], user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+
+        activity = activities[0]["activity"]
+        assert activity.tracker_manufacturer == "VeloRealm"
+        assert activity.tracker_model == "VeloRealm"
+
+    def test_create_activity_objects_does_not_override_non_development_manufacturer(self):
+        record = _session_record("garmin", product=4567)
+        record["device_product_name"] = "VeloRealm"
+
+        activities = fit_parser.create_activity_objects([record], user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+
+        activity = activities[0]["activity"]
+        assert activity.tracker_manufacturer == "garmin"
+        assert activity.tracker_model == "4567"
+
+    def test_create_activity_objects_does_not_override_nonzero_product(self):
+        record = _session_record("development", product=42)
+        record["device_product_name"] = "VeloRealm"
+
+        activities = fit_parser.create_activity_objects([record], user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+
+        activity = activities[0]["activity"]
+        assert activity.tracker_manufacturer == "development"
+        assert activity.tracker_model == "42"
+
+    def test_create_activity_objects_falls_back_when_device_product_name_missing(self):
+        record = _session_record("development", product=0)
+
+        activities = fit_parser.create_activity_objects([record], user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+
+        activity = activities[0]["activity"]
+        assert activity.tracker_manufacturer == "development"
+        assert activity.tracker_model == "0"
+
+    def test_split_records_propagates_device_product_name(self):
+        t0 = datetime(2026, 6, 20, 8, 0, 0, tzinfo=UTC)
+        t1 = datetime(2026, 6, 20, 8, 30, 0, tzinfo=UTC)
+        parsed = {
+            "sessions": [{"activity_type": "virtual_ride", "first_waypoint_time": t0, "last_waypoint_time": t1}],
+            "time_offset": 0,
+            "activity_time_offset": None,
+            "activity_name": "Indoor Ride",
+            "lat_lon_waypoints": [],
+            "laps": [],
+            "lengths": [],
+            "sets": [],
+            "split_summary": [],
+            "workout_steps": [],
+            "file_id": {"manufacturer": "development", "product": 0},
+            "device_product_name": "VeloRealm",
+        }
+
+        sessions = fit_parser.split_records_by_activity(parsed)  # type: ignore[arg-type]
+
+        assert sessions[0]["device_product_name"] == "VeloRealm"

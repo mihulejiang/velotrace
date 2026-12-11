@@ -110,6 +110,17 @@ class TestApplyMetadata:
 
         assert (activity.name, activity.gear_id) == ("Morning Ride", _GEAR)
 
+    def test_applies_normalized_activity_type_and_preserves_specific_cycling_subtype(self):
+        from modules.activities.activity.constants import ActivityType
+
+        activity = _activity()
+        _source().apply_metadata(activity, {"activity type": "GravelRide"})
+        assert activity.activity_type == ActivityType.GRAVEL_RIDE
+
+        # Generic "Ride" in CSV must not downgrade a more specific FIT cycling subtype.
+        _source().apply_metadata(activity, {"activity type": "Ride"})
+        assert activity.activity_type == ActivityType.GRAVEL_RIDE
+
 
 class TestImportSideArtifacts:
     def test_attaches_the_sidecar_photos_to_the_last_created_activity(self, mock_utils):
@@ -140,20 +151,34 @@ class TestExportLayout:
 
         assert is_activity("activities/123.fit.gz")
         assert is_activity("activities/45.gpx")
+        assert is_activity("export_demo/activities/123.fit.gz")
         assert not is_activity("activities.csv")
         assert not is_activity("media/photo.jpg")
+        assert not is_activity("routes/loop.gpx")
+        assert not is_activity("export_demo/routes/loop.gpx")
         assert not is_activity("activities/readme.txt")
         assert not is_activity("activities/.DS_Store")
+        assert not is_activity("__MACOSX/export_demo/activities/123.fit.gz")
+        assert not is_activity("a/b/activities/123.fit.gz")
 
-    def test_the_export_is_its_manifest_activities_and_photos_only(self):
+    def test_the_export_includes_manifests_gear_csvs_activities_and_photos(self):
         is_export = strava_bulk_import_source._is_export_member
 
         assert is_export("activities.csv")
+        assert is_export("bikes.csv")
+        assert is_export("shoes.csv")
         assert is_export("activities/1.fit")
         assert is_export("media/p.jpg")
+        assert is_export("export_demo/activities.csv")
+        assert is_export("export_demo/bikes.csv")
+        assert is_export("export_demo/shoes.csv")
+        assert is_export("export_demo/activities/1.fit.gz")
+        assert is_export("export_demo/media/p.jpg")
         # Anything else a user keeps in that folder is left alone.
         assert not is_export("notes.txt")
-        assert not is_export("bikes.csv")
+        assert not is_export("routes/route-1.gpx")
+        assert not is_export("a/b/activities.csv")
+        assert not is_export("__MACOSX/export_demo/activities.csv")
 
 
 class TestBuildSource:
@@ -177,6 +202,41 @@ class TestBuildSource:
         assert source.gear_nickname_to_id == {"Bike": [_GEAR]}
         assert (source.user_id, source.import_initiated_time) == (MOCK_USER_ID, "2026-10-15T00:00:00")
         assert source.read_member is read
+
+    def test_imports_bundled_bikes_and_shoes_before_building_gear_lookup(self, monkeypatch):
+        order: list[str] = []
+        files = {
+            "activities.csv": (
+                "活动 ID,活动日期,活动名称,活动类型,活动描述,活动装备,文件名,媒体\n"
+                "101,2026年5月1日 08:30:00,晨骑,骑行,拉练,公路车A,activities/101.fit.gz,\n"
+            ).encode("utf-8-sig"),
+            "bikes.csv": "自行车名,自行车品牌,自行车型号\n公路车A,BrandX,Model1\n".encode("utf-8-sig"),
+            "shoes.csv": "鞋名,鞋品牌,鞋型号\n".encode("utf-8-sig"),
+        }
+        monkeypatch.setattr(strava_bulk_import_source.core_database, "SessionLocal", MagicMock())
+
+        def fake_import_gear(user_id, gear_type, data, db):
+            order.append(f"import:{gear_type.value}")
+            return 1 if gear_type.value == "bike" else 0
+
+        def fake_gear_dict(user_id, db):
+            order.append("dict")
+            return {"公路车A": [_GEAR]}
+
+        monkeypatch.setattr(
+            strava_bulk_import_source.strava_gear_service,
+            "import_gears_from_csv_bytes",
+            fake_import_gear,
+        )
+        monkeypatch.setattr(strava_bulk_import_source, "create_gear_dictionary_for_bulk_import", fake_gear_dict)
+
+        source = strava_bulk_import_source._build_source(MOCK_USER_ID, "2026-10-15T00:00:00", files.get)
+
+        assert order == ["import:bike", "import:shoes", "dict"]
+        meta = source.metadata_for("101.fit.gz")
+        assert meta["name"] == "晨骑"
+        assert meta["activity type"] == "Ride"
+        assert meta["gear_id"] == _GEAR
 
     def test_an_archive_without_a_manifest_is_not_a_strava_export(self):
         with pytest.raises(core_exceptions.InvalidInputError):

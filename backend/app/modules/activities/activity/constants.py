@@ -5,6 +5,7 @@ dependencies, summaries, the file-import parsers) can import without pulling in
 the ingestion/parsing machinery.
 """
 
+import re
 from enum import StrEnum
 
 from core.stored_enum import StoredStrEnum
@@ -363,6 +364,9 @@ ACTIVITY_NAME_TO_ID.update(
         "treadmill": 40,
         "indoor_running": 40,
         "cardio_training": 41,
+        "elliptical": 41,
+        "stairstepper": 41,
+        "stair_stepper": 41,
         "kayaking": 42,
         "sailing": 43,
         "sail": 43,
@@ -379,8 +383,52 @@ ACTIVITY_NAME_TO_ID.update(
 )
 
 
+_ACTIVITY_NAME_SEP_RE = re.compile(r"[\s_-]+")
+
+
+def normalize_activity_type_key(activity_type_name: str) -> str:
+    """Normalize an activity-type label by stripping whitespace, hyphens and underscores and lowercasing.
+
+    Args:
+        activity_type_name: Raw provider/parser sport-type name (e.g. ``"Mountain Bike Ride"``,
+            ``"E-Bike Ride"``, ``"IndoorRide"``).
+
+    Returns:
+        Compact lowercase lookup key (e.g. ``"mountainbikeride"``, ``"ebikeride"``, ``"indoorride"``).
+    """
+    return _ACTIVITY_NAME_SEP_RE.sub("", activity_type_name.strip().lower())
+
+
+#: Normalized lookup table built from :data:`ACTIVITY_NAME_TO_ID` so spaced, hyphenated,
+#: snake_case and CamelCase sport names (e.g. ``"Mountain Bike Ride"``, ``"E-Bike Ride"``,
+#: ``"IndoorRide"``) all map to the same activity-type id.
+ACTIVITY_NORMALIZED_NAME_TO_ID: dict[str, int] = {
+    normalize_activity_type_key(name): activity_type_id for name, activity_type_id in ACTIVITY_NAME_TO_ID.items()
+}
+
+
+def lookup_activity_type_id(activity_type_name: str) -> int | None:
+    """Resolve an activity-type name to its stored id, or ``None`` when unrecognised.
+
+    Args:
+        activity_type_name: The provider/parser sport-type name.
+
+    Returns:
+        The matching activity-type id, or ``None`` if unknown.
+    """
+    if not isinstance(activity_type_name, str):
+        return None
+    cleaned = activity_type_name.strip().lower()
+    if not cleaned:
+        return None
+    exact = ACTIVITY_NAME_TO_ID.get(cleaned)
+    if exact is not None:
+        return exact
+    return ACTIVITY_NORMALIZED_NAME_TO_ID.get(normalize_activity_type_key(cleaned))
+
+
 def define_activity_type(activity_type_name: str) -> int:
-    """Map an activity-type name to its id (case-insensitive).
+    """Map an activity-type name to its id (case-, space-, hyphen- and underscore-insensitive).
 
     Args:
         activity_type_name: The provider/parser sport-type name.
@@ -390,10 +438,8 @@ def define_activity_type(activity_type_name: str) -> int:
         recognised or is not a string.
     """
     default_type_id = 10
-
-    if isinstance(activity_type_name, str):
-        return ACTIVITY_NAME_TO_ID.get(activity_type_name.lower(), default_type_id)
-    return default_type_id
+    resolved = lookup_activity_type_id(activity_type_name)
+    return resolved if resolved is not None else default_type_id
 
 
 def set_activity_name_based_on_activity_type(activity_type_id: int) -> str:

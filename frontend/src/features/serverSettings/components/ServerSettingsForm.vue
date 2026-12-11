@@ -32,7 +32,7 @@ import {
   SETTINGS_TABS,
   type SettingsTab,
 } from '@/features/serverSettings/settingsTabs'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 
 const props = defineProps<{
   /** The loaded server settings; seeds the form (the parent mounts this only after load). */
@@ -79,7 +79,7 @@ const hasUnsaved = computed(() => isDirty.value || mailDirty.value)
 
 // The access and email tabs set up sign-in, sign-up and account mail, which the desktop app has none of.
 const ACCOUNT_TABS: readonly SettingsTab[] = ['access', 'email']
-const desktop = isDesktopApp()
+const desktop = isLocalApp()
 
 // The logs tab exists only where the backend offers the viewer.
 const visibleTabs = computed(() =>

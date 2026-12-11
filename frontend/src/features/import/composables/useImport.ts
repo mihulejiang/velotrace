@@ -16,12 +16,33 @@ import type { ActivityIngestionJob } from '@/features/upload/types'
 /** How long to wait between progress polls of a running import. */
 const PROGRESS_POLL_MS = 3000
 
+/** Job ids started during this browser session so synchronous local completions still show progress/summary. */
+const submittedBulkJobIds = ref<Set<string>>(new Set())
+
+/**
+ * Records a bulk-import job started in this session (including native incoming `.zip` imports)
+ * so navigating to `/settings/import` displays its progress/completion summary card.
+ */
+export function recordSubmittedBulkJob(
+  client: ReturnType<typeof useQueryClient>,
+  job: ActivityIngestionJob,
+): void {
+  const next = new Set(submittedBulkJobIds.value)
+  next.add(job.id)
+  submittedBulkJobIds.value = next
+  seedJob(client, job)
+  if (isTerminalJobState(job.status)) {
+    void invalidateActivityData(client)
+    void client.invalidateQueries({ queryKey: queryKeys.gears.all() })
+  }
+}
+
 /** Starts a bulk import of the files in the user's folder on the server. */
 export function useBulkImportFromFolderMutation() {
   const client = useQueryClient()
   return useMutation<ActivityIngestionJob, Error, BulkImportSource>({
     mutationFn: (source) => bulkImportFromFolder(source),
-    onSuccess: (job) => seedJob(client, job),
+    onSuccess: (job) => recordSubmittedBulkJob(client, job),
     onError: (error) => refreshLatestJobOnConflict(client, 'activity_bulk_import', error),
   })
 }
@@ -34,7 +55,7 @@ export function useBulkImportFromArchiveMutation() {
     // is answered with the original import instead of starting another.
     mutationFn: ({ file, source }) =>
       bulkImportFromArchive(file, source, { idempotencyKey: crypto.randomUUID() }),
-    onSuccess: (job) => seedJob(client, job),
+    onSuccess: (job) => recordSubmittedBulkJob(client, job),
     onError: (error) => refreshLatestJobOnConflict(client, 'activity_bulk_import', error),
   })
 }
@@ -44,8 +65,8 @@ export function useBulkImportFromArchiveMutation() {
  *
  * A bulk import is worked through in batches over minutes or hours, so unlike a
  * single upload it is followed by a query that stops on its own, and the caller
- * keeps only the job id. A finished import has created activities, so the
- * activity queries are refreshed once it ends.
+ * keeps only the job id. A finished import has created activities (and possibly
+ * bundled gear), so both activity and gear queries are refreshed once it ends.
  *
  * @param jobId - The accepted import's job id, or `null` when none is running.
  * @returns The query; `data` is the job's current progress.
@@ -58,6 +79,7 @@ export function useBulkImportJobQuery(jobId: Ref<string | null>) {
     (status) => {
       if (status !== undefined && isTerminalJobState(status)) {
         void invalidateActivityData(client)
+        void client.invalidateQueries({ queryKey: queryKeys.gears.all() })
       }
     },
   )
@@ -97,7 +119,12 @@ export function useBulkImportJob(source: BulkImportSource) {
 
   return computed(() => {
     const job = current.value
-    return job && (!isTerminalJobState(job.status) || seenActiveId.value === job.id) ? job : null
+    return job &&
+      (!isTerminalJobState(job.status) ||
+        seenActiveId.value === job.id ||
+        submittedBulkJobIds.value.has(job.id))
+      ? job
+      : null
   })
 }
 

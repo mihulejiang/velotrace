@@ -6,7 +6,8 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "build:web": "cd ../frontend && VITE_DEMO=true DEMO_BASE=/ npm run build",
+    "build:web": "cd ../frontend && VITE_LOCAL_MOBILE=true npm run build",
+    "build:web:demo": "cd ../frontend && VITE_DEMO=true DEMO_BASE=/ npm run build",
     "sync": "cap sync",
     "sync:ios": "cap sync ios",
     "sync:android": "cap sync android",

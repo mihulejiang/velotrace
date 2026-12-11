@@ -1,0 +1,341 @@
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { LocalDatabase } from '@/local/db/database'
+import { MemoryLocalSqlDriver } from '@/local/db/driver'
+import { buildLocalRequest } from '@/local/handlers/httpHelpers'
+import { resolveSameOriginLocalApiUrl } from '@/local/install'
+import { LocalApiEngine } from '@/local/router'
+
+import { NodeSqliteDriver } from './nodeSqliteDriver'
+
+function sampleGpxFile(name: string, startIso: string, power = 220): File {
+  const baseMs = Date.parse(startIso)
+  const pts = Array.from({ length: 45 }, (_, i) => {
+    const iso = new Date(baseMs + i * 1000).toISOString()
+    return `<trkpt lat="${(31.23 + i * 0.0002).toFixed(6)}" lon="${(121.47 + i * 0.0002).toFixed(6)}"><ele>${(15 + i * 0.4).toFixed(1)}</ele><time>${iso}</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>152</gpxtpx:hr><gpxtpx:cad>88</gpxtpx:cad></gpxtpx:TrackPointExtension><power>${power}</power></extensions></trkpt>`
+  }).join('')
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+  <trk><name>${name}</name><type>cycling</type><trkseg>${pts}</trkseg></trk>
+</gpx>`
+  return new File([xml], `${name.toLowerCase().replace(/\s+/g, '-')}.gpx`, {
+    type: 'application/gpx+xml',
+  })
+}
+
+async function apiJson<T>(
+  engine: LocalApiEngine,
+  path: string,
+  init?: RequestInit,
+): Promise<{
+  status: number
+  headers: Headers
+  data: T
+}> {
+  const res = await engine.handleRequest(
+    buildLocalRequest(`http://local.velotrace/api/v1${path}`, init),
+  )
+  const text = await res.text()
+  return {
+    status: res.status,
+    headers: res.headers,
+    data: (text ? JSON.parse(text) : null) as T,
+  }
+}
+
+describe('LocalApiEngine full SQLite DAO & API lifecycle', () => {
+  const drivers: NodeSqliteDriver[] = []
+
+  afterEach(() => {
+    for (const d of drivers) d.cleanup()
+    drivers.length = 0
+  })
+
+  it('runs upload, dedup, queries, analytics, HLC edit, tombstone delete, and survives DB reopen', async () => {
+    const driver1 = new NodeSqliteDriver()
+    drivers.push(driver1)
+    const db1 = new LocalDatabase(driver1)
+    await db1.init()
+    const engine1 = new LocalApiEngine(db1)
+
+    // 1. Auto local sign-in + Profile update with ETag / If-Match
+    const signIn = await apiJson<{ next_step: string; access_token: string }>(
+      engine1,
+      '/auth/local-sign-in',
+      { method: 'POST' },
+    )
+    expect(signIn.status).toBe(200)
+    expect(signIn.data.next_step).toBe('tokens')
+
+    const profileRes = await apiJson<{ version: number; ftp: number | null }>(engine1, '/profile')
+    expect(profileRes.status).toBe(200)
+    expect(profileRes.headers.get('etag')).toBe('"1"')
+
+    const staleProfile = await apiJson(engine1, '/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'If-Match': '"99"' },
+      body: JSON.stringify({ ftp: 260 }),
+    })
+    expect(staleProfile.status).toBe(412)
+
+    const updatedProfile = await apiJson<{ version: number; ftp: number; max_heart_rate: number }>(
+      engine1,
+      '/profile',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'If-Match': '"1"' },
+        body: JSON.stringify({
+          ftp: 260,
+          max_heart_rate: 192,
+          height: 178,
+          timezone: 'Asia/Shanghai',
+        }),
+      },
+    )
+    expect(updatedProfile.status).toBe(200)
+    expect(updatedProfile.data.version).toBe(2)
+    expect(updatedProfile.data.ftp).toBe(260)
+
+    // 2. Upload GPX activity + poll job + verify dedup on second identical upload
+    const gpxFile = sampleGpxFile('Evening Tempo', '2026-12-05T10:00:00Z', 240)
+    const form1 = new FormData()
+    form1.append('file', gpxFile, gpxFile.name)
+    const uploadRes1 = await apiJson<{ id: string; status: string; activity_ids: string[] }>(
+      engine1,
+      '/activities/upload',
+      { method: 'POST', body: form1 },
+    )
+    expect(uploadRes1.status).toBe(202)
+    expect(uploadRes1.data.status).toBe('succeeded')
+    expect(uploadRes1.data.activity_ids).toHaveLength(1)
+    const activityId = uploadRes1.data.activity_ids[0]!
+
+    const jobRes = await apiJson<{ status: string; activity_ids: string[] }>(
+      engine1,
+      `/jobs/${uploadRes1.data.id}`,
+    )
+    expect(jobRes.status).toBe(200)
+    expect(jobRes.data.activity_ids).toEqual([activityId])
+
+    // Uploading identical bytes again must NOT create a duplicate activity row.
+    const form2 = new FormData()
+    form2.append('file', gpxFile, gpxFile.name)
+    await apiJson(engine1, '/activities/upload', { method: 'POST', body: form2 })
+    const listAfterDup = await apiJson<{ total: number; items: Array<{ id: string }> }>(
+      engine1,
+      '/activities',
+    )
+    expect(listAfterDup.data.total).toBe(1)
+
+    // 3. Detail, streams (with HR zones), laps, power curve, heatmap, explorer, summaries, training load
+    const detail = await apiJson<{
+      activity: { id: string; name: string; version: number }
+      laps: { items: unknown[] }
+    }>(engine1, `/activities/${activityId}/detail`)
+    expect(detail.status).toBe(200)
+    expect(detail.data.activity.name).toBe('Evening Tempo')
+    expect(detail.data.laps.items.length).toBeGreaterThanOrEqual(1)
+
+    const streams = await apiJson<{
+      items: Array<{ stream_type: string; zone_percentages: unknown }>
+    }>(engine1, `/activities/${activityId}/streams`)
+    expect(streams.data.items.some((s) => s.stream_type === 'map')).toBe(true)
+    const hrStream = streams.data.items.find((s) => s.stream_type === 'heart_rate')
+    expect(hrStream?.zone_percentages).not.toBeNull()
+
+    const rawDownload = await engine1.handleRequest(
+      new Request(`http://local.velotrace/api/v1/activities/${activityId}/file`),
+    )
+    expect(rawDownload.status).toBe(200)
+    expect(await rawDownload.text()).toContain('Evening Tempo')
+
+    const heatmap = await apiJson<{
+      total_activities: number
+      tracks: Array<{ points: unknown[] }>
+    }>(engine1, '/activities/heatmap')
+    expect(heatmap.data.total_activities).toBe(1)
+    expect(heatmap.data.tracks[0]!.points.length).toBeGreaterThanOrEqual(2)
+
+    const explorer = await apiJson<{ tile_count: number; rides: number }>(
+      engine1,
+      '/activities/heatmap/explorer',
+    )
+    expect(explorer.data.rides).toBe(1)
+    expect(explorer.data.tile_count).toBeGreaterThanOrEqual(1)
+
+    const summary = await apiJson<{ activity_count: number; total_distance: number }>(
+      engine1,
+      '/activities/summaries?period=year&year=2026',
+    )
+    expect(summary.data.activity_count).toBe(1)
+    expect(summary.data.total_distance).toBeGreaterThan(1000)
+
+    const eddington = await apiJson<{ ride_days: number; km: { number: number } }>(
+      engine1,
+      '/activities/summaries/eddington',
+    )
+    expect(eddington.data.ride_days).toBe(1)
+    expect(eddington.data.km.number).toBe(1)
+
+    const load = await apiJson<{
+      ftp_watts: number
+      rides: Array<{ activity_id: string; source: string; load: number }>
+    }>(engine1, '/activities/summaries/training-load?start_date=2026-12-01&end_date=2026-12-06')
+    expect(load.data.ftp_watts).toBe(260)
+    expect(load.data.rides).toHaveLength(1)
+    expect(load.data.rides[0]!.source).toBe('power')
+
+    // 4. Gears, goals, health, and footprint photos CRUD
+    const gearRes = await apiJson<{ id: string; version: number }>(engine1, '/gears', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nickname: 'Tarmac SL8', gear_type: 'bike', active: true }),
+    })
+    expect(gearRes.status).toBe(201)
+
+    const goalRes = await apiJson<{ id: string }>(engine1, '/profile/goals', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        interval: 'yearly',
+        activity_type: 'bike',
+        goal_type: 'distance',
+        goal_distance: 5000,
+      }),
+    })
+    expect(goalRes.status).toBe(201)
+
+    const sleepRes = await apiJson<{ id: string }>(engine1, '/health/sleep', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: '2026-12-05',
+        total_sleep_seconds: 28800,
+        resting_heart_rate: 52,
+      }),
+    })
+    expect(sleepRes.status).toBe(201)
+
+    // 5. Edit activity -> verify HLC field clock, sync_seq, and gear assignment
+    const editRes = await apiJson<{ version: number; name: string; gear_id: string }>(
+      engine1,
+      `/activities/${activityId}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'If-Match': '"1"' },
+        body: JSON.stringify({ name: 'Renamed Climb', gear_id: gearRes.data.id }),
+      },
+    )
+    expect(editRes.status).toBe(200)
+    expect(editRes.data.version).toBe(2)
+    expect(editRes.data.name).toBe('Renamed Climb')
+
+    const rawRow = await db1.queryOne<{ field_clocks_json: string; sync_seq: number }>(
+      'SELECT field_clocks_json, sync_seq FROM activities WHERE id = ?',
+      [activityId],
+    )
+    expect(rawRow!.sync_seq).toBeGreaterThan(0)
+    expect(JSON.parse(rawRow!.field_clocks_json)).toHaveProperty('name')
+
+    // 6. Simulate app kill & cold restart by closing SQLite and reopening the same file on disk!
+    const dbRoot = driver1.rootDir
+    driver1.close()
+
+    const driver2 = new NodeSqliteDriver(dbRoot)
+    const db2 = new LocalDatabase(driver2)
+    await db2.init()
+    const engine2 = new LocalApiEngine(db2)
+
+    const reopenedProfile = await apiJson<{ ftp: number }>(engine2, '/profile')
+    expect(reopenedProfile.data.ftp).toBe(260)
+
+    const reopenedActivity = await apiJson<{ name: string; gear_id: string; version: number }>(
+      engine2,
+      `/activities/${activityId}`,
+    )
+    expect(reopenedActivity.data.name).toBe('Renamed Climb')
+    expect(reopenedActivity.data.gear_id).toBe(gearRes.data.id)
+    expect(reopenedActivity.data.version).toBe(2)
+
+    // 7. Delete activity -> writes sync_tombstones row and removes derived caches
+    const delRes = await apiJson(engine2, `/activities/${activityId}`, {
+      method: 'DELETE',
+      headers: { 'If-Match': '"2"' },
+    })
+    expect(delRes.status).toBe(204)
+
+    const tombstone = await db2.queryOne<{
+      entity_type: string
+      entity_id: string
+      sync_seq: number
+    }>('SELECT entity_type, entity_id, sync_seq FROM sync_tombstones WHERE entity_id = ?', [
+      activityId,
+    ])
+    expect(tombstone).not.toBeNull()
+    expect(tombstone!.entity_type).toBe('activity')
+    expect(tombstone!.sync_seq).toBeGreaterThan(0)
+
+    const afterDelete = await apiJson<{ total: number }>(engine2, '/activities')
+    expect(afterDelete.data.total).toBe(0)
+
+    driver2.close()
+  })
+
+  it('works cleanly with the browser MemoryLocalSqlDriver fallback', async () => {
+    const driver = new MemoryLocalSqlDriver({ persistKey: null })
+    const db = new LocalDatabase(driver)
+    await db.init()
+    const engine = new LocalApiEngine(db)
+
+    const file = sampleGpxFile('Browser Fallback Ride', '2026-12-06T07:00:00Z', 210)
+    const form = new FormData()
+    form.append('file', file, file.name)
+    const upload = await apiJson<{ activity_ids: string[] }>(engine, '/activities/upload', {
+      method: 'POST',
+      body: form,
+    })
+    expect(upload.status).toBe(202)
+    expect(upload.data.activity_ids).toHaveLength(1)
+
+    const feed = await apiJson<{ items: Array<{ name: string }> }>(engine, '/activities/feed')
+    expect(feed.data.items).toHaveLength(1)
+    expect(feed.data.items[0]!.name).toBe('Browser Fallback Ride')
+  })
+
+  it('matches same-origin /api/v1/* on iOS capacitor://localhost and Android https://localhost while skipping external origins', () => {
+    const iosLoc = {
+      protocol: 'capacitor:',
+      host: 'localhost',
+      href: 'capacitor://localhost/#/home',
+    }
+    const androidLoc = { protocol: 'https:', host: 'localhost', href: 'https://localhost/#/home' }
+
+    expect(resolveSameOriginLocalApiUrl('/api/v1/profile?x=1', iosLoc)).toBe(
+      'http://local.velotrace/api/v1/profile?x=1',
+    )
+    expect(resolveSameOriginLocalApiUrl('capacitor://localhost/api/v1/activities', iosLoc)).toBe(
+      'http://local.velotrace/api/v1/activities',
+    )
+    expect(resolveSameOriginLocalApiUrl('/api/v1/public/server-settings', androidLoc)).toBe(
+      'http://local.velotrace/api/v1/public/server-settings',
+    )
+    expect(
+      resolveSameOriginLocalApiUrl('https://localhost/api/v1/auth/local-sign-in', androidLoc),
+    ).toBe('http://local.velotrace/api/v1/auth/local-sign-in')
+
+    // External APIs, protocol-relative URLs, wrong ports, and Capacitor native file bridges must pass through
+    expect(
+      resolveSameOriginLocalApiUrl('https://api.example.com/api/v1/profile', iosLoc),
+    ).toBeNull()
+    expect(
+      resolveSameOriginLocalApiUrl('https://api.example.com/api/v1/profile', androidLoc),
+    ).toBeNull()
+    expect(resolveSameOriginLocalApiUrl('//evil.example/api/v1/profile', androidLoc)).toBeNull()
+    expect(
+      resolveSameOriginLocalApiUrl('http://localhost:8080/api/v1/profile', androidLoc),
+    ).toBeNull()
+    expect(
+      resolveSameOriginLocalApiUrl('capacitor://localhost/_capacitor_file_/tmp/export.zip', iosLoc),
+    ).toBeNull()
+  })
+})

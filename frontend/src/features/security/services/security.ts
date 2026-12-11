@@ -56,11 +56,9 @@ export function apiKeyExpiryInstant(date: string): Date {
 export const API_KEY_SCOPE_GROUPS = [
   'account',
   'activities',
-  'followers',
   'gears',
   'health',
   'healthTargets',
-  'notifications',
   'users',
 ] as const
 
@@ -73,16 +71,12 @@ const API_KEY_SCOPE_GROUP: Record<ApiKeyScope, (typeof API_KEY_SCOPE_GROUPS)[num
   'activities:read': 'activities',
   'activities:write': 'activities',
   'activities:upload': 'activities',
-  'followers:read': 'followers',
-  'followers:write': 'followers',
   'gears:read': 'gears',
   'gears:write': 'gears',
   'health:read': 'health',
   'health:write': 'health',
   'health-targets:read': 'healthTargets',
   'health-targets:write': 'healthTargets',
-  'notifications:read': 'notifications',
-  'notifications:write': 'notifications',
   'users:read': 'users',
 }
 

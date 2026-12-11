@@ -195,7 +195,7 @@ describe('ApiKeyCreateDialog scopes', () => {
       }
     }
     expect(API_KEY_SCOPE_GROUPS.flatMap(apiKeyScopesOf)).toEqual(API_KEY_SCOPES)
-    expect(API_KEY_SCOPES).toHaveLength(15)
+    expect(API_KEY_SCOPES).toHaveLength(11)
     wrapper.unmount()
   })
 
@@ -204,7 +204,7 @@ describe('ApiKeyCreateDialog scopes', () => {
     const switches = Array.from(
       document.body.querySelectorAll<HTMLInputElement>('input[role=switch]'),
     )
-    for (const index of [0, 1, 11]) {
+    for (const index of [0, 1, 10]) {
       switches[index]!.click()
     }
     const nameInput = document.body.querySelector<HTMLInputElement>('#apikey-name')!
@@ -218,7 +218,7 @@ describe('ApiKeyCreateDialog scopes', () => {
     await flushPromises()
 
     const [input] = wrapper.emitted('submit')![0] as [ApiKeyCreateInput]
-    expect(input.scopes).toEqual([API_KEY_SCOPES[0], API_KEY_SCOPES[1], API_KEY_SCOPES[11]])
+    expect(input.scopes).toEqual([API_KEY_SCOPES[0], API_KEY_SCOPES[1], API_KEY_SCOPES[10]])
     wrapper.unmount()
   })
 })

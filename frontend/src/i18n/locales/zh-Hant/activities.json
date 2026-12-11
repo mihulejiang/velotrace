@@ -7,6 +7,10 @@
   "openInStrava": "在 Strava 中開啟",
   "openInGarmin": "在 Garmin Connect 中開啟",
   "openInVelocut": "用這次騎行剪 vlog",
+  "replayInVeloRealm": "在 VeloRealm 室內復騎",
+  "openInVeloRealm": "開啟 VeloRealm",
+  "openInVeloRealmError": "無法啟動 VeloRealm，請確認本機已安裝 VeloRealm。",
+  "sourceVeloRealm": "VeloRealm",
   "list": {
     "title": "活動",
     "subtitle": "瀏覽、篩選並排序您的所有活動。",

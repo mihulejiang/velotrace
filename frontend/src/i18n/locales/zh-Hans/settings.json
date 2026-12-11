@@ -1116,12 +1116,14 @@
     },
     "strava": {
       "title": "Strava 导入",
-      "subtitle": "从放置在服务器 strava-import 文件夹中的 Strava 批量导出导入",
+      "subtitle": "上传中/英文 Strava 导出压缩包（.zip），一键自动导入装备、活动与照片；也可单独导入文件夹或装备 CSV。",
       "import": "导入",
+      "uploadZipButton": "上传压缩包（一键导入）",
+      "moreOptions": "更多",
       "activities": "导入活动",
       "bikes": "导入自行车",
       "shoes": "导入跑鞋",
-      "activitiesQueued": "Strava 活动已加入导入队列，请查看日志了解状态…",
+      "activitiesQueued": "Strava 活动已加入导入队列，可离开此页继续后台导入。",
       "activitiesError": "无法将 Strava 活动加入导入队列，请重试。",
       "bikesSuccess": "Strava 自行车已导入",
       "bikesError": "无法导入 Strava 自行车，请重试。",
@@ -1130,6 +1132,7 @@
       "activitiesUpload": "导入活动（上传 ZIP）",
       "activitiesFolder": "导入活动（服务器文件夹）"
     },
+    "incomingArchiveSummary": "压缩包导入完成：新增 {created} 条活动、{gears} 件装备，跳过 {duplicates} 条重复，{failed} 个失败。",
     "job": {
       "preparing": "正在准备导入…",
       "progress": "已导入 {done}/{total} 个文件（{failed} 个失败）…",

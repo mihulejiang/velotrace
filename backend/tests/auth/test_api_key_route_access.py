@@ -48,7 +48,7 @@ def client() -> TestClient:
     def read_gears(user_id: auth_dependencies.CurrentUserId, scopes: auth_dependencies.CurrentScopes) -> dict:
         return {"user_id": user_id, "scopes": sorted(scopes)}
 
-    @router.get("/ticket", dependencies=[Security(auth_dependencies.check_scopes, scopes=["notifications:read"])])
+    @router.get("/ticket", dependencies=[Security(auth_dependencies.check_scopes, scopes=["account"])])
     def issue_ticket(session_id: auth_dependencies.CurrentSessionId) -> dict:
         return {"session_id": session_id}
 
@@ -102,14 +102,14 @@ class TestApiKeyReachesItsScopes:
 
 class TestSessionOnlyRoutes:
     def test_a_key_is_refused_with_403_where_a_signed_in_session_is_needed(self, client):
-        with patch(_RESOLVE_KEY, return_value=_key({"notifications:read"})):
+        with patch(_RESOLVE_KEY, return_value=_key({"account"})):
             response = client.get("/ticket", headers={"X-API-Key": "velotrace_key"})
 
         assert response.status_code == 403
         assert "signed-in session" in response.json()["detail"]
 
     def test_a_session_token_gets_its_session_id(self, client):
-        with patch(_RESOLVE_TOKEN, return_value=_token({"notifications:read"})):
+        with patch(_RESOLVE_TOKEN, return_value=_token({"account"})):
             response = client.get("/ticket", headers={"Authorization": "Bearer token"})
 
         assert response.json() == {"session_id": str(_SID)}

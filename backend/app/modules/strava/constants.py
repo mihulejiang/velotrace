@@ -12,6 +12,10 @@ BULK_IMPORT_FORMAT_NAME = "strava"
 #: The member of a Strava export that lists its activities.
 BULK_IMPORT_ACTIVITIES_FILE = "activities.csv"
 
+#: Optional gear manifests bundled inside a Strava bulk export archive.
+BULK_IMPORT_BIKES_FILE = "bikes.csv"
+BULK_IMPORT_SHOES_FILE = "shoes.csv"
+
 #: The directory under ``FILES_DIR`` each user's Strava export is dropped in, one subdirectory per user.
 BULK_IMPORT_DIR_NAME = "strava_import"
 

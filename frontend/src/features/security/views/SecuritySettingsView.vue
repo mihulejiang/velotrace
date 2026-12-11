@@ -22,11 +22,11 @@ import { useTabQuery } from '@/composables/useTabQuery'
 import { useToasts } from '@/composables/useToasts'
 import { consumeIdpStepUpReturn } from '@/features/security/composables/useIdpStepUp'
 import { DEFAULT_SECURITY_TAB, SECURITY_TABS, securityTabForAction } from '@/features/security/tabs'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 
 const { t } = useI18n()
 const toasts = useToasts()
-const desktop = isDesktopApp()
+const desktop = isLocalApp()
 const { activeTab, selectTab } = useTabQuery(SECURITY_TABS, DEFAULT_SECURITY_TAB)
 const tabs = computed(() =>
   SECURITY_TABS.map((tab) => ({ value: tab, label: t(`settings.security.tabs.${tab}`) })),

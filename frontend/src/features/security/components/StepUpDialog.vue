@@ -11,7 +11,7 @@ import { FormDialog } from '@/components/ui/form-dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { normalizeMfaCode } from '@/features/auth/utils/mfaCode'
-import { isDesktopApp } from '@/services/runtime'
+import { isLocalApp } from '@/services/runtime'
 
 const open = defineModel<boolean>('open', { required: true })
 // The identity-provider sign-in proof, used when the account has no password.
@@ -62,7 +62,7 @@ const { t } = useI18n()
 
 // The desktop app's only account is signed in by being on this computer and its password is never shown,
 // so the server asks no proof there: the dialog only confirms the action.
-const proofRequired = !isDesktopApp()
+const proofRequired = !isLocalApp()
 
 const password = ref('')
 const mfaCode = ref('')

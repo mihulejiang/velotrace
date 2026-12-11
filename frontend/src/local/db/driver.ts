@@ -1,0 +1,558 @@
+/**
+ * Cross-platform storage driver interface + native Capacitor SQLite bridge + browser fallback.
+ *
+ * On iOS and Android, calls the zero-dependency native `LocalStorage` Capacitor plugin backed
+ * by system SQLite (WAL mode), sandboxed files (`Documents/velotrace/` or `filesDir/velotrace/`),
+ * and Keychain / Android Keystore. Outside Capacitor (web preview), falls back to an in-memory
+ * driver with optional `localStorage` persistence.
+ */
+
+import { base64ToUint8, uint8ToBase64 } from './crypto'
+
+export type SqlValue = string | number | null
+export type SqlRow = Record<string, SqlValue>
+
+export interface SqlStatement {
+  sql: string
+  params?: readonly SqlValue[]
+}
+
+export interface LocalSqlDriver {
+  open(dbName?: string): Promise<{ path: string; walMode: boolean }>
+  execute(
+    sql: string,
+    params?: readonly SqlValue[],
+  ): Promise<{ changes: number; lastInsertRowid: number }>
+  query<T extends SqlRow = SqlRow>(sql: string, params?: readonly SqlValue[]): Promise<T[]>
+  executeBatch(statements: readonly SqlStatement[]): Promise<{ totalChanges: number }>
+  writeFile(relPath: string, data: Uint8Array): Promise<{ size: number }>
+  readFile(relPath: string): Promise<Uint8Array | null>
+  deleteFile(relPath: string): Promise<boolean>
+  existsFile(relPath: string): Promise<boolean>
+  setSecret(key: string, value: string): Promise<void>
+  getSecret(key: string): Promise<string | null>
+  deleteSecret(key: string): Promise<void>
+}
+
+interface NativeLocalStoragePlugin {
+  open(options: { dbName?: string }): Promise<{ path: string; walMode: boolean }>
+  execute(options: {
+    sql: string
+    params?: SqlValue[]
+  }): Promise<{ changes: number; lastInsertRowid: number }>
+  query(options: { sql: string; params?: SqlValue[] }): Promise<{ rows: SqlRow[] }>
+  executeBatch(options: {
+    statements: Array<{ sql: string; params?: SqlValue[] }>
+  }): Promise<{ totalChanges: number }>
+  writeFile(options: { path: string; dataBase64: string }): Promise<{ size: number }>
+  readFile(options: { path: string }): Promise<{ exists: boolean; dataBase64: string | null }>
+  deleteFile(options: { path: string }): Promise<{ deleted: boolean }>
+  existsFile(options: { path: string }): Promise<{ exists: boolean }>
+  setSecret(options: { key: string; value: string }): Promise<void>
+  getSecret(options: { key: string }): Promise<{ value: string | null }>
+  deleteSecret(options: { key: string }): Promise<void>
+}
+
+function getNativePlugin(): NativeLocalStoragePlugin | null {
+  const cap = (
+    globalThis as { Capacitor?: { Plugins?: { LocalStorage?: NativeLocalStoragePlugin } } }
+  ).Capacitor
+  return cap?.Plugins?.LocalStorage ?? null
+}
+
+/** Validates a sandbox-relative path so neither native nor fallback drivers allow traversal. */
+export function normalizeSandboxPath(relPath: string): string {
+  const cleaned = relPath.replace(/\\/g, '/').replace(/^\/+/, '')
+  if (
+    !cleaned ||
+    cleaned.includes('\0') ||
+    cleaned.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')
+  ) {
+    throw new Error(`Invalid sandbox path: ${relPath}`)
+  }
+  return cleaned
+}
+
+/** Native iOS / Android driver calling Capacitor's `LocalStorage` plugin. */
+export class CapacitorLocalSqlDriver implements LocalSqlDriver {
+  constructor(private readonly plugin: NativeLocalStoragePlugin) {}
+
+  async open(dbName = 'velotrace.db'): Promise<{ path: string; walMode: boolean }> {
+    return this.plugin.open({ dbName })
+  }
+
+  async execute(
+    sql: string,
+    params: readonly SqlValue[] = [],
+  ): Promise<{ changes: number; lastInsertRowid: number }> {
+    return this.plugin.execute({ sql, params: [...params] })
+  }
+
+  async query<T extends SqlRow = SqlRow>(
+    sql: string,
+    params: readonly SqlValue[] = [],
+  ): Promise<T[]> {
+    const res = await this.plugin.query({ sql, params: [...params] })
+    return (res.rows ?? []) as T[]
+  }
+
+  async executeBatch(statements: readonly SqlStatement[]): Promise<{ totalChanges: number }> {
+    return this.plugin.executeBatch({
+      statements: statements.map((stmt) => ({
+        sql: stmt.sql,
+        params: stmt.params ? [...stmt.params] : [],
+      })),
+    })
+  }
+
+  async writeFile(relPath: string, data: Uint8Array): Promise<{ size: number }> {
+    const safePath = normalizeSandboxPath(relPath)
+    return this.plugin.writeFile({ path: safePath, dataBase64: uint8ToBase64(data) })
+  }
+
+  async readFile(relPath: string): Promise<Uint8Array | null> {
+    const safePath = normalizeSandboxPath(relPath)
+    const res = await this.plugin.readFile({ path: safePath })
+    if (!res.exists || res.dataBase64 === null) return null
+    return base64ToUint8(res.dataBase64)
+  }
+
+  async deleteFile(relPath: string): Promise<boolean> {
+    const safePath = normalizeSandboxPath(relPath)
+    const res = await this.plugin.deleteFile({ path: safePath })
+    return res.deleted
+  }
+
+  async existsFile(relPath: string): Promise<boolean> {
+    const safePath = normalizeSandboxPath(relPath)
+    const res = await this.plugin.existsFile({ path: safePath })
+    return res.exists
+  }
+
+  async setSecret(key: string, value: string): Promise<void> {
+    await this.plugin.setSecret({ key, value })
+  }
+
+  async getSecret(key: string): Promise<string | null> {
+    const res = await this.plugin.getSecret({ key })
+    return res.value ?? null
+  }
+
+  async deleteSecret(key: string): Promise<void> {
+    await this.plugin.deleteSecret({ key })
+  }
+}
+
+interface TableSchema {
+  primaryKeys: string[]
+  uniqueCols: string[]
+  rows: SqlRow[]
+}
+
+interface PersistedMemoryState {
+  tables: Record<string, TableSchema>
+  files: Record<string, string>
+  secrets: Record<string, string>
+}
+
+function splitTopLevelCommas(input: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let current = ''
+  for (const ch of input) {
+    if (ch === '(') depth += 1
+    else if (ch === ')') depth -= 1
+    if (ch === ',' && depth === 0) {
+      parts.push(current.trim())
+      current = ''
+    } else {
+      current += ch
+    }
+  }
+  if (current.trim()) parts.push(current.trim())
+  return parts
+}
+
+/**
+ * Minimal SQL-compatible in-memory driver (with optional `localStorage` persistence) for browser
+ * previews when Capacitor native plugins are absent. Supports the parameterized SQL subset issued
+ * by VeloTrace's local repository (`CREATE TABLE`, `CREATE INDEX`, `INSERT [OR REPLACE|OR IGNORE]`,
+ * `UPDATE`, `DELETE`, `SELECT` with simple `WHERE` AND-conjunctions and `ORDER BY`).
+ */
+export class MemoryLocalSqlDriver implements LocalSqlDriver {
+  private tables = new Map<string, TableSchema>()
+  private files = new Map<string, Uint8Array>()
+  private secrets = new Map<string, string>()
+  private readonly persistKey: string | null
+
+  constructor(options: { persistKey?: string | null } = {}) {
+    this.persistKey = options.persistKey ?? null
+  }
+
+  async open(dbName = 'velotrace.db'): Promise<{ path: string; walMode: boolean }> {
+    if (this.persistKey && typeof globalThis.localStorage !== 'undefined') {
+      try {
+        const raw = globalThis.localStorage.getItem(this.persistKey)
+        if (raw) {
+          const parsed = JSON.parse(raw) as PersistedMemoryState
+          this.tables = new Map(Object.entries(parsed.tables ?? {}))
+          this.files = new Map(
+            Object.entries(parsed.files ?? {}).map(([k, v]) => [k, base64ToUint8(v)]),
+          )
+          this.secrets = new Map(Object.entries(parsed.secrets ?? {}))
+        }
+      } catch {
+        // Start clean if stored JSON is corrupted or inaccessible.
+      }
+    }
+    return { path: `memory://${dbName}`, walMode: false }
+  }
+
+  private persist(): void {
+    if (!this.persistKey || typeof globalThis.localStorage === 'undefined') return
+    try {
+      const state: PersistedMemoryState = {
+        tables: Object.fromEntries(this.tables.entries()),
+        files: Object.fromEntries(
+          Array.from(this.files.entries()).map(([k, v]) => [k, uint8ToBase64(v)]),
+        ),
+        secrets: Object.fromEntries(this.secrets.entries()),
+      }
+      globalThis.localStorage.setItem(this.persistKey, JSON.stringify(state))
+    } catch {
+      // Ignore quota exceeded in browser preview fallback.
+    }
+  }
+
+  private getTable(name: string): TableSchema {
+    const table = this.tables.get(name.toLowerCase())
+    if (!table) throw new Error(`SQL error: no such table: ${name}`)
+    return table
+  }
+
+  private evalWhere(
+    row: SqlRow,
+    whereClause: string | undefined,
+    params: readonly SqlValue[],
+    paramOffset: number,
+  ): boolean {
+    if (!whereClause) return true
+    const conditions = whereClause.split(/\s+AND\s+/i)
+    let idx = paramOffset
+    for (const rawCond of conditions) {
+      const cond = rawCond.trim()
+      const isNullMatch = /^([a-zA-Z_]\w*)\s+IS\s+NULL$/i.exec(cond)
+      if (isNullMatch) {
+        if (row[isNullMatch[1]!] !== null && row[isNullMatch[1]!] !== undefined) return false
+        continue
+      }
+      const isNotNullMatch = /^([a-zA-Z_]\w*)\s+IS\s+NOT\s+NULL$/i.exec(cond)
+      if (isNotNullMatch) {
+        if (row[isNotNullMatch[1]!] === null || row[isNotNullMatch[1]!] === undefined) return false
+        continue
+      }
+      const cmpMatch = /^([a-zA-Z_]\w*)\s*(=|!=|<>|>=|<=|>|<)\s*\?$/i.exec(cond)
+      if (!cmpMatch) {
+        throw new Error(`MemoryLocalSqlDriver unsupported WHERE condition: ${cond}`)
+      }
+      const col = cmpMatch[1]!
+      const op = cmpMatch[2]!
+      const target = params[idx] ?? null
+      idx += 1
+      const val = row[col] ?? null
+      if (val === null || target === null) return false
+      if (op === '=' && val !== target) return false
+      if ((op === '!=' || op === '<>') && val === target) return false
+      if (op === '>' && !(val > target)) return false
+      if (op === '>=' && !(val >= target)) return false
+      if (op === '<' && !(val < target)) return false
+      if (op === '<=' && !(val <= target)) return false
+    }
+    return true
+  }
+
+  private matchesPrimaryKey(table: TableSchema, a: SqlRow, b: SqlRow): boolean {
+    if (table.primaryKeys.length === 0) return false
+    return table.primaryKeys.every((pk) => a[pk] === b[pk] && a[pk] !== null && a[pk] !== undefined)
+  }
+
+  private violatesUnique(table: TableSchema, candidate: SqlRow, ignoreIndex = -1): boolean {
+    for (let i = 0; i < table.rows.length; i += 1) {
+      if (i === ignoreIndex) continue
+      const existing = table.rows[i]!
+      for (const col of table.uniqueCols) {
+        const v = candidate[col]
+        if (v !== null && v !== undefined && existing[col] === v) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  private execSync(
+    rawSql: string,
+    params: readonly SqlValue[],
+  ): { changes: number; lastInsertRowid: number } {
+    const sql = rawSql.trim().replace(/;$/, '')
+    if (!sql || /^PRAGMA\b/i.test(sql) || /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(sql)) {
+      return { changes: 0, lastInsertRowid: 0 }
+    }
+
+    const createMatch =
+      /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z_]\w*)\s*\(([\s\S]+)\)$/i.exec(sql)
+    if (createMatch) {
+      const name = createMatch[1]!.toLowerCase()
+      if (!this.tables.has(name)) {
+        const defs = splitTopLevelCommas(createMatch[2]!)
+        const primaryKeys: string[] = []
+        const uniqueCols: string[] = []
+        for (const def of defs) {
+          const tablePk = /^PRIMARY\s+KEY\s*\(([^)]+)\)/i.exec(def)
+          if (tablePk) {
+            primaryKeys.push(...tablePk[1]!.split(',').map((c) => c.trim()))
+            continue
+          }
+          const colMatch = /^([a-zA-Z_]\w*)\s+(.+)$/i.exec(def)
+          if (!colMatch) continue
+          const colName = colMatch[1]!
+          const rest = colMatch[2]!
+          if (/\bPRIMARY\s+KEY\b/i.test(rest)) primaryKeys.push(colName)
+          if (/\bUNIQUE\b/i.test(rest)) uniqueCols.push(colName)
+        }
+        this.tables.set(name, { primaryKeys, uniqueCols, rows: [] })
+      }
+      return { changes: 0, lastInsertRowid: 0 }
+    }
+
+    const insertMatch =
+      /^INSERT(?:\s+OR\s+(REPLACE|IGNORE))?\s+INTO\s+([a-zA-Z_]\w*)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)$/i.exec(
+        sql,
+      )
+    if (insertMatch) {
+      const mode = insertMatch[1]?.toUpperCase()
+      const table = this.getTable(insertMatch[2]!)
+      const cols = insertMatch[3]!.split(',').map((c) => c.trim())
+      const row: SqlRow = {}
+      cols.forEach((col, i) => {
+        row[col] = params[i] ?? null
+      })
+
+      const pkIdx = table.rows.findIndex((existing) => this.matchesPrimaryKey(table, existing, row))
+      if (pkIdx >= 0) {
+        if (mode === 'IGNORE') return { changes: 0, lastInsertRowid: 0 }
+        if (mode === 'REPLACE') {
+          if (this.violatesUnique(table, row, pkIdx)) {
+            throw new Error('UNIQUE constraint failed')
+          }
+          table.rows[pkIdx] = row
+          return { changes: 1, lastInsertRowid: pkIdx + 1 }
+        }
+        throw new Error('UNIQUE constraint failed: primary key')
+      }
+      if (this.violatesUnique(table, row)) {
+        if (mode === 'IGNORE') return { changes: 0, lastInsertRowid: 0 }
+        if (mode === 'REPLACE') {
+          const dupIdx = table.rows.findIndex((existing) =>
+            table.uniqueCols.some(
+              (col) => row[col] !== null && row[col] !== undefined && existing[col] === row[col],
+            ),
+          )
+          if (dupIdx >= 0) {
+            table.rows[dupIdx] = row
+            return { changes: 1, lastInsertRowid: dupIdx + 1 }
+          }
+        }
+        throw new Error('UNIQUE constraint failed')
+      }
+      table.rows.push(row)
+      return { changes: 1, lastInsertRowid: table.rows.length }
+    }
+
+    const updateMatch =
+      /^UPDATE\s+([a-zA-Z_]\w*)\s+SET\s+([\s\S]+?)(?:\s+WHERE\s+([\s\S]+))?$/i.exec(sql)
+    if (updateMatch) {
+      const table = this.getTable(updateMatch[1]!)
+      const assignments = splitTopLevelCommas(updateMatch[2]!)
+      const setCols = assignments.map((a) => {
+        const m = /^([a-zA-Z_]\w*)\s*=\s*\?$/.exec(a.trim())
+        if (!m) throw new Error(`MemoryLocalSqlDriver unsupported SET clause: ${a}`)
+        return m[1]!
+      })
+      const whereClause = updateMatch[3]
+      let changes = 0
+      for (let i = 0; i < table.rows.length; i += 1) {
+        const row = table.rows[i]!
+        if (!this.evalWhere(row, whereClause, params, setCols.length)) continue
+        const updated: SqlRow = { ...row }
+        setCols.forEach((col, j) => {
+          updated[col] = params[j] ?? null
+        })
+        if (this.violatesUnique(table, updated, i)) {
+          throw new Error('UNIQUE constraint failed')
+        }
+        table.rows[i] = updated
+        changes += 1
+      }
+      return { changes, lastInsertRowid: 0 }
+    }
+
+    const deleteMatch = /^DELETE\s+FROM\s+([a-zA-Z_]\w*)(?:\s+WHERE\s+([\s\S]+))?$/i.exec(sql)
+    if (deleteMatch) {
+      const table = this.getTable(deleteMatch[1]!)
+      const whereClause = deleteMatch[2]
+      const before = table.rows.length
+      table.rows = table.rows.filter((row) => !this.evalWhere(row, whereClause, params, 0))
+      return { changes: before - table.rows.length, lastInsertRowid: 0 }
+    }
+
+    throw new Error(`MemoryLocalSqlDriver unsupported statement: ${sql}`)
+  }
+
+  async execute(
+    sql: string,
+    params: readonly SqlValue[] = [],
+  ): Promise<{ changes: number; lastInsertRowid: number }> {
+    const res = this.execSync(sql, params)
+    this.persist()
+    return res
+  }
+
+  async executeBatch(statements: readonly SqlStatement[]): Promise<{ totalChanges: number }> {
+    // Snapshot for atomic rollback on error.
+    const backup = new Map<string, TableSchema>()
+    for (const [k, v] of this.tables.entries()) {
+      backup.set(k, {
+        primaryKeys: [...v.primaryKeys],
+        uniqueCols: [...v.uniqueCols],
+        rows: v.rows.map((r) => ({ ...r })),
+      })
+    }
+    let totalChanges = 0
+    try {
+      for (const stmt of statements) {
+        const res = this.execSync(stmt.sql, stmt.params ?? [])
+        totalChanges += res.changes
+      }
+      this.persist()
+      return { totalChanges }
+    } catch (error) {
+      this.tables = backup
+      throw error
+    }
+  }
+
+  async query<T extends SqlRow = SqlRow>(
+    rawSql: string,
+    params: readonly SqlValue[] = [],
+  ): Promise<T[]> {
+    const sql = rawSql.trim().replace(/;$/, '')
+    const selectMatch =
+      /^SELECT\s+([\s\S]+?)\s+FROM\s+([a-zA-Z_]\w*)(?:\s+WHERE\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\s\S]+?))?(?:\s+LIMIT\s+(\?|\d+))?$/i.exec(
+        sql,
+      )
+    if (!selectMatch) {
+      throw new Error(`MemoryLocalSqlDriver unsupported SELECT: ${sql}`)
+    }
+    const selectList = selectMatch[1]!.trim()
+    const table = this.getTable(selectMatch[2]!)
+    const whereClause = selectMatch[3]
+    const orderBy = selectMatch[4]
+    const limitToken = selectMatch[5]
+
+    let rows = table.rows
+      .filter((row) => this.evalWhere(row, whereClause, params, 0))
+      .map((row) => ({ ...row }))
+
+    if (orderBy) {
+      const specs = orderBy.split(',').map((part) => {
+        const m = /^([a-zA-Z_]\w*)(?:\s+(ASC|DESC))?$/i.exec(part.trim())
+        if (!m) throw new Error(`Unsupported ORDER BY: ${part}`)
+        return { col: m[1]!, desc: m[2]?.toUpperCase() === 'DESC' }
+      })
+      rows.sort((a, b) => {
+        for (const { col, desc } of specs) {
+          const av = a[col] ?? null
+          const bv = b[col] ?? null
+          if (av === bv) continue
+          if (av === null) return desc ? 1 : -1
+          if (bv === null) return desc ? -1 : 1
+          const cmp = av < bv ? -1 : 1
+          return desc ? -cmp : cmp
+        }
+        return 0
+      })
+    }
+
+    if (limitToken) {
+      const whereParamCount = (whereClause?.match(/\?/g) ?? []).length
+      const limit = limitToken === '?' ? Number(params[whereParamCount] ?? 0) : Number(limitToken)
+      rows = rows.slice(0, Math.max(0, limit))
+    }
+
+    if (selectList === '*') {
+      return rows as T[]
+    }
+
+    const cols = selectList.split(',').map((c) => c.trim())
+    return rows.map((row) => {
+      const projected: SqlRow = {}
+      for (const col of cols) {
+        projected[col] = row[col] ?? null
+      }
+      return projected as T
+    })
+  }
+
+  async writeFile(relPath: string, data: Uint8Array): Promise<{ size: number }> {
+    const safePath = normalizeSandboxPath(relPath)
+    const copy = new Uint8Array(data.byteLength)
+    copy.set(data)
+    this.files.set(safePath, copy)
+    this.persist()
+    return { size: copy.byteLength }
+  }
+
+  async readFile(relPath: string): Promise<Uint8Array | null> {
+    const safePath = normalizeSandboxPath(relPath)
+    const existing = this.files.get(safePath)
+    if (!existing) return null
+    const copy = new Uint8Array(existing.byteLength)
+    copy.set(existing)
+    return copy
+  }
+
+  async deleteFile(relPath: string): Promise<boolean> {
+    const safePath = normalizeSandboxPath(relPath)
+    const deleted = this.files.delete(safePath)
+    if (deleted) this.persist()
+    return deleted
+  }
+
+  async existsFile(relPath: string): Promise<boolean> {
+    return this.files.has(normalizeSandboxPath(relPath))
+  }
+
+  async setSecret(key: string, value: string): Promise<void> {
+    this.secrets.set(key, value)
+    this.persist()
+  }
+
+  async getSecret(key: string): Promise<string | null> {
+    return this.secrets.get(key) ?? null
+  }
+
+  async deleteSecret(key: string): Promise<void> {
+    this.secrets.delete(key)
+    this.persist()
+  }
+}
+
+/** Creates the active platform driver: native Capacitor SQLite on iOS/Android, browser fallback elsewhere. */
+export function createDefaultLocalDriver(): LocalSqlDriver {
+  const nativePlugin = getNativePlugin()
+  if (nativePlugin) {
+    return new CapacitorLocalSqlDriver(nativePlugin)
+  }
+  return new MemoryLocalSqlDriver({ persistKey: 'velotrace_local_mobile_v1' })
+}

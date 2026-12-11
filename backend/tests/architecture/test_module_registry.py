@@ -11,7 +11,6 @@ import modules.activities.contributor_registry as activities_contributor_registr
 
 _EXPECTED_CREATED_SUBSCRIBERS = {
     "activity_thumbnail.generate",
-    "activity.notify_created",
     "activity_geocoding.reverse_geocode",
     "activity_power_bests.compute",
 }
@@ -90,7 +89,7 @@ class TestRuntimeModuleRegistry:
         events = MagicMock()
         runtime_module_registry.register_bus_subscribers(events)
         event_types = [call.args[0] for call in events.subscribe.call_args_list]
-        assert event_types.count(activity_events.ACTIVITY_CREATED) == 4
+        assert event_types.count(activity_events.ACTIVITY_CREATED) == 3
         assert event_types.count(activity_events.ACTIVITY_DELETED) == 3
 
     def test_registers_every_activity_durable_handler(self):
@@ -124,7 +123,24 @@ class TestRuntimeModuleRegistry:
             "activity_geocoding.reverse_geocode",
             "activity_power_bests.compute",
         }
-        assert exempt == {"activity.notify_created"}
+        assert exempt == set()
+
+    def test_retired_notifications_runtime_and_social_routes_are_unmounted(self):
+        import api
+
+        module_names = {module.name for module in runtime_module_registry.MODULES}
+        assert "notifications" not in module_names
+        job_names = {job.func.__module__ for job in runtime_module_registry.recurring_jobs()}
+        assert "modules.notifications.scheduled_jobs" not in job_names
+        tag_names = {tag["name"] for tag in api.OPENAPI_TAGS}
+        assert "followers" not in tag_names
+        assert "notifications" not in tag_names
+        mounted_paths = {getattr(route, "path", "") for route in api.router.routes}
+        assert not any(
+            segment in path
+            for path in mounted_paths
+            for segment in ("/notifications", "/follow-requests", "/blocked-users", "/followers", "/following")
+        )
 
     def test_all_registered_handlers_resolve(self):
         registry = _register_durable_handlers()

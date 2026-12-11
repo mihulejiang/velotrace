@@ -10,7 +10,6 @@ storage.
 _DERIVED_SUBSCRIBERS = {
     "activity_geocoding.reverse_geocode",
     "activity_power_bests.compute",
-    "activity.notify_created",
     "activity_thumbnail.generate",
 }
 

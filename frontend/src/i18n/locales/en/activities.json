@@ -8,6 +8,10 @@
   "openInGarmin": "Open in Garmin Connect",
   "openInVelocut": "Edit a vlog in VeloCut",
   "openInVelocutError": "Could not launch VeloCut. Check that VeloCut is installed.",
+  "replayInVeloRealm": "Replay indoors in VeloRealm",
+  "openInVeloRealm": "Open VeloRealm",
+  "openInVeloRealmError": "Could not launch VeloRealm. Check that VeloRealm is installed.",
+  "sourceVeloRealm": "VeloRealm",
   "list": {
     "title": "Activities",
     "subtitle": "Browse, filter, and sort all your activities.",

@@ -18,6 +18,8 @@
 		9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* CapacitorView.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
 		A1F0E0012F00000000000001 /* FilmEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0E0022F00000000000001 /* FilmEncoder.swift */; };
+		A1F0E0032F00000000000001 /* LocalStoragePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0E0042F00000000000001 /* LocalStoragePlugin.swift */; };
+		A1F0E0052F00000000000001 /* IncomingFilePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0E0062F00000000000001 /* IncomingFilePlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -33,6 +35,8 @@
 		9575E846302683BC004C1ED7 /* CapacitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitorView.swift; sourceTree = "<group>"; };
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		A1F0E0022F00000000000001 /* FilmEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plugins/VideoExport/FilmEncoder.swift; sourceTree = "<group>"; };
+		A1F0E0042F00000000000001 /* LocalStoragePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plugins/LocalStorage/LocalStoragePlugin.swift; sourceTree = "<group>"; };
+		A1F0E0062F00000000000001 /* IncomingFilePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plugins/IncomingFile/IncomingFilePlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -72,6 +76,8 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				9575E848302683D5004C1ED7 /* SceneDelegate.swift */,
 				A1F0E0022F00000000000001 /* FilmEncoder.swift */,
+				A1F0E0042F00000000000001 /* LocalStoragePlugin.swift */,
+				A1F0E0062F00000000000001 /* IncomingFilePlugin.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
@@ -166,6 +172,8 @@
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 				A1F0E0012F00000000000001 /* FilmEncoder.swift in Sources */,
+				A1F0E0032F00000000000001 /* LocalStoragePlugin.swift in Sources */,
+				A1F0E0052F00000000000001 /* IncomingFilePlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

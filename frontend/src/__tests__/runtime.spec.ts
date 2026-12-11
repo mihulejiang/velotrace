@@ -7,8 +7,12 @@ import {
   getVelocutActivityUrl,
   getVelocutUrl,
   hasDesktopVelocutInstalled,
+  hasDesktopVeloRealmInstalled,
   hasSignIn,
+  isLocalApp,
+  isLocalMobileMode,
   openDesktopVelocut,
+  openDesktopVeloRealm,
   refreshDesktopStatus,
   wakeVelocutAndWait,
 } from '@/services/runtime'
@@ -40,6 +44,10 @@ describe('runtime backend configuration', () => {
     expect(getBackendAssetUrl('https://cdn.test/activity_media/5_a.jpg?sig=x')).toBe(
       'https://cdn.test/activity_media/5_a.jpg?sig=x',
     )
+    expect(getBackendAssetUrl('blob:https://localhost/abc-123')).toBe(
+      'blob:https://localhost/abc-123',
+    )
+    expect(getBackendAssetUrl('data:image/jpeg;base64,AA==')).toBe('data:image/jpeg;base64,AA==')
   })
 })
 
@@ -150,6 +158,27 @@ describe('runtime VeloCut configuration', () => {
     expect(openVeloCut).toHaveBeenCalledWith('/')
     expect(resolved).toBe('http://127.0.0.1:8765')
   })
+
+  it('reports installed desktop VeloRealm and launches root or activity only in desktop mode', async () => {
+    const hasVeloRealmInstalled = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+    const openVeloRealm = vi.fn<(activityId?: string) => Promise<boolean>>().mockResolvedValue(true)
+    window.velotraceDesktop = {
+      hasVeloCutInstalled: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
+      openVeloCut: vi.fn<(path: string) => Promise<boolean>>().mockResolvedValue(false),
+      hasVeloRealmInstalled,
+      openVeloRealm,
+    }
+
+    expect(await hasDesktopVeloRealmInstalled()).toBe(false)
+    expect(await openDesktopVeloRealm('act-1')).toBe(false)
+
+    window.env = { DESKTOP: '1' }
+    expect(await hasDesktopVeloRealmInstalled()).toBe(true)
+    expect(await openDesktopVeloRealm('act-1')).toBe(true)
+    expect(await openDesktopVeloRealm()).toBe(true)
+    expect(openVeloRealm).toHaveBeenNthCalledWith(1, 'act-1')
+    expect(openVeloRealm).toHaveBeenNthCalledWith(2, undefined)
+  })
 })
 
 describe('hasSignIn', () => {
@@ -171,5 +200,19 @@ describe('hasSignIn', () => {
   it('is false in the online demo, which answers from recorded data with no account behind it', () => {
     vi.stubEnv('VITE_DEMO', 'true')
     expect(hasSignIn()).toBe(false)
+  })
+
+  it('recognizes local mobile mode via VITE_LOCAL_MOBILE and exposes isLocalApp()', () => {
+    window.env = undefined
+    expect(isLocalMobileMode()).toBe(false)
+    expect(isLocalApp()).toBe(false)
+
+    vi.stubEnv('VITE_LOCAL_MOBILE', 'true')
+    window.env = { VELOTRACE_HOST: 'http://localhost:8080' }
+    expect(isLocalMobileMode()).toBe(true)
+    expect(isLocalApp()).toBe(true)
+    expect(hasSignIn()).toBe(false)
+    expect(getApiBaseUrl()).toBe('/api/v1')
+    expect(getBackendAssetUrl('/media/a.jpg')).toBe('/media/a.jpg')
   })
 })

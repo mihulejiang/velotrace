@@ -19,6 +19,8 @@ const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write'])
 // Packaged builds register the scheme (build.py on macOS, velotrace.iss on Windows); unpacked dev runs do not.
 const SCHEME = 'velotrace'
 const PEER = 'velocut'
+const VELOREALM_SCHEME = 'velorealm'
+const SAFE_ACTIVITY_ID_RE = /^[0-9A-Za-z_-]{1,128}$/
 
 // `~/Library/Application Support/VeloTrace` (macOS) is also the backend data root, so Chromium's profile goes below it.
 app.setPath('userData', path.join(app.getPath('appData'), 'VeloTrace', 'window'))
@@ -305,6 +307,49 @@ async function openVelocutPath(peerPath) {
         return true
       }
     } catch {}
+    return false
+  }
+}
+
+// Whether VeloRealm appears installed on this machine (via URL scheme registration or default install paths).
+function isVeloRealmInstalled() {
+  try {
+    const appName = app.getApplicationNameForProtocol(`${VELOREALM_SCHEME}://`)
+    if (typeof appName === 'string' && appName.trim().length > 0) return true
+  } catch {
+    // Protocol lookup is unavailable on some platforms; fall back to standard install locations.
+  }
+  if (isMac) {
+    return [
+      '/Applications/VeloRealm.app',
+      path.join(os.homedir(), 'Applications', 'VeloRealm.app'),
+    ].some((candidate) => fs.existsSync(candidate))
+  }
+  if (isWin) {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
+    return fs.existsSync(path.join(localAppData, 'Programs', 'VeloRealm', 'VeloRealm.exe'))
+  }
+  return false
+}
+
+// Cold-starts or focuses VeloRealm at its root view.
+async function openVeloRealmRoot() {
+  try {
+    await shell.openExternal(`${VELOREALM_SCHEME}://open`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// Cold-starts or focuses VeloRealm to replay a validated VeloTrace activity indoors.
+async function openVeloRealmActivity(activityId) {
+  if (typeof activityId !== 'string' || !SAFE_ACTIVITY_ID_RE.test(activityId)) return false
+  const link = `${VELOREALM_SCHEME}://open?velotrace_activity=${encodeURIComponent(activityId)}`
+  try {
+    await shell.openExternal(link)
+    return true
+  } catch {
     return false
   }
 }
@@ -746,6 +791,14 @@ if (!app.requestSingleInstanceLock()) {
   const backendReady = startBackend()
   ipcMain.handle('velocut:is-installed', (event) => (isTrustedSender(event) ? isVelocutInstalled() : false))
   ipcMain.handle('velocut:open', (event, peerPath) => (isTrustedSender(event) ? openVelocutPath(peerPath) : false))
+  ipcMain.handle('velorealm:is-installed', (event) => (isTrustedSender(event) ? isVeloRealmInstalled() : false))
+  ipcMain.handle('velorealm:open', (event, activityId) => {
+    if (!isTrustedSender(event)) return false
+    if (activityId === undefined || activityId === null || activityId === '') {
+      return openVeloRealmRoot()
+    }
+    return openVeloRealmActivity(activityId)
+  })
   app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
       callback(ALLOWED_PERMISSIONS.has(permission))

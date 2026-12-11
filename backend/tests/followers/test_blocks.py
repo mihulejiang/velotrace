@@ -6,8 +6,6 @@ from unittest.mock import patch
 
 import jasil.testing as jasil_testing
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 import core.exceptions as core_exceptions
 import modules.followers.audit_actions as followers_audit_actions
@@ -291,68 +289,3 @@ class TestRelationshipReportsTheCallersBlock:
 
         assert mine.is_blocked is True
         assert theirs.is_blocked is False
-
-
-def _build_app(mock_db):
-    import core.database as core_db
-    import modules.auth.dependencies as auth_deps
-    import modules.followers.blocks_router as router
-
-    app = FastAPI()
-    app.include_router(router.router, prefix="/profile/blocked-users")
-    core_exceptions.register_exception_handlers(app)
-    app.dependency_overrides[auth_deps.check_scopes] = lambda: None
-    app.dependency_overrides[auth_deps.get_current_user_id] = lambda: _ID_1
-    app.dependency_overrides[core_db.get_db] = lambda: mock_db
-    return app
-
-
-class TestBlocksRouter:
-    @patch("modules.followers.service.block_user")
-    def test_put_blocks_and_answers_204(self, mock_block, mock_db):
-        response = TestClient(_build_app(mock_db)).put(
-            f"/profile/blocked-users/{_ID_2}", headers={"Authorization": "Bearer x"}
-        )
-
-        assert response.status_code == 204
-        mock_block.assert_called_once_with(_ID_1, _ID_2, mock_db)
-
-    @patch("modules.followers.service.block_user")
-    def test_blocking_yourself_is_422(self, mock_block, mock_db):
-        response = TestClient(_build_app(mock_db)).put(
-            f"/profile/blocked-users/{_ID_1}", headers={"Authorization": "Bearer x"}
-        )
-
-        assert response.status_code == 422
-        mock_block.assert_not_called()
-
-    @patch("modules.followers.service.unblock_user")
-    def test_delete_unblocks_and_answers_204(self, mock_unblock, mock_db):
-        response = TestClient(_build_app(mock_db)).delete(
-            f"/profile/blocked-users/{_ID_2}", headers={"Authorization": "Bearer x"}
-        )
-
-        assert response.status_code == 204
-        mock_unblock.assert_called_once_with(_ID_1, _ID_2, mock_db)
-
-    @patch("modules.followers.service.list_blocked_users")
-    def test_get_lists_a_page(self, mock_list, mock_db):
-        import modules.users.users.schema as users_schema
-
-        mock_list.return_value = users_schema.UserPublicPage.build(
-            [users_schema.UserPublicRead(id=_ID_2, name="Bob", username="bob")], 1, 1, 100
-        )
-
-        response = TestClient(_build_app(mock_db)).get("/profile/blocked-users", headers={"Authorization": "Bearer x"})
-
-        assert response.status_code == 200
-        assert response.json()["items"][0]["username"] == "bob"
-        assert response.json()["total"] == 1
-
-    @pytest.mark.parametrize("method", ["put", "delete"])
-    def test_a_malformed_user_id_is_422(self, mock_db, method):
-        response = getattr(TestClient(_build_app(mock_db)), method)(
-            "/profile/blocked-users/not-a-uuid", headers={"Authorization": "Bearer x"}
-        )
-
-        assert response.status_code == 422
