@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { ChevronDown, Heart, LogOut, Search, Settings, Wrench } from '@lucide/vue'
 
 import ThemeToggle from '@/components/ThemeToggle.vue'
+import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import AppLogo from '@/components/AppLogo.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import {
@@ -109,6 +110,7 @@ const profileRoute = computed<RouteLocationRaw>(() =>
           >
             <Wrench class="size-4" aria-hidden="true" />
           </RouterLink>
+          <LocaleSwitcher compact />
           <ThemeToggle />
         </div>
 

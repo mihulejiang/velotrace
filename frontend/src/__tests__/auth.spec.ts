@@ -92,6 +92,21 @@ describe('auth store', () => {
     queryClient.clear()
   })
 
+  it('does not override the demo viewer’s language with the recorded user preference', async () => {
+    vi.stubEnv('VITE_DEMO', 'true')
+    try {
+      localStorage.setItem('velotrace:locale', JSON.stringify('zh-Hans'))
+      vi.mocked(refreshSession).mockResolvedValue(tokenResponse)
+      vi.mocked(fetchCurrentUser).mockResolvedValue(authUser)
+      const auth = useAuthStore()
+      await auth.restoreSession()
+      expect(auth.isAuthenticated).toBe(true)
+      expect(localStorage.getItem('velotrace:locale')).toBe(JSON.stringify('zh-Hans'))
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('returns an MFA-required state without storing tokens', async () => {
     vi.mocked(loginWithPassword).mockResolvedValue({
       next_step: 'mfa',
