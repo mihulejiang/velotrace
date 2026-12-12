@@ -18,9 +18,9 @@ function tile(key: string): MetricTile {
   return { key, labelKey: 'activities.metrics.time', value: '1', unit: null, accent: 'ink' }
 }
 
-function gridClasses(keys: string[]): string[] {
-  tiles.value = keys.map(tile)
-  const wrapper = mount(ActivityMetricsGrid, {
+function mountGrid(metrics: MetricTile[]) {
+  tiles.value = metrics
+  return mount(ActivityMetricsGrid, {
     props: {
       activity: {} as ActivitySummary,
       units: 'metric',
@@ -35,10 +35,26 @@ function gridClasses(keys: string[]): string[] {
     },
     global: { plugins: [i18n] },
   })
-  return wrapper.get('div').classes()
+}
+
+function gridClasses(keys: string[]): string[] {
+  return mountGrid(keys.map(tile)).get('div').classes()
 }
 
 describe('ActivityMetricsGrid', () => {
+  it('gives speed the spare phone column and lets the whole unit wrap in a narrow sidebar', () => {
+    const grid = mountGrid([
+      ...['distance', 'time', 'elevationGain', 'avgPower'].map(tile),
+      { ...tile('avgSpeed'), value: '28.85', unit: 'kmh' },
+      { ...tile('calories'), value: '570', unit: 'kcal' },
+    ])
+    const speed = grid.findAll('[data-slot="metric-pill"]')[4]!
+    expect(speed.classes()).toContain('max-sm:col-span-2')
+    expect(speed.classes()).toContain('[&>p:last-child]:flex-wrap')
+    expect(speed.get('p:last-child').text()).toContain('28.85')
+    expect(speed.get('span').text()).not.toBe('')
+  })
+
   it('sets the four figures under the hero distance two by two on phones, leaving none alone on a row', () => {
     expect(gridClasses(['distance', 'time', 'elevation', 'power', 'speed'])).toContain(
       'max-sm:grid-cols-2',

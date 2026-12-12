@@ -2,18 +2,7 @@
 import { computed } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import {
-  Activity,
-  Bike,
-  Calendar,
-  FolderInput,
-  Gauge,
-  Heart,
-  LogOut,
-  Search,
-  Settings,
-  User,
-} from '@lucide/vue'
+import { Activity, Bike, FolderInput, Heart, LogOut, Settings, User } from '@lucide/vue'
 
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
@@ -49,13 +38,8 @@ const profileRoute = computed<RouteLocationRaw>(() =>
 
 /** Menu groups: each renders as one grouped iOS list. */
 const groups = computed(() => [
-  [{ key: 'search', to: { name: 'search' }, label: t('nav.search'), icon: Search }],
   [
     { key: 'activities', to: { name: 'activities' }, label: t('nav.activities'), icon: Activity },
-    { key: 'summary', to: { name: 'summary' }, label: t('nav.summary'), icon: Calendar },
-    { key: 'training', to: { name: 'training' }, label: t('nav.training'), icon: Gauge },
-  ],
-  [
     { key: 'gears', to: { name: 'gears' }, label: t('nav.gear'), icon: Bike },
     { key: 'health', to: { name: 'health' }, label: t('nav.health'), icon: Heart },
   ],

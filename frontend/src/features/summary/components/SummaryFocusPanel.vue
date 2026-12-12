@@ -7,7 +7,6 @@ import type { SummaryBreakdownRow, SummaryViewType } from '@/features/summary/ty
 import type { UnitKey } from '@/i18n'
 
 import { Card } from '@/components/ui/card'
-import CountUp from '@/features/summary/components/CountUp.vue'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { averageSpeedKmh, relativeChange } from '@/features/summary/utils/dashboard'
 import { bucketLabel } from '@/features/summary/utils/period'
@@ -118,87 +117,60 @@ const cells = computed(() => {
 </script>
 
 <template>
-  <Card
-    padding="none"
-    class="dash-rise flex min-w-0 flex-col p-5"
-    :style="{ animationDelay: '180ms' }"
-  >
-    <template v-if="row">
-      <div class="flex items-start justify-between gap-3">
-        <p class="text-eyebrow">{{ title }}</p>
-        <span
-          v-if="change !== null && deltaM !== null"
-          class="rounded-md border px-2 py-0.5 text-[11px] font-medium tabular-nums"
-          :class="
-            change >= 0
-              ? 'border-primary/30 bg-primary/10 text-primary'
-              : 'border-(--surface-border) text-muted-foreground'
-          "
-        >
-          {{ t('summary.dash.focus.change') }}
-          {{ deltaM >= 0 ? '+' : '−' }}{{ formatFixed(dist(Math.abs(deltaM)), 2) }}
-          {{ unitLabel(distUnit) }} / {{ change >= 0 ? '+' : '−'
-          }}{{ formatFixed(Math.abs(change) * 100, 1) }}%
-        </span>
-      </div>
+  <Card v-if="row" class="flex min-w-0 flex-col gap-3 sm:p-4">
+    <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <h2 class="text-item-title">{{ title }}</h2>
+      <span
+        v-if="change !== null && deltaM !== null"
+        class="text-xs font-medium tabular-nums"
+        :class="change >= 0 ? 'text-primary' : 'text-muted-foreground'"
+      >
+        {{ t('summary.dash.focus.change') }}
+        {{ deltaM >= 0 ? '+' : '−' }}{{ formatFixed(dist(Math.abs(deltaM)), 2) }}
+        {{ unitLabel(distUnit) }} / {{ change >= 0 ? '+' : '−'
+        }}{{ formatFixed(Math.abs(change) * 100, 1) }}%
+      </span>
+    </div>
 
-      <p class="mt-4 flex items-baseline gap-2">
-        <CountUp :value="dist(row.totalDistance)" :digits="2" class="text-hero" />
+    <div aria-live="polite">
+      <p class="flex flex-wrap items-baseline gap-2">
+        <span class="text-kpi">{{ formatFixed(dist(row.totalDistance), 2) }}</span>
         <span class="text-unit">{{ unitLabel(distUnit) }}</span>
       </p>
-      <p class="mt-2 text-hint">{{ sentence }}</p>
+      <p class="mt-1 text-hint">{{ sentence }}</p>
+    </div>
 
-      <div class="mt-4 mb-5 flex flex-col gap-2 text-[11px] text-muted-foreground">
-        <div class="grid grid-cols-[2.5rem_1fr_3.5rem] items-center gap-2">
-          <span class="truncate">{{ label(row) }}</span>
-          <span class="h-1.5 overflow-hidden rounded-full bg-foreground/8">
-            <span
-              class="block h-full rounded-full bg-linear-to-r from-primary/50 to-primary transition-[width] duration-700"
-              :style="{ width: `${bars.now}%` }"
-            />
-          </span>
-          <span class="text-end font-medium text-primary tabular-nums">{{
-            formatFixed(dist(row.totalDistance), 2)
+    <div v-if="prev" class="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 text-hint">
+      <span>{{ label(row) }}</span>
+      <span class="h-1.5 overflow-hidden rounded-full bg-muted">
+        <span
+          class="block h-full rounded-full bg-primary transition-[width] duration-200 motion-reduce:transition-none"
+          :style="{ width: `${bars.now}%` }"
+        />
+      </span>
+      <span class="text-end font-medium text-primary tabular-nums">{{
+        formatFixed(dist(row.totalDistance), 2)
+      }}</span>
+      <span>{{ label(prev) }}</span>
+      <span class="h-1.5 overflow-hidden rounded-full bg-muted">
+        <span
+          class="block h-full rounded-full bg-foreground/30 transition-[width] duration-200 motion-reduce:transition-none"
+          :style="{ width: `${bars.before}%` }"
+        />
+      </span>
+      <span class="text-end tabular-nums">{{ formatFixed(dist(prev.totalDistance), 2) }}</span>
+    </div>
+
+    <dl class="mt-auto grid grid-cols-2 gap-2 border-t pt-3 sm:grid-cols-4 lg:grid-cols-2">
+      <div v-for="cell in cells" :key="cell.key" class="flex flex-col">
+        <dt class="text-hint">{{ t(`summary.dash.focus.cell.${cell.key}`) }}</dt>
+        <dd class="flex flex-wrap items-baseline gap-x-1">
+          <span class="text-metric font-medium">{{ formatFixed(cell.value, cell.digits) }}</span>
+          <span class="text-unit">{{
+            cell.unit ? unitLabel(cell.unit) : t('summary.dash.timesUnit', cell.value)
           }}</span>
-        </div>
-        <div v-if="prev" class="grid grid-cols-[2.5rem_1fr_3.5rem] items-center gap-2">
-          <span class="truncate">{{ label(prev) }}</span>
-          <span class="h-1.5 overflow-hidden rounded-full bg-foreground/8">
-            <span
-              class="block h-full rounded-full bg-foreground/30 transition-[width] duration-700"
-              :style="{ width: `${bars.before}%` }"
-            />
-          </span>
-          <span class="text-end tabular-nums">{{ formatFixed(dist(prev.totalDistance), 2) }}</span>
-        </div>
+        </dd>
       </div>
-
-      <div
-        class="mt-auto grid grid-cols-2 overflow-hidden rounded-xl border border-(--surface-border) bg-foreground/[0.02]"
-      >
-        <div
-          v-for="(cell, i) in cells"
-          :key="cell.key"
-          class="flex flex-col gap-1 px-3.5 py-3"
-          :class="[
-            i % 2 === 0 && 'border-e border-(--surface-border)',
-            i < 2 && 'border-b border-(--surface-border)',
-          ]"
-        >
-          <p class="text-[11px] text-muted-foreground">
-            {{ t(`summary.dash.focus.cell.${cell.key}`) }}
-          </p>
-          <p class="flex items-baseline gap-1">
-            <CountUp
-              :value="cell.value"
-              :digits="cell.digits"
-              class="text-[20px] font-semibold tracking-tight"
-            />
-            <span v-if="cell.unit" class="text-unit">{{ unitLabel(cell.unit) }}</span>
-            <span v-else class="text-unit">{{ t('summary.dash.timesUnit') }}</span>
-          </p>
-        </div>
-      </div>
-    </template>
+    </dl>
   </Card>
 </template>

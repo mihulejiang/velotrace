@@ -3,7 +3,6 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { Trophy } from '@lucide/vue'
 
 import type { Units } from '@/features/activities/utils/format'
 import type { PersonalRecord } from '@/features/training/types'
@@ -26,7 +25,7 @@ import { durationParts } from '@/features/training/utils/trainingCharts'
 const props = defineProps<{ units: Units }>()
 
 const { t, locale } = useI18n()
-const { formatMetric } = useUnitFormat()
+const { formatMetric, withUnit } = useUnitFormat()
 
 /** The power durations shown as records, in seconds. */
 const POWER_RECORDS = [5, 60, 300, 1200]
@@ -93,7 +92,7 @@ const tiles = computed<Tile[]>(() => {
       out.push({
         key: `power-${seconds}`,
         label: t('training.records.power', { duration: durationLabel(seconds) }),
-        value: `${point.watts} W`,
+        value: withUnit(point.watts.toLocaleString(locale.value), 'w'),
         record: {
           activityId: point.activityId,
           name: point.name,
@@ -108,13 +107,10 @@ const tiles = computed<Tile[]>(() => {
 </script>
 
 <template>
-  <Card class="flex flex-col gap-3">
-    <div class="flex items-center gap-2">
-      <Trophy class="size-4 text-goal" aria-hidden="true" />
-      <h2 class="text-item-title">{{ t('training.records.title') }}</h2>
-    </div>
+  <Card class="flex min-w-0 flex-col gap-3">
+    <h2 class="text-section-heading">{{ t('training.records.title') }}</h2>
     <div
-      v-if="records.isPending.value"
+      v-if="records.isPending.value || curve.isPending.value"
       class="grid grid-cols-2 gap-3 sm:grid-cols-4"
       aria-busy="true"
     >
@@ -131,19 +127,23 @@ const tiles = computed<Tile[]>(() => {
       </template>
     </ErrorState>
     <p v-else-if="tiles.length === 0" class="text-hint">{{ t('training.records.empty') }}</p>
-    <ul v-else class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <li
-        v-for="tile in tiles"
-        :key="tile.key"
-        class="flex min-w-0 flex-col gap-0.5 rounded-lg border border-border px-3 py-2"
-      >
-        <span class="text-caption">{{ tile.label }}</span>
-        <span class="text-lg font-semibold tabular-nums text-foreground">{{ tile.value }}</span>
+    <ul
+      v-else
+      class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4 xl:grid-flow-col xl:auto-cols-fr xl:grid-cols-none"
+    >
+      <li v-for="tile in tiles" :key="tile.key" class="min-w-0">
         <RouterLink
           :to="{ name: 'activity', params: { id: tile.record.activityId } }"
-          class="truncate text-hint hover:underline"
+          class="group flex min-w-0 flex-col gap-0.5 rounded-input focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {{ tile.record.name }} · {{ formatMediumDate(tile.record.date, locale, 'UTC') }}
+          <span class="text-hint">{{ tile.label }}</span>
+          <span class="text-metric font-medium text-foreground group-hover:underline">{{
+            tile.value
+          }}</span>
+          <span v-if="tile.record.name" class="truncate text-hint">{{ tile.record.name }}</span>
+          <span class="text-hint tabular-nums">{{
+            formatMediumDate(tile.record.date, locale, 'UTC')
+          }}</span>
         </RouterLink>
       </li>
     </ul>

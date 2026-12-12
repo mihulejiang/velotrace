@@ -118,7 +118,7 @@ export function gradeStops(points: readonly AlignedTrackPoint[]): GradeStop[] {
  * @returns The nearest point's index, or `null` when none is close enough.
  */
 export function nearestProjectedIndex(
-  projected: readonly { x: number; y: number }[],
+  projected: readonly ({ x: number; y: number } | null)[],
   x: number,
   y: number,
   maxDistancePx: number,
@@ -126,7 +126,8 @@ export function nearestProjectedIndex(
   let best: number | null = null
   let bestDist = maxDistancePx * maxDistancePx
   for (let i = 0; i < projected.length; i += 1) {
-    const p = projected[i]!
+    const p = projected[i]
+    if (!p) continue
     const d = (p.x - x) ** 2 + (p.y - y) ** 2
     if (d <= bestDist) {
       bestDist = d

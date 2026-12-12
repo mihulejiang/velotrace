@@ -6,18 +6,11 @@ import { useQuery } from '@tanstack/vue-query'
 import { storeToRefs } from 'pinia'
 import {
   Activity as ActivityIcon,
-  ArrowDown,
-  ArrowUp,
-  Calendar,
-  CalendarDays,
-  CalendarRange,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Infinity as InfinityIcon,
   Clapperboard,
 } from '@lucide/vue'
-import type { LucideIcon } from '@lucide/vue'
 
 import {
   fetchUserActivitiesPage,
@@ -31,6 +24,7 @@ import { useAuthStore } from '@/features/auth/stores/auth'
 import type { ActivitySummaryParams } from '@/features/summary/services/summary'
 import type { SummaryViewType } from '@/features/summary/types'
 
+import ActivitySortPicker from '@/features/activities/components/ActivitySortPicker.vue'
 import ActivityListItem from '@/features/activities/components/ActivityListItem.vue'
 import {
   ACTIVITY_METRIC_COLUMNS,
@@ -41,6 +35,7 @@ import SummaryBreakdownTable from '@/features/summary/components/SummaryBreakdow
 import SummaryEddingtonCard from '@/features/summary/components/SummaryEddingtonCard.vue'
 import SummaryFocusPanel from '@/features/summary/components/SummaryFocusPanel.vue'
 import SummaryHero from '@/features/summary/components/SummaryHero.vue'
+import SummaryPeriodStats from '@/features/summary/components/SummaryPeriodStats.vue'
 import SummaryRideHighlights from '@/features/summary/components/SummaryRideHighlights.vue'
 import SummaryTrendPanel from '@/features/summary/components/SummaryTrendPanel.vue'
 import SummaryTypeBreakdownTable from '@/features/summary/components/SummaryTypeBreakdownTable.vue'
@@ -52,7 +47,7 @@ import { ErrorState } from '@/components/ui/error-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ListPanel } from '@/components/ui/list-panel'
-import { Select } from '@/components/ui/select'
+import TypePicker from '@/components/ui/select/TypePicker.vue'
 import { Segmented } from '@/components/ui/segmented'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
@@ -102,12 +97,11 @@ const firstDayOfWeek = computed(() => currentUser.value?.firstDayOfWeek ?? 'mond
 const VIEW_TYPE_OPTIONS: ReadonlyArray<{
   value: SummaryViewType
   labelKey: string
-  icon: LucideIcon
 }> = [
-  { value: 'week', labelKey: 'summary.viewType.week', icon: CalendarDays },
-  { value: 'month', labelKey: 'summary.viewType.month', icon: Calendar },
-  { value: 'year', labelKey: 'summary.viewType.year', icon: CalendarRange },
-  { value: 'lifetime', labelKey: 'summary.viewType.lifetime', icon: InfinityIcon },
+  { value: 'week', labelKey: 'summary.viewType.week' },
+  { value: 'month', labelKey: 'summary.viewType.month' },
+  { value: 'year', labelKey: 'summary.viewType.year' },
+  { value: 'lifetime', labelKey: 'summary.viewType.lifetime' },
 ]
 
 /** Parses the `viewType` query param, falling back to `'week'` for unknown/missing values. */
@@ -132,7 +126,7 @@ function parseYearParam(value: unknown, maxYear: number): number {
 const viewType = ref<SummaryViewType>(parseViewTypeParam(route.query.viewType))
 
 const viewTypeOptions = computed(() =>
-  VIEW_TYPE_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey), icon: o.icon })),
+  VIEW_TYPE_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) })),
 )
 
 // Period anchors per view type. Native pickers can be cleared, so each value is
@@ -434,7 +428,7 @@ const { totalPages: listTotalPages, reset: resetPage } = useListPagination(
   recordsPerPage,
 )
 
-const isListPending = computed(() => listQuery.isPending.value)
+const isListPending = computed(() => listQuery.isPending.value || listQuery.isPlaceholderData.value)
 const isListError = computed(() => listQuery.isError.value)
 const isListEmpty = computed(
   () => !isListPending.value && !isListError.value && activities.value.length === 0,
@@ -442,11 +436,6 @@ const isListEmpty = computed(
 
 // Any change to the period, type, or sort changes the result set: restart at page 1.
 watch([activityFilters, sortBy, sortOrder], resetPage)
-
-/** Flips the activities sort direction. */
-function toggleSortOrder(): void {
-  sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
-}
 
 function refetchSummary(): void {
   void summaryQuery.refetch()
@@ -458,10 +447,10 @@ function refetchList(): void {
 </script>
 
 <template>
-  <section class="flex flex-col gap-3">
-    <header class="flex flex-wrap items-end justify-between gap-3">
+  <section class="flex min-w-0 flex-col gap-4">
+    <header class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-page-title">{{ t('summary.title') }}</h1>
-      <Button as-child variant="outline" size="sm" class="rounded-full">
+      <Button as-child variant="outline" size="sm">
         <RouterLink
           :to="
             viewType === 'year'
@@ -475,22 +464,25 @@ function refetchList(): void {
       </Button>
     </header>
 
-    <!-- Sticky glass toolbar: period granularity, navigation and ride-type filter. -->
     <div
-      class="glass sticky top-[calc(env(safe-area-inset-top)+0.5rem)] z-30 lg:top-16 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3 py-2"
+      class="glass sticky top-[calc(env(safe-area-inset-top)+0.5rem)] z-30 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-card p-2 lg:top-[4.25rem]"
     >
       <Segmented
         v-model="viewType"
         :options="viewTypeOptions"
         :label="t('summary.viewType.label')"
+        class="max-w-full overflow-x-auto bg-muted/60 [&>button]:h-8"
         size="sm"
       />
 
-      <div v-if="showPeriodNav" class="flex items-center gap-1">
+      <div
+        v-if="showPeriodNav"
+        class="flex flex-wrap items-center gap-1 max-md:order-last max-md:w-full max-md:justify-between"
+      >
         <Button
           variant="ghost"
           size="icon"
-          class="size-8 rounded-full"
+          class="size-9"
           :disabled="isAtEarliestPeriod"
           :aria-label="t('summary.period.previous')"
           @click="goPrevious"
@@ -504,7 +496,7 @@ function refetchList(): void {
           v-model="weekAnchor"
           type="date"
           :max="maxWeekAnchor"
-          class="h-8 w-40 bg-transparent"
+          class="h-9 w-44 min-w-0 bg-transparent max-md:flex-1 dark:scheme-dark"
           :aria-label="t('summary.period.picker')"
         />
         <Input
@@ -513,7 +505,7 @@ function refetchList(): void {
           v-model="month"
           type="month"
           :max="maxMonth"
-          class="h-8 w-40 bg-transparent"
+          class="h-9 w-52 min-w-0 bg-transparent max-md:flex-1 dark:scheme-dark"
           :aria-label="t('summary.period.picker')"
         />
         <Input
@@ -523,35 +515,33 @@ function refetchList(): void {
           type="number"
           min="1900"
           :max="thisYear"
-          class="h-8 w-24 bg-transparent"
+          class="h-9 w-24 bg-transparent max-md:flex-1"
           :aria-label="t('summary.period.picker')"
         />
         <Button
           variant="ghost"
           size="icon"
-          class="size-8 rounded-full"
+          class="size-9"
           :disabled="isAtLatestPeriod"
           :aria-label="t('summary.period.next')"
           @click="goNext"
         >
           <ChevronRight class="size-4" aria-hidden="true" />
         </Button>
-        <span v-if="viewType === 'week'" class="ms-1 hidden text-hint tabular-nums md:inline">{{
+        <span v-if="viewType === 'week'" class="ms-1 hidden text-hint tabular-nums xl:inline">{{
           weekRangeLabel
         }}</span>
       </div>
 
-      <Select
-        id="summary-type-filter"
-        v-model="typeFilter"
-        class="ms-auto h-8 w-auto bg-transparent text-xs"
-        :aria-label="t('summary.filters.type')"
-      >
-        <option value="">{{ t('summary.filters.allTypes') }}</option>
-        <option v-for="code in typeOptions" :key="code" :value="code">
-          {{ t(presentActivityType(code).labelKey) }}
-        </option>
-      </Select>
+      <div class="ms-auto min-w-0 [&_button]:h-9 [&_button]:text-meta">
+        <TypePicker
+          v-model="typeFilter"
+          :options="typeOptions"
+          :option-label="(code) => t(presentActivityType(code).labelKey)"
+          :label="t('summary.filters.type')"
+          :all-label="t('summary.filters.allTypes')"
+        />
+      </div>
     </div>
 
     <!-- Summary error / loading / content. -->
@@ -567,14 +557,22 @@ function refetchList(): void {
       </ErrorState>
     </Card>
 
-    <div v-else-if="isSummaryPending" class="flex flex-col gap-3" aria-busy="true">
-      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.55fr_repeat(4,minmax(0,1fr))]">
-        <Card v-for="n in 5" :key="n" class="flex min-h-[150px] flex-col gap-2">
-          <Skeleton class="h-3 w-16" />
+    <div v-else-if="isSummaryPending" class="flex flex-col gap-4" aria-busy="true">
+      <Card
+        padding="none"
+        class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-[1.5fr_repeat(4,minmax(0,1fr))]"
+      >
+        <div
+          v-for="n in 5"
+          :key="n"
+          class="flex min-w-0 flex-col gap-2 p-3 sm:p-4"
+          :class="n === 1 && 'col-span-full lg:col-span-1'"
+        >
+          <Skeleton class="h-4 w-16" />
           <Skeleton class="h-7 w-24" />
-          <Skeleton class="h-7 w-full" />
-        </Card>
-      </div>
+          <Skeleton class="h-4 w-3/4" />
+        </div>
+      </Card>
       <Card class="flex flex-col gap-3">
         <Skeleton class="h-4 w-28" />
         <Skeleton v-for="n in 4" :key="n" class="h-5 w-full" />
@@ -585,16 +583,29 @@ function refetchList(): void {
       <SummaryHero
         :totals="summary.totals"
         :previous="previousTotals"
-        :rows="summary.breakdown"
         :view-type="viewType"
         :units="units"
         :activities="perfActivities"
         :elapsed-days="periodDays"
       />
+      <SummaryPeriodStats
+        v-if="
+          (viewType === 'week' || viewType === 'month') &&
+          activityRange.startDate &&
+          activityRange.endDate &&
+          summary.totals.activityCount > 0 &&
+          !isPerfTruncated &&
+          perfActivities.length === summary.totals.activityCount
+        "
+        :activities="perfActivities"
+        :start="activityRange.startDate"
+        :end="activityRange.endDate"
+        :units="units"
+      />
       <!-- A trend needs at least two ridden buckets (a lifetime of one year is a single bar). -->
       <div
         v-if="summary.breakdown.filter((r) => r.totalDistance > 0).length >= 2"
-        class="grid gap-3 lg:grid-cols-3"
+        class="grid gap-4 lg:grid-cols-3"
       >
         <SummaryTrendPanel
           v-model:focus="focusIndex"
@@ -624,14 +635,14 @@ function refetchList(): void {
         }}
       </p>
       <SummaryRideHighlights
-        v-if="perfActivities.length > 0"
+        v-if="perfActivities.length >= 2"
         :activities="perfActivities"
         :units="units"
       />
       <!-- All-time view: the Eddington number is a lifetime score. -->
       <SummaryEddingtonCard v-if="viewType === 'lifetime'" :type="selectedType" :units="units" />
       <SummaryYearCalendar
-        v-if="viewType === 'year'"
+        v-if="viewType === 'year' && summary.daily.length > 0"
         :year="year"
         :daily="summary.daily"
         :units="units"
@@ -650,12 +661,12 @@ function refetchList(): void {
       />
       <button
         type="button"
-        class="inline-flex items-center gap-1.5 self-start rounded-full px-2 py-1 text-meta text-muted-foreground transition-colors hover:text-foreground"
+        class="inline-flex min-h-9 items-center gap-1.5 self-start rounded-input px-2 text-meta font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         :aria-expanded="showDetails"
         @click="showDetails = !showDetails"
       >
         <ChevronDown
-          class="size-4 transition-transform duration-300"
+          class="size-4 transition-transform duration-200 motion-reduce:transition-none"
           :class="showDetails && 'rotate-180'"
           aria-hidden="true"
         />
@@ -673,8 +684,6 @@ function refetchList(): void {
 
     <!-- Activities recorded in the selected period (hidden for lifetime). -->
     <section v-if="showActivities" class="flex flex-col gap-3">
-      <h2 class="text-item-title">{{ t('summary.activities.title') }}</h2>
-
       <ListPanel
         v-model:page="page"
         :is-loading="isListPending"
@@ -688,40 +697,19 @@ function refetchList(): void {
         @retry="refetchList"
       >
         <template #header>
-          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <p class="text-hint">{{ t('activities.list.resultCount', { count: totalCount }) }}</p>
-            <div class="flex items-center gap-2">
-              <Label for="summary-activity-sort" class="sr-only">{{
-                t('activities.list.sort.label')
-              }}</Label>
-              <Select
-                id="summary-activity-sort"
-                v-model="sortBy"
-                class="h-9 w-auto"
-                :aria-label="t('activities.list.sort.label')"
-              >
-                <option
-                  v-for="option in SUMMARY_ACTIVITY_SORT_OPTIONS"
-                  :key="option.value"
-                  :value="option.value"
-                >
-                  {{ t(option.labelKey) }}
-                </option>
-              </Select>
-              <Button
-                variant="outline"
-                size="icon"
-                :aria-label="
-                  sortOrder === 'desc'
-                    ? t('activities.list.sort.descending')
-                    : t('activities.list.sort.ascending')
-                "
-                @click="toggleSortOrder"
-              >
-                <ArrowDown v-if="sortOrder === 'desc'" class="size-4" aria-hidden="true" />
-                <ArrowUp v-else class="size-4" aria-hidden="true" />
-              </Button>
-            </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-4">
+            <h2 class="text-item-title">
+              {{
+                isListPending || isListError
+                  ? t('summary.activities.title')
+                  : t('summary.dash.rides.title', { n: totalCount })
+              }}
+            </h2>
+            <ActivitySortPicker
+              v-model:sort-by="sortBy"
+              v-model:order="sortOrder"
+              :options="SUMMARY_ACTIVITY_SORT_OPTIONS"
+            />
           </div>
         </template>
 

@@ -2,8 +2,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import { useQuery } from '@tanstack/vue-query'
-import { Zap } from '@lucide/vue'
+import { keepPreviousData, useQuery } from '@tanstack/vue-query'
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -34,6 +33,7 @@ const query = useQuery({
   queryKey: computed(() => queryKeys.activities.powerCurve({ startDate: startDate.value })),
   queryFn: ({ signal }) => fetchPowerCurve({ startDate: startDate.value }, signal),
   staleTime: 5 * 60_000,
+  placeholderData: keepPreviousData,
 })
 const points = computed(() => query.data.value?.points ?? [])
 
@@ -44,20 +44,15 @@ function durationLabel(seconds: number): string {
 </script>
 
 <template>
-  <Card class="flex flex-col gap-4">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div class="flex min-w-0 flex-col gap-1">
-        <div class="flex items-center gap-2">
-          <Zap class="size-4 text-effort" aria-hidden="true" />
-          <h2 class="text-item-title">{{ t('training.curve.title') }}</h2>
-        </div>
-        <p class="max-w-2xl text-hint">{{ t('training.curve.explain') }}</p>
-      </div>
+  <Card class="flex min-w-0 flex-col gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-section-heading">{{ t('training.curve.title') }}</h2>
       <Segmented
         v-model="curveWindow"
         :options="windowOptions"
-        :label="t('training.window.label')"
+        :label="t('training.curve.window')"
         size="sm"
+        class="ms-auto"
       />
     </div>
 
@@ -74,46 +69,63 @@ function durationLabel(seconds: number): string {
         <Button variant="outline" size="sm" @click="retry">{{ t('training.error.retry') }}</Button>
       </template>
     </ErrorState>
-    <p v-else-if="points.length === 0" class="text-hint">{{ t('training.curve.empty') }}</p>
-    <template v-else>
-      <PowerCurveChart :curves="[points]" />
-      <p class="text-hint">
-        {{
-          t(
-            'training.curve.rides',
-            { n: query.data.value?.ridesWithPower ?? 0 },
-            query.data.value?.ridesWithPower ?? 0,
-          )
-        }}
-      </p>
+    <p
+      v-else-if="points.length === 0"
+      :aria-busy="query.isPlaceholderData.value"
+      class="text-hint transition-opacity aria-busy:opacity-60"
+    >
+      {{ t('training.curve.empty') }}
+    </p>
+    <div
+      v-else
+      :aria-busy="query.isPlaceholderData.value"
+      class="grid min-w-0 items-start gap-4 transition-opacity aria-busy:opacity-60 lg:grid-cols-2"
+    >
+      <div class="flex min-w-0 flex-col gap-3">
+        <p class="text-hint">{{ t('training.curve.explain') }}</p>
+        <PowerCurveChart :curves="[points]" />
+        <p class="text-hint">
+          {{
+            t(
+              'training.curve.rides',
+              { n: query.data.value?.ridesWithPower ?? 0 },
+              query.data.value?.ridesWithPower ?? 0,
+            )
+          }}
+        </p>
+      </div>
       <table class="w-full text-meta">
-        <thead class="text-caption">
-          <tr class="text-left">
+        <thead class="text-hint">
+          <tr class="text-start">
             <th class="py-1 font-normal">{{ t('training.curve.duration') }}</th>
-            <th class="py-1 text-right font-normal">{{ t('training.curve.power') }}</th>
+            <th class="py-1 ps-2 text-end font-normal">{{ t('training.curve.power') }}</th>
             <th class="py-1 ps-4 font-normal">{{ t('training.curve.ride') }}</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-border">
           <tr v-for="point in points" :key="point.durationSeconds">
-            <td class="py-1 tabular-nums">{{ durationLabel(point.durationSeconds) }}</td>
-            <td class="py-1 text-right font-medium tabular-nums text-foreground">
-              {{ point.watts }} W
+            <td class="py-1 whitespace-nowrap tabular-nums">
+              {{ durationLabel(point.durationSeconds) }}
             </td>
-            <td class="max-w-0 truncate py-1 ps-4">
+            <td
+              class="py-1 ps-2 text-end font-medium whitespace-nowrap tabular-nums text-foreground"
+            >
+              {{ point.watts.toLocaleString(locale) }} {{ t('units.w') }}
+            </td>
+            <td class="w-full max-w-0 ps-4">
               <RouterLink
                 :to="{ name: 'activity', params: { id: point.activityId } }"
-                class="text-foreground hover:underline"
+                class="flex min-w-0 flex-col gap-x-2 rounded-input py-1.5 text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-baseline sm:justify-between"
               >
-                {{ point.name }}
+                <span class="truncate">{{ point.name || t('training.curve.ride') }}</span>
+                <span class="shrink-0 text-hint tabular-nums">{{
+                  formatMediumDate(point.date, locale, 'UTC')
+                }}</span>
               </RouterLink>
-              <span class="ms-2 text-caption tabular-nums">{{
-                formatMediumDate(point.date, locale, 'UTC')
-              }}</span>
             </td>
           </tr>
         </tbody>
       </table>
-    </template>
+    </div>
   </Card>
 </template>

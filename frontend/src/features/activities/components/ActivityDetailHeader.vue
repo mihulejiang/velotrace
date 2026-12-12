@@ -189,8 +189,6 @@ const showPrivateNotes = computed(
       </div>
     </div>
 
-    <h1 class="text-page-title">{{ activity.name }}</h1>
-
     <SafeHtml
       v-if="activity.description"
       :source="activity.description"

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { Activity as ActivityIcon, ArrowDown, ArrowUp, ListChecks, Search, X } from '@lucide/vue'
+import { Activity as ActivityIcon, ListChecks, Search, X } from '@lucide/vue'
 
 import type {
   ActivityListFilters,
@@ -11,6 +11,7 @@ import type {
 } from '@/features/activities/services/activities'
 
 import ActivityBulkTypeBar from '@/features/activities/components/ActivityBulkTypeBar.vue'
+import ActivitySortPicker from '@/features/activities/components/ActivitySortPicker.vue'
 import ActivityListItem from '@/features/activities/components/ActivityListItem.vue'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -18,7 +19,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ListPanel } from '@/components/ui/list-panel'
-import { Select } from '@/components/ui/select'
+import TypePicker from '@/components/ui/select/TypePicker.vue'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useRecordsPerPage } from '@/features/config/composables/useRecordsPerPage'
@@ -171,6 +172,10 @@ const gearOptions = computed(() =>
   ),
 )
 
+const gearLabels = computed(
+  () => new Map(gearOptions.value.map((gear) => [gear.id, gear.nickname])),
+)
+
 const listQuery = useUserActivitiesQuery(userId, page, recordsPerPage, filters, sortBy, sortOrder)
 
 /** Activities on the current page. */
@@ -214,11 +219,6 @@ function stopPicking(): void {
 
 // Any change to the filters or sort changes the result set, so restart at page 1.
 watch([filters, sortBy, sortOrder], resetPage)
-
-/** Flips the sort direction between ascending and descending. */
-function toggleSortOrder(): void {
-  sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
-}
 
 function refetch(): void {
   void listQuery.refetch()
@@ -264,15 +264,17 @@ useRouteQueryReplacement(activitiesQueryState)
     </header>
 
     <!--
-      Two-column shell on lg+: a filter rail beside the list. Below lg the rail
+      Two-column shell on xl+: a filter rail beside the list. Below xl the rail
       collapses to the top of the normal flow, so the same controls appear at
       every breakpoint.
     -->
-    <div class="grid gap-3 lg:grid-cols-[18rem_minmax(0,1fr)] lg:items-start">
+    <div class="grid gap-3 xl:grid-cols-[18rem_minmax(0,1fr)] xl:items-start">
       <!-- Controls rail: name search + type + date range filters. -->
-      <aside class="lg:sticky lg:top-[4.25rem]">
-        <Card class="flex flex-col gap-3">
-          <div class="relative">
+      <aside class="xl:sticky xl:top-[4.25rem]">
+        <Card
+          class="grid grid-cols-2 items-end gap-3 sm:grid-cols-[1fr_1fr_2fr] lg:grid-cols-[1.5fr_1fr_1fr_1.8fr] xl:flex xl:flex-col xl:items-stretch"
+        >
+          <div class="relative col-span-full lg:col-span-1">
             <Search
               class="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
@@ -282,7 +284,7 @@ useRouteQueryReplacement(activitiesQueryState)
               type="search"
               :placeholder="t('activities.list.searchPlaceholder')"
               :aria-label="t('activities.list.searchPlaceholder')"
-              class="w-full pl-9 pr-9"
+              class="h-10 w-full pl-9 pr-9"
             />
             <button
               v-if="searchTerm"
@@ -295,48 +297,58 @@ useRouteQueryReplacement(activitiesQueryState)
             </button>
           </div>
 
-          <div class="flex flex-col gap-1.5">
-            <Label for="activity-type-filter">{{ t('activities.list.filters.type') }}</Label>
-            <Select
-              id="activity-type-filter"
+          <Label class="flex min-w-0 flex-col gap-1.5">
+            {{ t('activities.list.filters.type') }}
+            <TypePicker
               v-model="typeFilter"
-              class="w-full"
-              :aria-label="t('activities.list.filters.type')"
-            >
-              <option value="">{{ t('activities.list.filters.allTypes') }}</option>
-              <option v-for="code in typeOptions" :key="code" :value="code">
-                {{ t(presentActivityType(code).labelKey) }}
-              </option>
-            </Select>
-          </div>
+              field
+              :label="t('activities.list.filters.type')"
+              :all-label="t('activities.list.filters.allTypes')"
+              :options="typeOptions"
+              :option-label="(code) => t(presentActivityType(code).labelKey)"
+            />
+          </Label>
 
-          <div class="flex flex-col gap-1.5">
-            <Label for="activity-gear-filter">{{ t('activities.list.filters.gear') }}</Label>
-            <Select
-              id="activity-gear-filter"
+          <Label class="flex min-w-0 flex-col gap-1.5">
+            {{ t('activities.list.filters.gear') }}
+            <TypePicker
               v-model="gearFilter"
-              class="w-full"
-              :aria-label="t('activities.list.filters.gear')"
-            >
-              <option value="">{{ t('activities.list.filters.allGears') }}</option>
-              <option v-for="gear in gearOptions" :key="gear.id" :value="gear.id">
-                {{ gear.nickname }}
-              </option>
-            </Select>
-          </div>
+              field
+              :label="t('activities.list.filters.gear')"
+              :all-label="t('activities.list.filters.allGears')"
+              :options="[...gearLabels.keys()]"
+              :option-label="(id) => gearLabels.get(id) ?? t('activities.list.filters.allGears')"
+            />
+          </Label>
 
-          <div class="grid grid-cols-2 gap-2">
+          <div class="col-span-full grid grid-cols-2 gap-2 sm:col-span-1">
             <div class="flex flex-col gap-1.5">
               <Label for="activity-from-date">{{ t('activities.list.filters.fromDate') }}</Label>
-              <Input id="activity-from-date" v-model="startDate" type="date" class="w-full" />
+              <Input
+                id="activity-from-date"
+                v-model="startDate"
+                type="date"
+                class="h-10 w-full min-w-0 px-1.5 text-sm dark:scheme-dark"
+              />
             </div>
             <div class="flex flex-col gap-1.5">
               <Label for="activity-to-date">{{ t('activities.list.filters.toDate') }}</Label>
-              <Input id="activity-to-date" v-model="endDate" type="date" class="w-full" />
+              <Input
+                id="activity-to-date"
+                v-model="endDate"
+                type="date"
+                class="h-10 w-full min-w-0 px-1.5 text-sm dark:scheme-dark"
+              />
             </div>
           </div>
 
-          <Button v-if="hasActiveFilters" variant="outline" size="sm" @click="clearFilters">
+          <Button
+            v-if="hasActiveFilters"
+            class="col-span-full justify-self-end"
+            variant="outline"
+            size="sm"
+            @click="clearFilters"
+          >
             <X class="size-4" aria-hidden="true" />
             {{ t('activities.list.filters.clear') }}
           </Button>
@@ -357,49 +369,26 @@ useRouteQueryReplacement(activitiesQueryState)
         @retry="refetch"
       >
         <template #header>
-          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-4">
             <p class="text-hint">{{ t('activities.list.resultCount', { count: totalCount }) }}</p>
-            <div class="flex items-center gap-2">
+            <div class="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <Button
                 v-if="!picking"
+                :title="t('activities.bulkType.open')"
+                class="h-10 max-sm:w-10"
                 variant="outline"
                 size="sm"
                 :disabled="activities.length === 0"
                 @click="picking = true"
               >
                 <ListChecks class="size-4" aria-hidden="true" />
-                {{ t('activities.bulkType.open') }}
+                <span class="max-sm:sr-only">{{ t('activities.bulkType.open') }}</span>
               </Button>
-              <Label for="activity-sort" class="sr-only">{{
-                t('activities.list.sort.label')
-              }}</Label>
-              <Select
-                id="activity-sort"
-                v-model="sortBy"
-                class="w-auto"
-                :aria-label="t('activities.list.sort.label')"
-              >
-                <option
-                  v-for="option in ACTIVITY_SORT_OPTIONS"
-                  :key="option.value"
-                  :value="option.value"
-                >
-                  {{ t(option.labelKey) }}
-                </option>
-              </Select>
-              <Button
-                variant="outline"
-                size="icon"
-                :aria-label="
-                  sortOrder === 'desc'
-                    ? t('activities.list.sort.descending')
-                    : t('activities.list.sort.ascending')
-                "
-                @click="toggleSortOrder"
-              >
-                <ArrowDown v-if="sortOrder === 'desc'" class="size-4" aria-hidden="true" />
-                <ArrowUp v-else class="size-4" aria-hidden="true" />
-              </Button>
+              <ActivitySortPicker
+                v-model:sort-by="sortBy"
+                v-model:order="sortOrder"
+                :options="ACTIVITY_SORT_OPTIONS"
+              />
             </div>
           </div>
           <ActivityBulkTypeBar

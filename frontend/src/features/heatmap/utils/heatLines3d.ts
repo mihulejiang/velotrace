@@ -1,7 +1,7 @@
 /**
  * 3D heat traces: the rides are sampled through a fine hexagon grid that counts, per cell,
  * how many different rides passed. Each ride's own track is then split into runs by that
- * count, to be draped on the terrain, coloured and, where ridden often, glowing.
+ * count, preserving ride identity for the raised heat ribbons and their pointer hits.
  */
 
 /** Web Mercator earth radius in metres (EPSG:3857). */
@@ -19,19 +19,12 @@ const MAX_FILL_CELLS = 40
 const MIN_RUN_CELLS = 3
 const SQRT3 = Math.sqrt(3)
 
-/** Colour ramp stops for a trace's level (0..1): violet for rare roads to warm white for the most ridden. */
-export const HEAT_LINE_COLORS: readonly (readonly [number, string])[] = [
-  [0, '#6a5cff'],
-  [0.35, '#d23fa0'],
-  [0.65, '#ff7a3d'],
-  [0.85, '#ffd23f'],
-  [1, '#fff6c8'],
-]
-
 export interface HeatTraceProperties {
+  /** Index in the input rides, preserved through GPS gaps and count changes. */
+  trackIndex: number
   /** Rides that passed here. */
   count: number
-  /** `sqrt(count / maxCount)`: 0..1, what colour and glow follow. */
+  /** `sqrt(count / maxCount)` before the display ramp and distance smoothing. */
   level: number
 }
 
@@ -62,7 +55,7 @@ function project([lng, lat]: readonly [number, number]): [number, number] {
 }
 
 /** Pointy-top hexagon axial coordinates of a projected point (cube rounding). */
-function hexOf(x: number, y: number, size: number): string {
+function hexOf(x: number, y: number, size: number): number {
   const qf = ((SQRT3 / 3) * x - y / 3) / size
   const rf = ((2 / 3) * y) / size
   const sf = -qf - rf
@@ -74,23 +67,22 @@ function hexOf(x: number, y: number, size: number): string {
   const ds = Math.abs(s - sf)
   if (dq > dr && dq > ds) q = -r - s
   else if (dr > ds) r = -q - s
-  return `${q},${r}`
+  // At the finest grid (13), |r| stays below 405,000 across the Mercator latitude range.
+  // Use one exact integer per cell instead of allocating a string for every sample.
+  return q * 2 ** 21 + r
 }
 
 /** A stretch of a ride with no long gap: evenly spaced samples, their cells and distances. */
 interface Piece {
   coords: [number, number][]
-  cells: string[]
+  cells: number[]
   dist: number[]
 }
 
+type Points = readonly (readonly [number, number])[] | Float64Array
+
 /** Samples a ride every `step` Mercator metres, starting a new piece across a gap over `maxGap`. */
-function samplePieces(
-  points: readonly (readonly [number, number])[],
-  size: number,
-  step: number,
-  maxGap: number,
-): Piece[] {
+function samplePieces(points: Points, size: number, step: number, maxGap: number): Piece[] {
   const pieces: Piece[] = []
   let piece: Piece | null = null
   let prev: { ll: readonly [number, number]; xy: [number, number] } | null = null
@@ -99,9 +91,12 @@ function samplePieces(
     piece!.cells.push(hexOf(x, y, size))
     piece!.dist.push(d)
   }
-  for (const ll of points) {
+  for (let i = 0; i < points.length;) {
+    const ll =
+      points instanceof Float64Array ? ([points[i++]!, points[i++]!] as const) : points[i++]!
     const xy = project(ll)
     const len = prev ? Math.hypot(xy[0] - prev.xy[0], xy[1] - prev.xy[1]) : Infinity
+    if (len === 0) continue
     if (!piece || !prev || len > maxGap) {
       piece = { coords: [], cells: [], dist: [] }
       pieces.push(piece)
@@ -121,13 +116,13 @@ function samplePieces(
     }
     prev = { ll, xy }
   }
-  return pieces
+  return pieces.filter((p) => p.coords.length > 1)
 }
 
 /** Splits a piece into runs of equal count; runs shorter than `minRun` take a neighbour's count. */
 function countRuns(
   piece: Piece,
-  counts: ReadonlyMap<string, number>,
+  counts: ReadonlyMap<number, number>,
   minRun: number,
 ): { count: number; start: number; end: number }[] {
   const runs: { count: number; start: number; end: number }[] = []
@@ -137,27 +132,50 @@ function countRuns(
     if (last && last.count === count) last.end = i
     else runs.push({ count, start: i, end: i })
   })
-  const length = (i: number) =>
-    piece.dist[runs[i + 1]?.start ?? runs[i]!.end]! - piece.dist[runs[i]!.start]!
-  for (let i = 0; runs.length > 1 && i < runs.length;) {
-    if (length(i) >= minRun) {
-      i++
+  // Settled runs never get shorter. Only the two neighbours of an absorbed run can now
+  // match, so resolve that boundary and continue instead of rescanning the entire ride.
+  const settled: typeof runs = []
+  for (let i = 0; i < runs.length; i++) {
+    const current = runs[i]!
+    const prev = settled[settled.length - 1]
+    const next = runs[i + 1]
+    const length = piece.dist[next?.start ?? current.end]! - piece.dist[current.start]!
+    if (length >= minRun || (!prev && !next)) {
+      settled.push(current)
       continue
     }
-    // Fold the short run into its longer neighbour, then join neighbours that now match.
-    const into = i === 0 || (i < runs.length - 1 && length(i + 1) > length(i - 1)) ? i + 1 : i - 1
-    if (into > i) runs[into]!.start = runs[i]!.start
-    else runs[into]!.end = runs[i]!.end
-    runs.splice(i, 1)
-    for (let j = runs.length - 1; j > 0; j--) {
-      if (runs[j]!.count === runs[j - 1]!.count) {
-        runs[j - 1]!.end = runs[j]!.end
-        runs.splice(j, 1)
-      }
+    if (next && prev && next.count === prev.count) {
+      next.start = prev.start
+      settled.pop()
+      continue
     }
-    i = 0
+    const prevLength = prev ? piece.dist[current.start]! - piece.dist[prev.start]! : -1
+    const nextLength = next
+      ? piece.dist[runs[i + 2]?.start ?? next.end]! - piece.dist[next.start]!
+      : -1
+    if (next && nextLength > prevLength) next.start = current.start
+    else prev!.end = current.end
   }
-  return runs
+  return settled
+}
+
+// Retain every run boundary and at least one interior sample of a tiny closed loop.
+// Traversed length bounds the error even on switchbacks, independent of latitude.
+function drawingPoints(piece: Piece, start: number, end: number, spacing: number) {
+  if (spacing === 0 || end - start < 2) return piece.coords.slice(start, end + 1)
+  const result = [piece.coords[start]!]
+  let last = start
+  for (let i = start + 1; i < end; i++) {
+    if (piece.dist[i]! - piece.dist[last]! < spacing) continue
+    const point = piece.coords[i]!
+    const previous = piece.coords[last]!
+    if (point[0] === previous[0] && point[1] === previous[1]) continue
+    result.push(point)
+    last = i
+  }
+  if (result.length === 1) result.push(piece.coords[start + 1]!)
+  result.push(piece.coords[end]!)
+  return result
 }
 
 /**
@@ -167,22 +185,26 @@ function countRuns(
  *
  * @param tracks - Each ride's ordered `[lng, lat]` points.
  * @param level - Grid level from {@link heatGridLevel}.
+ * @param compact - Thin sub-pixel samples after counting, except at the finest grid.
  * @returns Trace runs and the highest count.
  */
 export function buildHeatTraces(
-  tracks: readonly (readonly (readonly [number, number])[])[],
+  tracks: readonly Points[],
   level: number,
+  compact = false,
 ): HeatTraces {
   const width = (CELL_PIXELS * METERS_PER_PIXEL_Z0) / 2 ** level
+  const spacing = compact && level < MAX_ZOOM_LEVEL ? (width / CELL_PIXELS) * 0.45 : 0
   // Hexagon "size" is the centre-to-corner radius; a pointy-top hexagon is √3·size wide.
   const size = width / SQRT3
   const rides = tracks.map((points) =>
     samplePieces(points, size, width / 2, width * MAX_FILL_CELLS),
   )
 
-  const counts = new Map<string, number>()
+  const counts = new Map<number, number>()
   for (const pieces of rides) {
-    const seen = new Set(pieces.flatMap((p) => p.cells))
+    const seen = new Set<number>()
+    for (const piece of pieces) for (const cell of piece.cells) seen.add(cell)
     for (const cell of seen) counts.set(cell, (counts.get(cell) ?? 0) + 1)
   }
   let maxCount = 0
@@ -190,19 +212,23 @@ export function buildHeatTraces(
   const levelOf = (count: number) => Math.sqrt(count / maxCount)
 
   const lines: HeatTraces['lines']['features'] = []
-  for (const piece of rides.flat()) {
-    if (piece.coords.length < 2) continue
-    const runs = countRuns(piece, counts, width * MIN_RUN_CELLS)
-    runs.forEach((run, i) => {
-      // Each run ends on the next one's first sample, so the trace stays joined.
-      const end = i < runs.length - 1 ? run.end + 1 : run.end
-      lines.push({
-        type: 'Feature',
-        properties: { count: run.count, level: levelOf(run.count) },
-        geometry: { type: 'LineString', coordinates: piece.coords.slice(run.start, end + 1) },
+  rides.forEach((pieces, trackIndex) => {
+    for (const piece of pieces) {
+      const runs = countRuns(piece, counts, width * MIN_RUN_CELLS)
+      runs.forEach((run, i) => {
+        // Each run ends on the next one's first sample, so the trace stays joined.
+        const end = i < runs.length - 1 ? run.end + 1 : run.end
+        lines.push({
+          type: 'Feature',
+          properties: { trackIndex, count: run.count, level: levelOf(run.count) },
+          geometry: {
+            type: 'LineString',
+            coordinates: drawingPoints(piece, run.start, end, spacing),
+          },
+        })
       })
-    })
-  }
+    }
+  })
 
   return {
     lines: { type: 'FeatureCollection', features: lines },

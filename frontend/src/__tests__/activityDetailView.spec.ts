@@ -34,21 +34,28 @@ vi.mock('@/features/auth/composables/useCurrentUser', () => ({
   useCurrentUser: () => ({ data: ref(currentUser.current) }),
 }))
 
+const passthrough = { template: '<div><slot /></div>' }
 const DETAIL_STUBS = {
+  DropdownMenu: passthrough,
+  DropdownMenuTrigger: passthrough,
+  DropdownMenuContent: passthrough,
+  DropdownMenuItem: {
+    template: '<button type="button" @click="$emit(\'select\')"><slot /></button>',
+  },
   ActivityDetailHeader: { template: '<div />' },
-  ActivityGallery: { template: '<div />' },
+  ActivityGallery: { template: '<div class="ride-gallery" />' },
   ActivityGearCard: { template: '<div />' },
   ActivityGradeCard: { template: '<div />' },
   ActivityHrZones: { template: '<div />' },
   ActivityLapsTable: { template: '<div />' },
-  ActivityMetricsGrid: { template: '<div />' },
+  ActivityMetricsGrid: { template: '<div class="metrics" />' },
   ActivityElevationProfile: { template: '<div />' },
   ActivityPowerZones: { template: '<div />' },
   ActivityTrainingCard: { template: '<div />' },
   ActivityPrivacyAlerts: { template: '<div />' },
   ActivitySegmentStrip: { template: '<div />' },
   ActivityStreamChart: { template: '<div />' },
-  ActivityTrackAnalysis: { template: '<div />' },
+  ActivityTrackAnalysis: { template: '<div class="analysis" />' },
   ActivityWorkoutSets: { template: '<div />' },
 }
 
@@ -88,6 +95,65 @@ describe('ActivityDetailView', () => {
       expect(apiFetch).not.toHaveBeenCalled()
     },
   )
+
+  it('separates overview and analysis, and reuses the map when leaving replay', async () => {
+    const id = activityUuid(22)
+    route.params = { id }
+    currentUser.current = { id: userUuid(7) }
+    vi.mocked(apiFetch).mockImplementation(async (path) => {
+      if (path === `/activities/${id}/detail`)
+        return {
+          activity: {
+            id,
+            user_id: userUuid(7),
+            name: 'Hill climb',
+            activity_type: 'ride',
+            distance: 20000,
+            version: 1,
+            visibility: 'public',
+          },
+          owner: null,
+          laps: { items: [], next: null },
+          sets: { items: [], next: null },
+          workout_steps: { items: [], next: null },
+        }
+      if (path.startsWith(`/activities/${id}/streams`))
+        return {
+          items: [
+            {
+              id: activityUuid(61),
+              stream_type: 'map',
+              stream_waypoints: [
+                { lat: 31.23, lon: 121.47 },
+                { lat: 31.24, lon: 121.48 },
+              ],
+              zone_percentages: null,
+            },
+          ],
+          next: null,
+        }
+      return { items: [], next: null }
+    })
+    const wrapper = await mountView(DETAIL_STUBS)
+    expect(wrapper.find('.metrics').exists()).toBe(true)
+    expect(wrapper.find('.analysis').exists()).toBe(false)
+    const map = wrapper.get('.ride-gallery').element
+    const analysis = wrapper
+      .findAll('[role=tab]')
+      .find((b) => b.text() === i18n.global.t('activities.track.tabAnalysis'))!
+    await analysis.trigger('mousedown', { button: 0 })
+    await flushPromises()
+    expect(wrapper.find('.analysis').exists()).toBe(true)
+    await wrapper.get('button[aria-haspopup="dialog"]').trigger('click')
+    expect(document.querySelector('[role=dialog] .ride-gallery')).toBe(map)
+    expect(map.getAttribute('replay')).toBe('true')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(document.querySelector('[role=dialog]')).toBeNull()
+    expect(wrapper.get('.ride-gallery').element).toBe(map)
+    expect(wrapper.find('.analysis').exists()).toBe(true)
+    wrapper.unmount()
+  })
 
   it('exposes a cold-start VeloCut button in desktop mode when VeloCut is installed but not running', async () => {
     const id = activityUuid(4)
@@ -289,6 +355,7 @@ describe('ActivityDetailView', () => {
 
     const wrapper = await mountView(DETAIL_STUBS)
     expect(wrapper.text()).not.toContain(i18n.global.t('activities.replayInVeloRealm'))
+    expect(wrapper.find('button[aria-haspopup="dialog"]').exists()).toBe(false)
   })
 })
 

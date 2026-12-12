@@ -235,7 +235,7 @@ describe('createMapLibreMapProvider', () => {
     expect(mapState.instances).toHaveLength(1)
     const map = mapState.instances[0]!
     expect(map.options.transformRequest).toBe(transformTileRequest)
-    expect(map.options.cooperativeGestures).toBe(true)
+    expect(map.options.cooperativeGestures).toBe(false)
     expect(map.addControl).toHaveBeenCalledTimes(2)
 
     map.styleLoadHandlers.forEach((fn) => fn())

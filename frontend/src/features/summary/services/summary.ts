@@ -99,6 +99,8 @@ export function mapActivitySummary(
     ...mapTotals(row),
     bucket: bucketOf(viewType, row),
   }))
+  // The lifetime endpoint returns newest first. Trends and comparison rows use chronological order.
+  if (viewType === 'lifetime') breakdown.sort((a, b) => a.bucket - b.bucket)
   const rawDaily = viewType === 'year' ? ((dto as Schemas['YearlySummaryRead']).daily ?? []) : []
   const daily: SummaryDailyRow[] = rawDaily.map((row) => ({
     ...mapTotals(row),

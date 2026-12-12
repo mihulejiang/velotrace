@@ -17,7 +17,14 @@ import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 import type { GeoPoint } from '@/composables/useMapProvider'
-import type { Units } from '@/features/activities/utils/format'
+import type { RideMapView } from '@/utils/rideMapView'
+import { useUnitFormat } from '@/composables/useUnitFormat'
+import {
+  formatDistance,
+  formatElevation,
+  formatSpeed,
+  type Units,
+} from '@/features/activities/utils/format'
 import type { AlignedTrackPoint, TrackColorMode } from '@/features/activities/utils/trackTelemetry'
 
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
@@ -27,14 +34,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { elevationSamples, RideElevation } from '@/utils/rideRibbon/elevation'
 import { themeColor } from '@/lib/themeColor'
 import {
   applyTerrain,
   BASEMAP_PRESETS,
-  buildMapLibreStyle,
+  buildRideMapStyle,
   coordinateBounds,
   collapseCompactAttribution,
-  cooperativeGestureLocale,
   loadMapLibre,
   type BasemapId,
 } from '@/features/activities/utils/map3d'
@@ -67,6 +74,10 @@ const props = withDefaults(
     units?: Units
     /** Interactive pan/zoom/animation controls. */
     interactive?: boolean
+    /** Play this ride in the expanded map and restore the overview on close. */
+    replay?: boolean
+    /** Camera at the time the ride was opened on the heatmap. */
+    initialView?: RideMapView | null
     /** Track index range selected on the profile; highlighted and framed on the map. */
     highlightRange?: readonly [number, number] | null
   }>(),
@@ -76,6 +87,8 @@ const props = withDefaults(
     units: 'metric',
     interactive: true,
     highlightRange: null,
+    replay: false,
+    initialView: null,
   },
 )
 
@@ -84,19 +97,20 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { formatMetric, unitLabel } = useUnitFormat()
 const { config } = useAppConfig()
 
 const container = ref<HTMLElement | null>(null)
 /** Floating overlays, measured so a fit keeps the track clear of them. */
 const toolbarEl = ref<HTMLElement | null>(null)
 const dockEl = ref<HTMLElement | null>(null)
-const is3D = ref(false)
-const exaggeration = ref<1 | 1.5 | 2.2>(1.5)
-const basemap = ref<BasemapId>('satellite')
+const is3D = ref(props.initialView?.terrain ?? false)
+const exaggeration = ref<1 | 1.5 | 2.2>(props.initialView ? 1 : 1.5)
+const basemap = ref<BasemapId>(props.initialView?.basemap ?? 'satellite')
 const activeBasemapLabelKey = computed(
   () => BASEMAP_PRESETS.find((preset) => preset.id === basemap.value)?.labelKey ?? '',
 )
-const colorMode = ref<TrackColorMode>('grade')
+const colorMode = ref<TrackColorMode>(props.initialView?.elevation ? 'elevation' : 'grade')
 const cameraMode = ref<CameraMode>('fly')
 const isPlaying = ref(false)
 const playbackSpeed = ref<number>(60)
@@ -158,6 +172,7 @@ const playbackSegments = computed(() => {
   })
 })
 const playbackSegment = computed(() => {
+  if (!props.replay) return undefined
   const segments = playbackSegments.value
   const index = playProgress.value
   let lo = 0
@@ -210,16 +225,12 @@ watch(
 )
 
 const coloredTrack = computed(() =>
-  buildColoredTrackGeoJson(
-    trackPoints.value,
-    colorMode.value,
-    themeColor('--color-brand') || '#1d9e75',
-  ),
+  buildColoredTrackGeoJson(trackPoints.value, colorMode.value, themeColor('--color-brand')),
 )
 
 const currentIndex = computed<number>(() => {
   const maxIdx = Math.max(0, trackPoints.value.length - 1)
-  if (isPlaying.value) {
+  if (props.replay) {
     return Math.min(maxIdx, Math.max(0, Math.round(playProgress.value)))
   }
   if (props.activeIndex !== null && props.activeIndex >= 0) {
@@ -232,26 +243,30 @@ const currentPoint = computed<AlignedTrackPoint | null>(
   () => trackPoints.value[currentIndex.value] ?? null,
 )
 
-const totalDistanceDisplay = computed(() => {
-  const last = trackPoints.value[trackPoints.value.length - 1]
-  if (!last || last.distanceM <= 0) return null
-  return props.units === 'imperial'
-    ? `${(last.distanceM / 1609.34).toFixed(1)} mi`
-    : `${(last.distanceM / 1000).toFixed(1)} km`
-})
-
-const currentDistanceDisplay = computed(() => {
+const pointMetrics = computed(() => {
   const pt = currentPoint.value
-  if (!pt || pt.distanceM <= 0) return '0.0'
-  return props.units === 'imperial'
-    ? `${(pt.distanceM / 1609.34).toFixed(2)} mi`
-    : `${(pt.distanceM / 1000).toFixed(2)} km`
+  if (!pt) return []
+  const stats = [
+    {
+      label: t('activities.metrics.distance'),
+      metric: formatDistance(pt.distanceM, 'ride', props.units),
+    },
+  ]
+  if (supportedColorModes.value.includes('speed'))
+    stats.push({
+      label: t('activities.streams.speed'),
+      metric: formatSpeed(pt.speedKmh === null ? null : pt.speedKmh / 3.6, 'ride', props.units),
+    })
+  if (supportedColorModes.value.includes('elevation'))
+    stats.push({
+      label: t('activities.streams.elevation'),
+      metric: formatElevation(pt.elevationM, props.units),
+    })
+  return stats
 })
 
 const showHud = computed(
-  () =>
-    trackPoints.value.length > 1 &&
-    (isPlaying.value || playProgress.value > 0 || props.activeIndex !== null),
+  () => trackPoints.value.length > 1 && (props.replay || props.activeIndex !== null),
 )
 
 const EXAGGERATION_OPTIONS: readonly (1 | 1.5 | 2.2)[] = [1, 1.5, 2.2]
@@ -292,7 +307,7 @@ function buildEndpointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point, { rol
 
 /** Builds GeoJSON for the selected stretch, drawn as a halo under the coloured route. */
 function buildHighlightGeoJson(): GeoJSON.FeatureCollection<GeoJSON.LineString> {
-  const range = props.highlightRange
+  const range = elevation.value || props.replay ? null : props.highlightRange
   return range
     ? buildColoredTrackGeoJson(trackPoints.value.slice(range[0], range[1] + 1), 'solid').geojson
     : { type: 'FeatureCollection', features: [] }
@@ -353,16 +368,84 @@ function trackBounds(
   return coordinateBounds(pts.map((p) => [p.lng, p.lat] as const))
 }
 
+let autoFramed = true
 /** Fits the map to the selected stretch when there is one, otherwise to the whole track. */
 function fitTrack(): void {
   const bounds = trackBounds(props.highlightRange)
   if (!map || !bounds) return
+  if (!props.replay) autoFramed = true
+  const padding = trackPadding()
+  const availableHeight = map.getCanvas().clientHeight - padding.top - padding.bottom
   map.fitBounds(bounds, {
-    padding: trackPadding(),
-    pitch: is3D.value ? 56 : 0,
-    bearing: is3D.value ? -18 : 0,
-    duration: 750,
+    padding,
+    absolutePadding: true,
+    pitch: map.getPitch(),
+    bearing: map.getBearing(),
+    linear: true,
+    maxZoom:
+      raised && props.highlightRange ? raised.maxZoom(props.highlightRange, availableHeight) : 16,
+    duration: 450,
   })
+}
+
+// Only use privacy-filtered telemetry. During the fly-through the rider follows the terrain.
+const elevation = computed(() =>
+  colorMode.value === 'elevation' && !props.replay ? elevationSamples(trackPoints.value) : null,
+)
+let raised: RideElevation | null = null
+const crestPin = ref<{ x: number; y: number } | null>(null)
+function syncCrestPin() {
+  const el = container.value
+  const pt =
+    el && raised && showHud.value && !props.replay
+      ? raised.projectSample(currentIndex.value, el.clientWidth, el.clientHeight)
+      : null
+  if (pt?.x !== crestPin.value?.x || pt?.y !== crestPin.value?.y) crestPin.value = pt
+}
+
+function removeElevation() {
+  raised?.dispose()
+  raised = null
+  crestPin.value = null
+  invalidateProjectedCache()
+}
+function syncRouteOpacity() {
+  if (styleReady && map?.getLayer('route-line')) {
+    map.setPaintProperty('route-line', 'line-opacity', raised ? 0.1 : isPlaying.value ? 0.38 : 0.95)
+  }
+}
+watch(isPlaying, syncRouteOpacity)
+
+function syncElevation() {
+  if (!map || !styleReady) return
+  if (elevation.value) {
+    raised ??= new RideElevation(map, syncCrestPin)
+    raised.sync(elevation.value, is3D.value, props.initialView?.relief ?? 1)
+    raised.setHighlight(props.highlightRange)
+  } else removeElevation()
+  syncRouteOpacity()
+  if (map.getLayer('route-casing'))
+    map.setPaintProperty('route-casing', 'line-opacity', raised ? 0 : 0.45)
+}
+
+function syncHighlight() {
+  if (!map || !styleReady) return
+  if (raised) raised.setHighlight(props.highlightRange)
+  else {
+    const source = map.getSource('route-highlight') as GeoJSONSource | undefined
+    source?.setData(buildHighlightGeoJson())
+  }
+}
+
+function cursorGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point> {
+  return showHud.value && !elevation.value
+    ? buildCursorGeoJson(isPlaying.value ? playProgress.value : currentIndex.value)
+    : { type: 'FeatureCollection', features: [] }
+}
+
+function syncGroundCursor() {
+  const source = map?.getSource('playback-cursor') as GeoJSONSource | undefined
+  source?.setData(cursorGeoJson())
 }
 
 /** Adds or updates all route, playback, and marker sources/layers on the active MapLibre style. */
@@ -438,9 +521,6 @@ function syncMapLayers(): void {
       },
     })
   }
-  const cursorGeo: GeoJSON.FeatureCollection<GeoJSON.Point> = showHud.value
-    ? buildCursorGeoJson(currentIndex.value)
-    : { type: 'FeatureCollection', features: [] }
 
   const endSource = map.getSource('route-endpoints') as GeoJSONSource | undefined
   if (endSource) {
@@ -482,9 +562,9 @@ function syncMapLayers(): void {
 
   const cursorSource = map.getSource('playback-cursor') as GeoJSONSource | undefined
   if (cursorSource) {
-    cursorSource.setData(cursorGeo)
+    cursorSource.setData(cursorGeoJson())
   } else {
-    map.addSource('playback-cursor', { type: 'geojson', data: cursorGeo })
+    map.addSource('playback-cursor', { type: 'geojson', data: cursorGeoJson() })
     map.addLayer({
       id: 'playback-cursor-halo',
       type: 'circle',
@@ -507,10 +587,6 @@ function syncMapLayers(): void {
       },
     })
   }
-
-  if (map.getLayer('route-line')) {
-    map.setPaintProperty('route-line', 'line-opacity', isPlaying.value ? 0.38 : 0.95)
-  }
 }
 
 /** Updates only the animated trail & cursor sources for 60 FPS playback. */
@@ -527,15 +603,7 @@ function syncPlaybackOverlay(): void {
     map.setPaintProperty('playback-trail-line', 'line-gradient', gradient)
     map.setPaintProperty('playback-trail-glow', 'line-gradient', gradient)
   }
-  const cursorSource = map.getSource('playback-cursor') as GeoJSONSource | undefined
-  cursorSource?.setData(
-    showHud.value
-      ? buildCursorGeoJson(isPlaying.value ? playProgress.value : currentIndex.value)
-      : { type: 'FeatureCollection', features: [] },
-  )
-  if (map.getLayer('route-line')) {
-    map.setPaintProperty('route-line', 'line-opacity', isPlaying.value ? 0.38 : 0.95)
-  }
+  syncGroundCursor()
 }
 
 /**
@@ -544,10 +612,7 @@ function syncPlaybackOverlay(): void {
  */
 function updateCamera(progress: number, dtSec: number): void {
   if (!map) return
-  if (cameraMode.value === 'free') {
-    map.setCenterClampedToGround(true)
-    return
-  }
+  if (cameraMode.value === 'free') return
   const cam = playbackCamera(progress)
   if (!cam) return
   // In 3D, hold the camera at the smoothed route height instead of the terrain under the centre,
@@ -571,7 +636,21 @@ function updateCamera(progress: number, dtSec: number): void {
   })
 }
 
+// Only the completion of our entry animation may start the frame-by-frame camera.
+// Resize, terrain and cancelled eases also issue moveend.
+let entry: object | null = null
+let resumeAfterScrub: boolean | null = null
+function startClock() {
+  lastFrameTs = 0
+  rafId = requestAnimationFrame(stepAnimation)
+}
+
 function stopLoop(): void {
+  isPlaying.value = false
+  if (entry) {
+    entry = null
+    map?.stop()
+  }
   if (rafId !== null) {
     cancelAnimationFrame(rafId)
     rafId = null
@@ -599,7 +678,6 @@ function stepAnimation(ts: number): void {
   if (next >= maxIdx) {
     playProgress.value = maxIdx
     updateCamera(maxIdx, dtSec)
-    isPlaying.value = false
     stopLoop()
     emit('update:activeIndex', maxIdx)
     syncPlaybackOverlay()
@@ -614,45 +692,87 @@ function stepAnimation(ts: number): void {
   rafId = requestAnimationFrame(stepAnimation)
 }
 
-function togglePlay(): void {
-  if (trackPoints.value.length < 2) return
-  if (isPlaying.value) {
-    isPlaying.value = false
-    stopLoop()
-    syncPlaybackOverlay()
-    return
-  }
+function play(): void {
+  if (!map || !props.replay || trackPoints.value.length < 2) return
   const maxIdx = trackPoints.value.length - 1
-  if (playProgress.value >= maxIdx - 0.5) {
+  if (playProgress.value >= maxIdx) {
     playProgress.value = 0
-  }
-  playClock = clockAtIndex(playProgress.value)
-  const start = playbackCamera(playProgress.value)
-  if (start) {
-    smoothedBearing = start.bearing
-    if (cameraMode.value === 'fly' && map) {
-      map.easeTo({
-        center: [start.lng, start.lat],
-        zoom: Math.max(map.getZoom(), 14.2),
-        pitch: is3D.value ? 62 : 0,
-        bearing: start.bearing,
-        duration: 450,
-      })
-    }
+    playClock = clockAtIndex(0)
   }
   isPlaying.value = true
-  lastFrameTs = 0
-  rafId = requestAnimationFrame(stepAnimation)
+  syncPlaybackOverlay()
+  const start = playbackCamera(playProgress.value)
+  if (!start || cameraMode.value === 'free') {
+    startClock()
+    return
+  }
+  smoothedBearing = start.bearing
+  entry = {}
+  map.easeTo(
+    {
+      center: [start.lng, start.lat],
+      ...(cameraMode.value === 'fly'
+        ? {
+            zoom: Math.max(map.getZoom(), 14.2),
+            pitch: is3D.value ? 62 : 0,
+            bearing: start.bearing,
+          }
+        : {}),
+      padding: trackPadding(),
+      duration: 450,
+    },
+    { rideEntry: entry },
+  )
+}
+
+function togglePlay() {
+  if (isPlaying.value) {
+    stopLoop()
+    syncPlaybackOverlay()
+  } else play()
 }
 
 function resetPlayback(): void {
-  isPlaying.value = false
+  resumeAfterScrub = null
   stopLoop()
   playProgress.value = 0
-  playClock = 0
+  playClock = clockAtIndex(0)
   emit('update:activeIndex', null)
   syncPlaybackOverlay()
   fitTrack()
+}
+
+function beginScrub(event: PointerEvent | KeyboardEvent) {
+  if (resumeAfterScrub !== null) return
+  if (
+    'key' in event &&
+    ![
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      'ArrowDown',
+      'PageDown',
+      'PageUp',
+      'Home',
+      'End',
+    ].includes(event.key)
+  )
+    return
+  if ('pointerId' in event)
+    (event.currentTarget as HTMLInputElement).setPointerCapture(event.pointerId)
+  resumeAfterScrub = isPlaying.value
+  stopLoop()
+}
+
+function endScrub() {
+  const resume = resumeAfterScrub
+  if (resume === null) return
+  resumeAfterScrub = null
+  if (resume && playProgress.value < trackPoints.value.length - 1) {
+    isPlaying.value = true
+    syncPlaybackOverlay()
+    startClock()
+  } else map?.setCenterClampedToGround(true)
 }
 
 function onScrub(event: Event): void {
@@ -660,13 +780,29 @@ function onScrub(event: Event): void {
   if (!Number.isFinite(val)) return
   playProgress.value = val
   playClock = clockAtIndex(val)
-  const idx = Math.round(val)
-  emit('update:activeIndex', idx)
+  emit('update:activeIndex', Math.round(val))
   syncPlaybackOverlay()
-  const pt = trackPoints.value[idx]
-  if (pt && cameraMode.value !== 'free' && map) {
-    map.easeTo({ center: [pt.lng, pt.lat], duration: 150 })
+  const cam = playbackCamera(val)
+  if (cam && cameraMode.value !== 'free') {
+    smoothedBearing = cam.bearing
+    updateCamera(val, 0)
   }
+}
+
+function releaseCamera() {
+  if (!props.replay || cameraMode.value === 'free') return
+  cameraMode.value = 'free'
+  if (entry) {
+    entry = null
+    map?.stop()
+    startClock()
+  }
+  map?.setCenterClampedToGround(true)
+}
+
+function recenter() {
+  releaseCamera()
+  fitTrack()
 }
 
 function toggle3D(): void {
@@ -675,7 +811,12 @@ function toggle3D(): void {
   // Before the style loads, the `style.load` handler applies the new state.
   if (!map || !styleReady) return
   applyTerrain(map, is3D.value, exaggeration.value)
-  map.easeTo(is3D.value ? { pitch: 58, duration: 500 } : { pitch: 0, bearing: 0, duration: 500 })
+  syncElevation()
+  if (isPlaying.value && cameraMode.value === 'fly') {
+    stopLoop()
+    play()
+  } else
+    map.easeTo(is3D.value ? { pitch: 58, duration: 500 } : { pitch: 0, bearing: 0, duration: 500 })
 }
 
 function cycleExaggeration(): void {
@@ -684,12 +825,17 @@ function cycleExaggeration(): void {
   exaggeration.value = EXAGGERATION_OPTIONS[(idx + 1) % EXAGGERATION_OPTIONS.length]!
   if (map && is3D.value && styleReady) {
     applyTerrain(map, true, exaggeration.value)
+    removeElevation()
+    syncElevation()
   }
 }
 
 function cycleCameraMode(): void {
   const order: CameraMode[] = ['fly', 'follow', 'free']
+  const playing = isPlaying.value
+  if (playing) stopLoop()
   cameraMode.value = order[(order.indexOf(cameraMode.value) + 1) % order.length]!
+  if (playing) play()
 }
 
 function cycleSpeed(): void {
@@ -709,26 +855,112 @@ function setBasemap(next: BasemapId): void {
   if (basemap.value === next) return
   basemap.value = next
   if (!map) return
+  removeElevation()
   styleReady = false
-  map.setStyle(buildMapLibreStyle(next, is3D.value, exaggeration.value, config.value.map.tileUrl))
+  map.setStyle(buildRideMapStyle(next, is3D.value, exaggeration.value, config.value.map.tileUrl))
 }
 
 let hoverFrame: number | null = null
-let projectedCache: { x: number; y: number }[] | null = null
+let projectedCache: ({ x: number; y: number } | null)[] | null = null
+let projectedScene: RideElevation['scene'] = null
+
+function cancelHover() {
+  if (hoverFrame !== null) cancelAnimationFrame(hoverFrame)
+  hoverFrame = null
+}
+
+function inspectRoute(point: { x: number; y: number }) {
+  if (!map || props.replay || !container.value || map.isMoving()) return
+  const scene = raised?.scene ?? null
+  if (!projectedCache || projectedScene !== scene) {
+    const { clientWidth, clientHeight } = container.value
+    if (raised && !raised.matrix) return
+    projectedScene = scene
+    projectedCache = trackPoints.value.map((p, index) =>
+      raised
+        ? raised.projectSample(index, clientWidth, clientHeight)
+        : map!.project([p.lng, p.lat]),
+    )
+  }
+  const idx = nearestProjectedIndex(projectedCache, point.x, point.y, 24)
+  map.getCanvas().style.cursor = idx === null ? '' : 'crosshair'
+  if (idx !== props.activeIndex) emit('update:activeIndex', idx)
+}
 
 function invalidateProjectedCache(): void {
+  projectedScene = null
   projectedCache = null
 }
+
+function overviewView(m: MapLibreMap) {
+  const { lng, lat } = m.getCenter()
+  return {
+    camera: {
+      center: [lng, lat] as [number, number],
+      zoom: m.getZoom(),
+      bearing: m.getBearing(),
+      pitch: m.getPitch(),
+      padding: m.getPadding(),
+    },
+    basemap: basemap.value,
+    terrain: is3D.value,
+    exaggeration: exaggeration.value,
+    color: colorMode.value,
+    cursor: props.activeIndex,
+  }
+}
+let overview: ReturnType<typeof overviewView> | null = null
+
+function syncReplay() {
+  if (!map || !props.interactive) return
+  if (props.replay) {
+    if (overview || !styleReady || trackPoints.value.length < 2) return
+    map.stop()
+    overview = overviewView(map)
+    if (props.highlightRange && !raised) syncHighlight()
+    syncElevation()
+    map.resize()
+    cameraMode.value = 'fly'
+    if (!is3D.value) {
+      is3D.value = true
+      applyTerrain(map, true, exaggeration.value)
+    }
+    playProgress.value = 0
+    playClock = clockAtIndex(0)
+    play()
+  } else if (overview) {
+    resumeAfterScrub = null
+    stopLoop()
+    const previous = overview
+    map.resize()
+    overview = null
+    is3D.value = previous.terrain
+    exaggeration.value = previous.exaggeration
+    colorMode.value = previous.color
+    if (previous.basemap !== basemap.value) setBasemap(previous.basemap)
+    else if (styleReady) applyTerrain(map, is3D.value, exaggeration.value)
+    playProgress.value = 0
+    map.jumpTo(previous.camera)
+    syncElevation()
+    if (props.highlightRange && !raised) syncHighlight()
+    emit('update:activeIndex', previous.cursor)
+    syncPlaybackOverlay()
+  }
+}
+
+// The parent resizes the existing map on entry, before the camera is animated.
+watch(() => props.replay, syncReplay, { flush: 'post' })
 
 async function initMap(): Promise<void> {
   if (map || !container.value || trackPoints.value.length === 0) return
   const maplibregl = await loadMapLibre()
-  if (!container.value) return
+  if (!container.value || map) return
 
+  const view = props.initialView
   styleReady = false
   map = new maplibregl.Map({
     container: container.value,
-    style: buildMapLibreStyle(
+    style: buildRideMapStyle(
       basemap.value,
       is3D.value,
       exaggeration.value,
@@ -736,12 +968,15 @@ async function initMap(): Promise<void> {
     ),
     // Open framed on the track instead of waiting for the `load` event, which
     // only fires after every basemap and DEM tile has arrived.
-    bounds: trackBounds() ?? undefined,
-    fitBoundsOptions: { padding: trackPadding() },
+    ...(view
+      ? { center: view.center, zoom: view.zoom, pitch: view.pitch, bearing: view.bearing }
+      : {
+          bounds: trackBounds() ?? undefined,
+          fitBoundsOptions: { padding: trackPadding(), absolutePadding: true, maxZoom: 16 },
+        }),
     interactive: props.interactive,
-    // The map sits inside a scrolling page: plain wheel/one-finger gestures scroll the page.
-    cooperativeGestures: props.interactive,
-    locale: cooperativeGestureLocale(t),
+    // Match the heatmap: wheel zoom and single-finger pan in both overview and replay.
+    cooperativeGestures: false,
     maxPitch: 80,
     attributionControl: false,
   })
@@ -754,53 +989,87 @@ async function initMap(): Promise<void> {
 
   if (props.interactive) {
     // A drag, zoom or rotate by the user during playback hands the camera over to them.
-    const releaseCamera = (e: { originalEvent?: Event }) => {
-      if (isPlaying.value && e.originalEvent && cameraMode.value !== 'free') {
-        cameraMode.value = 'free'
+    const manual = (e: { originalEvent?: Event }) => {
+      if (e.originalEvent) {
+        cancelHover()
+        if (!props.replay) autoFramed = false
+        releaseCamera()
       }
     }
-    map.on('dragstart', releaseCamera)
-    map.on('zoomstart', releaseCamera)
-    map.on('rotatestart', releaseCamera)
-    map.on('pitchstart', releaseCamera)
+    // Scroll zoom is deferred by MapLibre. Yield before the next follow frame can cancel it.
+    map.on('wheel', manual)
+    map.on('dragstart', manual)
+    map.on('zoomstart', manual)
+    map.on('rotatestart', manual)
+    map.on('pitchstart', manual)
+    map.on('moveend', (event) => {
+      if (entry && 'rideEntry' in event && event.rideEntry === entry) {
+        entry = null
+        startClock()
+      }
+    })
 
     // Invalidate projected route coordinates whenever the camera or viewport moves.
     map.on('move', invalidateProjectedCache)
-    map.on('resize', invalidateProjectedCache)
+    map.on('resize', () => {
+      invalidateProjectedCache()
+      if (autoFramed && !props.replay && !overview && styleReady) fitTrack()
+    })
 
-    // Hovering near the route reports the closest track point, so the charts follow the map.
+    // MapLibre suppresses clicks after dragging. Touch taps retain their reading after mouseout.
+    let tapped = false
+    map.on('click', (e) => {
+      if (props.replay) return
+      cancelHover()
+      tapped = true
+      inspectRoute(e.point)
+    })
     map.on('mousemove', (e) => {
-      if (isPlaying.value || hoverFrame !== null) return
+      if (props.replay || e.originalEvent?.buttons || hoverFrame !== null) return
+      tapped = false
       hoverFrame = requestAnimationFrame(() => {
         hoverFrame = null
-        if (!map) return
-        if (!projectedCache) {
-          projectedCache = trackPoints.value.map((p) => {
-            const pt = map!.project([p.lng, p.lat])
-            return { x: pt.x, y: pt.y }
-          })
-        }
-        const idx = nearestProjectedIndex(projectedCache, e.point.x, e.point.y, 24)
-        map.getCanvas().style.cursor = idx === null ? '' : 'crosshair'
-        emit('update:activeIndex', idx)
+        inspectRoute(e.point)
       })
     })
     map.on('mouseout', () => {
-      if (hoverFrame !== null) {
-        cancelAnimationFrame(hoverFrame)
-        hoverFrame = null
-      }
+      cancelHover()
       if (map) map.getCanvas().style.cursor = ''
-      if (!isPlaying.value) emit('update:activeIndex', null)
+      if (!props.replay && !tapped) emit('update:activeIndex', null)
     })
   }
 
+  // MapLibre restores its style without custom layers or their GL buffers.
+  map.on('webglcontextlost', () => {
+    styleReady = false
+    cancelHover()
+    resumeAfterScrub = null
+    stopLoop()
+    removeElevation()
+  })
   map.on('style.load', () => {
     invalidateProjectedCache()
+    const firstLoad = !mapReady.value
     styleReady = true
     mapReady.value = true
     if (map) applyTerrain(map, is3D.value, exaggeration.value)
     syncMapLayers()
+    syncElevation()
+    if (props.replay) syncReplay()
+    else if (firstLoad && view && map) {
+      const bounds = trackBounds()
+      const fit =
+        bounds &&
+        map.cameraForBounds(bounds, {
+          bearing: view.bearing,
+          padding: trackPadding(),
+          absolutePadding: true,
+          maxZoom: 16,
+        })
+      if (fit?.zoom !== undefined && fit.zoom > view.zoom + 0.8) {
+        map.easeTo({ ...fit, pitch: view.pitch, duration: 450 })
+      }
+    }
   })
 }
 
@@ -810,11 +1079,20 @@ onMounted(() => {
 
 watch(trackPoints, (pts) => {
   invalidateProjectedCache()
+  resumeAfterScrub = null
+  stopLoop()
+  playProgress.value = 0
+  playClock = clockAtIndex(0)
+  if (overview) overview.cursor = null
   if (pts.length > 0 && !map) {
     void initMap()
   } else if (map && mapReady.value) {
     syncMapLayers()
-    fitTrack()
+    syncElevation()
+    if (props.replay) {
+      if (!overview) syncReplay()
+      else play()
+    } else fitTrack()
   }
 })
 
@@ -822,8 +1100,8 @@ watch(
   () => props.highlightRange,
   () => {
     if (map && mapReady.value) {
-      syncMapLayers()
-      fitTrack()
+      syncHighlight()
+      if (!props.replay) fitTrack()
     }
   },
 )
@@ -831,6 +1109,7 @@ watch(
 watch(colorMode, () => {
   if (map && mapReady.value) {
     syncMapLayers()
+    syncElevation()
   }
 })
 
@@ -839,18 +1118,17 @@ watch(
   () => {
     // Hovering the charts or the map only moves the cursor; the playback position stays where
     // playback or the scrubber left it, so no played trail lingers after the pointer leaves.
-    if (isPlaying.value) return
-    syncPlaybackOverlay()
+    if (props.replay) return
+    if (raised) syncCrestPin()
+    else if (styleReady) syncGroundCursor()
   },
 )
 
 onBeforeUnmount(() => {
-  if (hoverFrame !== null) {
-    cancelAnimationFrame(hoverFrame)
-    hoverFrame = null
-  }
+  cancelHover()
   projectedCache = null
   stopLoop()
+  removeElevation()
   styleReady = false
   map?.remove()
   map = null
@@ -861,26 +1139,35 @@ onBeforeUnmount(() => {
   <div class="relative isolate size-full overflow-hidden bg-muted select-none">
     <div ref="container" class="size-full" role="img" :aria-label="t('activities.map.label')" />
 
+    <span
+      v-if="crestPin"
+      aria-hidden="true"
+      class="pointer-events-none absolute z-10 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-sky-500 shadow-sm"
+      :style="{ left: crestPin.x + 'px', top: crestPin.y + 'px' }"
+    />
+
     <!-- Top-left toolbar: 2D/3D, exaggeration, basemap, track color metric -->
     <div
       v-if="interactive && trackPoints.length > 0"
       ref="toolbarEl"
-      class="absolute top-[calc(var(--map-inset-top,0px)+0.75rem)] left-[calc(var(--map-inset-left,0px)+0.75rem)] z-20 flex max-w-[calc(100%-5rem-var(--map-inset-left,0px))] flex-wrap items-center gap-1.5"
+      class="absolute top-[calc(var(--map-inset-top,0px)+0.75rem)] left-[calc(var(--map-inset-left,0px)+0.75rem)] z-20 flex max-w-[calc(100%-4rem-var(--map-inset-left,0px))] flex-wrap items-center gap-0.5 rounded-input border border-border/70 bg-card/95 p-1 text-meta"
     >
       <button
         type="button"
-        class="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors"
-        :class="is3D ? 'bg-primary text-primary-foreground shadow-sm' : 'glass text-foreground'"
+        class="tool"
+        :aria-label="t('activities.map3d.mode3d')"
+        :title="t('activities.map3d.mode3d')"
+        :aria-pressed="is3D"
         @click="toggle3D"
       >
-        <Mountain class="size-3.5" />
-        <span>{{ is3D ? t('activities.map3d.mode3d') : t('activities.map3d.mode2d') }}</span>
+        <Mountain class="size-4" />
+        <span class="hidden sm:inline">{{ t('activities.map3d.mode3d') }}</span>
       </button>
 
       <button
         v-if="is3D"
         type="button"
-        class="inline-flex h-8 items-center rounded-full glass px-2.5 text-xs font-medium text-foreground transition-colors"
+        class="tool tabular-nums"
         :title="t('activities.map3d.exaggeration')"
         @click="cycleExaggeration"
       >
@@ -889,19 +1176,16 @@ onBeforeUnmount(() => {
 
       <!-- Basemap and track-colour pickers collapse into menus to keep the canvas clear. -->
       <DropdownMenu>
-        <DropdownMenuTrigger
-          class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full glass px-3 text-xs font-medium text-foreground transition-colors focus:outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
-          :aria-label="t('activities.map3d.basemapLabel')"
-        >
-          <Layers class="size-3.5 text-muted-foreground" aria-hidden="true" />
-          {{ t(activeBasemapLabelKey) }}
-          <ChevronDown class="size-3.5 text-muted-foreground" aria-hidden="true" />
+        <DropdownMenuTrigger class="tool" :aria-label="t('activities.map3d.basemapLabel')">
+          <Layers class="size-4" aria-hidden="true" />
+          <span class="hidden sm:inline">{{ t(activeBasemapLabelKey) }}</span>
+          <ChevronDown class="hidden size-3.5 text-muted-foreground sm:inline" aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
           <DropdownMenuItem
             v-for="preset in BASEMAP_PRESETS"
             :key="preset.id"
-            :class="basemap === preset.id && 'text-foreground'"
+            :class="basemap === preset.id && 'bg-muted text-primary'"
             @select="setBasemap(preset.id)"
           >
             {{ t(preset.labelKey) }}
@@ -910,11 +1194,8 @@ onBeforeUnmount(() => {
       </DropdownMenu>
 
       <DropdownMenu v-if="supportedColorModes.length > 1">
-        <DropdownMenuTrigger
-          class="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full glass px-3 text-xs font-medium text-foreground transition-colors focus:outline-none focus-visible:ring-3 focus-visible:ring-ring/30 md:inline-flex"
-          :aria-label="t('activities.map3d.colorBy')"
-        >
-          <Palette class="size-3.5 text-muted-foreground" aria-hidden="true" />
+        <DropdownMenuTrigger class="tool" :aria-label="t('activities.map3d.colorBy')">
+          <Palette class="hidden size-4 sm:inline" aria-hidden="true" />
           {{ t(COLOR_MODE_LABELS[colorMode]) }}
           <ChevronDown class="size-3.5 text-muted-foreground" aria-hidden="true" />
         </DropdownMenuTrigger>
@@ -922,7 +1203,7 @@ onBeforeUnmount(() => {
           <DropdownMenuItem
             v-for="mode in supportedColorModes"
             :key="mode"
-            :class="colorMode === mode && 'text-foreground'"
+            :class="colorMode === mode && 'bg-muted text-primary'"
             @select="colorMode = mode"
           >
             {{ t(COLOR_MODE_LABELS[mode]) }}
@@ -933,94 +1214,146 @@ onBeforeUnmount(() => {
       <!-- Recenter button (kept in top-left toolbar so top-right NavigationControl stays clear) -->
       <button
         type="button"
-        class="glass flex size-8 items-center justify-center rounded-full text-foreground transition-colors"
+        class="tool"
         :aria-label="t('activities.map.recenter')"
         :title="t('activities.map.recenter')"
-        @click="fitTrack()"
+        @click="recenter"
       >
         <LocateFixed class="size-4" />
       </button>
     </div>
 
-    <!-- Color legend (above playback dock) -->
     <div
-      v-if="coloredTrack.legend.stops.length > 0 && interactive"
-      class="absolute bottom-[calc(var(--map-inset-bottom,0px)+5rem)] left-3 z-20 hidden items-center gap-2 glass rounded-full px-3 py-1 text-[11px] text-foreground sm:inline-flex"
-    >
-      <span
-        v-for="stop in coloredTrack.legend.stops"
-        :key="stop.label"
-        class="inline-flex items-center gap-1"
-      >
-        <span class="size-2 rounded-full" :style="{ backgroundColor: stop.color }" />
-        <span class="tabular-nums">{{ stop.label }}</span>
-      </span>
-    </div>
-
-    <!-- Bottom animation playback dock -->
-    <div
-      v-if="interactive && trackPoints.length > 1"
       ref="dockEl"
-      class="glass absolute inset-x-3 bottom-[calc(var(--map-inset-bottom,0px)+0.75rem)] z-20 flex items-center gap-2 rounded-full py-1.5 ps-1.5 pe-2"
+      class="pointer-events-none absolute inset-x-3 bottom-[calc(var(--map-inset-bottom,0px)+0.75rem)] z-20 flex flex-col items-center gap-2"
     >
-      <button
-        type="button"
-        class="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
-        :aria-label="isPlaying ? t('activities.map3d.pause') : t('activities.map3d.play')"
-        @click="togglePlay"
+      <div
+        v-if="interactive && showHud && !replay"
+        class="flex max-w-full flex-wrap justify-center gap-x-3 rounded-input border border-border/60 bg-card/95 px-2.5 py-1 text-meta tabular-nums lg:hidden"
       >
-        <Pause v-if="isPlaying" class="size-4" />
-        <Play v-else class="size-4 translate-x-0.5" />
-      </button>
-
-      <button
-        type="button"
-        class="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        :aria-label="t('activities.map3d.reset')"
-        :title="t('activities.map3d.reset')"
-        @click="resetPlayback"
+        <span v-for="stat in pointMetrics" :key="stat.label" class="whitespace-nowrap">
+          <span class="sr-only">{{ stat.label }}</span>
+          {{ formatMetric(stat.metric) }}
+        </span>
+      </div>
+      <div
+        v-if="elevation && interactive"
+        class="flex items-center gap-2 rounded-input border border-border/60 bg-card/95 px-2.5 py-1 text-hint tabular-nums"
       >
-        <RotateCcw class="size-4" />
-      </button>
-
-      <input
-        type="range"
-        min="0"
-        :max="Math.max(1, trackPoints.length - 1)"
-        step="1"
-        :value="currentIndex"
-        :aria-label="t('activities.map3d.progress')"
-        class="range-slim min-w-0 flex-1 cursor-pointer"
-        :style="{
-          '--range-pct': `${(currentIndex / Math.max(1, trackPoints.length - 1)) * 100}%`,
-        }"
-        @input="onScrub"
-      />
-
-      <span class="hidden text-xs tabular-nums text-muted-foreground sm:inline">
-        {{ currentDistanceDisplay }}
-        <template v-if="totalDistanceDisplay"> / {{ totalDistanceDisplay }}</template>
-      </span>
-
-      <button
-        type="button"
-        class="inline-flex h-7 shrink-0 items-center rounded-full bg-foreground/[0.08] px-2.5 text-xs font-medium tabular-nums text-foreground hover:bg-foreground/15"
-        :title="t('activities.map3d.speed')"
-        @click="cycleSpeed"
+        {{ formatMetric(formatElevation(elevation.min, units)) }}
+        <span class="h-1.5 w-24 rounded-full elevation-key"></span>
+        {{ formatMetric(formatElevation(elevation.max, units)) }}
+      </div>
+      <div
+        v-else-if="coloredTrack.legend.stops.length > 0 && interactive"
+        class="flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-input border border-border/60 bg-card/95 px-2 py-1 text-hint text-foreground"
       >
-        {{ playbackSpeed }}×
-      </button>
+        <span
+          v-for="(stop, i) in coloredTrack.legend.stops"
+          :key="i"
+          class="inline-flex items-center gap-1"
+        >
+          <span class="size-2 rounded-full" :style="{ backgroundColor: stop.color }" />
+          <span class="tabular-nums">{{ stop.label }}</span>
+        </span>
+      </div>
 
-      <button
-        type="button"
-        class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-foreground/[0.08] px-2.5 text-xs font-medium text-foreground hover:bg-foreground/15"
-        :title="t('activities.map3d.camera')"
-        @click="cycleCameraMode"
+      <div
+        v-if="replay && interactive && trackPoints.length > 1"
+        class="pointer-events-auto flex w-full max-w-2xl flex-col gap-2 rounded-card border border-border/60 bg-card/95 p-2.5"
       >
-        <Video v-if="cameraMode === 'fly'" class="size-3.5 text-primary" />
-        <Compass v-else class="size-3.5" />
-        <span class="hidden sm:inline">{{ t(`activities.map3d.cameraMode.${cameraMode}`) }}</span>
-      </button>
+        <dl class="flex justify-evenly divide-x divide-border">
+          <div
+            v-for="stat in pointMetrics"
+            :key="stat.label"
+            class="flex flex-1 flex-col items-center gap-0.5"
+          >
+            <dt class="text-hint">{{ stat.label }}</dt>
+            <dd class="text-item-title tabular-nums">
+              {{ stat.metric.value }}
+              <span class="text-hint">{{
+                stat.metric.unit ? unitLabel(stat.metric.unit) : ''
+              }}</span>
+            </dd>
+          </div>
+        </dl>
+        <div class="flex items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            class="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
+            :aria-label="isPlaying ? t('activities.map3d.pause') : t('activities.map3d.play')"
+            @click="togglePlay"
+          >
+            <Pause v-if="isPlaying" class="size-4" />
+            <Play v-else class="size-4 translate-x-0.5" />
+          </button>
+
+          <button
+            type="button"
+            class="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            :aria-label="t('activities.map3d.reset')"
+            :title="t('activities.map3d.reset')"
+            @click="resetPlayback"
+          >
+            <RotateCcw class="size-4" />
+          </button>
+
+          <input
+            type="range"
+            min="0"
+            :max="Math.max(1, trackPoints.length - 1)"
+            step="1"
+            :value="currentIndex"
+            :aria-label="t('activities.map3d.progress')"
+            class="range-slim h-8 min-w-0 flex-1 cursor-pointer touch-none"
+            :aria-valuetext="pointMetrics[0] ? formatMetric(pointMetrics[0].metric) : undefined"
+            @pointerdown="beginScrub"
+            @pointerup="endScrub"
+            @pointercancel="endScrub"
+            @lostpointercapture="endScrub"
+            @keydown="beginScrub"
+            @keyup="endScrub"
+            @blur="endScrub"
+            :style="{
+              '--range-pct': `${(currentIndex / Math.max(1, trackPoints.length - 1)) * 100}%`,
+            }"
+            @input="onScrub"
+          />
+
+          <button
+            type="button"
+            class="tool shrink-0 text-meta tabular-nums"
+            :title="t('activities.map3d.speed')"
+            @click="cycleSpeed"
+          >
+            {{ playbackSpeed }}×
+          </button>
+
+          <button
+            type="button"
+            class="tool shrink-0 text-meta tabular-nums"
+            :title="t('activities.map3d.camera')"
+            @click="cycleCameraMode"
+          >
+            <Video v-if="cameraMode === 'fly'" class="size-3.5 text-primary" />
+            <Compass v-else class="size-3.5" />
+            <span>{{ t(`activities.map3d.cameraMode.${cameraMode}`) }}</span>
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+@reference "../../../assets/main.css";
+.elevation-key {
+  background: linear-gradient(to right, rgb(10 191 201), rgb(112 255 161) 52%, rgb(255 209 84));
+}
+.tool {
+  @apply inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md px-1.5 text-foreground transition-colors hover:bg-muted sm:px-2;
+}
+.tool[aria-pressed='true'] {
+  @apply bg-primary/10 text-primary;
+}
+</style>

@@ -50,10 +50,11 @@ interface TrackDef {
   digits: number
   values: (number | null)[]
   /** Average over the selection, computed the way the activity's own average is. */
-  average: number | null
-  maximum: number | null
+  average: () => number | null
+  maximum: () => number | null
 }
 
+// Resolve summaries at render time so selecting a range preserves each full series.
 const tracks = computed<TrackDef[]>(() => {
   const pts = props.telemetry
   const imperial = props.units === 'imperial'
@@ -66,8 +67,8 @@ const tracks = computed<TrackDef[]>(() => {
       color: themeColor('--color-info'),
       digits: 1,
       values: pts.map((p) => speed(p.speedKmh)),
-      average: speed(props.summary.avgSpeedKmh),
-      maximum: speed(props.summary.maxSpeedKmh),
+      average: () => speed(props.summary.avgSpeedKmh),
+      maximum: () => speed(props.summary.maxSpeedKmh),
     },
     {
       key: 'hr',
@@ -76,8 +77,8 @@ const tracks = computed<TrackDef[]>(() => {
       color: themeColor('--color-hr'),
       digits: 0,
       values: pts.map((p) => p.hr),
-      average: props.summary.avgHr,
-      maximum: props.summary.maxHr,
+      average: () => props.summary.avgHr,
+      maximum: () => props.summary.maxHr,
     },
     {
       key: 'power',
@@ -86,8 +87,8 @@ const tracks = computed<TrackDef[]>(() => {
       color: themeColor('--color-effort'),
       digits: 0,
       values: pts.map((p) => p.power),
-      average: props.summary.avgPower,
-      maximum: props.summary.maxPower,
+      average: () => props.summary.avgPower,
+      maximum: () => props.summary.maxPower,
     },
     {
       key: 'cadence',
@@ -96,8 +97,8 @@ const tracks = computed<TrackDef[]>(() => {
       color: themeColor('--color-cadence'),
       digits: 0,
       values: pts.map((p) => p.cadence),
-      average: props.summary.avgCadence,
-      maximum: props.summary.maxCadence,
+      average: () => props.summary.avgCadence,
+      maximum: () => props.summary.maxCadence,
     },
   ]
   return defs.filter((d) => d.values.some((v) => v !== null))
@@ -116,8 +117,8 @@ const tracks = computed<TrackDef[]>(() => {
       :distance="distance"
       :breaks="breaks"
       :values="track.values"
-      :average="track.average"
-      :maximum="track.maximum"
+      :average="track.average()"
+      :maximum="track.maximum()"
       :active-index="activeIndex"
       :selection="selection"
       @hover-index="emit('hover-index', $event)"

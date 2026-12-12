@@ -1,28 +1,28 @@
 {
   "title": "Training",
-  "subtitle": "Training load, power curve and personal records of your rides.",
   "window": {
-    "label": "Window",
     "days90": "90 days",
     "days180": "180 days",
     "year": "1 year",
     "all": "All time"
   },
   "load": {
+    "window": "Training load range",
+    "method": "How the metrics are calculated",
     "title": "Training load",
-    "explain": "Each ride's load is in TSS points: an hour at threshold is 100. Fitness and fatigue average the daily load over 42 and 7 days; form is fitness minus fatigue.",
+    "explain": "One hour at threshold effort equals 100 training stress points (TSS). Fitness and fatigue are weighted averages of daily load over 42 and 7 days. Form uses fitness minus fatigue at the start of the day.",
     "fitness": "Fitness",
     "fatigue": "Fatigue",
     "form": "Form",
     "load": "Load",
-    "week": "Last 7 days",
+    "week": "7-day load",
     "zone": {
       "fresh": "Fresh",
       "neutral": "Maintaining",
       "productive": "Productive training",
       "overreaching": "Overreaching"
     },
-    "zoneHint": "Form bands are rules of thumb: above 5 fresh, −10 to 5 maintaining, −30 to −10 productive, below −30 overreaching.",
+    "zoneHint": "Form bands are estimates. Above 5 is fresh, −10 to 5 is maintaining, −30 to below −10 is productive, and below −30 is overreaching.",
     "chartLabel": "Daily training load with fitness and fatigue, and form below",
     "readout": "{date} · load {load} · fitness {fitness} · fatigue {fatigue} · form {form}",
     "references": "FTP {ftp} · max heart rate {maxHr} · resting heart rate {restHr}",
@@ -30,20 +30,21 @@
     "restingAssumed": "{bpm} bpm (assumed: no recent sleep record)",
     "restingMeasured": "{bpm} bpm (from sleep)",
     "currentFtpNote": "Every ride is computed against your current FTP and heart-rate range, so changing them recomputes the history.",
-    "missingFtp": "Set your FTP so rides with power count their load from power.",
-    "missingMaxHr": "Set your maximum heart rate so rides with heart rate but no power count too.",
+    "missingFtp": "Set your threshold power (FTP) to measure load from power.",
+    "missingMaxHr": "Set your maximum heart rate to include rides with heart rate only.",
     "withoutLoad": "{n} ride in this window has no load. | {n} rides in this window have no load.",
     "setInProfile": "Set in profile",
-    "rides": "Rides",
+    "rides": "Recent rides",
     "source": {
       "power": "Power",
       "heart_rate": "Heart rate"
     },
-    "intensity": "IF {value}",
+    "intensity": "Intensity factor {value}",
     "empty": "No rides with a load in this window.",
     "scale": "Bars up to {load} · lines up to {trend}"
   },
   "curve": {
+    "window": "Power curve range",
     "title": "Power curve",
     "explain": "Your best average power held for each duration, across the rides in the window.",
     "rides": "From {n} ride with power. | From {n} rides with power.",
@@ -61,7 +62,7 @@
     "h": "{n} h"
   },
   "records": {
-    "title": "Personal records",
+    "title": "All-time personal records",
     "longestDistance": "Longest ride",
     "mostElevationGain": "Most climbing",
     "longestMovingTime": "Longest moving time",

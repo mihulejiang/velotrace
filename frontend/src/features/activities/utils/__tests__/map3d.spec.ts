@@ -5,7 +5,6 @@ import {
   applyTerrain,
   collapseCompactAttribution,
   coordinateBounds,
-  cooperativeGestureLocale,
 } from '@/features/activities/utils/map3d'
 
 function fakeMap(hasHillshade = true) {
@@ -54,17 +53,6 @@ describe('applyTerrain', () => {
     const map = fakeMap(false)
     applyTerrain(map as unknown as MapLibreMap, true, 1.5)
     expect(map.setLayoutProperty).not.toHaveBeenCalled()
-  })
-})
-
-describe('cooperativeGestureLocale', () => {
-  it('maps every MapLibre gesture hint to an i18n key', () => {
-    const locale = cooperativeGestureLocale((key) => `t:${key}`)
-    expect(locale).toEqual({
-      'CooperativeGesturesHandler.WindowsHelpText': 't:activities.map3d.gestureHintWindows',
-      'CooperativeGesturesHandler.MacHelpText': 't:activities.map3d.gestureHintMac',
-      'CooperativeGesturesHandler.MobileHelpText': 't:activities.map3d.gestureHintMobile',
-    })
   })
 })
 

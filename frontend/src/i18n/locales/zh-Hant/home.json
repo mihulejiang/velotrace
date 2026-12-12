@@ -21,6 +21,8 @@
     "error": "無法重新整理活動"
   },
   "feed": {
+    "showMore": "展開",
+    "showLess": "收起",
     "scopeLabel": "動態範圍",
     "myActivities": "我的活動",
     "loadMore": "載入更多",

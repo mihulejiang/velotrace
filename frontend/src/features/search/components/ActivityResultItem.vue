@@ -31,7 +31,7 @@ const dateLabel = computed(
 <template>
   <RouterLink
     :to="{ name: 'activity', params: { id: activity.id } }"
-    class="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/50"
+    class="flex items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4 transition-colors hover:bg-muted/50"
   >
     <span
       class="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
@@ -39,7 +39,7 @@ const dateLabel = computed(
       <component :is="presentation.icon" class="size-5" aria-hidden="true" />
     </span>
     <div class="min-w-0 flex-1">
-      <p class="truncate font-medium text-foreground">{{ activity.name }}</p>
+      <p class="line-clamp-2 wrap-anywhere font-medium text-foreground">{{ activity.name }}</p>
       <p v-if="dateLabel" class="truncate text-hint">{{ dateLabel }}</p>
     </div>
     <ActivityTypeBadge :type="presentation.badge" :icon="presentation.icon" class="shrink-0">

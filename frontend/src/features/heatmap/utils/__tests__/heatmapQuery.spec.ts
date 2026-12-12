@@ -50,6 +50,19 @@ describe('heatmap URL state', () => {
     expect(heatmapStateFromQuery({ mode: 'lines3d' }, BASEMAPS)).toEqual(state)
   })
 
+  it('keeps an elevation selection through a panel switch and link reopen', () => {
+    const state = {
+      ...DEFAULT_HEATMAP_STATE,
+      mode: 'elevation' as const,
+      view: 'gallery' as const,
+      ride: 'ride-2',
+    }
+    const query = { mode: 'elevation', ride: 'ride-2', view: 'gallery' }
+    expect(heatmapStateFromQuery(query, BASEMAPS)).toEqual(state)
+    expect(heatmapStateToQuery(state)).toEqual(query)
+    expect(heatmapStateFromQuery({ ride: ['1', '2'] }, BASEMAPS)).toEqual(DEFAULT_HEATMAP_STATE)
+  })
+
   it('keeps the photo gallery view in the URL', () => {
     const state = { ...DEFAULT_HEATMAP_STATE, view: 'gallery' as const }
     expect(heatmapStateToQuery(state)).toEqual({ view: 'gallery' })
@@ -64,4 +77,9 @@ describe('heatmap URL state', () => {
       ),
     ).toEqual(DEFAULT_HEATMAP_STATE)
   })
+})
+
+it('shares a globe view without changing the local basemap or rendering mode', () => {
+  const query = { globe: '1', mode: 'lines3d', map: 'osm' }
+  expect(heatmapStateToQuery(heatmapStateFromQuery(query, BASEMAPS))).toEqual(query)
 })

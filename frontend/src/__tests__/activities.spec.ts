@@ -342,6 +342,15 @@ describe('fetchActivityDetail', () => {
 })
 
 describe('searchActivitiesByName', () => {
+  it('filters by ride type before pagination', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({ items: [] })
+    await searchActivitiesByName('hill', undefined, 'mtb_ride')
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/activities?name_contains=hill&type=mtb_ride',
+      expect.anything(),
+    )
+  })
+
   it('encodes the name search term and maps the results', async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({
       items: [activityDto],

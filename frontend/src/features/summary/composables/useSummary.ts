@@ -2,13 +2,13 @@
  * TanStack Query composable for the activity summary. Wraps
  * {@link fetchActivitySummary} behind the centralized `activities.summary` key
  * so a broad activities invalidation (after an upload or delete) also refreshes
- * the summary. Keeps the previous period's data on screen while the next loads,
- * avoiding a flash of empty totals when navigating periods or switching views.
+ * the summary. A week and a year use different bucket labels. Only display
+ * cached results that belong to the requested period and type.
  */
 
 import { computed, type MaybeRefOrGetter, toValue } from 'vue'
 import { storeToRefs } from 'pinia'
-import { keepPreviousData, useQuery } from '@tanstack/vue-query'
+import { useQuery } from '@tanstack/vue-query'
 
 import type { ActivitySummaryParams } from '@/features/summary/services/summary'
 import type { SummaryViewType } from '@/features/summary/types'
@@ -38,7 +38,6 @@ export function useActivitySummaryQuery(
       queryKeys.activities.summary({ viewType: toValue(viewType), ...toValue(params) }),
     ),
     queryFn: ({ signal }) => fetchActivitySummary(toValue(viewType), toValue(params), signal),
-    placeholderData: keepPreviousData,
     enabled: computed(() => isAuthenticated.value && Boolean(toValue(enabled))),
   })
 }

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, type HTMLAttributes } from 'vue'
+import { computed, ref, watch, type HTMLAttributes } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
-import { ChevronLeft, ChevronRight, Trash2, X } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, Trash2 } from '@lucide/vue'
 
+import type { RideMapView } from '@/utils/rideMapView'
 import type { GeoPoint } from '@/composables/useMapProvider'
 import type { ActivityMedia } from '@/features/activities/types'
 import type { Units } from '@/features/activities/utils/format'
@@ -13,6 +14,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Image } from '@/components/ui/image'
 import { Skeleton } from '@/components/ui/skeleton'
 import Activity3DMap from '@/features/activities/components/Activity3DMap.vue'
+import ActivityPhotoViewer from './ActivityPhotoViewer.vue'
 import ActivityMap from '@/features/activities/components/ActivityMap.vue'
 import { useToasts } from '@/composables/useToasts'
 import { cn } from '@/lib/utils'
@@ -43,14 +45,15 @@ const props = withDefaults(
      * jump when it lands. Ignored once `thumbnailUrl` or a map is available.
      */
     thumbnailPending?: boolean
-    /**
-     * Tailwind height class(es) applied to every slide. The home feed shows a
-     * shorter preview than the detail view, so the consumer controls it.
-     * Defaults to the detail view's height.
-     */
+    /** Show a compact photo grid in the activity feed. */
+    feed?: boolean
+    /** Tailwind height classes for the detail carousel. */
     heightClass?: string
     /** Whether the viewer owns the activity (gates the per-photo delete button). */
     isOwner?: boolean
+    /** Full-screen playback uses the same live map as the ride overview. */
+    replay?: boolean
+    initialView?: RideMapView | null
     /** Optional aligned multi-metric telemetry enabling 3D terrain & playback mode. */
     telemetry?: AlignedTrackPoint[]
     /** Active telemetry index synced with charts. */
@@ -66,8 +69,11 @@ const props = withDefaults(
     thumbnailUrl: null,
     thumbnailTo: undefined,
     thumbnailPending: false,
+    feed: false,
     heightClass: 'h-72 lg:h-150',
     isOwner: false,
+    replay: false,
+    initialView: null,
     telemetry: () => [],
     activeIndex: null,
     units: 'metric',
@@ -99,7 +105,7 @@ type Slide =
   | { kind: 'map' }
   | { kind: 'thumbnail' }
   | { kind: 'thumbnailPending' }
-  | { kind: 'photo'; media: ActivityMedia }
+  | { kind: 'photo'; media: ActivityMedia; index: number }
 
 // The lead slide (interactive map or static thumbnail) comes first, mirroring
 // v1's gallery, then the photos.
@@ -107,10 +113,11 @@ const slides = computed<Slide[]>(() => [
   ...(hasMap.value ? [{ kind: 'map' as const }] : []),
   ...(hasThumbnail.value ? [{ kind: 'thumbnail' as const }] : []),
   ...(hasPendingThumbnail.value ? [{ kind: 'thumbnailPending' as const }] : []),
-  ...photos.value.map((item) => ({ kind: 'photo' as const, media: item })),
+  ...photos.value.map((item, index) => ({ kind: 'photo' as const, media: item, index })),
 ])
 
 const current = ref(0)
+const visibleSlide = computed(() => (props.replay ? 0 : current.value))
 
 // Keep the active index valid as the slide set changes (e.g. a photo upload, or
 // the map appearing once the streams resolve).
@@ -123,52 +130,19 @@ function go(index: number): void {
   current.value = Math.min(Math.max(index, 0), slides.value.length - 1)
 }
 
-// ── Lightbox ──────────────────────────────────────────────────────────────────
-// Only photo slides are openable; the map slide has no lightbox.
+const previews = computed(() => photos.value.slice(0, 5))
 const lightboxOpen = ref(false)
 const lightboxIndex = ref(0)
 
-/** Photo slides only, for lightbox navigation. */
-const photoSlides = computed(() =>
-  slides.value.filter(
-    (slide): slide is { kind: 'photo'; media: ActivityMedia } => slide.kind === 'photo',
-  ),
-)
-
-/** Opens the lightbox at the photo matching `item`. */
-function openLightbox(item: ActivityMedia): void {
-  const index = photoSlides.value.findIndex((slide) => slide.media.id === item.id)
-  if (index < 0) {
-    return
-  }
+function openLightbox(index: number) {
   lightboxIndex.value = index
   lightboxOpen.value = true
 }
 
-function closeLightbox(): void {
-  lightboxOpen.value = false
-}
-
-function lightboxGo(index: number): void {
-  lightboxIndex.value = Math.min(Math.max(index, 0), photoSlides.value.length - 1)
-}
-
-/** Handles keyboard navigation when the lightbox is open. */
-function onKeydown(e: KeyboardEvent): void {
-  if (!lightboxOpen.value) {
-    return
-  }
-  if (e.key === 'Escape') {
-    closeLightbox()
-  } else if (e.key === 'ArrowLeft') {
-    lightboxGo(lightboxIndex.value - 1)
-  } else if (e.key === 'ArrowRight') {
-    lightboxGo(lightboxIndex.value + 1)
-  }
-}
-
-onMounted(() => document.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+watch(photos, (next) => {
+  if (!next.length) lightboxOpen.value = false
+  lightboxIndex.value = Math.min(lightboxIndex.value, Math.max(0, next.length - 1))
+})
 
 // ── Delete ────────────────────────────────────────────────────────────────────
 const pendingDelete = ref<ActivityMedia | null>(null)
@@ -197,26 +171,58 @@ async function confirmDelete(): Promise<void> {
 
 <template>
   <div
-    v-if="slides.length > 0"
+    v-if="feed && photos.length"
+    :class="cn('feed-grid grid gap-1.5 overflow-hidden rounded-input', props.class)"
+    :data-count="previews.length"
+  >
+    <button
+      v-for="(photo, index) in previews"
+      :key="photo.id"
+      type="button"
+      class="group relative isolate min-h-0 min-w-0 cursor-zoom-in overflow-hidden bg-muted focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+      :aria-label="t('activities.media.expand') + ' · ' + (index + 1) + ' / ' + photos.length"
+      @click="openLightbox(index)"
+    >
+      <Image
+        :src="photo.url"
+        alt=""
+        class="absolute inset-0 -z-10 size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-out motion-safe:group-hover:scale-105 motion-safe:group-active:scale-100"
+      />
+      <span v-if="index === 2 && photos.length > 3" class="more-photos compact-count"
+        >+{{ photos.length - 3 }}</span
+      >
+      <span v-if="index === 4 && photos.length > 5" class="more-photos"
+        >+{{ photos.length - 5 }}</span
+      >
+    </button>
+  </div>
+  <div
+    v-else-if="!feed && slides.length > 0"
     :class="cn('relative overflow-hidden rounded-card border border-border bg-muted', props.class)"
   >
     <!-- Every slide stays mounted (translated, never `display:none`) so the
          map keeps its measured size as the carousel moves. -->
     <div
-      class="flex transition-transform duration-300 ease-out"
-      :style="{ transform: `translateX(-${current * 100}%)` }"
+      :class="[
+        'flex',
+        !replay && 'transition-transform duration-300 ease-out motion-reduce:transition-none',
+      ]"
+      :style="{ transform: `translateX(-${visibleSlide * 100}%)` }"
     >
       <div
         v-for="(slide, index) in slides"
         :key="slide.kind === 'photo' ? `photo-${slide.media.id}` : slide.kind"
         class="relative w-full shrink-0"
         :class="heightClass"
-        :aria-hidden="index !== current"
+        :aria-hidden="index !== visibleSlide"
+        :inert="index !== visibleSlide"
       >
         <Activity3DMap
           v-if="slide.kind === 'map' && telemetry.length > 0"
           :points="points"
           :telemetry="telemetry"
+          :initial-view="initialView"
+          :replay="replay"
           :active-index="activeIndex"
           :units="units"
           :highlight-range="highlightRange"
@@ -244,7 +250,7 @@ async function confirmDelete(): Promise<void> {
             type="button"
             class="size-full cursor-zoom-in focus-visible:outline-none"
             :aria-label="t('activities.media.expand')"
-            @click="openLightbox(slide.media)"
+            @click="openLightbox(slide.index)"
           >
             <Image
               :src="slide.media.url"
@@ -265,7 +271,7 @@ async function confirmDelete(): Promise<void> {
       </div>
     </div>
 
-    <template v-if="slides.length > 1">
+    <template v-if="!replay && slides.length > 1">
       <button
         type="button"
         class="absolute left-2 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-card/80 text-foreground backdrop-blur transition-colors hover:bg-card disabled:opacity-40"
@@ -285,9 +291,7 @@ async function confirmDelete(): Promise<void> {
         <ChevronRight class="size-5" />
       </button>
 
-      <div
-        class="absolute inset-x-0 bottom-[calc(var(--map-inset-bottom,0px)+0.75rem)] z-10 flex justify-center gap-1.5"
-      >
+      <div class="absolute inset-x-0 bottom-2 z-10 flex justify-center gap-1.5">
         <button
           v-for="(slide, index) in slides"
           :key="slide.kind === 'photo' ? `dot-${slide.media.id}` : `dot-${slide.kind}`"
@@ -302,66 +306,17 @@ async function confirmDelete(): Promise<void> {
     </template>
   </div>
 
-  <!-- ── Lightbox overlay ─────────────────────────────────────────────────── -->
-  <Teleport to="body">
-    <Transition name="lightbox">
-      <div
-        v-if="lightboxOpen"
-        role="dialog"
-        aria-modal="true"
-        :aria-label="t('activities.gallery.lightbox')"
-        class="fixed inset-0 z-[2000] flex items-center justify-center bg-black/90"
-        @click.self="closeLightbox"
-      >
-        <!-- Image -->
-        <Image
-          v-if="photoSlides[lightboxIndex]"
-          :src="photoSlides[lightboxIndex]!.media.url"
-          :alt="t('activities.media.alt')"
-          class="max-h-screen max-w-full object-contain p-4"
-        />
-
-        <!-- Close -->
-        <button
-          type="button"
-          class="absolute top-4 right-4 flex size-10 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
-          :aria-label="t('activities.gallery.close')"
-          @click="closeLightbox"
-        >
-          <X class="size-5" />
-        </button>
-
-        <!-- Prev / Next (only when more than one photo) -->
-        <template v-if="photoSlides.length > 1">
-          <button
-            type="button"
-            class="absolute left-4 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-30"
-            :disabled="lightboxIndex === 0"
-            :aria-label="t('activities.gallery.previous')"
-            @click="lightboxGo(lightboxIndex - 1)"
-          >
-            <ChevronLeft class="size-6" />
-          </button>
-          <button
-            type="button"
-            class="absolute right-4 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-30"
-            :disabled="lightboxIndex === photoSlides.length - 1"
-            :aria-label="t('activities.gallery.next')"
-            @click="lightboxGo(lightboxIndex + 1)"
-          >
-            <ChevronRight class="size-6" />
-          </button>
-
-          <!-- Counter -->
-          <p class="absolute bottom-5 inset-x-0 text-center text-sm text-white/70">
-            {{ lightboxIndex + 1 }} / {{ photoSlides.length }}
-          </p>
-        </template>
-      </div>
-    </Transition>
-  </Teleport>
+  <ActivityPhotoViewer
+    v-if="lightboxOpen && photos.length"
+    v-model:index="lightboxIndex"
+    :photos="photos"
+    :can-delete="feed && isOwner"
+    @close="lightboxOpen = false"
+    @delete="requestDelete"
+  />
 
   <ConfirmDialog
+    v-if="isDeleteOpen"
     v-model:open="isDeleteOpen"
     :title="t('activities.media.deleteTitle')"
     :description="t('activities.media.deleteBody')"
@@ -374,12 +329,64 @@ async function confirmDelete(): Promise<void> {
 </template>
 
 <style scoped>
-.lightbox-enter-active,
-.lightbox-leave-active {
-  transition: opacity 0.18s ease;
+@reference "../../../assets/main.css";
+.feed-grid {
+  grid-template-columns: 5fr 3fr;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  height: clamp(7rem, 36cqi, 11rem);
 }
-.lightbox-enter-from,
-.lightbox-leave-to {
-  opacity: 0;
+.feed-grid > :first-child {
+  grid-row: span 2;
+}
+.feed-grid[data-count='1'] {
+  grid-template-columns: 1fr;
+  height: clamp(8rem, 44cqi, 15rem);
+}
+.feed-grid[data-count='2'] {
+  grid-template-columns: 1fr 1fr;
+}
+.feed-grid[data-count='2'] > :last-child {
+  grid-row: span 2;
+}
+.more-photos {
+  @apply absolute inset-0 flex items-center justify-center bg-black/45 text-card-heading text-white tabular-nums transition-colors group-hover:bg-black/30;
+}
+@container (width < 32rem) {
+  .feed-grid > :nth-child(n + 4) {
+    display: none;
+  }
+}
+@container (width >= 32rem) {
+  .feed-grid:not([data-count='1']) {
+    height: clamp(9.5rem, 21cqi, 12rem);
+  }
+  .feed-grid[data-count='3'] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .feed-grid[data-count='3'] > *,
+  .feed-grid[data-count='4'] > :nth-child(2) {
+    grid-row: span 2;
+  }
+  .feed-grid[data-count='4'] {
+    grid-template-columns: 3fr 5fr 3fr;
+  }
+  .feed-grid[data-count='5'] {
+    grid-template-columns: 5fr 3fr 3fr;
+  }
+  .compact-count {
+    display: none;
+  }
+}
+@container (width >= 46rem) {
+  .feed-grid[data-count='4'] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .feed-grid[data-count='4'] > *,
+  .feed-grid[data-count='5'] > :nth-child(-n + 3) {
+    grid-row: span 2;
+  }
+  .feed-grid[data-count='5'] {
+    grid-template-columns: 6fr 5fr 5fr 4fr;
+  }
 }
 </style>

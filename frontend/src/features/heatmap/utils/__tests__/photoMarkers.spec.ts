@@ -26,6 +26,9 @@ function fakeMap() {
 class FakeMarker {
   static live = new Set<FakeMarker>()
   constructor(readonly options: { element: HTMLElement }) {}
+  getElement() {
+    return this.options.element
+  }
   setLngLat() {
     return this
   }
@@ -50,6 +53,26 @@ function cluster(clusterId: number, count: number): Feature {
 }
 
 describe('PhotoMarkerLayer', () => {
+  it('updates translated labels on existing pins and clusters without replacing their images', () => {
+    FakeMarker.live.clear()
+    const { map, state } = fakeMap()
+    const layer = new PhotoMarkerLayer(
+      { Marker: FakeMarker } as never,
+      map,
+      { onPhoto: () => {}, onCluster: () => {} },
+      { photo: 'photo', cluster: (n) => `${n} photos` },
+    )
+    state.features = [photo('a', 116.3), cluster(7, 1001)]
+    layer.refresh()
+    const buttons = [...FakeMarker.live].map((m) => m.getElement().querySelector('button')!)
+    layer.setLabels({ photo: '照片', cluster: (n) => `${n} 张照片` })
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['照片', '1001 张照片'])
+    state.features = [photo('b', 116.4)]
+    layer.refresh()
+    expect(
+      [...FakeMarker.live][0]!.getElement().querySelector('button')?.getAttribute('aria-label'),
+    ).toBe('照片')
+  })
   it('keeps the pins until the zoomed-in tiles have loaded, instead of merging them for a moment', () => {
     FakeMarker.live.clear()
     const { map, state, fire } = fakeMap()

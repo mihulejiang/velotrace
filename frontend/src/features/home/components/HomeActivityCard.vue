@@ -14,7 +14,7 @@ import type { Units } from '@/features/activities/utils/format'
 import { Card } from '@/components/ui/card'
 import { ActivityTypeBadge } from '@/components/ui/activity-type-badge'
 import { Badge } from '@/components/ui/badge'
-import { SafeHtml } from '@/components/federation'
+import HomeActivityNote from './HomeActivityNote.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import ActivityActionsMenu from '@/features/activities/components/ActivityActionsMenu.vue'
 import ActivityGallery from '@/features/activities/components/ActivityGallery.vue'
@@ -24,7 +24,6 @@ import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useActivityOwnerQuery } from '@/features/activities/composables/useActivityDetail'
 import { useRoutePreviewQuery } from '@/features/heatmap/composables/useHeatmapQuery'
 import { formatZonedDateTime } from '@/utils/datetime'
-import { metricPillValueVariants } from '@/components/ui/metric-pill'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { buildActivityMetrics } from '@/features/activities/utils/metrics'
 import {
@@ -45,6 +44,8 @@ const props = defineProps<{
   units: Units
   /** The viewer's user id, or `null` when unauthenticated. */
   currentUserId: string | null
+  /** Emphasize the latest ride at the top of the feed. */
+  featured?: boolean
 }>()
 
 const { t, locale } = useI18n()
@@ -119,7 +120,7 @@ const garminUrl = computed(() =>
 
 const metricVisibility = computed(() => buildMetricVisibility(props.activity, props.currentUserId))
 
-/** The card leads with distance; three more figures sit under it, the rest are on the activity page. */
+/** Distance leads, followed by the three most relevant visible metrics. */
 const CARD_STATS = ['time', 'avgSpeed', 'elevationGain'] as const
 const metrics = computed(() => {
   const tiles = buildActivityMetrics(props.activity, props.units, metricVisibility.value)
@@ -135,13 +136,13 @@ const metrics = computed(() => {
 const showTypeBadge = computed(() => presentation.value.badge !== 'cycling')
 
 /** Whether the viewer may see this activity's map (owners always can). */
-const canSeeMap = computed(() => canViewField(props.activity, 'hideMap', props.currentUserId))
-
-const routePreviewQuery = useRoutePreviewQuery(
-  () => props.activity.id,
-  () => isOwner.value && canSeeMap.value,
+const canSeeMap = computed(
+  () => isOwner.value && canViewField(props.activity, 'hideMap', props.currentUserId),
 )
-const hasRoutePreview = computed(() => (routePreviewQuery.data.value?.length ?? 0) >= 2)
+const routePreviewQuery = useRoutePreviewQuery(() => props.activity.id, canSeeMap)
+const hasRoutePreview = computed(
+  () => canSeeMap.value && (routePreviewQuery.data.value?.length ?? 0) >= 2,
+)
 
 const activityRoute = computed(() => ({ name: 'activity', params: { id: props.activity.id } }))
 
@@ -153,32 +154,34 @@ const ownerRoute = computed(() =>
 
 <template>
   <Card
+    as="article"
+    padding="none"
     :class="
       cn(
-        'relative isolate flex flex-col gap-3 overflow-hidden transition-[border-color] duration-200 hover:border-(--surface-border-hover)',
+        'relative isolate @container flex w-full min-w-0 flex-col self-start overflow-hidden transition-colors duration-200 focus-within:border-primary hover:border-(--surface-border-hover)',
         activity.isHidden && 'border-effort/60',
       )
     "
   >
-    <!-- Basemap + route on the right, fading out towards the card's content. -->
-    <ActivityRoutePreview
-      :activity-id="activity.id"
-      :enabled="isOwner && canSeeMap"
-      class="absolute inset-y-0 right-0 -z-10 w-[45%]"
-    />
-
-    <!-- Athlete header -->
-    <div class="flex items-start justify-between gap-3">
-      <div class="flex min-w-0 items-center gap-3">
+    <div
+      class="ride-overview relative isolate grid min-w-0 grid-cols-1"
+      :class="{ mapped: hasRoutePreview }"
+    >
+      <ActivityRoutePreview
+        v-if="hasRoutePreview"
+        :activity-id="activity.id"
+        class="ride-map absolute inset-y-0 end-0 -z-10 w-3/5"
+      />
+      <div class="row-start-1 flex min-w-0 items-start gap-2 px-3 pt-3 @lg:px-4 @lg:pt-4">
         <UserAvatar
           v-if="!isOwner"
           :src="owner?.avatarUrl"
           :alt="owner?.name ?? ''"
-          size-class="size-16"
+          size-class="size-9"
           icon-class="size-5"
         />
-        <div class="min-w-0">
-          <p v-if="!isOwner" class="truncate text-item-title">
+        <div class="min-w-0 flex-1" :class="hasRoutePreview && 'max-w-3/5'">
+          <p v-if="!isOwner" class="mb-1 truncate text-hint">
             <RouterLink
               v-if="owner && ownerRoute"
               :to="ownerRoute"
@@ -190,7 +193,17 @@ const ownerRoute = computed(() =>
               ><bdi>{{ owner ? owner.name : t('activities.athlete') }}</bdi></span
             >
           </p>
-          <p v-if="dateTimeLabel || locationLabel" class="text-hint tabular-nums">
+          <RouterLink
+            :to="activityRoute"
+            :title="activity.name"
+            class="line-clamp-2 wrap-anywhere transition-colors after:absolute after:inset-0 hover:text-primary focus-visible:outline-none"
+            :class="featured ? 'text-page-title' : 'text-card-heading'"
+            >{{ activity.name }}</RouterLink
+          >
+          <p
+            v-if="dateTimeLabel || locationLabel"
+            class="mt-1 text-hint wrap-anywhere tabular-nums"
+          >
             <span v-if="dateTimeLabel">{{ dateTimeLabel }}</span>
             <span v-if="dateTimeLabel && locationLabel"> · </span>
             <span v-if="locationLabel">{{ locationLabel }}</span>
@@ -199,7 +212,7 @@ const ownerRoute = computed(() =>
             v-if="
               showTypeBadge || isVirtual || activity.visibility !== 'private' || activity.isHidden
             "
-            :class="cn('mt-1.5 flex flex-wrap items-center gap-2')"
+            class="mt-1 flex flex-wrap items-center gap-2"
           >
             <ActivityTypeBadge
               v-if="showTypeBadge"
@@ -218,97 +231,142 @@ const ownerRoute = computed(() =>
             }}</Badge>
           </div>
         </div>
-      </div>
-
-      <div class="relative z-10 flex shrink-0 items-center gap-2">
-        <a
-          v-if="isOwner && stravaUrl"
-          :href="stravaUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-          :aria-label="t('activities.openInStrava')"
-          class="rounded-input p-1 hover:bg-accent"
-        >
-          <img :src="INTEGRATION_LOGOS.stravaMark" alt="" class="size-5 object-contain" />
-        </a>
-        <a
-          v-if="isOwner && garminUrl"
-          :href="garminUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-          :aria-label="t('activities.openInGarmin')"
-          class="rounded-input p-1 hover:bg-accent"
-        >
-          <img :src="INTEGRATION_LOGOS.garminApp" alt="" class="size-5 rounded object-contain" />
-        </a>
-        <ActivityActionsMenu v-if="isOwner" :activity="activity" />
-      </div>
-    </div>
-
-    <!-- Title (stretched link makes the whole card honestly clickable while preserving inner controls). -->
-    <RouterLink
-      :to="activityRoute"
-      :class="
-        cn(
-          '-mt-1 truncate text-[17px] font-semibold tracking-tight hover:underline after:absolute after:inset-0',
-          hasRoutePreview && 'max-w-[58%]',
-        )
-      "
-    >
-      {{ activity.name }}
-    </RouterLink>
-
-    <!-- Description -->
-    <SafeHtml
-      v-if="activity.description"
-      :source="activity.description"
-      markdown
-      :class="cn('relative z-10 text-body', hasRoutePreview && 'max-w-[58%]')"
-    />
-
-    <!-- Distance leads; three figures under it, each keeping its own colour. -->
-    <div :class="cn('flex flex-col gap-3', hasRoutePreview && 'max-w-[58%]')">
-      <p v-if="metrics.distance" class="flex items-baseline gap-1.5">
-        <span class="text-kpi text-primary">{{ metrics.distance.value }}</span>
-        <span v-if="metrics.distance.unit" class="text-unit">{{
-          unitLabel(metrics.distance.unit)
-        }}</span>
-      </p>
-      <dl
-        v-if="metrics.stats.length > 0"
-        class="grid grid-cols-3 border-t border-(--surface-border) pt-2.5"
-      >
         <div
-          v-for="(stat, i) in metrics.stats"
-          :key="stat.key"
-          class="min-w-0"
-          :class="i > 0 && 'border-s border-(--surface-border) ps-3'"
+          v-if="isOwner"
+          class="relative z-10 -mt-1 ms-auto flex shrink-0 items-center gap-1"
+          :class="hasRoutePreview && 'rounded-input bg-card/85 backdrop-blur-sm'"
         >
-          <dt class="truncate text-[11px] text-muted-foreground">{{ t(stat.labelKey) }}</dt>
-          <dd
-            :class="
-              cn(metricPillValueVariants({ accent: stat.accent }), 'text-[17px] leading-snug')
-            "
+          <a
+            v-if="stravaUrl"
+            :href="stravaUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="t('activities.openInStrava')"
+            class="rounded-input p-1.5 transition-colors hover:bg-accent"
           >
-            {{ stat.value }}
-            <!-- Under the value on phones, where three columns leave no room for "km/h" beside it. -->
-            <span
-              v-if="stat.unit"
-              class="block text-[11px] leading-tight font-normal text-muted-foreground sm:inline"
-              >{{ unitLabel(stat.unit) }}</span
-            >
+            <img :src="INTEGRATION_LOGOS.stravaMark" alt="" class="size-4 object-contain" />
+          </a>
+          <a
+            v-if="garminUrl"
+            :href="garminUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="t('activities.openInGarmin')"
+            class="rounded-input p-1.5 transition-colors hover:bg-accent"
+          >
+            <img :src="INTEGRATION_LOGOS.garminApp" alt="" class="size-4 rounded object-contain" />
+          </a>
+          <ActivityActionsMenu :activity="activity" />
+        </div>
+      </div>
+
+      <dl
+        v-if="metrics.distance || metrics.stats.length"
+        class="ride-metrics col-start-1 row-start-2 grid grid-cols-3 gap-y-3 p-3 @lg:p-4"
+      >
+        <div v-if="metrics.distance" class="ride-distance">
+          <dt class="truncate text-hint">{{ t(metrics.distance.labelKey) }}</dt>
+          <dd
+            class="flex flex-wrap items-baseline gap-x-1.5 font-medium leading-tight text-foreground tabular-nums"
+            :class="featured ? 'text-3xl' : 'text-2xl'"
+          >
+            {{ metrics.distance.value }}
+            <span v-if="metrics.distance.unit" class="text-unit whitespace-nowrap">{{
+              unitLabel(metrics.distance.unit)
+            }}</span>
+          </dd>
+        </div>
+        <div
+          v-for="(metric, i) in metrics.stats"
+          :key="metric.key"
+          class="min-w-0"
+          :class="i > 0 && 'border-s border-(--surface-border) ps-2 @lg:ps-3'"
+        >
+          <dt class="truncate text-hint" :title="t(metric.labelKey)">
+            <template v-if="metric.key === 'elevationGain'">
+              <span class="@min-[22rem]:hidden">{{ t('activities.track.gain') }}</span>
+              <span class="hidden @min-[22rem]:inline">{{ t(metric.labelKey) }}</span>
+            </template>
+            <template v-else>{{ t(metric.labelKey) }}</template>
+          </dt>
+          <dd
+            class="mt-0.5 flex flex-wrap items-baseline gap-x-1 text-card-heading tabular-nums @lg:text-metric @4xl:text-2xl"
+          >
+            {{ metric.value }}
+            <span v-if="metric.unit" class="text-unit whitespace-nowrap">{{
+              unitLabel(metric.unit)
+            }}</span>
           </dd>
         </div>
       </dl>
     </div>
-
-    <!-- Photos only: the route preview above replaces the static map thumbnail. -->
+    <HomeActivityNote
+      v-if="activity.description?.trim()"
+      :key="activity.description"
+      :source="activity.description"
+      class="mx-3 mb-3 @lg:mx-4 @lg:mb-4"
+    />
     <ActivityGallery
-      class="relative z-10"
+      class="relative z-10 mx-3 mb-3 @lg:mx-4 @lg:mb-4"
       :points="[]"
       :activity-id="activity.id"
       :is-owner="isOwner"
-      height-class="h-65"
+      feed
     />
   </Card>
 </template>
+
+<style scoped>
+@reference "../../../assets/main.css";
+.ride-map {
+  mask-image: linear-gradient(to bottom, black 80%, transparent);
+}
+.ride-distance {
+  grid-column: 1 / -1;
+}
+.ride-distance dt {
+  @apply sr-only;
+}
+@container (width < 46rem) {
+  .ride-map {
+    bottom: 3.5rem;
+  }
+  .ride-metrics {
+    grid-template-columns: 1fr 1.4fr 0.9fr;
+    @apply pt-1;
+  }
+}
+@container (width < 22rem) {
+  .ride-metrics > div:not(.ride-distance) dd {
+    @apply text-base;
+  }
+  .ride-metrics .text-unit {
+    @apply text-micro;
+  }
+}
+@container (width >= 46rem) {
+  .mapped .ride-metrics {
+    width: 64%;
+  }
+  .ride-metrics:has(.ride-distance) {
+    grid-template-columns: 1.15fr 1fr 1.35fr 0.85fr;
+  }
+  .ride-distance {
+    grid-column: auto;
+  }
+  .ride-distance dt {
+    @apply not-sr-only;
+  }
+  .ride-distance + div {
+    @apply border-s border-(--surface-border) ps-3;
+  }
+  .ride-distance dd {
+    @apply mt-0.5 text-2xl leading-tight;
+  }
+}
+@container (width >= 56rem) {
+  .ride-distance dd {
+    @apply text-3xl leading-none;
+  }
+}
+</style>

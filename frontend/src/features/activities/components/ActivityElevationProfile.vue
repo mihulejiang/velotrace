@@ -7,14 +7,14 @@ import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemet
 
 import { useTrackChart } from '@/features/activities/composables/useTrackChart'
 import { gradeStops } from '@/features/activities/utils/trackSegment'
+import { elevationRamp } from '@/utils/rideRibbon/heatColor'
 import { themeColor } from '@/lib/themeColor'
 
 /**
- * Elevation profile along the track, filled with the same grade colours as the
- * map. Hovering reports the track index under the pointer; dragging selects a
- * stretch of the route.
+ * The overview matches the elevation ribbon. Analysis uses the map's grade colours.
  */
 const props = defineProps<{
+  byGrade: boolean
   telemetry: AlignedTrackPoint[]
   units: Units
   activeIndex: number | null
@@ -43,20 +43,50 @@ const data = computed<uPlot.AlignedData>(() => {
 const breaks = computed(() => props.telemetry.flatMap((p, i) => (p.breakBefore ? [i] : [])))
 const stops = computed(() => gradeStops(props.telemetry))
 
+const extent = computed(() => {
+  let low = Infinity,
+    high = -Infinity
+  for (const value of data.value[1]!) {
+    if (value == null) continue
+    low = Math.min(low, value)
+    high = Math.max(high, value)
+  }
+  return { low, high }
+})
+
+function altitudeGradient(u: uPlot, fill: boolean) {
+  const { low, high } = extent.value
+  if (!(high > low)) return elevationRamp[0] + (fill ? '44' : '')
+  const gradient = u.ctx.createLinearGradient(
+    0,
+    u.valToPos(low, 'y', true),
+    0,
+    u.valToPos(high, 'y', true),
+  )
+  elevationRamp.forEach((color, i) =>
+    gradient.addColorStop(i / 2, color + (fill ? ['30', '60', '99'][i] : '')),
+  )
+  return gradient
+}
+
+function gradeGradient(u: uPlot) {
+  if (stops.value.length === 0) return altitudeGradient(u, true)
+  const { left, width } = u.bbox
+  const gradient = u.ctx.createLinearGradient(left, 0, left + width, 0)
+  for (const stop of stops.value) {
+    // Blend either side of a grade change without moving the measured samples.
+    const fade = Math.min((stop.to - stop.from) * 0.45, 0.012)
+    gradient.addColorStop(stop.from + fade, `${stop.color}b3`)
+    gradient.addColorStop(stop.to - fade, `${stop.color}b3`)
+  }
+  return gradient
+}
+
 const series = computed<uPlot.Series>(() => ({
-  stroke: themeColor('--color-goal'),
+  stroke: props.byGrade ? themeColor('--color-goal') : (u) => altitudeGradient(u, false),
   width: 1.5,
   spanGaps: true,
-  fill: (u) => {
-    if (stops.value.length === 0) return `${themeColor('--color-goal')}40`
-    const { left, width } = u.bbox
-    const gradient = u.ctx.createLinearGradient(left, 0, left + width, 0)
-    for (const stop of stops.value) {
-      gradient.addColorStop(stop.from, `${stop.color}b3`)
-      gradient.addColorStop(stop.to, `${stop.color}b3`)
-    }
-    return gradient
-  },
+  fill: props.byGrade ? gradeGradient : (u) => altitudeGradient(u, true),
 }))
 
 useTrackChart({

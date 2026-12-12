@@ -214,19 +214,23 @@ export function applyTerrain(map: MapLibreMap, enabled: boolean, exaggeration: n
   }
 }
 
-/**
- * Builds the MapLibre `locale` entries for the cooperative-gesture hint so the
- * "use Ctrl/⌘ + scroll to zoom" overlay follows the app language.
- *
- * @param t - vue-i18n translate function.
- * @returns Locale overrides for the MapLibre `locale` map option.
- */
-export function cooperativeGestureLocale(t: (key: string) => string): Record<string, string> {
-  return {
-    'CooperativeGesturesHandler.WindowsHelpText': t('activities.map3d.gestureHintWindows'),
-    'CooperativeGesturesHandler.MacHelpText': t('activities.map3d.gestureHintMac'),
-    'CooperativeGesturesHandler.MobileHelpText': t('activities.map3d.gestureHintMobile'),
-  }
+/** Use identical tile contrast for the heatmap and its interactive ride detail. */
+export function buildRideMapStyle(
+  id: BasemapId,
+  terrain: boolean,
+  exaggeration: number,
+  tileUrl?: string,
+) {
+  const style = buildMapLibreStyle(id, terrain, exaggeration, tileUrl)
+  const base = style.layers.find((layer) => layer.id === 'basemap-layer')
+  if (id === 'dark' && base?.type === 'raster')
+    base.paint = {
+      ...base.paint,
+      'raster-brightness-max': 0.66,
+      'raster-contrast': 0.12,
+      'raster-saturation': -0.6,
+    }
+  return style
 }
 
 /**

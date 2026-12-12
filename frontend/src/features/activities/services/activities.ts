@@ -281,14 +281,17 @@ export async function fetchActivityDetail(
  *
  * @param name - The search term.
  * @param signal - Optional abort signal for cancellation.
+ * @param type - Optional ride type applied before pagination.
  * @returns The matching activities, mapped to the clean model.
  * @throws {HttpError} When the request fails.
  */
 export async function searchActivitiesByName(
   name: string,
   signal?: AbortSignal,
+  type?: ActivityType,
 ): Promise<ActivitySummary[]> {
   const params = new URLSearchParams({ name_contains: name })
+  if (type) params.set('type', type)
   const page_ = await apiFetch<Schemas['Page_ActivitySummaryRead_']>(
     `/activities?${params.toString()}`,
     {
