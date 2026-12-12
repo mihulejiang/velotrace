@@ -133,7 +133,7 @@ const mobileSummary = computed(() => {
   if (extraColumn && cells.value[extraColumn.key].value !== '--') {
     parts.push(formatMetric(cells.value[extraColumn.key]))
   }
-  return parts.join(' · ')
+  return parts
 })
 </script>
 
@@ -163,10 +163,12 @@ const mobileSummary = computed(() => {
           <span v-if="locationLabel">{{ locationLabel }}</span>
         </p>
         <p
-          v-if="mobileSummary"
-          class="mt-0.5 truncate text-meta tabular-nums text-foreground sm:hidden"
+          v-if="mobileSummary.length"
+          class="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-hint tabular-nums text-foreground sm:hidden"
         >
-          {{ mobileSummary }}
+          <span v-for="(part, index) in mobileSummary" :key="index" class="whitespace-nowrap">{{
+            part
+          }}</span>
         </p>
       </div>
     </div>

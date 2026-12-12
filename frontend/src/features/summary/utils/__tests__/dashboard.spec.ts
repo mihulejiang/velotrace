@@ -83,6 +83,12 @@ describe('summary dashboard figures', () => {
     expect(visibleBuckets([row(1, 0), row(2, 0)])).toEqual([0, 1])
   })
 
+  it('keeps a stationary session in range for activity and duration trends', () => {
+    expect(visibleBuckets([row(1, 0, 1), ...YEAR.slice(1)])).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+    ])
+  })
+
   it('compares against the previous figure only when there is one', () => {
     expect(relativeChange(394, 110)).toBeCloseTo(2.5818, 3)
     expect(relativeChange(10, 0)).toBeNull()

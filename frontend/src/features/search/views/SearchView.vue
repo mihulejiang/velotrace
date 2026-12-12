@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Activity as ActivityIcon, Search, Users as UsersIcon, Wrench, X } from '@lucide/vue'
+import { Bike, Search, Users as UsersIcon, Wrench, X } from '@lucide/vue'
 import type { LucideIcon } from '@lucide/vue'
 
 import type { SearchScope } from '@/features/search/types'
@@ -9,8 +9,13 @@ import type { SearchScope } from '@/features/search/types'
 import ActivityResultItem from '@/features/search/components/ActivityResultItem.vue'
 import GearResultItem from '@/features/search/components/GearResultItem.vue'
 import UserResultItem from '@/features/search/components/UserResultItem.vue'
-import { Card } from '@/components/ui/card'
-import { EmptyState } from '@/components/ui/empty-state'
+import TypePicker from '@/components/ui/select/TypePicker.vue'
+import {
+  CYCLING_ACTIVITY_TYPES,
+  presentActivityType,
+} from '@/features/activities/utils/activityType'
+import { GEAR_TYPE_VALUES, presentGearType } from '@/features/gears/utils/gearType'
+import { ALL_ACTIVITY_CATEGORIES, ALL_GEAR_TYPES } from '@/features/search/utils/filters'
 import { Input } from '@/components/ui/input'
 import { ListPanel } from '@/components/ui/list-panel'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -18,13 +23,24 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSearch } from '@/features/search/composables/useSearch'
 import { isLocalApp } from '@/services/runtime'
 
+defineProps<{ embedded?: boolean }>()
 const { t } = useI18n()
+
+// Focus after the lazy view has mounted, including when the dialog is already open.
+const vSearchFocus = {
+  mounted(input: HTMLInputElement) {
+    input.focus({ preventScroll: true })
+  },
+}
 
 const {
   scope,
   searchTerm,
   debouncedSearch,
   isSearching,
+  isTyping,
+  activityCategory,
+  gearTypeFilter,
   minUserSearchLength,
   isPending,
   isError,
@@ -38,9 +54,9 @@ const {
 
 /** The scope tab options, in display order; the desktop app's single account has no users to search. */
 const SCOPE_OPTIONS: ReadonlyArray<{ value: SearchScope; labelKey: string; icon: LucideIcon }> = [
-  { value: 'users' as const, labelKey: 'search.scopes.users', icon: UsersIcon },
-  { value: 'activities' as const, labelKey: 'search.scopes.activities', icon: ActivityIcon },
+  { value: 'activities' as const, labelKey: 'search.scopes.activities', icon: Bike },
   { value: 'gears' as const, labelKey: 'search.scopes.gears', icon: Wrench },
+  { value: 'users' as const, labelKey: 'search.scopes.users', icon: UsersIcon },
 ].filter((option) => !(isLocalApp() && option.value === 'users'))
 
 /**
@@ -60,64 +76,89 @@ const scopeModel = computed<string>({
 </script>
 
 <template>
-  <section class="mx-auto flex w-full max-w-2xl flex-col gap-3">
-    <header class="flex flex-col gap-1">
-      <h1 class="text-page-title">{{ t('search.title') }}</h1>
-      <p class="text-body">
-        {{ t(SCOPE_OPTIONS.length === 3 ? 'search.subtitle' : 'search.subtitleDesktop') }}
-      </p>
-    </header>
-
-    <!-- Controls: scope tab options + the debounced search box. -->
-    <Card class="flex flex-col gap-3">
-      <Tabs v-model="scopeModel">
-        <TabsList
-          class="grid w-full"
-          :class="SCOPE_OPTIONS.length === 3 ? 'grid-cols-3' : 'grid-cols-2'"
-          :aria-label="t('search.title')"
-        >
-          <TabsTrigger
-            v-for="option in SCOPE_OPTIONS"
-            :key="option.value"
-            :value="option.value"
-            class="gap-1.5"
-          >
-            <component :is="option.icon" class="size-4" aria-hidden="true" />
-            {{ t(option.labelKey) }}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-
-      <div class="relative">
+  <section
+    class="mx-auto flex min-h-0 w-full max-w-2xl flex-col gap-3"
+    :class="{ 'py-1': !embedded }"
+  >
+    <h1 v-if="!embedded" class="text-page-title">{{ t('search.title') }}</h1>
+    <div class="flex items-center gap-2">
+      <div class="relative min-w-0 flex-1">
         <Search
-          class="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+          class="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
           aria-hidden="true"
         />
         <Input
+          v-search-focus
           v-model="searchTerm"
+          autocomplete="off"
           type="search"
-          :placeholder="t('search.placeholder')"
-          :aria-label="t('search.placeholder')"
-          class="w-full pl-9 pr-9"
+          :placeholder="t(`search.placeholders.${scope}`)"
+          :aria-label="t(`search.placeholders.${scope}`)"
+          class="h-11 w-full ps-9 pe-9 text-base [&::-webkit-search-cancel-button]:hidden"
         />
         <button
           v-if="searchTerm"
           type="button"
-          class="absolute right-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-input text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+          class="absolute end-1 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-input text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
           :aria-label="t('search.clear')"
           @click="clearSearch"
         >
           <X class="size-4" aria-hidden="true" />
         </button>
       </div>
-    </Card>
+      <TypePicker
+        v-if="scope === 'activities'"
+        v-model="activityCategory"
+        :options="CYCLING_ACTIVITY_TYPES"
+        :option-label="(code) => t(presentActivityType(code).labelKey)"
+        :label="t('search.filters.activityType')"
+        :all-label="t('search.filters.all')"
+        :all-value="ALL_ACTIVITY_CATEGORIES"
+      />
+      <TypePicker
+        v-else-if="scope === 'gears'"
+        v-model="gearTypeFilter"
+        :options="GEAR_TYPE_VALUES"
+        :option-label="(code) => t(presentGearType(code).labelKey)"
+        :label="t('search.filters.gearType')"
+        :all-label="t('search.filters.all')"
+        :all-value="ALL_GEAR_TYPES"
+      />
+    </div>
+    <Tabs v-model="scopeModel">
+      <TabsList
+        class="grid w-full"
+        :class="SCOPE_OPTIONS.length === 3 ? 'grid-cols-3' : 'grid-cols-2'"
+        :aria-label="t('search.title')"
+      >
+        <TabsTrigger
+          v-for="option in SCOPE_OPTIONS"
+          :key="option.value"
+          :value="option.value"
+          class="gap-1.5 px-1"
+        >
+          <component :is="option.icon" class="size-4" aria-hidden="true" />
+          {{ t(option.labelKey) }}
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
 
-    <!--
-      Results panel. Loading/error only apply while a search is active; when the
-      box is empty the panel shows the idle prompt via its empty slot.
-    -->
+    <p
+      v-if="!isSearching && !isTyping"
+      class="px-1 py-2 text-sm text-muted-foreground"
+      role="status"
+    >
+      {{
+        scope === 'users'
+          ? t('search.idle.usersDescription', { min: minUserSearchLength })
+          : t('search.idle.description')
+      }}
+    </p>
     <ListPanel
-      :is-loading="isSearching && isPending"
+      v-else
+      :class="{ 'min-h-0 overflow-y-auto overscroll-contain': embedded }"
+      aria-live="polite"
+      :is-loading="isTyping || isPending"
       :is-error="isSearching && isError"
       :is-empty="!isSearching || isEmpty"
       :show-header="false"
@@ -129,7 +170,7 @@ const scopeModel = computed<string>({
     >
       <template #loading>
         <div class="divide-y divide-border" aria-busy="true">
-          <div v-for="n in 6" :key="n" class="flex items-center gap-3 px-4 py-3">
+          <div v-for="n in 3" :key="n" class="flex items-center gap-3 px-4 py-3">
             <Skeleton class="size-10 shrink-0 rounded-full" />
             <div class="flex-1 space-y-2">
               <Skeleton class="h-4 w-1/3" />
@@ -140,21 +181,12 @@ const scopeModel = computed<string>({
       </template>
 
       <template #empty>
-        <EmptyState
-          :title="isSearching ? t('search.empty.title') : t('search.idle.title')"
-          :description="
-            isSearching
-              ? t('search.empty.description', { term: debouncedSearch })
-              : scope === 'users'
-                ? t('search.idle.usersDescription', { min: minUserSearchLength })
-                : t('search.idle.description')
-          "
-          :variant="isSearching ? 'filtered' : 'first-time'"
-        >
-          <template #icon>
-            <Search class="size-8" aria-hidden="true" />
-          </template>
-        </EmptyState>
+        <div class="flex flex-col gap-1 p-4 text-sm" role="status">
+          <p class="font-medium">{{ t('search.empty.title') }}</p>
+          <p class="wrap-anywhere text-muted-foreground">
+            {{ t('search.empty.description', { term: debouncedSearch }) }}
+          </p>
+        </div>
       </template>
 
       <ul class="divide-y divide-border">

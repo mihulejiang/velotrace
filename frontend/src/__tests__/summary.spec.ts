@@ -127,6 +127,20 @@ describe('fetchActivitySummary', () => {
     expect(result.breakdown[0]?.bucket).toBe(2023)
   })
 
+  it('normalizes newest-first lifetime data for chronological trends and period comparisons', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      ...metrics,
+      breakdown: [
+        { ...metrics, year_number: 2025 },
+        { ...metrics, year_number: 2024 },
+      ],
+      type_breakdown: [],
+    })
+
+    const result = await fetchActivitySummary('lifetime')
+    expect(result.breakdown.map((r) => r.bucket)).toEqual([2024, 2025])
+  })
+
   it('omits the date query for the week view when no date and no type are given', async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({ ...metrics, breakdown: [], type_breakdown: [] })
 

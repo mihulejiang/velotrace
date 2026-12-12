@@ -27,6 +27,8 @@
     "error": "Could not refresh activities"
   },
   "feed": {
+    "showMore": "Read more",
+    "showLess": "Show less",
     "scopeLabel": "Feed scope",
     "myActivities": "My activities",
     "loadMore": "Load more",
@@ -42,7 +44,7 @@
         "description": "Add an activity or connect an integration to get started."
       }
     },
-    "monthSummary": "{rides} rides · {distance} {unit}"
+    "monthSummary": "{rides} ride · {distance} {unit} | {rides} rides · {distance} {unit}"
   },
   "stats": {
     "title": "Cycling",
@@ -55,7 +57,8 @@
       "time": "Time",
       "calories": "Calories"
     },
-    "viewSummary": "Stats"
+    "viewSummary": "Stats",
+    "thisYear": "This year"
   },
   "sports": {
     "run": "Running",
@@ -91,11 +94,12 @@
   "period": {
     "lastWeek": "Last week",
     "lastMonth": "Last month",
-    "ridesAndTime": "{rides} rides · {hours} h"
+    "ridesAndTime": "{rides} ride · {hours} h | {rides} rides · {hours} h"
   },
   "header": {
-    "title": "Rides",
-    "summary": "{month} · {rides} rides · {distance} {unit}",
-    "manage": "Filter & manage"
+    "title": "Recent rides",
+    "summary": "{month} · {rides} ride · {distance} {unit} | {month} · {rides} rides · {distance} {unit}",
+    "manage": "Filter & manage",
+    "list": "Ride list"
   }
 }

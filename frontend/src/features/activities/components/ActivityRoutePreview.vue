@@ -63,7 +63,8 @@ const fitBox = computed<FitBox>(() => {
     return { left: 4, top: 4, right: width - 4, bottom: height - 4 }
   }
   // The left part of a card preview is faded out, so the route lives on the right.
-  return { left: width * 0.38, top: 14, right: width - 14, bottom: height - 14 }
+  // Leave the top corner clear for the source link and actions on narrow cards.
+  return { left: width * 0.38, top: width < 440 ? 40 : 14, right: width - 14, bottom: height - 14 }
 })
 
 const layout = computed(() => {

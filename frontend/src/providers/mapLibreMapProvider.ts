@@ -267,7 +267,7 @@ export function createMapLibreMapProvider(config: MapLibreMapProviderConfig = {}
           style: buildRasterStyle(tileUrl, attribution, maxZoom),
           ...viewportOptions,
           interactive,
-          cooperativeGestures: interactive,
+          cooperativeGestures: false,
           dragRotate: false,
           pitchWithRotate: false,
           attributionControl: false,

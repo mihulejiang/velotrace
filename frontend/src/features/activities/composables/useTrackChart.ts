@@ -33,13 +33,6 @@ function cssVar(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 }
 
-/**
- * Renders one uPlot track chart that shares its cursor with every other chart of
- * the activity, marks the externally active point, shades the selected range and
- * reports hover and drag-selection as track indices.
- *
- * @param opts - Chart wiring.
- */
 /** uPlot reads `matchMedia` on import, so it loads with the first chart instead of with the page. */
 let uPlotLoader: Promise<typeof uPlot> | null = null
 function loadUPlot(): Promise<typeof uPlot> {
@@ -50,6 +43,129 @@ function loadUPlot(): Promise<typeof uPlot> {
   return uPlotLoader
 }
 
+function showCursor(u: uPlot, index: number | null) {
+  const value = index === null ? undefined : u.data[0][index]
+  u.setCursor({ left: value === undefined ? -10 : u.valToPos(value, 'x'), top: 0 }, false)
+}
+
+function showRange(u: uPlot, start: number, end: number) {
+  const left = u.valToPos(start, 'x')
+  u.setSelect({ left, top: 0, width: u.valToPos(end, 'x') - left, height: u.rect.height }, false)
+}
+
+function showSelection(u: uPlot, range: readonly [number, number] | null) {
+  const start = range && u.data[0][range[0]]
+  const end = range && u.data[0][range[1]]
+  if (start != null && end != null) showRange(u, start, end)
+  else u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false)
+}
+
+// Use one input path for touch, pen and mouse. Only the source chart commits a
+// range. Preview the linked overlays directly, without redrawing series or computing stats.
+function bindPointers(u: uPlot, group: uPlot.SyncPubSub, opts: TrackChartOptions) {
+  const { over } = u
+  over.style.touchAction = 'pan-y pinch-zoom'
+  over.classList.add(
+    'cursor-crosshair',
+    '[&_.u-select]:bg-primary/20!',
+    '[&_.u-select]:border-x',
+    '[&_.u-select]:border-primary',
+  )
+  let drag: {
+    id: number
+    start: number
+    y: number
+    moving: boolean
+    previous: number | null
+  } | null = null
+  const xAt = (event: PointerEvent) =>
+    Math.min(u.rect.width, Math.max(0, event.clientX - u.rect.left))
+
+  function release() {
+    drag = null
+    window.removeEventListener('pointerdown', cancel, true)
+  }
+
+  function cancel() {
+    if (drag?.moving) {
+      for (const plot of group.plots) showSelection(plot, opts.selection())
+      opts.onHover(drag.previous)
+    }
+    release()
+  }
+
+  over.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button !== 0) return
+    u.syncRect()
+    drag = {
+      id: e.pointerId,
+      start: xAt(e),
+      y: e.clientY,
+      moving: false,
+      previous: opts.activeIndex(),
+    }
+    over.setPointerCapture(e.pointerId)
+    // A second finger can land anywhere, including another chart.
+    window.addEventListener('pointerdown', cancel, true)
+  })
+
+  function update(e: PointerEvent) {
+    if (!drag) {
+      if (e.pointerType === 'mouse' && e.type === 'pointermove') opts.onHover(u.posToIdx(xAt(e)))
+      return
+    }
+    if (e.pointerId !== drag.id) return
+    const x = xAt(e)
+    const dx = Math.abs(x - drag.start)
+    const dy = Math.abs(e.clientY - drag.y)
+    const threshold = e.pointerType === 'mouse' ? 3 : 6
+    const end = e.type === 'pointerup'
+    if (!drag.moving) {
+      if (dy >= threshold && dy > dx && e.pointerType !== 'mouse') return cancel()
+      if (dx < threshold) {
+        if (end) {
+          release()
+          opts.onHover(u.posToIdx(x))
+        }
+        return
+      }
+      drag.moving = true
+    }
+    const left = Math.min(drag.start, x)
+    const right = Math.max(drag.start, x)
+    if (!end) {
+      // The brush follows the finger even between sparse samples. Snap only on release.
+      const start = u.posToVal(left, 'x')
+      const finish = u.posToVal(right, 'x')
+      for (const plot of group.plots) showRange(plot, start, finish)
+      opts.onHover(u.posToIdx(x))
+      return
+    }
+    const from = u.posToIdx(left)
+    const to = u.posToIdx(right)
+    if (dx < threshold || from === to) return cancel()
+    release()
+    opts.onHover(null)
+    opts.onSelect([from, to])
+  }
+
+  over.addEventListener('pointermove', update)
+  over.addEventListener('pointerup', update)
+  over.addEventListener('pointercancel', cancel)
+  over.addEventListener('lostpointercapture', cancel)
+  over.addEventListener('pointerleave', (e) => {
+    if (!drag && e.pointerType === 'mouse') opts.onHover(null)
+  })
+  return cancel
+}
+
+/**
+ * Renders one uPlot track chart that shares its cursor with every other chart of
+ * the activity, marks the externally active point, shades the selected range and
+ * reports hover and drag-selection as track indices.
+ *
+ * @param opts - Chart wiring.
+ */
 export function useTrackChart(opts: TrackChartOptions): void {
   let UPlot: typeof uPlot | null = null
   let chart: uPlot | null = null
@@ -58,37 +174,6 @@ export function useTrackChart(opts: TrackChartOptions): void {
 
   const axisStroke = () => cssVar('--muted-foreground')
   const gridStroke = () => cssVar('--border')
-
-  function drawOverlays(u: uPlot): void {
-    const xs = u.data[0]
-    const { left, top, width, height } = u.bbox
-    const ctx = u.ctx
-    const range = opts.selection()
-    if (range) {
-      const x0 = u.valToPos(xs[range[0]] ?? 0, 'x', true)
-      const x1 = u.valToPos(xs[range[1]] ?? 0, 'x', true)
-      ctx.save()
-      ctx.fillStyle = cssVar('--primary')
-      ctx.globalAlpha = 0.14
-      ctx.fillRect(Math.min(x0, x1), top, Math.abs(x1 - x0), height)
-      ctx.restore()
-    }
-    const active = opts.activeIndex()
-    if (active !== null && xs[active] !== undefined && u.cursor.idx == null) {
-      const x = u.valToPos(xs[active]!, 'x', true)
-      if (x >= left && x <= left + width) {
-        ctx.save()
-        ctx.strokeStyle = cssVar('--foreground')
-        ctx.lineWidth = devicePixelRatio
-        ctx.setLineDash([4 * devicePixelRatio, 3 * devicePixelRatio])
-        ctx.beginPath()
-        ctx.moveTo(x, top)
-        ctx.lineTo(x, top + height)
-        ctx.stroke()
-        ctx.restore()
-      }
-    }
-  }
 
   // Distances at both sides of a recording break coincide. Leave a narrow cut in
   // the line and its fill while keeping both real samples selectable at that distance.
@@ -126,6 +211,8 @@ export function useTrackChart(opts: TrackChartOptions): void {
       grid: { stroke: gridStroke, width: 1 },
       ticks: { show: false },
     }
+    const group = UPlot.sync(TRACK_CHART_SYNC_KEY)
+    let cancelDrag: (() => void) | undefined
     chart = new UPlot(
       {
         width: Math.max(1, el.clientWidth),
@@ -135,7 +222,14 @@ export function useTrackChart(opts: TrackChartOptions): void {
         cursor: {
           sync: { key: TRACK_CHART_SYNC_KEY },
           points: { show: false },
-          drag: { x: true, y: false, setScale: false },
+          y: false,
+          // Ignore compatibility mouse events synthesized after pointer events.
+          bind: {
+            mousedown: () => null,
+            mousemove: () => null,
+            mouseleave: () => null,
+            dblclick: () => null,
+          },
         },
         select: { show: true, left: 0, top: 0, width: 0, height: 0 },
         scales: { x: { time: false } },
@@ -150,25 +244,19 @@ export function useTrackChart(opts: TrackChartOptions): void {
         ],
         series: [{}, chartSeries()],
         hooks: {
-          setCursor: [(u) => opts.onHover(u.cursor.idx ?? null)],
-          setSelect: [
+          ready: [
             (u) => {
-              if (u.select.width < 3) return
-              const from = u.posToIdx(u.select.left)
-              const to = u.posToIdx(u.select.left + u.select.width)
-              u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false)
-              if (to > from) opts.onSelect([from, to])
+              cancelDrag = bindPointers(u, group, opts)
+              showCursor(u, opts.activeIndex())
+              showSelection(u, opts.selection())
             },
           ],
-          draw: [drawOverlays],
+          destroy: [() => cancelDrag?.()],
         },
       },
       opts.data(),
       el,
     )
-    // uPlot reports a pointer leaving through setCursor with idx null only when synced charts move;
-    // clear the hover explicitly when the pointer leaves this chart.
-    chart.over.addEventListener('mouseleave', () => opts.onHover(null))
   }
 
   onMounted(async () => {
@@ -184,9 +272,14 @@ export function useTrackChart(opts: TrackChartOptions): void {
     if (opts.el.value) observer.observe(opts.el.value)
   })
 
-  // New data or series styling (units, metric, grade colours) rebuilds; markers only redraw.
+  // Only data or series changes rebuild the chart. Cursor and selection use DOM overlays.
   watch([opts.data, opts.series, opts.breaks], build)
-  watch([opts.activeIndex, opts.selection], () => chart?.redraw(false, false))
+  watch(opts.activeIndex, (index) => {
+    if (chart?.status) showCursor(chart, index)
+  })
+  watch(opts.selection, (range) => {
+    if (chart?.status) showSelection(chart, range)
+  })
   watch(useTheme().theme, () => chart?.redraw(false, true), { flush: 'post' })
 
   onBeforeUnmount(() => {

@@ -2,11 +2,15 @@
   "title": "Search",
   "subtitle": "Find users, activities, and gear across VeloTrace.",
   "subtitleDesktop": "Find activities and gear across VeloTrace.",
-  "placeholder": "Search…",
+  "placeholders": {
+    "activities": "Ride name",
+    "gears": "Gear nickname",
+    "users": "Username"
+  },
   "clear": "Clear search",
   "scopes": {
     "users": "Users",
-    "activities": "Activities",
+    "activities": "Rides",
     "gears": "Gear"
   },
   "filters": {
@@ -27,7 +31,7 @@
   },
   "idle": {
     "title": "Search VeloTrace",
-    "description": "Pick what to look for, then start typing to see matches.",
+    "description": "Type a name to see matching results.",
     "usersDescription": "Type at least {min} characters to search for users."
   },
   "empty": {

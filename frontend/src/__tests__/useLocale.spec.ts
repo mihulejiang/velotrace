@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { defineComponent, h, ref } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 
 import type { ProfileDetails } from '@/features/profile/types'
 
 import { useLocale } from '@/composables/useLocale'
+import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import { fetchProfile, updateProfile } from '@/features/profile/services/profile'
 import { loadLocaleMessages, setI18nLocale } from '@/i18n'
 import i18n from '@/i18n'
@@ -65,6 +66,39 @@ describe('useLocale setLocale', () => {
     wrapper?.unmount()
     wrapper = undefined
     vi.clearAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it('exposes English and Simplified Chinese first and lets the keyboard choose a locale', async () => {
+    wrapper = mount(LocaleSwitcher, {
+      attachTo: document.body,
+      global: { plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]] },
+    })
+    await wrapper.get('button[aria-haspopup="menu"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    const options = new DOMWrapper(document.body).findAll('[role="menuitemradio"]')
+    expect(options.slice(0, 2).map((option) => option.text())).toEqual(['English', '简体中文'])
+    expect(options[0]!.attributes('aria-checked')).toBe('true')
+    expect(options.some((item) => item.text() === '繁體中文')).toBe(true)
+    await options[1]!.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(setI18nLocale).toHaveBeenCalledWith('zh-Hans')
+  })
+
+  it('keeps the language on the device in the read-only demo', async () => {
+    vi.stubEnv('VITE_DEMO', 'true')
+    isAuthenticated.value = true
+    await mountLocale().setLocale('zh-Hans')
+    expect(setI18nLocale).toHaveBeenCalledWith('zh-Hans')
+    expect(fetchProfile).not.toHaveBeenCalled()
+    expect(updateProfile).not.toHaveBeenCalled()
+  })
+
+  it('leaves the current language intact and reports a failed message download', async () => {
+    vi.mocked(loadLocaleMessages).mockRejectedValueOnce(new Error('offline'))
+    await mountLocale().setLocale('zh-Hans')
+    expect(setI18nLocale).not.toHaveBeenCalled()
+    expect(toastError).toHaveBeenCalledOnce()
   })
 
   it('only switches the interface when signed out', async () => {

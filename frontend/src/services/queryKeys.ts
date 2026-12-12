@@ -144,7 +144,7 @@ export const queryKeys = {
      * @param name - The activity-name search term.
      * @returns A query key for a name "contains" search.
      */
-    search: (name: string) => ['activities', 'search', name] as const,
+    search: (name: string, type?: string) => ['activities', 'search', name, type] as const,
     /**
      * @param id - Activity identifier.
      * @returns A detail query key for a single activity.

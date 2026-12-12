@@ -16,6 +16,7 @@ const ANCHOR_LAYER = 'footprint-photos-anchor'
 export const PHOTO_CLUSTER_MAX_ZOOM = 16
 
 type PhotoProps = { id: string; thumb: string }
+type PhotoLabels = { photo: string; cluster: (count: number) => string }
 
 /** Photos as GeoJSON points carrying their id and thumbnail URL. */
 export function photosToGeoJson(
@@ -87,14 +88,14 @@ function pinElement(thumb: string | undefined, count: number | null, label: stri
 }
 
 export class PhotoMarkerLayer {
-  private readonly markers = new Map<string, Marker>()
+  private readonly markers = new Map<string, { marker: Marker; count: number | null }>()
   private visible = true
 
   constructor(
     private readonly lib: MapLibreModule,
     private readonly map: MapLibreMap,
     private readonly handlers: PhotoLayerHandlers,
-    private readonly labels: { photo: string; cluster: (count: number) => string },
+    private labels: PhotoLabels,
   ) {
     // Right after a zoom the loaded tiles can still be the previous zoom's, whose clusters
     // differ: refresh only once the source has the tiles of the current view.
@@ -141,6 +142,18 @@ export class PhotoMarkerLayer {
     this.refresh()
   }
 
+  private label(count: number | null) {
+    return count === null ? this.labels.photo : this.labels.cluster(count)
+  }
+
+  /** Update accessible names without replacing the focused button or reloading its thumbnail. */
+  setLabels(labels: PhotoLabels): void {
+    this.labels = labels
+    for (const { marker, count } of this.markers.values()) {
+      marker.getElement().querySelector('button')!.setAttribute('aria-label', this.label(count))
+    }
+  }
+
   /** Brings the DOM pins in line with the clusters and photos currently in view. */
   refresh(): void {
     if (!this.visible || !this.map.getSource(PHOTO_SOURCE)) {
@@ -159,11 +172,7 @@ export class PhotoMarkerLayer {
 
       const [lng, lat] = (feature.geometry as GeoJSON.Point).coordinates as [number, number]
       const count = isCluster ? Number(props.point_count) : null
-      const el = pinElement(
-        props.thumb as string | undefined,
-        count,
-        count === null ? this.labels.photo : this.labels.cluster(count),
-      )
+      const el = pinElement(props.thumb as string | undefined, count, this.label(count))
       el.addEventListener('click', (e) => {
         e.stopPropagation()
         if (isCluster) this.handlers.onCluster(Number(props.cluster_id), [lng, lat])
@@ -172,9 +181,9 @@ export class PhotoMarkerLayer {
       const marker = new this.lib.Marker({ element: el, anchor: 'center' })
         .setLngLat([lng, lat])
         .addTo(this.map)
-      this.markers.set(key, marker)
+      this.markers.set(key, { marker, count })
     }
-    for (const [key, marker] of this.markers) {
+    for (const [key, { marker }] of this.markers) {
       if (!seen.has(key)) {
         marker.remove()
         this.markers.delete(key)
@@ -196,7 +205,7 @@ export class PhotoMarkerLayer {
   }
 
   clear(): void {
-    for (const marker of this.markers.values()) marker.remove()
+    for (const { marker } of this.markers.values()) marker.remove()
     this.markers.clear()
   }
 }

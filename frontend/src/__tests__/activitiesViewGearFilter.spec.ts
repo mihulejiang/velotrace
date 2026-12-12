@@ -1,6 +1,6 @@
 import { ref, toValue, type MaybeRefOrGetter } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 
 import type { ActivityListFilters } from '@/features/activities/services/activities'
@@ -78,8 +78,9 @@ describe('ActivitiesView gear filter', () => {
     replaceMock.mockResolvedValue(undefined)
   })
 
-  it('lists user gears, filters activities by gearId, and clears with Clear filters', async () => {
+  it('filters and clears gear by id, then sorts by name using the keyboard', async () => {
     const wrapper = mount(ActivitiesView, {
+      attachTo: document.body,
       global: {
         plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]],
         stubs: {
@@ -90,11 +91,18 @@ describe('ActivitiesView gear filter', () => {
     })
     await flushPromises()
 
-    const select = wrapper.get('#activity-gear-filter')
-    expect(select.text()).toContain('Canyon Ultimate')
+    const body = new DOMWrapper(document.body)
+    const select = wrapper.get(
+      `button[aria-label="${i18n.global.t('activities.list.filters.gear')}"]`,
+    )
     expect(toValue(capturedFilters.current)?.gearId).toBeNull()
-
-    await select.setValue(GEAR_ID)
+    await select.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    const gear = body
+      .findAll('[role="menuitemradio"]')
+      .find((item) => item.text() === 'Canyon Ultimate')
+    expect(gear).toBeDefined()
+    await gear!.trigger('keydown', { key: 'Enter' })
     await flushPromises()
 
     expect(toValue(capturedFilters.current)?.gearId).toBe(GEAR_ID)
@@ -107,5 +115,20 @@ describe('ActivitiesView gear filter', () => {
     await flushPromises()
 
     expect(toValue(capturedFilters.current)?.gearId).toBeNull()
+    await wrapper
+      .get(`button[aria-label="${i18n.global.t('activities.list.sort.label')}"]`)
+      .trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    const sort = body.get('[role="menu"]')
+    expect(sort.get('[aria-checked="true"]').text()).toBe(
+      i18n.global.t('activities.list.sort.startTime'),
+    )
+    expect(sort.find('[role="separator"]').exists()).toBe(false)
+    await sort.findAll('[role="menuitemradio"]')[1]!.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(
+      wrapper.get(`button[aria-label="${i18n.global.t('activities.list.sort.label')}"]`).text(),
+    ).toBe(i18n.global.t('activities.list.sort.name'))
+    wrapper.unmount()
   })
 })

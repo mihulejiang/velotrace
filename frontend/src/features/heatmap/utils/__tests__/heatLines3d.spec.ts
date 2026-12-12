@@ -35,6 +35,49 @@ describe('heatGridLevel', () => {
 })
 
 describe('buildHeatTraces', () => {
+  it('thins distant drawing samples only after counting and keeps full resolution up close', () => {
+    const shared = ride(116.3, 116.42, 40, 0.00001)
+    const longer = ride(116.3, 116.64, 40, 0.00001)
+    const tracks = [shared, longer]
+    const original = buildHeatTraces(tracks, 9)
+    const far = buildHeatTraces(tracks, 9, true)
+    const signature = (r: HeatTraces) =>
+      r.lines.features.map(({ properties, geometry }) => [
+        properties,
+        geometry.coordinates[0],
+        geometry.coordinates[geometry.coordinates.length - 1],
+      ])
+    expect(signature(far)).toEqual(signature(original))
+    expect(far.lines.features[0]!.geometry.coordinates.length).toBeLessThan(shared.length / 10)
+    expect(
+      buildHeatTraces([shared], 13, true).lines.features[0]!.geometry.coordinates,
+    ).toHaveLength(shared.length)
+  })
+  it('retains a short loop within a single pixel and does not join separate pieces', () => {
+    const loop: [number, number][] = [
+      [116, 40],
+      [116.00001, 40],
+      [116, 40],
+    ]
+    const { lines } = buildHeatTraces([[...loop, [119, 40], [119.0001, 40]]], 9, true)
+    expect(lines.features).toHaveLength(2)
+    expect(lines.features[0]!.geometry.coordinates).toEqual(loop)
+  })
+
+  it('does not collapse a repeated sub-pixel loop back into a stationary point', () => {
+    const a: [number, number] = [116, 40],
+      b: [number, number] = [116.00001, 40]
+    const repeated = [a, b, a, b, a]
+    const regular = buildHeatTraces([repeated], 9, true)
+    const packed = buildHeatTraces([new Float64Array(repeated.flat())], 9, true)
+    expect(regular.lines.features[0]?.geometry.coordinates).toContainEqual(b)
+    expect(packed).toEqual(regular)
+    const loops = Array.from({ length: 100 }, () => [a, b]).flat()
+    loops.push(a)
+    expect(
+      buildHeatTraces([loops], 9, true).lines.features[0]?.geometry.coordinates,
+    ).toContainEqual(b)
+  })
   it('is empty without tracks', () => {
     const empty = buildHeatTraces([], 12)
     expect(empty.maxCount).toBe(0)
@@ -71,6 +114,7 @@ describe('buildHeatTraces', () => {
     const longer = ride(116.3, 116.36, 39.9, 0.001)
     const traces = buildHeatTraces([shared, longer], 12)
     // Features come ride by ride: the shared ride is one run, the longer one is two.
+    expect(traces.lines.features.map((f) => f.properties.trackIndex)).toEqual([0, 1, 1])
     const ofLonger = traces.lines.features.slice(1)
     expect(traces.lines.features[0]!.properties.count).toBe(2)
     expect(ofLonger.map((f) => f.properties.count)).toEqual([2, 1])

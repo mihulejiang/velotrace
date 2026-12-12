@@ -5,7 +5,10 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft,
   Bike,
-  ChevronLeft,
+  ChevronDown,
+  Minimize2,
+  Palette,
+  Play,
   Clapperboard,
   ImageDown,
   LayoutGrid,
@@ -14,6 +17,14 @@ import {
 
 import type { ActivityOwner } from '@/features/activities/types'
 
+import { registerBackHandler } from '@/lib/nativeBack'
+import { inheritedRideView } from '@/utils/rideMapView'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuItem,
+  DropdownMenuContent,
+} from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ErrorState } from '@/components/ui/error-state'
@@ -211,14 +222,57 @@ const chartSummary = computed(
       activity.value,
     ),
 )
-const detailTab = ref('analysis')
+
+// Leave room for the linked profile above the phone navigation, even on shorter screens.
+const mapHeight = 'h-[clamp(16rem,100svh-29rem,44svh)] lg:h-[calc(100dvh-8rem)] lg:min-h-96'
+const replay = ref(false)
+const startButton = ref<HTMLButtonElement | null>(null)
+const exitButton = ref<HTMLButtonElement | null>(null)
+const initialView = computed(() => inheritedRideView(activityId.value))
+const backLabel = computed(() =>
+  initialView.value ? t('activities.rideView.heatmap') : t('activities.back'),
+)
+
+function exitOnEscape(e: KeyboardEvent) {
+  if (
+    e.key === 'Escape' &&
+    !e.defaultPrevented &&
+    !document.querySelector('[role="menu"][data-state="open"]')
+  )
+    replay.value = false
+}
+watch(
+  replay,
+  (open, _, onCleanup) => {
+    if (!open) {
+      startButton.value?.focus({ preventScroll: true })
+      return
+    }
+    const root = document.getElementById('app')
+    if (root) root.inert = true
+    exitButton.value?.focus({ preventScroll: true })
+    document.addEventListener('keydown', exitOnEscape)
+    const unregister = registerBackHandler(() => {
+      replay.value = false
+      return true
+    })
+    onCleanup(() => {
+      unregister()
+      document.removeEventListener('keydown', exitOnEscape)
+      if (root) root.inert = false
+    })
+  },
+  { flush: 'post' },
+)
+const detailTab = ref('overview')
 // Active tab when both laps and workout sets are available (v1's pill switch).
 const splitsTab = ref('laps')
 
 watch(activityId, () => {
   selection.value = null
   activeTrackIndex.value = null
-  detailTab.value = 'analysis'
+  replay.value = false
+  detailTab.value = 'overview'
   splitsTab.value = 'laps'
 })
 const showMap = computed(
@@ -237,6 +291,11 @@ const hasProfile = computed(
 )
 /** Map + profile render as linked track charts; without them the plain stream charts remain. */
 const hasTrackAnalysis = computed(() => showMap.value && alignedTrack.value.length > 1)
+
+const canReplay = computed(() => showMap.value && chartTrack.value.points.length > 1)
+watch(canReplay, (available) => {
+  if (!available) replay.value = false
+})
 
 const gradeSummary = computed(() => {
   if (!activity.value || !canViewField(activity.value, 'hideElevation', currentUserId.value)) {
@@ -308,75 +367,91 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
 
 <template>
   <div class="flex flex-col gap-3">
-    <!-- Phones with a map: the back button floats on the map hero instead. -->
-    <Button
-      variant="ghost"
-      size="sm"
-      class="-ms-2 self-start max-lg:text-primary"
-      :class="{ 'max-lg:hidden': activity && showMap }"
-      @click="goBack"
-    >
-      <ChevronLeft class="size-5 lg:hidden" />
-      <ArrowLeft class="size-4 max-lg:hidden" />
-      {{ t('activities.back') }}
-    </Button>
+    <div class="flex min-w-0 items-center gap-2">
+      <button
+        type="button"
+        class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-input px-2 text-meta text-muted-foreground hover:bg-muted hover:text-foreground"
+        :aria-label="backLabel"
+        :title="backLabel"
+        @click="goBack"
+      >
+        <ArrowLeft class="size-4" /><span class="hidden sm:inline">{{ backLabel }}</span>
+      </button>
+      <template v-if="activity">
+        <div class="h-4 border-l max-sm:hidden"></div>
+        <h1
+          class="min-w-0 flex-1 truncate text-item-title sm:px-1 sm:text-card-heading"
+          :title="activity.name"
+        >
+          {{ activity.name }}
+        </h1>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            class="inline-flex h-9 items-center gap-1.5 rounded-input border bg-card px-2.5 text-meta hover:bg-muted"
+            :aria-label="t('activities.rideView.create')"
+          >
+            <Palette class="size-4 max-sm:hidden" />
+            {{ t('activities.rideView.create') }}
+            <ChevronDown class="size-3.5 text-muted-foreground" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem as-child>
+              <RouterLink :to="{ name: 'activity-poster', params: { id: activity.id } }">
+                <ImageDown class="size-4" />{{ t('poster.open') }}
+              </RouterLink>
+            </DropdownMenuItem>
+            <DropdownMenuItem as-child>
+              <RouterLink :to="{ name: 'activity-share-set', params: { id: activity.id } }">
+                <LayoutGrid class="size-4" />{{ t('poster.shareSet.open') }}
+              </RouterLink>
+            </DropdownMenuItem>
+            <DropdownMenuItem v-if="showMap" as-child>
+              <RouterLink :to="{ name: 'activity-film', params: { id: activity.id } }">
+                <Clapperboard class="size-4" />{{ t('film.open') }}
+              </RouterLink>
+            </DropdownMenuItem>
+            <DropdownMenuItem v-if="velocutUrl" as-child>
+              <a :href="velocutUrl" target="_blank" rel="noopener">
+                <Scissors class="size-4" />{{ t('activities.openInVelocut') }}
+              </a>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-else-if="canLaunchVelocut"
+              :disabled="launchingVelocut"
+              @select="openInVelocut"
+            >
+              <Scissors class="size-4" />{{ t('activities.openInVelocut') }}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="canReplayInVeloRealm"
+              :disabled="launchingVeloRealm"
+              @select="replayInVeloRealm"
+            >
+              <Bike class="size-4" />{{ t('activities.replayInVeloRealm') }}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <button
+          v-if="canReplay"
+          ref="startButton"
+          class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-input bg-primary px-3 text-meta font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          type="button"
+          aria-haspopup="dialog"
+          @click="replay = true"
+        >
+          <Play class="size-3.5 fill-current" />{{ t('activities.rideView.replay') }}
+        </button>
+      </template>
+    </div>
 
-    <!-- Loading: mirror the summary (athlete header + metrics), the map, the
-         charts grid, and the splits table so the placeholder matches the load. -->
-    <template v-if="isLoading">
-      <!-- Summary: athlete header + at-a-glance metrics (one card, as loaded). -->
-      <Card class="flex flex-col gap-3" aria-busy="true">
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex min-w-0 items-center gap-3">
-            <Skeleton class="size-14 shrink-0 rounded-full" />
-            <div class="space-y-2">
-              <Skeleton class="h-4 w-32" />
-              <Skeleton class="h-5 w-40 rounded-full" />
-              <Skeleton class="h-3 w-48" />
-            </div>
-          </div>
-          <Skeleton class="size-8 shrink-0 rounded-input" />
-        </div>
-        <Skeleton class="h-7 w-2/3" />
-        <div class="border-t border-border pt-4">
-          <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <Skeleton v-for="n in 6" :key="n" class="h-16 rounded-input" />
-          </div>
-        </div>
-      </Card>
-
-      <!-- Map zone: matches the gallery's height. -->
-      <Skeleton class="h-72 w-full rounded-card lg:h-150" />
-
-      <!-- Charts grid: two-column stream-chart placeholders. -->
-      <div class="grid gap-3 lg:grid-cols-2" aria-busy="true">
-        <Card v-for="n in 4" :key="n" class="flex min-w-0 flex-col gap-3">
-          <div class="flex items-center gap-2">
-            <Skeleton class="size-2.5 rounded-full" />
-            <Skeleton class="h-5 w-32" />
-          </div>
-          <Skeleton class="h-56 w-full rounded-input" />
-          <div class="flex flex-wrap gap-x-6 gap-y-2">
-            <div class="space-y-1">
-              <Skeleton class="h-3 w-12" />
-              <Skeleton class="h-4 w-16" />
-            </div>
-            <div class="space-y-1">
-              <Skeleton class="h-3 w-12" />
-              <Skeleton class="h-4 w-16" />
-            </div>
-          </div>
-        </Card>
+    <div v-if="isLoading" class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_24rem]" aria-busy="true">
+      <Skeleton class="h-[45svh] w-full rounded-card lg:h-[calc(100dvh-8rem)]" />
+      <div class="flex flex-col gap-3">
+        <Skeleton class="h-20 w-full rounded-card" />
+        <Skeleton class="h-9 w-full rounded-input" />
+        <Skeleton class="h-40 w-full rounded-card" />
       </div>
-
-      <!-- Splits/laps table. -->
-      <Card class="flex flex-col gap-3" aria-busy="true">
-        <Skeleton class="h-5 w-24" />
-        <div class="space-y-2">
-          <Skeleton v-for="n in 4" :key="n" class="h-8 w-full" />
-        </div>
-      </Card>
-    </template>
+    </div>
 
     <!-- Network error -->
     <ErrorState
@@ -411,169 +486,117 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
       </Button>
     </Card>
 
-    <!-- Content: on large screens the map and profile stay pinned on the left while the
-         panel on the right scrolls. Phones: the map runs edge to edge under the status bar, the
-         summary rises over its lower edge like a sheet, then the profile and the analysis. -->
     <div
       v-else-if="activity && metricVisibility"
-      class="flex flex-col gap-3 lg:grid lg:items-start"
-      :class="
-        showMap ? 'lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_28rem]' : ''
-      "
+      class="grid min-w-0 items-start gap-3"
+      :class="showMap && 'lg:grid-cols-[minmax(0,1fr)_23rem] xl:grid-cols-[minmax(0,1fr)_25rem]'"
     >
-      <div
-        v-if="showMap"
-        class="flex flex-col gap-2 max-lg:contents lg:sticky lg:top-[4.25rem] lg:z-30 lg:bg-background"
-      >
-        <div
-          class="relative max-lg:order-1 max-lg:-mx-3 max-lg:-mt-[calc(env(safe-area-inset-top)+0.75rem)] max-lg:[--map-inset-bottom:2rem] max-lg:[--map-inset-left:2.75rem] max-lg:[--map-inset-top:env(safe-area-inset-top)]"
-        >
-          <ActivityGallery
-            v-model:active-index="activeTrackIndex"
-            :points="trackPoints"
-            :telemetry="chartTrack.points"
-            :units="units"
-            :activity-id="activity.id"
-            :is-owner="isOwner"
-            :highlight-range="selection"
-            :height-class="
-              hasProfile
-                ? 'h-[60svh] lg:h-[calc(100dvh-19rem)]'
-                : 'h-[60svh] lg:h-[calc(100dvh-5.5rem)]'
+      <div v-if="showMap" class="min-w-0 lg:sticky lg:top-[4.25rem]" :class="replay && mapHeight">
+        <Teleport to="body" :disabled="!replay">
+          <div
+            :class="
+              replay
+                ? 'ride-replay fixed inset-0 z-50 bg-background [--map-inset-left:3rem] [--map-inset-bottom:env(safe-area-inset-bottom)] [--map-inset-top:env(safe-area-inset-top)]'
+                : 'relative [--map-inset-bottom:0.375rem]'
             "
-            class="max-lg:rounded-none max-lg:border-0"
-          />
-          <button
-            type="button"
-            class="glass absolute top-[calc(env(safe-area-inset-top)+0.75rem)] left-3 z-30 inline-flex size-8 items-center justify-center rounded-full text-foreground transition-transform active:scale-95 lg:hidden"
-            :aria-label="t('activities.back')"
-            @click="goBack"
+            :role="replay ? 'dialog' : undefined"
+            :aria-modal="replay || undefined"
+            :aria-label="replay ? activity.name : undefined"
           >
-            <ChevronLeft class="size-5 -translate-x-px" aria-hidden="true" />
-          </button>
-        </div>
-        <Card v-if="hasProfile" padding="sm" class="flex flex-col gap-1 max-lg:order-3">
-          <ActivitySegmentStrip
-            :stats="segmentStats"
-            :units="units"
-            :cursor="
-              activeTrackIndex !== null ? (chartTrack.points[activeTrackIndex] ?? null) : null
-            "
-            @clear="selection = null"
-          />
-          <div class="h-12 lg:h-32" :aria-label="t('activities.track.profile')" role="img">
-            <ActivityElevationProfile
+            <button
+              ref="exitButton"
+              v-if="replay"
+              type="button"
+              class="absolute top-[calc(env(safe-area-inset-top)+0.75rem)] left-3 z-20 inline-flex size-10 items-center justify-center rounded-input border bg-card/95 text-foreground hover:bg-muted"
+              :aria-label="t('activities.rideView.exit')"
+              :title="t('activities.rideView.exit')"
+              @click="replay = false"
+            >
+              <Minimize2 class="size-4" />
+            </button>
+            <ActivityGallery
+              :key="activity.id"
+              v-model:active-index="activeTrackIndex"
+              :replay="replay"
+              :initial-view="initialView"
+              :points="trackPoints"
               :telemetry="chartTrack.points"
               :units="units"
-              :active-index="activeTrackIndex"
-              :selection="selection"
-              @hover-index="activeTrackIndex = $event"
-              @select-range="selection = $event"
+              :activity-id="activity.id"
+              :is-owner="isOwner"
+              :highlight-range="selection"
+              :height-class="replay ? 'h-dvh' : mapHeight"
+              :class="replay && 'rounded-none border-0'"
             />
           </div>
-        </Card>
+        </Teleport>
       </div>
-
-      <div class="flex min-w-0 flex-col gap-3 max-lg:contents">
-        <!-- Summary: title/user + at-a-glance metrics (on phones, the sheet over the map). -->
-        <Card
-          class="flex flex-col gap-3 max-lg:order-2"
-          :class="
-            showMap &&
-            'max-lg:relative max-lg:z-10 max-lg:-mx-3 max-lg:-mt-10 max-lg:rounded-none max-lg:rounded-t-[28px] max-lg:border-x-0 max-lg:border-b-0 max-lg:bg-transparent max-lg:bg-linear-to-b max-lg:from-background max-lg:from-50% max-lg:to-transparent max-lg:px-4 max-lg:pt-5 max-lg:shadow-none'
-          "
-        >
+      <div class="flex min-w-0 flex-col gap-3">
+        <Card padding="sm">
           <ActivityDetailHeader
             :activity="activity"
             :units="units"
             :current-user-id="currentUserId"
             :owner="owner"
           />
-          <div class="border-t border-border pt-4">
-            <ActivityMetricsGrid
-              :activity="activity"
-              :units="units"
-              :visibility="metricVisibility"
-            />
-          </div>
-          <!-- Phones: one row of chips that scrolls sideways instead of wrapping. -->
-          <div
-            class="flex gap-2 max-sm:-mx-4 max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] sm:flex-wrap [&>*]:shrink-0 max-sm:[&>*]:rounded-full"
-          >
-            <Button as-child variant="outline" size="sm">
-              <RouterLink :to="{ name: 'activity-poster', params: { id: activity.id } }">
-                <ImageDown class="size-4" />
-                {{ t('poster.open') }}
-              </RouterLink>
-            </Button>
-            <Button as-child variant="outline" size="sm">
-              <RouterLink :to="{ name: 'activity-share-set', params: { id: activity.id } }">
-                <LayoutGrid class="size-4" />
-                {{ t('poster.shareSet.open') }}
-              </RouterLink>
-            </Button>
-            <Button v-if="showMap" as-child variant="outline" size="sm">
-              <RouterLink :to="{ name: 'activity-film', params: { id: activity.id } }">
-                <Clapperboard class="size-4" />
-                {{ t('film.open') }}
-              </RouterLink>
-            </Button>
-            <Button v-if="velocutUrl" as-child variant="outline" size="sm">
-              <a :href="velocutUrl" target="_blank" rel="noopener">
-                <Scissors class="size-4" />
-                {{ t('activities.openInVelocut') }}
-              </a>
-            </Button>
-            <Button
-              v-else-if="canLaunchVelocut"
-              variant="outline"
-              size="sm"
-              :disabled="launchingVelocut"
-              @click="openInVelocut"
-            >
-              <Scissors class="size-4" />
-              {{ t('activities.openInVelocut') }}
-            </Button>
-            <Button
-              v-if="canReplayInVeloRealm"
-              variant="outline"
-              size="sm"
-              :disabled="launchingVeloRealm"
-              @click="replayInVeloRealm"
-            >
-              <Bike class="size-4" />
-              {{ t('activities.replayInVeloRealm') }}
-            </Button>
-          </div>
         </Card>
-
-        <ActivityPrivacyAlerts
-          :activity="activity"
-          :current-user-id="currentUserId"
-          class="max-lg:order-4"
-        />
-
-        <!-- Without a map, the gallery still carries the photos. -->
+        <ActivityPrivacyAlerts :activity="activity" :current-user-id="currentUserId" />
         <ActivityGallery
           v-if="!showMap"
-          class="max-lg:order-4"
           :points="[]"
           :activity-id="activity.id"
           :is-owner="isOwner"
         />
-
-        <Tabs v-model="detailTab" class="flex flex-col gap-3 max-lg:order-4">
-          <TabsList v-if="showLaps || showWorkout || isOwner" class="self-start">
+        <Tabs v-model="detailTab" class="flex min-w-0 flex-col gap-3">
+          <TabsList
+            class="w-full overflow-x-auto [&_button]:flex-1 [&_button]:px-2 [&_button]:text-meta"
+          >
+            <TabsTrigger value="overview">{{ t('activities.rideView.overview') }}</TabsTrigger>
             <TabsTrigger value="analysis">{{ t('activities.track.tabAnalysis') }}</TabsTrigger>
-            <TabsTrigger v-if="showLaps || showWorkout" value="splits">
-              {{ t('activities.track.tabSplits') }}
-            </TabsTrigger>
+            <TabsTrigger v-if="showLaps || showWorkout" value="splits">{{
+              t('activities.track.tabSplits')
+            }}</TabsTrigger>
             <TabsTrigger v-if="isOwner" value="gear">{{
               t('activities.track.tabGear')
             }}</TabsTrigger>
           </TabsList>
+          <TabsContent value="overview" class="mt-0 max-lg:order-last">
+            <Card>
+              <ActivityMetricsGrid
+                :activity="activity"
+                :units="units"
+                :visibility="metricVisibility"
+              />
+            </Card>
+          </TabsContent>
+          <Card
+            v-if="hasProfile && (detailTab === 'overview' || detailTab === 'analysis')"
+            padding="sm"
+            class="flex min-w-0 flex-col gap-1"
+          >
+            <h2 class="text-item-title">{{ t('activities.track.profile') }}</h2>
+            <div class="h-24 lg:h-36" :aria-label="t('activities.track.profile')" role="img">
+              <ActivityElevationProfile
+                :by-grade="detailTab === 'analysis'"
+                :telemetry="chartTrack.points"
+                :units="units"
+                :active-index="activeTrackIndex"
+                :selection="selection"
+                @hover-index="activeTrackIndex = $event"
+                @select-range="selection = $event"
+              />
+            </div>
+            <ActivitySegmentStrip
+              :stats="segmentStats"
+              :units="units"
+              :cursor="
+                activeTrackIndex !== null ? (chartTrack.points[activeTrackIndex] ?? null) : null
+              "
+              @clear="selection = null"
+            />
+          </Card>
 
-          <TabsContent value="analysis" class="flex flex-col gap-3">
+          <TabsContent value="analysis" class="mt-0 flex flex-col gap-3">
             <Card v-if="hasTrackAnalysis">
               <ActivitySegmentStrip
                 v-if="!hasProfile && segmentStats"
@@ -624,7 +647,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
             </Card>
           </TabsContent>
 
-          <TabsContent v-if="showLaps || showWorkout" value="splits">
+          <TabsContent v-if="showLaps || showWorkout" value="splits" class="mt-0">
             <Card class="flex flex-col gap-3">
               <!-- Both available → switch between Laps and Sets (mirrors v1's pills). -->
               <Tabs v-if="showLaps && showWorkout" v-model="splitsTab">
@@ -660,7 +683,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
             </Card>
           </TabsContent>
 
-          <TabsContent v-if="isOwner" value="gear">
+          <TabsContent v-if="isOwner" value="gear" class="mt-0">
             <ActivityGearCard :activity="activity" />
           </TabsContent>
         </Tabs>
@@ -668,3 +691,9 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
     </div>
   </div>
 </template>
+
+<style scoped>
+:global(html:has(.ride-replay)) {
+  overflow: hidden;
+}
+</style>

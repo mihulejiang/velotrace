@@ -33,18 +33,21 @@ const summary = computed(() => {
   if (!tot) return ''
   const imperial = props.units === 'imperial'
   const dist = imperial ? kmToMiles(tot.totalDistance / 1000) : tot.totalDistance / 1000
-  return t('home.feed.monthSummary', {
-    rides: tot.activityCount,
-    distance: formatFixed(dist, 1),
-    unit: unitLabel(imperial ? 'mi' : 'km'),
-  })
+  return t(
+    'home.feed.monthSummary',
+    {
+      rides: tot.activityCount,
+      distance: formatFixed(dist, 1),
+      unit: unitLabel(imperial ? 'mi' : 'km'),
+    },
+    tot.activityCount,
+  )
 })
 </script>
 
 <template>
-  <div class="flex items-center gap-3 pt-2 pb-0.5">
-    <span class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
-    <h2 class="text-[13px] font-semibold tracking-wide">{{ label }}</h2>
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <h2 class="text-item-title">{{ label }}</h2>
     <span class="text-hint tabular-nums">{{ summary }}</span>
     <span class="h-px flex-1 bg-(--surface-border)" aria-hidden="true" />
   </div>

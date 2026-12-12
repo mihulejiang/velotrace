@@ -145,11 +145,14 @@ export function parseIsoDateQuery(value: unknown, fallback = ''): string {
  */
 export function useRouteQueryReplacement(queryState: ComputedRef<LocationQueryRaw>): void {
   const router = useRouter()
+  const current = useRoute()
 
   watch(
     queryState,
     (query) => {
-      void router.replace({ query }).catch(() => {})
+      // Restoring the underlying page on Back must keep its search overlay open.
+      const next = current.query.quickSearch === '1' ? { ...query, quickSearch: '1' } : query
+      void router.replace({ query: next }).catch(() => {})
     },
     { immediate: true },
   )

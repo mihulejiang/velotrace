@@ -2,9 +2,10 @@
 import { computed } from 'vue'
 import { RouterLink, useRoute, type RouteLocationRaw } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, Heart, LogOut, Settings } from '@lucide/vue'
+import { ChevronDown, Heart, LogOut, Search, Settings, Wrench } from '@lucide/vue'
 
 import ThemeToggle from '@/components/ThemeToggle.vue'
+import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import AppLogo from '@/components/AppLogo.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import {
@@ -17,7 +18,12 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
-import { useNavigation, type NavLink } from '@/composables/useNavigation'
+import {
+  isNavActive,
+  navTarget,
+  quickSearchTarget,
+  useNavigation,
+} from '@/composables/useNavigation'
 import { useSignOut } from '@/features/auth/composables/useSignOut'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { useUpdateCheck } from '@/features/core/composables/useUpdateCheck'
@@ -33,18 +39,6 @@ const { data: currentUser } = useCurrentUser()
 const route = useRoute()
 const { updateAvailable, latestVersion } = useUpdateCheck()
 const canSignOut = hasSignIn()
-
-/**
- * Whether a nav entry maps to the active route, so its trigger/link can show
- * the active styling. Grouped entries match when any child route is active;
- * single entries match their own route.
- */
-function isLinkActive(link: NavLink): boolean {
-  if (link.children?.length) {
-    return link.children.some((child) => child.name === route.name)
-  }
-  return link.name === route.name
-}
 
 /**
  * The current user's public profile page. Falls back to profile settings while
@@ -72,53 +66,51 @@ const profileRoute = computed<RouteLocationRaw>(() =>
       </RouterLink>
 
       <!-- Primary nav (desktop, authenticated) -->
-      <nav v-if="primaryLinks.length" class="hidden items-center gap-1 lg:flex">
-        <template v-for="link in primaryLinks" :key="link.name">
-          <!-- Grouped destinations render as a dropdown (e.g. Activities → list + summary). -->
-          <DropdownMenu v-if="link.children?.length">
-            <DropdownMenuTrigger
-              :class="
-                cn(
-                  'flex cursor-pointer items-center gap-1.5 rounded-input px-3 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground focus:outline-none focus-visible:ring-3 focus-visible:ring-ring/30',
-                  isLinkActive(link) ? 'text-foreground' : 'text-muted-foreground',
-                )
-              "
-            >
-              <component :is="link.icon" class="size-4" />
-              <span>{{ link.label }}</span>
-              <ChevronDown class="size-4" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem v-for="child in link.children" :key="child.name" as-child>
-                <RouterLink :to="{ name: child.name }">
-                  <component :is="child.icon" class="size-4" />
-                  <span>{{ child.label }}</span>
-                </RouterLink>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          <!-- Single destinations render as a direct link. -->
-          <RouterLink
-            v-else
-            :to="{ name: link.name }"
-            :class="
-              cn(
-                'flex items-center gap-1.5 rounded-input px-3 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground',
-                isLinkActive(link) ? 'text-foreground' : 'text-muted-foreground',
-              )
-            "
-          >
-            <component :is="link.icon" class="size-4" />
-            <span>{{ link.label }}</span>
-          </RouterLink>
-        </template>
+      <nav
+        v-if="primaryLinks.length"
+        :aria-label="t('nav.primary')"
+        class="ms-2 hidden items-center gap-1 lg:flex"
+      >
+        <RouterLink
+          v-for="link in primaryLinks"
+          :key="link.name"
+          :to="navTarget(link, route)"
+          :class="
+            cn(
+              'flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+              isNavActive(link.name, route.name)
+                ? 'bg-primary/10 text-primary'
+                : 'text-muted-foreground hover:text-accent-foreground',
+            )
+          "
+        >
+          <component :is="link.icon" class="size-4" aria-hidden="true" />
+          <span>{{ link.label }}</span>
+        </RouterLink>
       </nav>
 
       <!-- Right-aligned controls -->
       <div class="ms-auto flex items-center gap-2">
-        <!-- Theme on desktop only; the language lives in profile settings and the mobile menu. -->
         <div class="hidden items-center gap-2 lg:flex">
+          <RouterLink
+            v-if="auth.isAuthenticated"
+            :to="quickSearchTarget(route)"
+            class="flex items-center gap-2 rounded-full border border-border bg-muted/50 px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:min-w-36"
+          >
+            <Search class="size-4" aria-hidden="true" />
+            {{ t('nav.search') }}
+          </RouterLink>
+          <RouterLink
+            v-if="auth.isAuthenticated"
+            :to="{ name: 'gears' }"
+            :title="t('nav.gear')"
+            :aria-label="t('nav.gear')"
+            class="flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            active-class="bg-accent"
+          >
+            <Wrench class="size-4" aria-hidden="true" />
+          </RouterLink>
+          <LocaleSwitcher compact />
           <ThemeToggle />
         </div>
 
@@ -129,7 +121,7 @@ const profileRoute = computed<RouteLocationRaw>(() =>
             :aria-label="t('nav.userMenu')"
           >
             <UserAvatar :src="currentUser?.avatarUrl" :alt="currentUser?.name" />
-            <span
+            <span class="max-w-32 truncate"
               ><bdi>{{ currentUser?.name }}</bdi></span
             >
             <ChevronDown class="size-4" />

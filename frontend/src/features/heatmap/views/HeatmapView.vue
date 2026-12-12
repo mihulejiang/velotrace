@@ -1,34 +1,35 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import {
   ChevronDown,
-  ChevronRight,
   ChevronUp,
-  Ellipsis,
-  ExternalLink,
+  CalendarDays,
   Flame,
-  Grid3x3,
   Images,
-  Pause,
-  Play,
   LocateFixed,
   Maximize2,
+  Minimize2,
   Mountain,
   PanelRightClose,
   PanelRightOpen,
   Route,
-  Waypoints,
+  Earth,
   X,
+  Check,
+  Layers3,
+  ArrowUpRight,
 } from '@lucide/vue'
 import { AnimatePresence, motion } from 'motion-v'
-import { kToggle } from 'konsta/vue'
 import type {
+  ErrorEvent as MapErrorEvent,
   ExpressionSpecification,
   GeoJSONSource,
+  NavigationControl,
   Map as MapLibreMap,
-  MapLayerMouseEvent,
+  MapMouseEvent,
+  Tile,
 } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
@@ -36,22 +37,15 @@ import type { ActivityType } from '@/features/activities/types'
 import type { HeatmapFilters, HeatmapTrack } from '../types'
 
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import MobileList from '@/components/mobile/MobileList.vue'
-import MobileListItem from '@/components/mobile/MobileListItem.vue'
-import MobileSheet from '@/components/mobile/MobileSheet.vue'
 import { Segmented } from '@/components/ui/segmented'
-import { Select } from '@/components/ui/select'
+import TypePicker from '@/components/ui/select/TypePicker.vue'
 import { Skeleton } from '@/components/ui/skeleton'
+import { buildStaticMap } from '@/features/activities/utils/staticMap'
 import { useTheme } from '@/composables/useTheme'
 import { useToasts } from '@/composables/useToasts'
 import { useUnitFormat } from '@/composables/useUnitFormat'
@@ -66,9 +60,9 @@ import {
 import {
   applyTerrain,
   BASEMAP_PRESETS,
-  buildMapLibreStyle,
   collapseCompactAttribution,
   coordinateBounds,
+  getBasemapPreset,
   loadMapLibre,
   type BasemapId,
 } from '@/features/activities/utils/map3d'
@@ -81,6 +75,7 @@ import { useQueryClient } from '@tanstack/vue-query'
 import HeatmapGallery from '../components/HeatmapGallery.vue'
 import PhotoImportDialog from '../components/PhotoImportDialog.vue'
 import PhotoLightbox from '../components/PhotoLightbox.vue'
+import HeatmapLegend from '../components/HeatmapLegend.vue'
 import HeatmapTimeline from '../components/HeatmapTimeline.vue'
 import {
   useExplorerQuery,
@@ -89,13 +84,34 @@ import {
 } from '../composables/useHeatmapQuery'
 import { usePhotoGallery } from '../composables/usePhotoGallery'
 import { squareToGeoJson, tileBounds, tilesToGeoJson } from '../utils/explorerTiles'
+import { HeatRibbon } from '../utils/heatRibbon'
+import { RideElevation } from '@/utils/rideRibbon/elevation'
+import { replayTrailFraction } from '@/utils/rideRibbon/ribbon'
+import { useHeatElevation } from '../composables/useHeatElevation'
+import { project, type Scene, type Vertex } from '@/utils/rideRibbon/geometry'
 import {
-  buildHeatTraces,
-  HEAT_LINE_COLORS,
-  heatGridLevel,
-  heatLegendCounts,
-  type HeatTraces,
-} from '../utils/heatLines3d'
+  frameRides,
+  nearestSample,
+  reconcileRide,
+  rideDate,
+  tracksUntil,
+  replayCursor,
+  trackTime,
+  sheetStop,
+} from '../utils/mapSelection'
+import HeatmapProfile from '../components/HeatmapProfile.vue'
+import { globeLight } from '../utils/globeLight'
+import { transformTileRequest } from '@/providers/mapLibreMapProvider'
+import {
+  STREET_SOURCE,
+  byZoom,
+  earthZoom,
+  globeSky,
+  heatmapStyle,
+  rideZoom,
+  themeLayers,
+} from '../utils/globe'
+import HeatmapLayers from '../components/HeatmapLayers.vue'
 import { deleteFootprintPhoto } from '../services/footprintPhotos'
 import type { FootprintPhoto } from '../types'
 import { PHOTO_CLUSTER_MAX_ZOOM, PhotoMarkerLayer, photosToGeoJson } from '../utils/photoMarkers'
@@ -107,6 +123,7 @@ import {
   type HeatmapRenderMode,
 } from '../utils/heatmapQuery'
 import { useRouteQueryReplacement } from '@/composables/useRouteQuery'
+import { rememberRideView, returnedRideView } from '@/utils/rideMapView'
 
 type RenderMode = HeatmapRenderMode
 
@@ -124,12 +141,19 @@ const initial = heatmapStateFromQuery(
   useRoute().query,
   BASEMAP_PRESETS.map((p) => p.id),
 )
+const departure = returnedRideView()
+const returned = departure?.rideId === initial.ride ? departure : null
+const controls = returned?.controls
 const typeFilter = ref<ActivityType | ''>(initial.type as ActivityType | '')
 const datePreset = ref<HeatmapDatePreset>(initial.range)
 const customStart = ref(initial.from)
 const customEnd = ref(initial.to)
 
 const renderMode = ref<RenderMode>(initial.mode)
+const selectedTrackId = ref<string | null>(initial.ride || null)
+const elevationMode = computed(() => renderMode.value === 'elevation')
+const ribbonMode = computed(() => elevationMode.value || renderMode.value === 'lines3d')
+const globeView = ref(initial.globe)
 const basemap = ref<BasemapId>(initial.basemap as BasemapId)
 /** Side panel: the rides (totals, display, list) or the photo gallery. */
 const panelView = ref<HeatmapPanelView>(initial.view)
@@ -145,31 +169,50 @@ useRouteQueryReplacement(
       from: customStart.value,
       to: customEnd.value,
       mode: renderMode.value,
+      globe: globeView.value,
       basemap: basemap.value,
       view: panelView.value,
+      ride: selectedTrackId.value ?? '',
     }),
   ),
 )
-/** Terrain on or off; the 3D traces lie on the terrain, so that mode starts with it on. */
-const is3D = ref(initial.mode === 'lines3d')
-/** Footprint dot opacity and size multiplier (points mode). */
-const dotOpacity = ref(0.5)
-const heatRadius = ref(1)
+const is3D = ref(returned?.view.terrain ?? false)
+let terrainActive = false
+const dotOpacity = ref(controls?.dotOpacity ?? 0.5)
+const heatOpacity = ref(controls?.heatOpacity ?? 0.6)
+const layerOpacity = computed({
+  get: () => (renderMode.value === 'lines3d' ? heatOpacity.value : dotOpacity.value),
+  set: (value) => {
+    if (renderMode.value === 'lines3d') heatOpacity.value = value
+    else dotOpacity.value = value
+  },
+})
+const heatRadius = ref(controls?.heatRadius ?? 1)
+const heatHeight = ref(controls?.heatHeight ?? 1)
+const relief = ref(returned?.view.relief ?? 3)
+const ribbonHeight = computed({
+  get: () => (elevationMode.value ? relief.value : heatHeight.value),
+  set: (factor) => {
+    if (elevationMode.value) relief.value = factor
+    else heatHeight.value = factor
+  },
+})
 
-const selectedTrackId = ref<string | null>(null)
-
-// Desktop: the map fills the viewport and the stats/track panel floats over its
-// right edge (collapsible). Below lg the panel flows under the map instead.
 const DESKTOP_QUERY = '(min-width: 1024px)'
 const isDesktop = ref(typeof window !== 'undefined' && window.matchMedia(DESKTOP_QUERY).matches)
-const panelOpen = ref(true)
+const panelOpen = ref(controls?.panelOpen ?? true)
 const panelOverMap = computed(() => isDesktop.value && panelOpen.value)
 let desktopMedia: MediaQueryList | null = null
-function onDesktopChange(e: MediaQueryListEvent): void {
-  isDesktop.value = e.matches
-}
 const container = ref<HTMLElement | null>(null)
-const mapReady = ref(false)
+const navigationHost = ref<HTMLElement>()
+let navigation: NavigationControl | undefined
+// Either the style or the tracks can load first. A restored camera needs neither fit.
+let needsFit = !returned
+let firstFit = true
+let displayedTheme: BasemapId | null = null
+let mapTileUrl: string | undefined
+const layersFor = (id: BasemapId) => themeLayers(id, mapTileUrl)
+let switchingTheme = false
 
 let map: MapLibreMap | null = null
 let styleReady = false
@@ -192,7 +235,33 @@ const filters = computed<HeatmapFilters>(() => ({
 
 const heatmapQuery = useHeatmapQuery(filters)
 const data = computed(() => heatmapQuery.data.value ?? null)
-const tracks = computed<HeatmapTrack[]>(() => data.value?.tracks ?? [])
+// Query results are replaced as a unit. Keep bulk coordinate iteration off deep Vue proxies.
+const tracks = computed<HeatmapTrack[]>(() => toRaw(data.value?.tracks) ?? [])
+// The sidebar consumes existing geometry and does not request one map per row.
+const previews = computed(
+  () =>
+    new Map(
+      tracks.value.map((track) => {
+        const step = Math.max(1, Math.ceil(track.points.length / 120))
+        const points: [number, number][] = []
+        const last = track.points.length - 1
+        for (let i = 0; i < last; i += step) points.push(track.points[i]!)
+        if (last >= 0) points.push(track.points[last]!)
+        const layout = buildStaticMap(points, {
+          width: 40,
+          height: 40,
+          fit: { left: 4, top: 4, right: 36, bottom: 36 },
+          tileTemplate: '',
+        })
+        return [
+          track.id,
+          layout
+            ? 'M' + layout.path.map(([x, y]) => x.toFixed(1) + ',' + y.toFixed(1)).join('L')
+            : '',
+        ]
+      }),
+    ),
+)
 const selectedTrack = computed(
   () => tracks.value.find((tr) => tr.id === selectedTrackId.value) ?? null,
 )
@@ -211,21 +280,20 @@ const DATE_CHIPS: ReadonlyArray<{ value: HeatmapDatePreset; labelKey: string }> 
   { value: 'custom', labelKey: 'activities.heatmap.rangeCustom' },
 ]
 
-const RENDER_MODES: ReadonlyArray<{ value: RenderMode; labelKey: string }> = [
-  { value: 'points', labelKey: 'activities.heatmap.modePoints' },
-  { value: 'lines', labelKey: 'activities.heatmap.modeLines' },
-  { value: 'lines3d', labelKey: 'activities.heatmap.mode3dLines' },
-]
-
-const RENDER_MODE_ICONS = { points: Flame, lines: Route, lines3d: Waypoints } as const
-
-const renderModeOptions = computed(() =>
-  RENDER_MODES.map((m) => ({
-    value: m.value,
-    label: t(m.labelKey),
-    icon: RENDER_MODE_ICONS[m.value],
-  })),
+const footprintMode = ref<'points' | 'lines'>(
+  controls?.footprintMode ?? (initial.mode === 'points' ? 'points' : 'lines'),
 )
+const mainMode = computed({
+  get: () => (ribbonMode.value ? renderMode.value : 'lines'),
+  set: (mode: RenderMode) => {
+    renderMode.value = mode === 'lines' ? footprintMode.value : mode
+  },
+})
+const renderModeOptions = computed(() => [
+  { value: 'lines' as const, label: t('activities.heatmap.footprints'), icon: Route },
+  { value: 'lines3d' as const, label: t('activities.heatmap.mode3dLines'), icon: Layers3 },
+  { value: 'elevation' as const, label: t('activities.map3d.color.elevation'), icon: Mountain },
+])
 const panelViewOptions = computed(() => [
   { value: 'tracks' as const, label: t('activities.heatmap.view.tracks'), icon: Route },
   { value: 'gallery' as const, label: t('activities.heatmap.view.gallery'), icon: Images },
@@ -233,10 +301,80 @@ const panelViewOptions = computed(() => [
 const dateOptions = computed(() =>
   DATE_CHIPS.map((c) => ({ value: c.value, label: t(c.labelKey) })),
 )
-/** Phone map settings sheet. */
-const moreOpen = ref(false)
-/** Phone bottom sheet: collapsed shows totals and the timeline, expanded adds filters and rides. */
-const sheetOpen = ref(false)
+const dateOpen = ref(false)
+const immersive = ref(controls?.immersive ?? false)
+const stage = ref<HTMLElement>()
+const stageHeight = ref(0)
+const stageWidth = ref(0)
+// A short landscape viewport leaves no usable map above a full-width timeline.
+const sideSheet = computed(
+  () =>
+    !isDesktop.value &&
+    stageHeight.value <= 560 &&
+    stageWidth.value >= 540 &&
+    stageWidth.value > stageHeight.value,
+)
+const sideWidth = computed(() =>
+  sideSheet.value ? Math.min(288, Math.round(stageWidth.value * 0.4)) : 0,
+)
+const compactProfile = computed(() => sideSheet.value && elevationMode.value)
+function measureStage() {
+  if (!stage.value) return
+  if (desktopMedia) isDesktop.value = desktopMedia.matches
+  stageHeight.value = stage.value.clientHeight
+  stageWidth.value = stage.value.clientWidth
+  map?.resize()
+}
+const sheetIndex = ref(controls?.sheetIndex ?? 0)
+const sheetOpen = computed(() => sheetIndex.value > 0)
+const peekHeight = computed(() => {
+  if (inGallery.value) return 120
+  if (selectedTrackId.value) return 184
+  if (!timelineVisible.value) return 106
+  return replayRides.value.length === 1 ? 160 : 184
+})
+const stops = computed(() => {
+  const room = Math.max(peekHeight.value, stageHeight.value - 158)
+  return [peekHeight.value, Math.max(peekHeight.value, Math.round(room * 0.57)), room]
+})
+const dragHeight = ref<number | null>(null)
+const sheetHeight = computed(() => dragHeight.value ?? stops.value[sheetIndex.value]!)
+let pan: { y: number; time: number; height: number; velocity: number; moved: boolean } | null = null
+function beginSheet(e: PointerEvent) {
+  if (!e.isPrimary || sideSheet.value) return
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  pan = { y: e.clientY, time: e.timeStamp, height: sheetHeight.value, velocity: 0, moved: false }
+}
+function moveSheet(e: PointerEvent) {
+  if (!pan) return
+  const dy = pan.y - e.clientY
+  if (!pan.moved && Math.abs(dy) < 4) return
+  pan.moved = true
+  const elapsed = e.timeStamp - pan.time
+  if (elapsed > 0) pan.velocity = dy / elapsed
+  pan.height = Math.max(stops.value[0]!, Math.min(stops.value[2]!, pan.height + dy))
+  pan.y = e.clientY
+  pan.time = e.timeStamp
+  dragHeight.value = pan.height
+}
+function finishSheet(e: PointerEvent) {
+  if (pan?.moved) {
+    sheetIndex.value = sheetStop(
+      pan.height,
+      e.timeStamp - pan.time < 100 ? pan.velocity : 0,
+      stops.value,
+    )
+  }
+  dragHeight.value = null
+}
+function cancelSheet() {
+  pan = null
+  dragHeight.value = null
+}
+function toggleSheet(e: MouseEvent) {
+  if (!pan?.moved || e.detail === 0) sheetIndex.value = sheetOpen.value ? 0 : 2
+  pan = null
+}
 let unregisterSheetBack: (() => void) | null = null
 watch(
   () => !isDesktop.value && sheetOpen.value,
@@ -244,84 +382,52 @@ watch(
     unregisterSheetBack?.()
     unregisterSheetBack = active
       ? registerBackHandler(() => {
-          sheetOpen.value = false
+          sheetIndex.value = 0
           return true
         })
       : null
   },
+  { immediate: true },
 )
-onBeforeUnmount(() => {
-  unregisterSheetBack?.()
-  unregisterSheetBack = null
-})
-let sheetDragY: number | null = null
-let sheetDragged = false
-function onSheetPointerDown(event: PointerEvent): void {
-  sheetDragY = event.clientY
-  sheetDragged = false
-}
-/** A flick up opens the sheet and a flick down closes it; taps toggle in {@link onSheetClick}. */
-function onSheetPointerUp(event: PointerEvent): void {
-  if (sheetDragY === null) return
-  const dy = event.clientY - sheetDragY
-  sheetDragY = null
-  if (dy < -24) {
-    sheetDragged = true
-    sheetOpen.value = true
-  } else if (dy > 24) {
-    sheetDragged = true
-    sheetOpen.value = false
+function escapeMap(e: KeyboardEvent) {
+  if (e.key === 'Escape' && !e.defaultPrevented) {
+    if (immersive.value) immersive.value = false
+    else if (sheetOpen.value) sheetIndex.value = 0
   }
 }
-/** Toggles the sheet on tap/keyboard activation without mutating layout before click fires. */
-function onSheetClick(): void {
-  if (sheetDragged) {
-    sheetDragged = false
-    return
-  }
-  sheetOpen.value = !sheetOpen.value
+function chooseDate(value: HeatmapDatePreset) {
+  datePreset.value = value
+  if (value !== 'custom') dateOpen.value = false
 }
 /** Label of the active date range, shown on the phone range picker. */
 const rangeLabel = computed(
   () => dateOptions.value.find((option) => option.value === datePreset.value)?.label ?? '',
 )
-const basemapOptions = computed(() =>
-  BASEMAP_PRESETS.map((p) => ({ value: p.id, label: t(p.labelKey) })),
-)
-/** Basemap as a v-model: switching restyles the map through {@link setBasemap}. */
-const basemapModel = computed<BasemapId>({
-  get: () => basemap.value,
-  set: (next) => setBasemap(next),
-})
-
-/** Ride start as epoch ms: what the timeline replay filters on. */
-function trackTime(tr: HeatmapTrack): number {
-  const ms = tr.startTime ? Date.parse(tr.startTime) : NaN
-  return Number.isFinite(ms) ? ms : 0
-}
-
 function buildLineGeoJson(): GeoJSON.FeatureCollection<
   GeoJSON.LineString,
-  { id: string; name: string; t: number }
+  { id: string; name: string; order: number }
 > {
   return {
     type: 'FeatureCollection',
-    features: tracks.value.map((tr) => ({
-      type: 'Feature',
-      properties: { id: tr.id, name: tr.name, t: trackTime(tr) },
-      geometry: { type: 'LineString', coordinates: tr.points },
-    })),
+    features:
+      renderMode.value === 'lines3d'
+        ? []
+        : tracks.value.map((tr) => ({
+            type: 'Feature',
+            properties: { id: tr.id, name: tr.name, order: orderOf(tr) },
+            geometry: { type: 'LineString', coordinates: tr.points },
+          })),
   }
 }
 
 function buildPointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point> {
   const features: GeoJSON.Feature<GeoJSON.Point>[] = []
   for (const tr of tracks.value) {
-    const startMs = trackTime(tr)
+    const order = orderOf(tr)
     for (const coord of tr.points) {
       features.push({
         type: 'Feature',
-        properties: { t: startMs },
+        properties: { order },
         geometry: { type: 'Point', coordinates: coord },
       })
     }
@@ -331,46 +437,116 @@ function buildPointsGeoJson(): GeoJSON.FeatureCollection<GeoJSON.Point> {
 
 /** Keeps fitted tracks clear of the floating toolbar and, on desktop, the side panel. */
 function tracksPadding(): { top: number; bottom: number; left: number; right: number } {
+  if (sideSheet.value) {
+    return {
+      top: 104,
+      left: 24,
+      right: sideWidth.value + 24,
+      bottom: Math.min(elevationMode.value ? 178 : 146, stageHeight.value * 0.56),
+    }
+  }
   return {
     // Phones: clear the status bar and title, the tool strip on the right, and the bottom nav
     // with the collapsed sheet (totals + timeline) above it.
-    top: isDesktop.value ? 72 : 110,
-    bottom: isDesktop.value ? 48 : inGallery.value ? 470 : 280,
-    left: isDesktop.value ? 48 : 28,
-    right: panelOverMap.value ? 360 : isDesktop.value ? 48 : 68,
+    top: isDesktop.value ? 90 : 104,
+    bottom: isDesktop.value
+      ? elevationMode.value
+        ? 164
+        : 118
+      : Math.min(
+          peekHeight.value + (elevationMode.value ? 225 : 134),
+          stageHeight.value * (elevationMode.value ? 0.55 : 0.51),
+        ),
+    left: isDesktop.value ? 62 : 44,
+    right: panelOverMap.value ? 360 : isDesktop.value ? 56 : 60,
   }
 }
 
 function tracksBounds(
   targetTracks: readonly HeatmapTrack[],
 ): [[number, number], [number, number]] | null {
-  return coordinateBounds(targetTracks.flatMap((tr) => tr.points))
+  return coordinateBounds(targetTracks.flatMap((tr) => coordinateBounds(tr.points) ?? []))
 }
 
-function fitAllTracks(targetTracks: readonly HeatmapTrack[] = tracks.value): void {
+let autoBounds: ReturnType<typeof tracksBounds> = null
+function fitAllTracks(
+  targetTracks: readonly HeatmapTrack[] = tracks.value,
+  immediate = false,
+): void {
   const bounds = tracksBounds(targetTracks)
   if (!map || !bounds) return
-  map.fitBounds(bounds, {
-    padding: tracksPadding(),
-    pitch: tilted() ? 52 : 0,
-    duration: 650,
+  globeView.value = false
+  autoBounds = bounds
+  const frame = rideFrame(bounds, tilted() ? 52 : 0)
+  if (immediate) frame.duration = 0
+  map.fitBounds(bounds, frame)
+}
+
+function globePadding() {
+  const padding = tracksPadding()
+  // In landscape the legend sits beside the globe, leaving the bottom centre free.
+  if (sideSheet.value && !elevationMode.value) padding.bottom = 110
+  return padding
+}
+
+function mapRoom({ top, bottom, left, right } = tracksPadding()) {
+  return { width: stageWidth.value - left - right, height: stageHeight.value - top - bottom }
+}
+
+function rideFrame(bounds: NonNullable<ReturnType<typeof tracksBounds>>, pitch: number) {
+  const frame = frameRides(tracksPadding(), pitch)
+  frame.maxZoom = rideZoom(bounds, mapRoom(), stageHeight.value, pitch)
+  return frame
+}
+
+function worldZoom(lat: number) {
+  const room = mapRoom(globePadding())
+  return earthZoom(stageHeight.value, Math.min(room.width, room.height), lat)
+}
+
+function showGlobe(duration: number, keepCenter = false) {
+  if (!map) return
+  autoBounds = null
+  globeView.value = true
+  const bounds = keepCenter ? null : tracksBounds(tracks.value)
+  const center: [number, number] = bounds
+    ? [(bounds[0][0] + bounds[1][0]) / 2, (bounds[0][1] + bounds[1][1]) / 2]
+    : map.getCenter().toArray()
+  map.easeTo({
+    center,
+    zoom: worldZoom(center[1]),
+    pitch: 0,
+    bearing: 0,
+    padding: globePadding(),
+    duration,
   })
+}
+
+function recenter() {
+  fitAllTracks(elevationMode.value && selectedTrack.value ? [selectedTrack.value] : tracks.value)
 }
 
 /** Terrain and the 3D traces both look at the map at an angle. */
 function tilted(): boolean {
-  return is3D.value || renderMode.value === 'lines3d'
+  return is3D.value || ribbonMode.value
 }
 
 function focusTrack(tr: HeatmapTrack): void {
+  stopReplay()
+  if (replayIndex.value !== null && orderOf(tr) > replayIndex.value) replayIndex.value = null
+  panelView.value = 'tracks'
+  sheetIndex.value = 0
   selectedTrackId.value = tr.id
-  syncSelectedLayer()
   fitAllTracks([tr])
 }
 
 /** Rides drawn on top: the selected ride, or in the gallery the selected group's rides. */
 const highlightedTracks = computed<HeatmapTrack[]>(() => {
-  if (!inGallery.value) return selectedTrack.value ? [selectedTrack.value] : []
+  if (!inGallery.value)
+    return selectedTrack.value &&
+      (replayIndex.value === null || orderOf(selectedTrack.value) <= replayIndex.value)
+      ? [selectedTrack.value]
+      : []
   const group = gallery.selectedGroup.value
   if (!group) return []
   const ids = new Set(group.activityIds)
@@ -382,13 +558,22 @@ function syncSelectedLayer(): void {
   const src = map.getSource('heatmap-selected') as GeoJSONSource | undefined
   const geo: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
     type: 'FeatureCollection',
-    features: highlightedTracks.value.map((tr) => ({
+    features: (renderMode.value === 'lines3d' || (elevationMode.value && elevation.data.value)
+      ? []
+      : currentRide.value
+        ? [currentRide.value]
+        : highlightedTracks.value
+    ).map((tr) => ({
       type: 'Feature',
       properties: {},
       geometry: { type: 'LineString', coordinates: tr.points },
     })),
   }
   src?.setData(geo)
+  if (map.getLayer('heatmap-selected-line')) {
+    if (currentRide.value && !ribbonMode.value) drawReplay()
+    else map.setPaintProperty('heatmap-selected-line', 'line-gradient', undefined)
+  }
 }
 
 const EMPTY_POINTS_GEOJSON: GeoJSON.FeatureCollection<GeoJSON.Point> = {
@@ -474,6 +659,7 @@ function syncHeatmapLayers(): void {
   if (!map.getSource('heatmap-selected')) {
     map.addSource('heatmap-selected', {
       type: 'geojson',
+      lineMetrics: true,
       data: { type: 'FeatureCollection', features: [] },
     })
     map.addLayer({
@@ -491,162 +677,192 @@ function syncHeatmapLayers(): void {
   applyRenderPaint()
   applyReplayFilter()
   syncSelectedLayer()
+  if (needsFit && tracks.value.length) {
+    needsFit = false
+    if (globeView.value) showGlobe(0)
+    else fitAllTracks(selectedTrack.value ? [selectedTrack.value] : tracks.value, firstFit)
+    firstFit = false
+  }
+  if (data.value) applyBasemap()
   syncHeatTracesLayer()
 }
 
-// --- 3D traces: rides draped on the terrain, coloured by how often each stretch was ridden ---
-/** Traces already built for the current tracks, by grid level. */
-let heatTracesCache: { tracks: readonly HeatmapTrack[]; byLevel: Map<number, HeatTraces> } | null =
-  null
-const heatTraces = ref<HeatTraces | null>(null)
-/** Rides along the trace under the pointer. */
-const hoveredCount = ref<number | null>(null)
-const LEGEND_STOPS = [0, 0.5, 1] as const
-const legendCounts = computed(() => heatLegendCounts(heatTraces.value?.maxCount ?? 0, LEGEND_STOPS))
-const legendGradient = `linear-gradient(to right, ${HEAT_LINE_COLORS.map(
-  ([at, color]) => `${color} ${at * 100}%`,
-).join(', ')})`
-/** Glow under the busiest stretches, and the coloured trace on top. */
-const HEAT_TRACE_LAYERS = ['heat-traces-glow', 'heat-traces'] as const
-
-function heatTracesFor(level: number): HeatTraces {
-  if (heatTracesCache?.tracks !== tracks.value) {
-    heatTracesCache = { tracks: tracks.value, byLevel: new Map() }
-  }
-  let built = heatTracesCache.byLevel.get(level)
-  if (!built) {
-    built = buildHeatTraces(
-      tracks.value.map((tr) => tr.points),
-      level,
-    )
-    heatTracesCache.byLevel.set(level, built)
-  }
-  return built
-}
-
-/** Builds (or reuses) the traces for the current zoom and shows them in 3D traces mode only. */
-function syncHeatTracesLayer(): void {
-  if (!map || !styleReady) return
-  if (renderMode.value !== 'lines3d') {
-    for (const id of HEAT_TRACE_LAYERS) {
-      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none')
-    }
-    return
-  }
-  const built = heatTracesFor(heatGridLevel(map.getZoom()))
-  const lineSrc = map.getSource('heat-traces') as GeoJSONSource | undefined
-  if (!lineSrc) {
-    map.addSource('heat-traces', { type: 'geojson', data: built.lines })
-    const color = [
-      'interpolate',
-      ['linear'],
-      ['get', 'level'],
-      ...HEAT_LINE_COLORS.flat(),
-    ] as ExpressionSpecification
-    // Only the busiest stretches glow: the share of the top count, squared back from `level`.
-    const share: ExpressionSpecification = ['^', ['get', 'level'], 2]
-    map.addLayer({
-      id: 'heat-traces-glow',
-      type: 'line',
-      source: 'heat-traces',
-      layout: { 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['get', 'level'] },
-      paint: {
-        'line-color': color,
-        'line-width': byZoom([
-          [8, 6],
-          [12, 12],
-          [15, 18],
-        ]),
-        'line-blur': byZoom([
-          [8, 4],
-          [12, 8],
-          [15, 12],
-        ]),
-        'line-opacity': ['interpolate', ['linear'], share, 0.4, 0, 1, 0.8],
-      },
-    })
-    map.addLayer({
-      id: 'heat-traces',
-      type: 'line',
-      source: 'heat-traces',
-      layout: { 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['get', 'level'] },
-      paint: {
-        'line-color': color,
-        'line-width': byZoom([
-          [8, 1.2],
-          [12, 2.2],
-          [15, 4],
-        ]),
-        'line-opacity': 0.95,
-      },
-    })
-  } else if (heatTraces.value !== built) {
-    lineSrc.setData(built.lines)
-  }
-  heatTraces.value = built
-  for (const id of HEAT_TRACE_LAYERS) map.setLayoutProperty(id, 'visibility', 'visible')
-}
-
-function onHeatTraceHover(e: MapLayerMouseEvent): void {
-  const count = e.features?.[0]?.properties?.count
-  hoveredCount.value = typeof count === 'number' ? count : null
-}
-
-let was3DBeforeLines3d: boolean | null = null
-
-// The traces lie on the terrain: entering the mode turns the terrain on and tilts the map,
-// and leaving the mode restores the prior 2D/3D state unless the user toggled 3D manually.
-watch(renderMode, (mode, previous) => {
-  hoveredCount.value = null
-  if (mode === 'lines3d') {
-    stopReplay()
-    replayIndex.value = null
-  }
-  syncPointsLayer()
-  syncHeatTracesLayer()
-  if (!map) return
-  if (mode === 'lines3d') {
-    if (previous !== 'lines3d') {
-      was3DBeforeLines3d = is3D.value
-    }
-    if (!is3D.value) {
-      is3D.value = true
-      if (styleReady) applyTerrain(map, true, 1.5)
-      map.easeTo({ pitch: 55, bearing: -20, duration: 600 })
-    } else if (map.getPitch() < 20) {
-      map.easeTo({ pitch: 55, bearing: -20, duration: 600 })
-    }
-  } else if (previous === 'lines3d') {
-    const prior3D = was3DBeforeLines3d
-    was3DBeforeLines3d = null
-    if (prior3D === false && is3D.value) {
-      is3D.value = false
-      if (styleReady) applyTerrain(map, false, 1.5)
-      map.easeTo({ pitch: 0, bearing: 0, duration: 500 })
-    } else if (!is3D.value) {
-      map.easeTo({ pitch: 0, bearing: 0, duration: 500 })
-    }
-  }
+// Each scene owns its WebGL resources until the style or the mode changes.
+let heatLayer: HeatRibbon | null = null
+let altitude: RideElevation | null = null
+const heatMax = ref(0)
+const buildingGrid = ref(false)
+const heatHit = shallowRef<{ id: string; count: number } | null>(null)
+const hoveredRide = computed(() => {
+  const hit = heatHit.value
+  return hit && isDesktop.value ? tracks.value.find((track) => track.id === hit.id) : null
 })
 
-/** A linear zoom-interpolated expression from `[zoom, value]` stops. */
-function byZoom(stops: readonly (readonly [number, number])[]): ExpressionSpecification {
-  return ['interpolate', ['linear'], ['zoom'], ...stops.flat()] as ExpressionSpecification
+function inspectHeat(hit: { id: string; count: number | null } | null) {
+  if (hit?.count == null) heatHit.value = null
+  else if (heatHit.value?.id !== hit.id || heatHit.value.count !== hit.count) {
+    heatHit.value = { id: hit.id, count: hit.count }
+  }
 }
+const showLegend = computed(() => renderMode.value === 'lines3d' && heatMax.value > 0)
+const legendInSheet = computed(() => !isDesktop.value && !sideSheet.value && !selectedTrack.value)
+const elevation = useHeatElevation(
+  computed(() => (elevationMode.value ? (selectedTrack.value?.id ?? null) : null)),
+)
+const profile = shallowRef<Scene | null>(null)
+const inspected = shallowRef<Vertex | null>(null)
+const pin = ref<{ x: number; y: number } | null>(null)
+function syncPin() {
+  const point = inspected.value
+  const el = container.value
+  pin.value =
+    point && altitude?.matrix && el
+      ? project(altitude.matrix, point, el.clientWidth, el.clientHeight, altitude.globe)
+      : null
+}
+function inspect(distance: number) {
+  inspected.value = nearestSample(profile.value?.paths ?? [], distance)
+  syncPin()
+}
+function releaseRibbons() {
+  moveTip(null)
+  heatLayer?.dispose()
+  heatLayer = null
+  altitude?.dispose()
+  altitude = null
+  profile.value = null
+  inspected.value = null
+  pin.value = null
+  buildingGrid.value = false
+  heatMax.value = 0
+  heatHit.value = null
+}
+function syncHeatTracesLayer() {
+  if (!map || !styleReady) return
+  if (renderMode.value === 'lines3d') {
+    if (altitude) releaseRibbons()
+    heatLayer ??= new HeatRibbon(
+      map,
+      (maximum) => {
+        buildingGrid.value = false
+        heatMax.value = maximum
+        heatHit.value = null
+        drawReplay()
+      },
+      moveTip,
+    )
+    heatMax.value = heatLayer.sync(visibleTracks.value, {
+      terrain: terrainActive,
+      factor: heatHeight.value,
+      opacity: heatOpacity.value,
+      selectedIds: highlightedTracks.value.map((tr) => tr.id),
+    })
+    buildingGrid.value = heatLayer.loading
+    drawReplay()
+  } else if (elevationMode.value && elevation.data.value) {
+    if (heatLayer) releaseRibbons()
+    altitude ??= new RideElevation(map, syncPin)
+    altitude.sync(elevation.data.value, terrainActive, relief.value)
+    profile.value = altitude.scene
+    if (inspected.value) inspect(inspected.value.distanceM)
+  } else if (heatLayer || altitude) releaseRibbons()
+}
+
+function changeAngle(value: number) {
+  if (!globeView.value) map?.easeTo({ pitch: value, duration: 430 })
+}
+
+// Let MapLibre own the gesture. Starting a second camera animation here cancels the drag.
+let tiltAfterRotation = false
+function enableTerrainOnDrag({ originalEvent }: { originalEvent?: MouseEvent | TouchEvent }) {
+  if (!originalEvent || is3D.value) return
+  const rotate =
+    'touches' in originalEvent
+      ? originalEvent.touches.length >= 2
+      : (originalEvent.buttons & 2) !== 0
+  if (!map || !rotate) return
+  tiltAfterRotation = map.getPitch() === 0
+  is3D.value = true
+}
+
+// MapLibre only supports terrain fully on the Mercator side of the transition.
+function syncTerrain(force = false) {
+  if (!map || !styleReady) return
+  const enabled = is3D.value && map.getZoom() >= 6.25
+  if (!force && terrainActive === enabled) return
+  terrainActive = enabled
+  applyTerrain(map, enabled, 1)
+  if (!force) syncHeatTracesLayer()
+}
+
+function toggleTerrain(enabled: boolean) {
+  is3D.value = enabled
+  if (!ribbonMode.value) changeAngle(enabled ? 52 : 0)
+}
+
+watch(renderMode, (mode, previous) => {
+  heatHit.value = null
+  if (mode === 'lines' || mode === 'points') footprintMode.value = mode
+  if (elevationMode.value) {
+    stopReplay()
+    replayIndex.value = null
+    panelView.value = 'tracks'
+  }
+  selectedTrackId.value = reconcileRide(selectedTrackId.value, data.value?.tracks, mode)
+  if (map && styleReady && (mode === 'lines3d' || previous === 'lines3d')) {
+    const source = map.getSource('heatmap-lines') as GeoJSONSource | undefined
+    source?.setData(buildLineGeoJson())
+    applyReplayFilter()
+  }
+  syncPointsLayer()
+  syncSelectedLayer()
+  syncHeatTracesLayer()
+  if (!map) return
+  if (elevationMode.value && selectedTrack.value) fitAllTracks([selectedTrack.value])
+  else if (tilted() && map.getPitch() < 20) changeAngle(52)
+  else if (!tilted() && (previous === 'elevation' || previous === 'lines3d')) changeAngle(0)
+})
+watch(is3D, () => syncTerrain())
+watch([heatHeight, heatOpacity, relief], syncHeatTracesLayer)
+watch(elevation.data, () => {
+  inspected.value = null
+  pin.value = null
+  syncSelectedLayer()
+  syncHeatTracesLayer()
+})
 
 /** Reads an app theme token, so map layers follow the light/dark palette. */
 function themeToken(name: '--primary' | '--foreground'): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#1d9e75'
 }
 
+// The street palette can be opposite to the app theme.
+function mapInk() {
+  if (layersFor(basemap.value)[1] === STREET_SOURCE) {
+    return basemap.value === 'osm'
+      ? { streets: true, brand: '#008062', outline: '#074637' }
+      : { streets: true, brand: '#5dcaa5', outline: '#e1f5ee' }
+  }
+  return { streets: false, brand: themeToken('--primary'), outline: themeToken('--foreground') }
+}
+
+let replayInk: string
 function applyRenderPaint(): void {
   if (!map || !styleReady) return
   const points = renderMode.value === 'points'
   // Only line mode draws the brand-coloured tracks; the other modes keep them as a click target.
-  const lines = renderMode.value === 'lines'
-  const brand = themeToken('--primary')
+  const lines = renderMode.value === 'lines' || elevationMode.value
+  const { streets, brand, outline } = mapInk()
+  const inkChanged = replayInk !== brand
+  replayInk = brand
   // The gallery puts the photos first: the rides fade back, further when a group is picked.
-  const fade = !inGallery.value ? 1 : gallery.selectedGroup.value ? 0.25 : 0.45
+  const fade = inGallery.value
+    ? gallery.selectedGroup.value
+      ? 0.25
+      : 0.45
+    : selectedTrack.value
+      ? 0.32
+      : 1
   if (map.getLayer('footprint-dots')) map.setPaintProperty('footprint-dots', 'circle-color', brand)
   if (map.getLayer('heatmap-tracks-glow')) {
     map.setPaintProperty('heatmap-tracks-glow', 'line-color', brand)
@@ -655,7 +871,8 @@ function applyRenderPaint(): void {
     map.setPaintProperty('heatmap-tracks-core', 'line-color', brand)
   }
   if (map.getLayer('heatmap-selected-line')) {
-    map.setPaintProperty('heatmap-selected-line', 'line-color', themeToken('--foreground'))
+    map.setPaintProperty('heatmap-selected-line', 'line-color', outline)
+    if (inkChanged && currentRide.value && !ribbonMode.value) drawReplay()
   }
   const size = heatRadius.value
   if (map.getLayer('footprint-dots')) {
@@ -677,6 +894,7 @@ function applyRenderPaint(): void {
     map.setPaintProperty('heatmap-tracks-glow', 'line-opacity', 0.12 * fade)
   }
   if (map.getLayer('heatmap-tracks-core')) {
+    const streetLines = renderMode.value === 'lines' && streets
     // Always laid out so a click still picks a track; transparent (a wide hit
     // area) under the footprint dots. Line mode draws every track thin and
     // translucent, so roads ridden often build up into bright lines.
@@ -686,31 +904,93 @@ function applyRenderPaint(): void {
       !lines
         ? 10
         : byZoom([
-            [8, 1],
+            [8, streetLines ? 1.65 : 1],
             [12, 2],
             [15, 3.5],
           ]),
     )
-    map.setPaintProperty('heatmap-tracks-core', 'line-opacity', lines ? 0.4 * fade : 0)
+    map.setPaintProperty(
+      'heatmap-tracks-core',
+      'line-opacity',
+      streetLines
+        ? byZoom([
+            [8, 0.72 * fade],
+            [12, 0.52 * fade],
+          ])
+        : lines
+          ? (elevationMode.value ? 0.17 : 0.52) * fade
+          : 0,
+    )
   }
 }
 
-function toggle3D(): void {
-  was3DBeforeLines3d = null
-  is3D.value = !is3D.value
-  // Before the style loads, the `style.load` handler applies the new state.
-  if (!map || !styleReady) return
-  applyTerrain(map, is3D.value, 1.5)
-  map.easeTo(tilted() ? { pitch: 54, duration: 500 } : { pitch: 0, bearing: 0, duration: 500 })
+let hoverFrame = 0
+const tileError = ref(false)
+const failedSources = new Set<string>()
+const failedVectorTiles = new Map<string, Tile['tileID']['canonical']>()
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let retried = false
+
+function resetTileErrors() {
+  clearTimeout(retryTimer)
+  retryTimer = undefined
+  failedSources.clear()
+  failedVectorTiles.clear()
+  tileError.value = false
+  retried = false
 }
 
-function setBasemap(next: BasemapId): void {
-  if (basemap.value === next) return
-  basemap.value = next
-  if (!map) return
-  styleReady = false
-  map.setStyle(buildMapLibreStyle(next, is3D.value, 1.5, config.value.map.tileUrl))
+function reconnect() {
+  if (!map || !styleReady || !navigator.onLine || !failedSources.size) return
+  const sources = [...failedSources]
+  const tiles = [...failedVectorTiles.values()]
+  resetTileErrors()
+  retried = true
+  // MapLibre retries errored vector tiles as fresh loads only when given IDs.
+  // Raster tiles need a whole-source refresh to recreate missing textures.
+  for (const source of sources) {
+    if (source === STREET_SOURCE && tiles.length) map.refreshTiles(source, tiles)
+    else map.refreshTiles(source)
+  }
 }
+
+function applyBasemap() {
+  const next = basemap.value
+  if (!map || !styleReady || displayedTheme === next) return
+  const [earth, base, ...detail] = layersFor(next)
+  const previous = displayedTheme && layersFor(displayedTheme)
+  const reuse = previous?.[1] === base
+  if (previous) failedSources.delete(previous[0])
+  if (!reuse || !failedSources.size) resetTileErrors()
+  // Stack the incoming layers over the previous one while its tiles fade in.
+  // Keep the same camera, terrain, worker and custom route layers throughout.
+  switchingTheme = displayedTheme !== null
+  displayedTheme = next
+  map.moveLayer(earth, reuse ? base : 'hillshade-layer')
+  map.setLayoutProperty(earth, 'visibility', 'visible')
+  if (!reuse) {
+    for (const layer of [base, ...detail]) {
+      map.moveLayer(layer, 'hillshade-layer')
+      map.setLayoutProperty(layer, 'visibility', 'visible')
+    }
+  }
+  if (base === STREET_SOURCE) map.setGlobalStateProperty('lightStreets', next === 'osm')
+  map.setPaintProperty('background', 'background-color', getBasemapPreset(next).backgroundColor)
+  map.setPaintProperty('hillshade-layer', 'hillshade-exaggeration', next === 'dark' ? 0.35 : 0.45)
+  map.setSky(globeSky(next))
+}
+
+function finishThemeSwitch() {
+  if (!map || !switchingTheme || !displayedTheme) return
+  switchingTheme = false
+  const outgoing = new Set<string>(BASEMAP_PRESETS.flatMap(({ id }) => layersFor(id)))
+  for (const layer of layersFor(displayedTheme)) outgoing.delete(layer)
+  for (const layer of outgoing) map.setLayoutProperty(layer, 'visibility', 'none')
+}
+
+watch(basemap, () => {
+  if (data.value) applyBasemap()
+})
 
 async function initMap(): Promise<void> {
   if (map || !container.value) return
@@ -718,92 +998,227 @@ async function initMap(): Promise<void> {
   if (!container.value) return
 
   styleReady = false
+  // Wait for the ride bounds before requesting any tiles at the placeholder camera.
+  const deferred = needsFit && firstFit && !data.value
+  displayedTheme = deferred ? null : basemap.value
+  mapTileUrl = config.value.map.tileUrl
   map = new maplibregl.Map({
     container: container.value,
-    style: buildMapLibreStyle(basemap.value, is3D.value, 1.5, config.value.map.tileUrl),
+    style: heatmapStyle(basemap.value, mapTileUrl, deferred),
+    canvasContextAttributes: { antialias: true },
     center: [104.1, 35.8],
     zoom: 3.5,
-    // Tracks fetched before the map is created frame the first paint directly.
-    bounds: tracksBounds(tracks.value) ?? undefined,
-    fitBoundsOptions: { padding: tracksPadding() },
+    dragRotate: { around: 'center', movement: 'linear' },
+    rotateSpeed: 0.3,
+    pitchSpeed: -0.22,
     // The wheel zooms the map directly at every width, with no modifier key.
     maxPitch: 75,
+    // Level the camera progressively so even a pitched ride zooms out to a whole planet.
+    transformCameraUpdate: ({ center, zoom, pitch }) => ({
+      zoom: Math.max(zoom, worldZoom(center.lat) - 0.1),
+      pitch: Math.min(pitch, Math.max(0, (zoom - 3) * 25)),
+    }),
     attributionControl: false,
+    transformRequest: transformTileRequest,
   })
-  // Controls on the left: the right edge belongs to the floating panel.
-  // Phones rotate and tilt with gestures; the zoom/compass buttons would sit under the bottom nav.
-  if (isDesktop.value) {
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-left')
+  map.scrollZoom.setWheelZoomRate(1 / 800)
+  map.scrollZoom.setZoomRate(1 / 180)
+  if (returned && !needsFit) {
+    const { center, zoom, bearing, pitch: savedPitch } = returned.view
+    const { width, height, padding } = returned.controls
+    const sameSize =
+      width === container.value.clientWidth && height === container.value.clientHeight
+    map.jumpTo({
+      center,
+      zoom,
+      bearing,
+      pitch: savedPitch,
+      padding: sameSize && padding ? padding : tracksPadding(),
+    })
   }
+  // Mount the original compass in the dock so drag rotation, pitch and zoom limits stay native.
+  navigation = new maplibregl.NavigationControl({ visualizePitch: true })
+  navigationHost.value?.append(navigation.onAdd(map))
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
-  collapseCompactAttribution(map)
+  // Keep the OpenStreetMap credit visible until the first map interaction.
+  if (layersFor(basemap.value)[1] !== STREET_SOURCE || globeView.value)
+    collapseCompactAttribution(map)
 
   photoLayer = new PhotoMarkerLayer(
     maplibregl,
     map,
     { onPhoto: openPhoto, onCluster: openCluster },
-    {
-      photo: t('activities.heatmap.photos.openPhoto'),
-      cluster: (count) => t('activities.heatmap.photos.clusterLabel', { count }),
-    },
+    photoLabels(),
   )
 
-  map.on('click', 'heatmap-tracks-core', (e) => {
-    const id = e.features?.[0]?.properties?.id
-    if (typeof id === 'string') {
-      selectedTrackId.value = id
-      syncSelectedLayer()
+  function pickTrack(e: MapMouseEvent) {
+    if (!map || !styleReady || !map.getLayer('heatmap-tracks-core')) return null
+    if (heatLayer) {
+      return heatLayer.pick(e.point.x, e.point.y, isDesktop.value ? 9 : 18)
+    }
+    const id = map.queryRenderedFeatures(e.point, { layers: ['heatmap-tracks-core'] })[0]
+      ?.properties?.id
+    return typeof id === 'string' ? { id, count: null } : null
+  }
+  map.on('click', (e) => {
+    const hit = pickTrack(e)
+    if (!isDesktop.value) inspectHeat(hit)
+    const track = hit && tracks.value.find((t) => t.id === hit.id)
+    if (!track) return
+    if (elevationMode.value) focusTrack(track)
+    else {
+      stopReplay()
+      panelView.value = 'tracks'
+      selectedTrackId.value = track.id
+      sheetIndex.value = 0
     }
   })
-  map.on('mouseenter', 'heatmap-tracks-core', () => {
-    if (map) map.getCanvas().style.cursor = 'pointer'
-  })
-  map.on('mouseleave', 'heatmap-tracks-core', () => {
-    if (map) map.getCanvas().style.cursor = ''
-  })
-
-  // One grid per whole zoom step: crossing a step re-counts the rides at the new cell size.
-  map.on('zoomend', syncHeatTracesLayer)
-  for (const id of HEAT_TRACE_LAYERS) {
-    map.on('mousemove', id, onHeatTraceHover)
-    map.on('mouseleave', id, () => {
-      hoveredCount.value = null
+  let pointer: MapMouseEvent
+  map.on('mousemove', (e) => {
+    if (!map || map.isMoving()) return
+    pointer = e
+    if (hoverFrame) return
+    hoverFrame = requestAnimationFrame(() => {
+      hoverFrame = 0
+      if (!map || map.isMoving()) return
+      const hit = pickTrack(pointer)
+      if (isDesktop.value) inspectHeat(hit)
+      map.getCanvas().style.cursor = hit ? 'pointer' : ''
     })
-  }
+  })
+  map.on('mouseout', () => {
+    cancelAnimationFrame(hoverFrame)
+    hoverFrame = 0
+    if (isDesktop.value) heatHit.value = null
+  })
+  map.on('rotatestart', enableTerrainOnDrag)
+  map.on('pitchstart', (event) => {
+    enableTerrainOnDrag(event)
+    tiltAfterRotation = false
+  })
+  map.on('moveend', () => {
+    if (!tiltAfterRotation) return
+    tiltAfterRotation = false
+    if (terrainActive) changeAngle(52)
+  })
+  map.on('zoom', () => syncTerrain())
+  map.on('movestart', (e) => {
+    finishThemeSwitch()
+    if (e.originalEvent) autoBounds = null
+    heatHit.value = null
+  })
+  map.on('zoomend', () => {
+    if (map && !needsFit) {
+      globeView.value = map.getZoom() <= worldZoom(map.getCenter().lat) + 0.25
+      if (globeView.value && !failedSources.has(layersFor(basemap.value)[0])) resetTileErrors()
+    }
+    syncHeatTracesLayer()
+    if (cursor.value && !replaying.value) drawReplay()
+  })
+  map.on('render', () => {
+    if (!map || !cursor.value || replayFraction.value === null) return
+    const point = cursor.value(replayFraction.value)
+    const pixel = map.project(point)
+    const hidden = map.getZoom() <= 5 && map.unproject(pixel).distanceTo(point) > 1000
+    moveTip(hidden ? null : pixel)
+  })
+  map.on('error', (event: MapErrorEvent & { sourceId?: string; tile?: Tile }) => {
+    const source = event.sourceId ?? ''
+    const [earth, base] = layersFor(basemap.value)
+    if (
+      source !== earth &&
+      source !== base &&
+      source !== 'terrain-dem' &&
+      source !== 'hillshade-dem'
+    ) {
+      // Ignore late responses from the outgoing theme.
+      if (source.startsWith('earth-') || source.startsWith('basemap-')) return
+      console.error(event.error)
+      return
+    }
+    if (source !== earth && map && map.getZoom() < 3.5) return
+    if (source === STREET_SOURCE && event.tile) {
+      const id = event.tile.tileID.canonical
+      failedVectorTiles.set(id.key, id)
+    }
+    failedSources.add(source)
+    tileError.value = true
+    if (!retried) retryTimer ??= setTimeout(reconnect, 1600)
+  })
+  map.on('idle', () => {
+    finishThemeSwitch()
+    if (!failedSources.size) retried = false
+  })
 
+  // The restored style has no custom layers. Discard stale buffers and pending worker results.
+  map.on('webglcontextlost', () => {
+    styleReady = false
+    pauseReplay()
+    releaseRibbons()
+  })
   map.on('style.load', () => {
-    const firstLoad = !mapReady.value
     pointsDataTracks = null
     styleReady = true
-    mapReady.value = true
-    if (map) applyTerrain(map, is3D.value, 1.5)
+    map?.setSourceTileLodParams(10, 1.6)
+    if (map) map.addLayer(globeLight(map, () => basemap.value))
+    syncTerrain(true)
     syncHeatmapLayers()
     // A style change drops every source, the photo source included.
     syncPhotoLayer()
     syncExplorerLayer()
-    // Tracks that arrived while the first style was loading were not fitted by the `tracks` watcher.
-    if (firstLoad && tracks.value.length > 0) {
-      fitAllTracks()
-    }
   })
 }
 
+let resize: ResizeObserver | undefined
 onMounted(() => {
+  window.addEventListener('online', reconnect)
+  window.addEventListener('keydown', escapeMap)
   desktopMedia = window.matchMedia(DESKTOP_QUERY)
-  desktopMedia.addEventListener('change', onDesktopChange)
-  isDesktop.value = desktopMedia.matches
+  desktopMedia.addEventListener('change', measureStage)
+  if (stage.value) {
+    measureStage()
+    resize = new ResizeObserver(measureStage)
+    resize.observe(stage.value)
+  }
   void initMap()
 })
 
-// Opening/closing the panel changes the free map area: reframe what was in view.
-watch(panelOverMap, () => {
-  fitAllTracks(selectedTrack.value ? [selectedTrack.value] : tracks.value)
+// During rotation or resizing the controls can occupy the entire canvas for one layout pass.
+// Wait for usable bounds before changing the camera, even if the breakpoint stays the same.
+const hasMapSpace = computed(() => {
+  if (!stageWidth.value || !stageHeight.value) return false
+  const room = mapRoom()
+  return room.width > 0 && room.height > 0
 })
+
+// Refit the same bounds across breakpoints. A manual camera and panel toggles only shift the anchor.
+watch(
+  [panelOverMap, isDesktop, sideWidth, hasMapSpace, stageWidth, stageHeight],
+  (
+    [panel, desktop, side, ready, width, height],
+    [previousPanel, previousDesktop, previousSide, wasReady, oldWidth, oldHeight],
+  ) => {
+    if (!map || !styleReady || !ready) return
+    const resized =
+      !wasReady ||
+      desktop !== previousDesktop ||
+      side !== previousSide ||
+      width !== oldWidth ||
+      height !== oldHeight
+    if (resized) cancelSheet()
+    if (globeView.value) showGlobe(0, true)
+    else if (resized && autoBounds) {
+      map.fitBounds(autoBounds, { ...rideFrame(autoBounds, map.getPitch()), duration: 220 })
+    } else if (resized || panel !== previousPanel)
+      map.easeTo({ padding: tracksPadding(), duration: 220 })
+  },
+  { flush: 'post' },
+)
 
 // --- Explorer tiles: zoom-14 tiles the rides passed through ---
 const explorerQuery = useExplorerQuery(filters)
 const explorer = computed(() => explorerQuery.data.value ?? null)
-const showExplorer = ref(false)
+const showExplorer = ref(controls?.showExplorer ?? false)
 const EXPLORER_LAYERS = ['explorer-fill', 'explorer-grid', 'explorer-square-line'] as const
 
 function syncExplorerLayer(): void {
@@ -854,125 +1269,231 @@ function syncExplorerLayer(): void {
       below,
     )
   }
-  const brand = themeToken('--primary')
-  map.setPaintProperty('explorer-fill', 'fill-color', brand)
-  map.setPaintProperty('explorer-grid', 'line-color', brand)
-  map.setPaintProperty('explorer-square-line', 'line-color', themeToken('--foreground'))
+  applyExplorerPaint()
   for (const id of EXPLORER_LAYERS) {
     map.setLayoutProperty(id, 'visibility', showExplorer.value ? 'visible' : 'none')
   }
 }
 
-watch([explorer, showExplorer, useTheme().theme], syncExplorerLayer, { flush: 'post' })
+function applyExplorerPaint() {
+  if (!map || !styleReady || !map.getLayer('explorer-grid')) return
+  const { brand, outline } = mapInk()
+  map.setPaintProperty('explorer-fill', 'fill-color', brand)
+  map.setPaintProperty('explorer-grid', 'line-color', brand)
+  map.setPaintProperty('explorer-square-line', 'line-color', outline)
+}
+
+watch([basemap, useTheme().theme], applyExplorerPaint, { flush: 'post' })
+watch([explorer, showExplorer], syncExplorerLayer, { flush: 'post' })
 
 /** Shows the explorer layer and frames the largest explored square. */
 function focusMaxSquare(): void {
   const sq = explorer.value?.square
   if (!map || !sq) return
   showExplorer.value = true
+  autoBounds = null
   const [w, s, e, n] = tileBounds(sq.x, sq.y, explorer.value!.zoom, sq.size)
   map.fitBounds(
     [
       [w, s],
       [e, n],
     ],
-    { padding: tracksPadding(), duration: 650 },
+    frameRides(tracksPadding(), tilted() ? 52 : 0),
   )
 }
 
-// --- Timeline replay: rides appear in date order ---
+// --- Timeline replay: one ride at a time, then one continuous distance along that ride. ---
+const REPLAY_SPEED = 1.5
 const REPLAY_LAYERS = ['footprint-dots', 'heatmap-tracks-glow', 'heatmap-tracks-core'] as const
-/** Ride start times, oldest first: the steps of the timeline. */
-const replayTimes = computed(() =>
+const replayRides = computed(() =>
   tracks.value
-    .map(trackTime)
-    .filter((ms) => ms > 0)
-    .sort((a, b) => a - b),
+    .map((ride) => ({ time: trackTime(ride), ride }))
+    .filter(({ time }) => time > 0)
+    .sort((a, b) => a.time - b.time),
 )
-/** Timeline position (index into {@link replayTimes}); `null` shows every ride. */
-const replayIndex = ref<number | null>(null)
+// Two recordings can share a timestamp. Give each its own turn and keep undated rides visible.
+const orderById = computed(() => new Map(replayRides.value.map(({ ride }, i) => [ride.id, i])))
+function orderOf(ride: HeatmapTrack) {
+  return orderById.value.get(ride.id) ?? -1
+}
+const replayIndex = ref<number | null>(controls?.replayIndex ?? null)
+const replayFraction = ref<number | null>(controls?.replayFraction ?? null)
 const replaying = ref(false)
 let replayFrame = 0
-
-const replayCutoff = computed(() =>
-  replayIndex.value === null ? null : (replayTimes.value[replayIndex.value] ?? null),
+const currentRide = computed(() =>
+  replayIndex.value === null || replayFraction.value === null
+    ? null
+    : (replayRides.value[replayIndex.value]?.ride ?? null),
 )
+const cursor = computed(() =>
+  !ribbonMode.value && currentRide.value ? replayCursor(currentRide.value.points) : null,
+)
+const replayTip = ref<HTMLElement>()
+const visibleTracks = computed(() => tracksUntil(tracks.value, replayIndex.value, orderById.value))
 const replayLabel = computed(() => {
-  const cutoff = replayCutoff.value
-  const count = replayIndex.value === null ? replayTimes.value.length : replayIndex.value + 1
-  const last = cutoff ?? replayTimes.value[replayTimes.value.length - 1]
-  const date = last
-    ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(last)
-    : ''
-  return t('activities.heatmap.replay.until', { date, count })
+  const ride = replayRides.value[replayIndex.value ?? replayRides.value.length - 1]?.ride
+  const date = ride ? rideDate(ride, locale.value) : ''
+  if (replayRides.value.length === 1 || sideSheet.value) return date
+  return t('activities.heatmap.replay.until', {
+    date,
+    count: visibleTracks.value.length,
+  })
 })
-
+const timelineVisible = computed(
+  () => replayRides.value.length > 0 && !elevationMode.value && !inGallery.value,
+)
 function applyReplayFilter(): void {
-  if (!map || !styleReady) return
-  const cutoff = replayCutoff.value
+  if (!map || !styleReady || renderMode.value === 'lines3d') return
+  const index = replayIndex.value
+  // During playback the selected-line source draws only the travelled part of the current ride.
   const filter: ExpressionSpecification | null =
-    cutoff === null ? null : ['<=', ['get', 't'], cutoff]
+    index === null ? null : [currentRide.value ? '<' : '<=', ['get', 'order'], index]
   for (const id of REPLAY_LAYERS) {
     if (map.getLayer(id)) map.setFilter(id, filter)
   }
 }
 
-watch(replayCutoff, applyReplayFilter)
+function moveTip(at: { x: number; y: number } | null) {
+  const el = replayTip.value
+  if (!el) return
+  el.hidden = !at
+  if (at) el.style.transform = 'translate3d(' + at.x + 'px,' + at.y + 'px,0)'
+}
 
-function stopReplay(): void {
+function drawReplay() {
+  if (!map || !styleReady) return
+  const progress = replayFraction.value
+  if (renderMode.value === 'lines3d') {
+    if (!buildingGrid.value) heatLayer?.reveal(currentRide.value?.id ?? null, progress ?? 1)
+  } else if (cursor.value && progress !== null && map.getLayer('heatmap-selected-line')) {
+    const length = replayTrailFraction(cursor.value.worldLength, map.getZoom())
+    // Keep the untravelled section hidden. Negative gradient stops at the start
+    // let the tail grow from the first point without duplicate stop positions.
+    map.setPaintProperty('heatmap-selected-line', 'line-gradient', [
+      'step',
+      ['line-progress'],
+      [
+        'interpolate',
+        ['linear'],
+        ['line-progress'],
+        progress - length,
+        ['to-color', replayInk],
+        progress - length * 0.38,
+        '#20edb4',
+        progress,
+        '#ebfff9',
+      ],
+      progress,
+      'transparent',
+    ])
+  }
+}
+
+watch([replayIndex, currentRide], () => {
+  heatHit.value = null
+  moveTip(null)
+  if (renderMode.value !== 'lines3d') {
+    applyReplayFilter()
+    syncSelectedLayer()
+  }
+  syncHeatTracesLayer()
+})
+
+function pauseReplay() {
   replaying.value = false
   cancelAnimationFrame(replayFrame)
 }
+function stopReplay() {
+  pauseReplay()
+  replayFraction.value = null
+  moveTip(null)
+}
 
-/** Plays the rides in date order over a few seconds, then leaves them all shown. */
-function toggleReplay(): void {
+function toggleReplay() {
   if (replaying.value) {
-    stopReplay()
+    pauseReplay()
     return
   }
-  const total = replayTimes.value.length
-  if (total < 2) return
-  const startIndex =
-    replayIndex.value === null || replayIndex.value >= total - 1 ? 0 : replayIndex.value
-  const durationMs = Math.min(15_000, Math.max(4_000, total * 250))
-  const startedAt = performance.now()
-  replaying.value = true
-  replayIndex.value = startIndex
-  const step = (now: number) => {
-    if (!replaying.value) return
-    const progress = Math.min(1, (now - startedAt) / durationMs)
-    replayIndex.value = Math.round(startIndex + (total - 1 - startIndex) * progress)
-    if (progress < 1) {
-      replayFrame = requestAnimationFrame(step)
-    } else {
-      replaying.value = false
-      replayIndex.value = null
+  const total = replayRides.value.length
+  if (!total) return
+  if (replayFraction.value === null) {
+    replayIndex.value = replayIndex.value === null ? 0 : (replayIndex.value + 1) % total
+    replayFraction.value = 0
+    if (selectedTrackId.value) {
+      clearSelection()
+      fitAllTracks()
     }
+  }
+  replaying.value = true
+  let last: number | undefined
+  const step = (now: number) => {
+    const ride = currentRide.value
+    if (!replaying.value || !ride || replayFraction.value === null || replayIndex.value === null) {
+      stopReplay()
+      return
+    }
+    // Do not skip a ride on a slow grid, after a style change or on return from a background tab.
+    const elapsed = last === undefined ? 0 : Math.max(0, Math.min(100, now - last))
+    last = now
+    if (styleReady && !buildingGrid.value) {
+      if (replayFraction.value < 1) {
+        const durationMs = Math.min(2600, Math.max(1000, 750 + ride.distance / 32))
+        replayFraction.value = Math.min(
+          1,
+          replayFraction.value + (elapsed * REPLAY_SPEED) / durationMs,
+        )
+        drawReplay()
+      } else if (replayIndex.value + 1 < replayRides.value.length) {
+        replayIndex.value++
+        replayFraction.value = 0
+      } else {
+        onTimelineScrub(null)
+        return
+      }
+    }
+    replayFrame = requestAnimationFrame(step)
   }
   replayFrame = requestAnimationFrame(step)
 }
 
-/** Phone timeline scrub: jump to a ride index, or `null` to show every ride. */
-function onTimelineScrub(index: number | null): void {
+function onTimelineScrub(index: number | null) {
   stopReplay()
   replayIndex.value = index
 }
 
-function onReplayScrub(event: Event): void {
-  stopReplay()
-  const value = Number((event.target as HTMLInputElement).value)
-  replayIndex.value = value >= replayTimes.value.length - 1 ? null : value
+const timeline = ref<InstanceType<typeof HeatmapTimeline>>()
+watch(
+  [timeline, replayIndex, replayFraction, replayRides],
+  ([player, index, fraction, rides]) => {
+    player?.setPosition(index === null ? rides.length : index + (fraction ?? 1))
+  },
+  { flush: 'post' },
+)
+
+function onReplayScrub(value: number) {
+  if (value >= replayRides.value.length) return onTimelineScrub(null)
+  pauseReplay()
+  const index = Math.floor(value)
+  const sameRide = currentRide.value && index === replayIndex.value
+  replayIndex.value = index
+  replayFraction.value = value - index
+  if (sameRide) drawReplay()
 }
 
-// New data (another filter) restarts the timeline at "everything shown".
-watch(tracks, () => {
-  stopReplay()
-  replayIndex.value = null
-})
+// A filter change restarts replay. A cache refresh or the initial response does not.
+watch(
+  filters,
+  () => {
+    stopReplay()
+    replayIndex.value = null
+    if (!selectedTrackId.value) needsFit = true
+  },
+  { flush: 'sync' },
+)
 
 // --- Photo layer: geotagged photos where they were taken ---
 const queryClient = useQueryClient()
-const showPhotos = ref(true)
+const showPhotos = ref(controls?.showPhotos ?? true)
 const importOpen = ref(false)
 const photosQuery = useFootprintPhotosQuery(
   resolvedRange,
@@ -986,6 +1507,14 @@ let photoLayer: PhotoMarkerLayer | null = null
 const lightboxPhotos = ref<FootprintPhoto[]>([])
 const lightboxIndex = ref<number | null>(null)
 const deletingPhoto = ref(false)
+
+function photoLabels() {
+  return {
+    photo: t('activities.heatmap.photos.openPhoto'),
+    cluster: (count: number) => t('activities.heatmap.photos.clusterLabel', { count }),
+  }
+}
+watch(locale, () => photoLayer?.setLabels(photoLabels()))
 
 function syncPhotoLayer(): void {
   if (!map || !styleReady || !photoLayer) return
@@ -1013,6 +1542,7 @@ async function openCluster(clusterId: number, center: [number, number]): Promise
   if (!map || !photoLayer) return
   const zoom = await photoLayer.clusterExpansionZoom(clusterId)
   if (zoom !== null && zoom <= PHOTO_CLUSTER_MAX_ZOOM && map.getZoom() < PHOTO_CLUSTER_MAX_ZOOM) {
+    autoBounds = null
     map.easeTo({ center, zoom: zoom + 0.2, duration: 600 })
     return
   }
@@ -1058,37 +1588,93 @@ function fitGroup(): void {
     ...group.photos.map((p): [number, number] => [p.longitude, p.latitude]),
   ])
   if (!bounds) return
+  autoBounds = null
   map.fitBounds(bounds, {
-    padding: tracksPadding(),
-    pitch: tilted() ? 52 : 0,
+    ...frameRides(tracksPadding(), tilted() ? 52 : 0),
     maxZoom: 13,
-    duration: 650,
   })
 }
 
 watch(gallery.selectedGroup, (group, previous) => {
   syncSelectedLayer()
   applyRenderPaint()
-  if (group) fitGroup()
-  else if (previous) fitAllTracks()
+  syncHeatTracesLayer()
+  if (inGallery.value) {
+    if (group) fitGroup()
+    else if (previous) fitAllTracks()
+  }
 })
 
 // Each view keeps its own pick: the ride card belongs to the rides view, a group to the gallery.
 watch(panelView, () => {
-  selectedTrackId.value = null
-  gallery.selectedId.value = null
+  stopReplay()
+  if (inGallery.value) {
+    replayIndex.value = null
+  }
+  if (!isDesktop.value) sheetIndex.value = inGallery.value ? 2 : 0
   syncSelectedLayer()
+  syncHeatTracesLayer()
   applyRenderPaint()
 })
 
-function clearSelection(): void {
-  selectedTrackId.value = null
-  syncSelectedLayer()
+/** Capture only same-tab navigation, before RouterLink pushes the detail entry. */
+function rememberMap(event: MouseEvent) {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey ||
+    !map ||
+    !container.value ||
+    !selectedTrack.value
+  )
+    return
+  const { top = 0, right = 0, bottom = 0, left = 0 } = map.getPadding()
+  rememberRideView(
+    selectedTrack.value.id,
+    {
+      center: map.getCenter().toArray(),
+      zoom: map.getZoom(),
+      pitch: map.getPitch(),
+      bearing: map.getBearing(),
+      terrain: is3D.value,
+      basemap: basemap.value,
+      elevation: ribbonMode.value,
+      relief: relief.value,
+    },
+    {
+      width: container.value.clientWidth,
+      height: container.value.clientHeight,
+      padding: { top, right, bottom, left },
+      panelOpen: panelOpen.value,
+      sheetIndex: sheetIndex.value,
+      heatHeight: heatHeight.value,
+      heatOpacity: heatOpacity.value,
+      replayIndex: replayIndex.value,
+      replayFraction: replayFraction.value,
+      immersive: immersive.value,
+      showExplorer: showExplorer.value,
+      showPhotos: showPhotos.value,
+      footprintMode: footprintMode.value,
+      dotOpacity: dotOpacity.value,
+      heatRadius: heatRadius.value,
+    },
+  )
 }
 
-// Phones: picking a ride (on the map or in the list) folds the sheet so the ride stays in view.
-watch(selectedTrackId, (id) => {
-  if (id && !isDesktop.value) sheetOpen.value = false
+function clearSelection(): void {
+  if (elevationMode.value) renderMode.value = 'lines3d'
+  selectedTrackId.value = null
+}
+watch(selectedTrackId, () => {
+  if (heatHit.value?.id !== selectedTrackId.value) heatHit.value = null
+  inspected.value = null
+  pin.value = null
+  syncSelectedLayer()
+  syncHeatTracesLayer()
+  applyRenderPaint()
 })
 
 /** Phone gallery hero: the photo count, then places and rides. */
@@ -1114,26 +1700,45 @@ const heroMeta = computed(() =>
           : stat.value,
     ),
 )
-watch(tracks, (next) => {
-  if (selectedTrackId.value && !next.some((tr) => tr.id === selectedTrackId.value)) {
-    selectedTrackId.value = null
-  }
-  if (map && styleReady) {
-    syncHeatmapLayers()
-    if (next.length > 0) {
-      fitAllTracks(next)
+watch(
+  data,
+  (next) => {
+    if (!next) return
+    const ride = reconcileRide(selectedTrackId.value, next.tracks, renderMode.value)
+    if (ride !== selectedTrackId.value) {
+      needsFit = true
+      selectedTrackId.value = ride
     }
-  }
+    if (
+      replayIndex.value !== null &&
+      (replayIndex.value >= replayRides.value.length ||
+        (replayFraction.value === null && replayIndex.value === replayRides.value.length - 1))
+    ) {
+      onTimelineScrub(null)
+    }
+    syncHeatmapLayers()
+  },
+  { immediate: true },
+)
+
+watch([renderMode, basemap, dotOpacity, heatRadius, useTheme().theme], applyRenderPaint, {
+  flush: 'post',
 })
 
-watch([renderMode, dotOpacity, heatRadius, useTheme().theme], applyRenderPaint, { flush: 'post' })
-
 onBeforeUnmount(() => {
+  cancelAnimationFrame(hoverFrame)
   stopReplay()
-  desktopMedia?.removeEventListener('change', onDesktopChange)
+  unregisterSheetBack?.()
+  resetTileErrors()
+  window.removeEventListener('online', reconnect)
+  window.removeEventListener('keydown', escapeMap)
+  resize?.disconnect()
+  releaseRibbons()
+  desktopMedia?.removeEventListener('change', measureStage)
   photoLayer?.clear()
   photoLayer = null
   styleReady = false
+  navigation?.onRemove()
   map?.remove()
   map = null
 })
@@ -1188,10 +1793,34 @@ function splitMetric(metric: { value: string; unit: Parameters<typeof unitLabel>
   return { value: metric.value, unit: metric.unit ? unitLabel(metric.unit) : '' }
 }
 
-function formatTrackDate(iso: string | null): string {
-  if (!iso) return ''
-  return iso.slice(0, 10)
+function altitudeText(value: number) {
+  return formatMetric(formatSummaryElevation(value, units.value))
 }
+const activeCard = computed(() => !inGallery.value && selectedTrack.value !== null)
+const mapFooter = computed(() => {
+  if (isDesktop.value) return {}
+  if (sideSheet.value)
+    return {
+      bottom: 'calc(env(safe-area-inset-bottom) + 5.25rem)',
+      right: sideWidth.value + 24 + 'px',
+    }
+  return {
+    bottom: 'calc(env(safe-area-inset-bottom) + 5.25rem + ' + (sheetHeight.value + 10) + 'px)',
+  }
+})
+const panelStyle = computed(() => {
+  if (isDesktop.value) return {}
+  if (sideSheet.value)
+    return {
+      left: 'auto',
+      width: sideWidth.value + 'px',
+      top: 'calc(env(safe-area-inset-top) + 4rem)',
+    }
+  return { height: sheetHeight.value + 'px' }
+})
+const expandTitle = computed(() =>
+  immersive.value ? t('activities.heatmap.restoreMap') : t('activities.heatmap.mapOnly'),
+)
 </script>
 
 <template>
@@ -1200,16 +1829,29 @@ function formatTrackDate(iso: string | null): string {
 
     <!-- Map stage: the whole phone screen, under the status bar and the floating bottom nav;
          fills the viewport on desktop, the panel floats over its right edge. -->
-    <div class="relative -mx-3 -mt-3 lg:mx-0 lg:mt-0">
+    <div class="relative -mx-3 -mt-3 max-lg:h-[calc(100dvh-6rem)] lg:mx-0 lg:mt-0">
       <div
-        class="relative isolate h-svh min-h-[420px] w-full overflow-hidden heatmap-stage bg-muted lg:h-[calc(100svh-5.25rem)] lg:min-h-[560px] lg:rounded-card lg:border"
+        ref="stage"
+        :style="{ '--map-side-width': sideWidth + 'px' }"
+        class="heatmap-stage isolate overflow-hidden bg-muted max-lg:fixed max-lg:inset-0"
+        :class="
+          immersive
+            ? 'lg:fixed lg:inset-0 lg:z-40'
+            : 'lg:relative lg:h-[calc(100dvh-5.25rem)] lg:min-h-[480px] lg:rounded-card lg:border'
+        "
       >
-        <div ref="container" class="size-full" />
+        <div ref="container" class="map-space size-full" />
+        <span
+          ref="replayTip"
+          hidden
+          aria-hidden="true"
+          class="pointer-events-none absolute top-0 left-0 -mt-1.5 -ml-1.5 size-3 rounded-full border-2 border-white bg-primary ring-4 ring-primary/35"
+        />
 
         <!-- Error overlay -->
         <div
           v-if="heatmapQuery.isError.value"
-          class="absolute inset-0 z-30 flex items-center justify-center bg-background/60 p-6 backdrop-blur-sm"
+          class="absolute inset-0 z-10 flex items-center justify-center bg-background/60 p-6 backdrop-blur-sm"
         >
           <ErrorState
             :title="t('activities.heatmap.errorTitle')"
@@ -1248,425 +1890,465 @@ function formatTrackDate(iso: string | null): string {
           </div>
         </div>
 
-        <!-- Floating toolbar (desktop), one row: drawing mode, date range, terrain and basemap,
-             layers. It only wraps when the map is too narrow for the row. -->
+        <!-- The map owns the viewport. Layer and filter details stay in popovers. -->
         <div
-          v-if="isDesktop"
-          class="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-start gap-1.5 transition-[right] duration-300"
-          :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : isDesktop ? 'right-14' : 'right-3'"
+          class="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.75rem)] left-3 z-20 flex items-center gap-2 max-lg:right-3 lg:top-4 lg:left-4"
+          :class="panelOverMap ? 'lg:right-[22rem]' : 'lg:right-4'"
         >
-          <div class="glass glass-liquid pointer-events-auto rounded-full p-0.5">
-            <Segmented
-              v-model="renderMode"
-              size="xs"
-              :options="renderModeOptions"
-              :label="t('activities.heatmap.modeLabel')"
-            />
-          </div>
-
-          <div class="glass glass-liquid pointer-events-auto rounded-full p-0.5">
-            <Segmented
-              v-model="datePreset"
-              size="xs"
-              :options="dateOptions"
-              :label="t('activities.heatmap.rangeLabel')"
-            />
-          </div>
-
+          <Segmented
+            v-model="mainMode"
+            class="mode-strip pointer-events-auto min-w-0 rounded-input border border-border/70 bg-card/95 p-1 [&_button]:rounded-md max-lg:[&_svg]:hidden"
+            :options="renderModeOptions"
+            :label="t('activities.heatmap.modeLabel')"
+            size="sm"
+          />
           <div
-            class="glass glass-liquid pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full p-0.5 [scrollbar-width:none]"
+            class="pointer-events-auto inline-flex h-10 min-w-0 items-center rounded-input border border-border/70 bg-card/95 max-lg:ms-auto"
+          >
+            <Popover v-model:open="dateOpen">
+              <PopoverTrigger
+                class="inline-flex h-full min-w-0 items-center gap-1.5 rounded-md px-3 text-meta whitespace-nowrap transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:text-primary max-lg:px-2 max-sm:gap-1 max-sm:px-1.5"
+                :aria-label="t('activities.heatmap.rangeLabel')"
+                :title="t('activities.heatmap.rangeLabel')"
+              >
+                <CalendarDays class="size-4 shrink-0 text-muted-foreground max-lg:hidden" /><span
+                  class="truncate"
+                  >{{ rangeLabel }}</span
+                ><ChevronDown class="size-3.5 shrink-0 text-muted-foreground max-[360px]:hidden" />
+              </PopoverTrigger>
+              <PopoverContent
+                class="flex w-52 flex-col gap-0.5 rounded-card p-1.5"
+                :collision-padding="12"
+              >
+                <button
+                  v-for="opt in dateOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="flex h-9 items-center justify-between rounded-input px-2.5 text-meta hover:bg-muted"
+                  :aria-pressed="datePreset === opt.value"
+                  @click="chooseDate(opt.value)"
+                >
+                  {{ opt.label
+                  }}<Check v-if="datePreset === opt.value" class="size-4 text-primary" />
+                </button>
+                <div v-if="datePreset === 'custom'" class="flex flex-col gap-1.5 border-t p-2">
+                  <Label for="heatmap-start">{{ t('activities.list.filters.fromDate') }}</Label>
+                  <Input id="heatmap-start" v-model="customStart" type="date" :max="customEnd" />
+                  <Label for="heatmap-end">{{ t('activities.list.filters.toDate') }}</Label>
+                  <Input id="heatmap-end" v-model="customEnd" type="date" :min="customStart" />
+                  <Button size="sm" class="mt-2" @click="dateOpen = false">{{
+                    t('activities.heatmap.photos.close')
+                  }}</Button>
+                </div>
+              </PopoverContent>
+            </Popover>
+            <span class="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+            <TypePicker
+              v-model="typeFilter"
+              compact
+              :label="t('activities.heatmap.filters')"
+              :all-label="t('activities.list.filters.allTypes')"
+              :options="typeOptions"
+              :option-label="(code) => t(presentActivityType(code).labelKey)"
+            />
+          </div>
+          <div
+            class="pointer-events-auto ms-auto flex items-center gap-2"
+            :class="!sideSheet && 'max-lg:absolute max-lg:top-14 max-lg:right-0 max-lg:flex-col'"
           >
             <button
+              v-if="tracks.length"
               type="button"
-              class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-colors"
-              :class="
-                is3D
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              "
-              :aria-pressed="is3D"
-              @click="toggle3D"
+              class="map-tool"
+              :aria-pressed="globeView"
+              :aria-label="t('activities.heatmap.globe')"
+              :title="t('activities.heatmap.globe')"
+              @click="globeView ? recenter() : showGlobe(900)"
             >
-              <Mountain class="size-3.5" aria-hidden="true" />
-              {{ is3D ? t('activities.map3d.mode3d') : t('activities.map3d.mode2d') }}
+              <Earth class="size-4" />
             </button>
-            <Segmented
-              v-model="basemapModel"
-              class="shrink-0"
-              size="xs"
-              :options="basemapOptions"
-              :label="t('activities.heatmap.basemapLabel')"
+            <HeatmapLayers
+              v-model:mode="renderMode"
+              v-model:basemap="basemap"
+              :terrain="is3D"
+              @update:terrain="toggleTerrain"
+              v-model:photos="showPhotos"
+              v-model:grid="showExplorer"
+              v-model:opacity="layerOpacity"
+              v-model:radius="heatRadius"
+              v-model:height="ribbonHeight"
+              :explorer="explorer"
+              :gallery="inGallery"
+              @square="focusMaxSquare"
             />
-          </div>
-
-          <div
-            class="glass glass-liquid pointer-events-auto flex max-w-full items-center gap-0.5 rounded-full p-0.5"
-          >
             <button
+              v-if="!isDesktop"
               type="button"
-              class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-colors"
-              :class="
-                showExplorer
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              "
-              :aria-pressed="showExplorer"
-              @click="showExplorer = !showExplorer"
-            >
-              <Grid3x3 class="size-3.5" aria-hidden="true" />
-              {{ t('activities.heatmap.explorer.layer') }}
-            </button>
-            <button
-              type="button"
-              class="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-colors"
-              :class="
-                showPhotos
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              "
-              :aria-pressed="showPhotos"
-              @click="showPhotos = !showPhotos"
-            >
-              <Images class="size-3.5" aria-hidden="true" />
-              {{ t('activities.heatmap.photos.layer') }}
-              <span v-if="photos.length > 0" class="tabular-nums opacity-80">{{
-                photos.length
-              }}</span>
-            </button>
-            <button
-              v-if="tracks.length > 0"
-              type="button"
-              class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+              class="map-tool"
               :title="t('activities.map.recenter')"
               :aria-label="t('activities.map.recenter')"
-              @click="fitAllTracks()"
+              @click="recenter"
             >
-              <LocateFixed class="size-4" aria-hidden="true" />
+              <LocateFixed class="size-4" />
             </button>
-          </div>
-
-          <div
-            v-if="datePreset === 'custom'"
-            class="glass glass-liquid pointer-events-auto flex flex-wrap items-end gap-2 rounded-2xl px-3 py-2"
-          >
-            <div class="flex flex-col gap-1">
-              <Label for="heatmap-start" class="text-xs">{{
-                t('activities.list.filters.fromDate')
-              }}</Label>
-              <Input id="heatmap-start" v-model="customStart" type="date" class="h-7 w-36" />
-            </div>
-            <div class="flex flex-col gap-1">
-              <Label for="heatmap-end" class="text-xs">{{
-                t('activities.list.filters.toDate')
-              }}</Label>
-              <Input id="heatmap-end" v-model="customEnd" type="date" class="h-7 w-36" />
-            </div>
+            <button
+              v-if="isDesktop && !panelOpen"
+              type="button"
+              class="map-tool"
+              :title="t('activities.heatmap.showPanel')"
+              :aria-label="t('activities.heatmap.showPanel')"
+              @click="panelOpen = true"
+            >
+              <PanelRightOpen class="size-4" />
+            </button>
           </div>
         </div>
-
-        <!-- Phones: title and range float over the map top, the frequent tools sit in a side
-             strip and the rest of the layer settings live under "more". -->
-        <template v-else>
-          <div
-            class="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 bg-gradient-to-b from-background/80 via-background/35 to-transparent px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-10"
-          >
-            <div class="min-w-0">
-              <p class="flex items-center gap-1.5 text-[15px] font-medium text-foreground">
-                <Flame class="size-4 text-primary" aria-hidden="true" />
-                {{ t('nav.heatmap') }}
-              </p>
-            </div>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                class="glass pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1 rounded-full ps-3 pe-2 text-meta text-foreground focus:outline-none"
-                :aria-label="t('activities.heatmap.rangeLabel')"
-              >
-                {{ rangeLabel }}
-                <ChevronDown class="size-3.5 text-muted-foreground" aria-hidden="true" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" class="min-w-36">
-                <DropdownMenuItem
-                  v-for="option in dateOptions"
-                  :key="option.value"
-                  :class="{ 'text-primary': option.value === datePreset }"
-                  @select="datePreset = option.value"
-                >
-                  {{ option.label }}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-
-          <div
-            v-if="datePreset === 'custom'"
-            class="glass absolute inset-x-4 top-[calc(env(safe-area-inset-top)+4.25rem)] z-20 flex items-end gap-2 rounded-2xl px-3 py-2"
-          >
-            <div class="flex min-w-0 flex-1 flex-col gap-1">
-              <Label for="heatmap-start-m" class="text-xs">{{
-                t('activities.list.filters.fromDate')
-              }}</Label>
-              <Input id="heatmap-start-m" v-model="customStart" type="date" class="h-8 w-full" />
-            </div>
-            <div class="flex min-w-0 flex-1 flex-col gap-1">
-              <Label for="heatmap-end-m" class="text-xs">{{
-                t('activities.list.filters.toDate')
-              }}</Label>
-              <Input id="heatmap-end-m" v-model="customEnd" type="date" class="h-8 w-full" />
-            </div>
-          </div>
-
-          <div
-            class="glass absolute right-3 z-20 flex flex-col items-center gap-0.5 rounded-full p-1"
-            :class="
-              datePreset === 'custom'
-                ? 'top-[calc(env(safe-area-inset-top)+9rem)]'
-                : 'top-[calc(env(safe-area-inset-top)+3.75rem)]'
-            "
-          >
-            <button
-              type="button"
-              class="inline-flex size-10 items-center justify-center rounded-full transition-colors"
-              :class="is3D ? 'text-primary' : 'text-foreground'"
-              :aria-pressed="is3D"
-              :aria-label="is3D ? t('activities.map3d.mode3d') : t('activities.map3d.mode2d')"
-              @click="toggle3D"
-            >
-              <Mountain class="size-[18px]" :stroke-width="1.75" aria-hidden="true" />
-            </button>
-            <span class="h-px w-5 bg-foreground/10" aria-hidden="true" />
-            <button
-              v-if="tracks.length > 0"
-              type="button"
-              class="inline-flex size-10 items-center justify-center rounded-full text-foreground"
-              :aria-label="t('activities.map.recenter')"
-              @click="fitAllTracks()"
-            >
-              <Maximize2 class="size-[18px]" :stroke-width="1.75" aria-hidden="true" />
-            </button>
-            <span v-if="tracks.length > 0" class="h-px w-5 bg-foreground/10" aria-hidden="true" />
-            <button
-              type="button"
-              class="inline-flex size-10 items-center justify-center rounded-full text-foreground"
-              :aria-label="t('activities.heatmap.moreOptions')"
-              @click="moreOpen = true"
-            >
-              <Ellipsis class="size-[18px]" :stroke-width="1.75" aria-hidden="true" />
-            </button>
-          </div>
-        </template>
-
-        <!-- Phone map settings: drawing mode, basemap and overlay layers. -->
-        <MobileSheet
-          v-if="!isDesktop"
-          v-model:open="moreOpen"
-          :title="t('activities.heatmap.moreOptions')"
-        >
-          <div class="flex flex-col gap-4 px-4 pt-2 pb-1">
-            <div class="flex flex-col gap-1.5">
-              <span class="text-hint">{{ t('activities.heatmap.modeLabel') }}</span>
-              <Segmented
-                v-model="renderMode"
-                block
-                :options="renderModeOptions"
-                :label="t('activities.heatmap.modeLabel')"
-              />
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <span class="text-hint">{{ t('activities.heatmap.basemapLabel') }}</span>
-              <Segmented
-                v-model="basemapModel"
-                block
-                :options="basemapOptions"
-                :label="t('activities.heatmap.basemapLabel')"
-              />
-            </div>
-            <MobileList>
-              <MobileListItem label :title="t('activities.heatmap.explorer.layer')">
-                <template #media>
-                  <Grid3x3 class="size-5 text-muted-foreground" aria-hidden="true" />
-                </template>
-                <template #after>
-                  <kToggle
-                    component="div"
-                    :checked="showExplorer"
-                    @change="showExplorer = !showExplorer"
-                  />
-                </template>
-              </MobileListItem>
-              <MobileListItem label :title="t('activities.heatmap.photos.layer')">
-                <template #media>
-                  <Images class="size-5 text-muted-foreground" aria-hidden="true" />
-                </template>
-                <template #after>
-                  <span v-if="photos.length > 0" class="me-3 text-hint tabular-nums">{{
-                    photos.length
-                  }}</span>
-                  <kToggle
-                    component="div"
-                    :checked="showPhotos"
-                    @change="showPhotos = !showPhotos"
-                  />
-                </template>
-              </MobileListItem>
-            </MobileList>
-          </div>
-        </MobileSheet>
-
-        <!-- Timeline replay: rides appear in date order. -->
         <div
-          v-if="replayTimes.length >= 2 && renderMode !== 'lines3d'"
-          class="glass glass-liquid absolute bottom-3 left-14 z-20 flex items-center gap-2 rounded-full py-1 ps-1 pe-3 transition-[right] duration-300 max-lg:hidden"
-          :class="panelOverMap ? 'right-[calc(20rem+1.5rem)]' : 'right-3'"
-        >
-          <button
-            type="button"
-            class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-[0_4px_14px_-4px_var(--primary)] transition-transform active:scale-95"
-            :aria-label="
-              replaying ? t('activities.heatmap.replay.pause') : t('activities.heatmap.replay.play')
-            "
-            @click="toggleReplay"
-          >
-            <Pause v-if="replaying" class="size-4" aria-hidden="true" />
-            <Play v-else class="size-4 translate-x-px" aria-hidden="true" />
-          </button>
-          <input
-            type="range"
-            min="0"
-            :max="replayTimes.length - 1"
-            step="1"
-            :value="replayIndex ?? replayTimes.length - 1"
-            class="min-w-0 flex-1 accent-primary"
-            :aria-label="t('activities.heatmap.replay.scrub')"
-            @input="onReplayScrub"
-          />
-          <span class="hidden shrink-0 text-hint tabular-nums sm:inline">{{ replayLabel }}</span>
-        </div>
-
-        <!-- 3D traces legend: colour and glow stand for the ride count. -->
-        <div
-          v-if="renderMode === 'lines3d' && heatTraces && heatTraces.maxCount > 0"
-          class="glass glass-liquid pointer-events-none absolute top-[calc(env(safe-area-inset-top)+6.5rem)] left-3 z-20 flex w-56 flex-col gap-1.5 rounded-2xl px-3 py-2 lg:top-auto lg:bottom-3 lg:left-14"
+          v-if="(!isDesktop && typeFilter) || tileError"
           role="status"
+          class="absolute top-16 left-4 z-10 flex max-w-64 items-center gap-2 rounded-input bg-card/95 px-2 py-1.5 text-hint max-lg:top-[calc(env(safe-area-inset-top)+6.75rem)]"
         >
-          <div class="flex items-baseline justify-between gap-2">
-            <span class="text-caption">{{ t('activities.heatmap.lines3d.legendTitle') }}</span>
-            <span v-if="hoveredCount !== null" class="text-meta font-semibold tabular-nums">
-              {{ t('activities.heatmap.lines3d.hovered', { count: hoveredCount }) }}
-            </span>
-          </div>
-          <div class="h-2 rounded-full" :style="{ background: legendGradient }" />
-          <div class="flex justify-between text-hint tabular-nums">
-            <span v-for="(count, i) in legendCounts" :key="i">{{ count }}</span>
-          </div>
-          <p class="text-hint">{{ t('activities.heatmap.lines3d.legendHint') }}</p>
+          <template v-if="!isDesktop && typeFilter"
+            >{{ t(presentActivityType(typeFilter).labelKey)
+            }}<button type="button" :aria-label="t('app.close')" @click="typeFilter = ''">
+              <X class="size-4" /></button
+          ></template>
+          <button v-if="tileError" type="button" class="flex items-center gap-1" @click="reconnect">
+            {{ t('activities.heatmap.mapError') }}
+            <span class="text-primary">{{ t('activities.error.retry') }}</span>
+          </button>
+        </div>
+        <div
+          v-if="inspected && pin && elevationMode"
+          class="pointer-events-none absolute z-10"
+          :style="{ left: pin.x + 'px', top: pin.y + 'px' }"
+        >
+          <span
+            class="absolute -top-1.5 -left-1.5 size-3 rounded-full border-2 border-white bg-primary"
+          ></span>
+          <span
+            class="absolute bottom-3 -translate-x-1/2 rounded-input bg-card px-2 py-1 text-meta whitespace-nowrap tabular-nums"
+            >{{ distanceText(inspected.distanceM) }} · {{ altitudeText(inspected.value) }}</span
+          >
         </div>
 
-        <!-- Re-open the panel (desktop, when collapsed). -->
-        <button
-          v-if="isDesktop && !panelOpen"
-          type="button"
-          class="glass glass-liquid absolute top-3 right-3 z-20 inline-flex size-9 items-center justify-center rounded-full text-foreground"
-          :title="t('activities.heatmap.showPanel')"
-          :aria-label="t('activities.heatmap.showPanel')"
-          @click="panelOpen = true"
+        <div
+          class="pointer-events-none absolute inset-x-3 bottom-4 z-10 flex gap-2 lg:left-4"
+          :class="[
+            compactProfile ? 'items-end' : 'flex-col',
+            panelOverMap ? 'lg:right-[22rem]' : 'lg:right-4',
+            dragHeight === null &&
+              'transition-[right,bottom] duration-200 motion-reduce:transition-none',
+          ]"
+          :style="mapFooter"
         >
-          <PanelRightOpen class="size-4" aria-hidden="true" />
-        </button>
-      </div>
-
-      <!-- Stats + tracks panel: floats over the map on desktop, flows below it on mobile. -->
-      <AnimatePresence>
-        <motion.aside
-          v-if="panelOpen || !isDesktop"
-          key="heatmap-panel"
-          :initial="isDesktop ? { opacity: 0, x: 24, scale: 0.98 } : { opacity: 0, y: 12 }"
-          :animate="{ opacity: 1, x: 0, y: 0, scale: 1 }"
-          :exit="{ opacity: 0, x: 24, scale: 0.98 }"
-          :transition="{ type: 'spring', bounce: 0.2, duration: 0.45 }"
-          class="glass flex flex-col overflow-hidden rounded-2xl max-lg:fixed max-lg:inset-x-3 max-lg:bottom-[calc(env(safe-area-inset-bottom)+5.25rem)] max-lg:z-30 max-lg:rounded-[24px] lg:absolute lg:top-3 lg:right-3 lg:bottom-3 lg:z-20 lg:w-80"
-          :class="!isDesktop && sheetOpen && 'max-h-[62svh] overflow-y-auto'"
-        >
-          <!-- Phone peek: grab handle, the period's totals and the riding timeline. -->
-          <div v-if="!isDesktop" class="flex flex-col gap-3 px-4 pt-2 pb-3">
-            <button
-              type="button"
-              class="-mx-4 -mt-2 -mb-1 flex touch-none justify-center px-4 pt-2 pb-1"
-              :aria-expanded="sheetOpen"
-              :aria-label="t('activities.heatmap.moreOptions')"
-              @pointerdown="onSheetPointerDown"
-              @pointerup="onSheetPointerUp"
-              @pointercancel="sheetDragY = null"
-              @click="onSheetClick"
+          <div
+            v-if="
+              elevationMode && !inGallery && selectedTrack && (isDesktop || sideSheet || !sheetOpen)
+            "
+            class="dock-profile pointer-events-auto min-w-0 flex-1 rounded-card border border-border/60 bg-card/95"
+            :class="compactProfile ? 'px-2 py-1 [&_svg]:h-8 [&_input]:h-8' : 'px-4 py-2'"
+          >
+            <div v-if="elevation.loading.value" class="flex items-center gap-2 text-meta">
+              <Skeleton class="h-6 flex-1" />{{ t('activities.gear.loading') }}
+            </div>
+            <div
+              v-else-if="elevation.failed.value"
+              role="alert"
+              class="flex items-center justify-between text-meta"
             >
-              <span class="h-1 w-9 rounded-full bg-foreground/20" aria-hidden="true" />
-            </button>
-            <Segmented
-              v-model="panelView"
-              block
-              size="sm"
-              class="bg-foreground/5"
-              :options="panelViewOptions"
-              :label="t('activities.heatmap.view.label')"
+              {{ t('activities.heatmap.errorDescription') }}
+              <Button size="sm" @click="elevation.retry">{{ t('activities.error.retry') }}</Button>
+            </div>
+            <template v-else-if="profile && elevation.data.value">
+              <div class="mb-1 flex justify-between text-meta tabular-nums">
+                <span>{{ t('activities.track.profile') }}</span><span class="text-primary">{{
+                  inspected
+                    ? altitudeText(inspected.value)
+                    : altitudeText(elevation.data.value.min) +
+                      ' – ' +
+                      altitudeText(elevation.data.value.max)
+                }}</span>
+              </div>
+              <HeatmapProfile
+                :class="compactProfile && '[&>div.absolute]:h-8'"
+                :hint="t('activities.heatmap.hint')"
+                :reading="t('activities.heatmap.inspect')"
+                :heat="false"
+                :imperial="units === 'imperial'"
+                :position="inspected?.distanceM ?? null"
+                :paths="profile.paths"
+                :distance-m="elevation.data.value.distanceM"
+                @inspect="inspect"
+              />
+            </template>
+            <p v-else class="text-meta" role="status">{{ t('activities.heatmap.noElevation') }}</p>
+          </div>
+          <div
+            v-show="
+              isDesktop || (!inGallery && !legendInSheet && showLegend && (sideSheet || !sheetOpen))
+            "
+            class="map-dock flex w-fit items-center gap-3 rounded-card border border-border/75 bg-card/95 px-3 py-2 backdrop-blur-xl lg:pointer-events-auto lg:self-end lg:py-2.5 xl:gap-5"
+            :class="isDesktop && timelineVisible && 'lg:w-full'"
+          >
+            <HeatmapTimeline
+              v-if="isDesktop && timelineVisible"
+              ref="timeline"
+              class="flex-1"
+              :rides="replayRides"
+              :index="replayIndex"
+              :playing="replaying"
+              :label="replayLabel"
+              @seek="onReplayScrub"
+              @update:index="onTimelineScrub"
+              @toggle="toggleReplay"
             />
-            <button
-              v-if="inGallery || !(selectedTrack && !sheetOpen)"
-              type="button"
-              class="flex touch-none flex-col items-stretch text-start"
-              :aria-expanded="sheetOpen"
-              :aria-label="t('activities.heatmap.moreOptions')"
-              @pointerdown="onSheetPointerDown"
-              @pointerup="onSheetPointerUp"
-              @pointercancel="sheetDragY = null"
-              @click="onSheetClick"
+            <div
+              v-if="isDesktop && timelineVisible"
+              class="h-7 w-px shrink-0 bg-border"
+              aria-hidden="true"
+            />
+            <HeatmapLegend
+              v-if="!inGallery && showLegend && !legendInSheet"
+              :maximum="heatMax"
+              :count="heatHit?.count"
             >
-              <span class="flex items-end justify-between gap-3">
-                <span v-if="inGallery" class="min-w-0">
-                  <span class="flex items-baseline gap-1.5">
-                    <span
-                      class="text-[30px] leading-none font-semibold tracking-[-0.02em] text-foreground tabular-nums"
-                      >{{ gallery.totals.value.photos }}</span
-                    >
-                    <span class="text-unit">{{ t('activities.heatmap.gallery.photos') }}</span>
+              <span
+                v-if="hoveredRide"
+                class="pointer-events-none absolute start-0 bottom-full mb-5 flex w-max max-w-60 flex-col rounded-input border border-border/60 bg-card/95 px-3 py-2"
+              >
+                <span class="line-clamp-2 wrap-anywhere text-meta font-medium">{{
+                  hoveredRide.name
+                }}</span>
+                <span class="text-hint">{{ rideDate(hoveredRide, locale) }}</span>
+              </span>
+            </HeatmapLegend>
+            <Skeleton
+              v-else-if="buildingGrid && isDesktop"
+              class="h-7 w-28"
+              role="status"
+              :aria-label="t('activities.gear.loading')"
+            />
+            <div
+              v-if="isDesktop && showLegend && !inGallery"
+              class="h-7 w-px shrink-0 bg-border"
+              aria-hidden="true"
+            />
+            <div v-show="isDesktop" class="flex shrink-0 items-center">
+              <div ref="navigationHost" class="dock-navigation" />
+              <button
+                class="dock-action"
+                type="button"
+                :aria-label="t('activities.map.recenter')"
+                :title="t('activities.map.recenter')"
+                @click="recenter"
+              >
+                <LocateFixed class="size-4" />
+              </button>
+              <button
+                v-if="!inGallery"
+                class="dock-action"
+                type="button"
+                :aria-label="expandTitle"
+                :title="expandTitle"
+                @click="immersive = !immersive"
+              >
+                <Minimize2 v-if="immersive" class="size-4" /><Maximize2 v-else class="size-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+        <AnimatePresence>
+          <motion.aside
+            v-if="panelOpen || !isDesktop || activeCard"
+            key="map-rides"
+            :initial="{ opacity: 0, x: isDesktop ? 16 : 0 }"
+            :animate="{ opacity: 1, x: 0 }"
+            :exit="{ opacity: 0, x: 16 }"
+            :transition="{ duration: 0.2 }"
+            class="absolute z-20 flex flex-col overflow-hidden rounded-card border border-border/80 bg-card/95 backdrop-blur-xl max-lg:inset-x-3 max-lg:bottom-[calc(env(safe-area-inset-bottom)+5.25rem)] lg:right-4 lg:w-80"
+            :class="[
+              panelOpen ? 'lg:inset-y-4' : 'lg:top-16',
+              sideSheet && !sheetOpen && 'overflow-y-auto overscroll-contain',
+              dragHeight === null &&
+                'transition-[height] duration-200 motion-reduce:transition-none',
+            ]"
+            :style="panelStyle"
+          >
+            <button
+              v-if="!isDesktop"
+              type="button"
+              class="flex h-6 w-full shrink-0 touch-none items-center justify-center"
+              :class="sideSheet && 'sticky top-0 z-10 bg-card'"
+              :aria-label="t('activities.heatmap.moreOptions')"
+              :aria-expanded="sheetOpen"
+              @pointerdown="beginSheet"
+              @pointermove="moveSheet"
+              @pointerup="finishSheet"
+              @pointercancel="cancelSheet"
+              @click="toggleSheet"
+            >
+              <ChevronUp
+                v-if="sideSheet"
+                class="size-4 text-muted-foreground"
+                :class="sheetOpen && 'rotate-180'"
+              />
+              <span v-else class="h-1 w-10 rounded-full bg-muted-foreground/55"></span>
+            </button>
+            <div
+              v-if="(panelOpen && isDesktop) || (!isDesktop && (sheetOpen || dragHeight !== null))"
+              class="flex shrink-0 items-center justify-between gap-3 px-4 pb-3 lg:pt-4"
+            >
+              <Segmented
+                v-model="panelView"
+                block
+                size="sm"
+                class="panel-tabs rounded-input bg-muted p-1 [&_button]:rounded-md"
+                :options="panelViewOptions"
+                :label="t('activities.heatmap.view.label')"
+              />
+              <button
+                v-if="isDesktop"
+                type="button"
+                :title="t('activities.heatmap.hidePanel')"
+                :aria-label="t('activities.heatmap.hidePanel')"
+                class="inline-flex size-8 shrink-0 items-center justify-center rounded-input text-muted-foreground hover:bg-muted hover:text-foreground"
+                @click="panelOpen = false"
+              >
+                <PanelRightClose class="size-4" />
+              </button>
+            </div>
+            <div
+              v-if="!inGallery && !activeCard && !(sideSheet && sheetOpen)"
+              class="shrink-0"
+              :class="sideSheet ? 'px-2 pb-1' : 'px-4 pb-3'"
+            >
+              <button
+                type="button"
+                class="flex w-full items-center justify-between text-left"
+                :class="isDesktop && 'pointer-events-none'"
+                :disabled="isDesktop"
+                @click="sheetIndex = sheetOpen ? 0 : 2"
+              >
+                <span class="flex min-w-0 flex-1 flex-col gap-1">
+                  <span class="flex items-center justify-between gap-2">
+                    <span v-if="heroDistance" class="flex items-baseline gap-1.5">
+                      <strong
+                        class="text-3xl leading-none font-semibold tracking-tight tabular-nums max-[360px]:text-2xl"
+                        >{{ heroDistance.value }}</strong><span
+                        class="text-meta whitespace-nowrap text-muted-foreground"
+                        >{{ heroDistance.unit }}</span
+                      >
+                    </span>
+                    <HeatmapLegend
+                      v-if="showLegend && legendInSheet"
+                      :maximum="heatMax"
+                      :count="heatHit?.count"
+                    />
                   </span>
-                  <span class="mt-1.5 block truncate text-hint tabular-nums">{{
-                    galleryMeta
-                  }}</span>
-                </span>
-                <span v-else class="min-w-0">
-                  <span v-if="heroDistance" class="flex items-baseline gap-1.5">
-                    <span
-                      class="text-[30px] leading-none font-semibold tracking-[-0.02em] text-foreground tabular-nums"
-                      >{{ heroDistance.value }}</span
-                    >
-                    <span class="text-unit">{{ heroDistance.unit }}</span>
-                  </span>
-                  <span class="mt-1.5 block truncate text-hint tabular-nums">{{
-                    heroMeta.join(' · ')
+                  <span class="truncate text-hint tabular-nums">{{
+                    heroMeta.join(sideSheet ? '·' : '  ·  ')
                   }}</span>
                 </span>
                 <ChevronUp
-                  class="mb-1 size-5 shrink-0 text-muted-foreground transition-transform duration-300"
+                  v-if="!isDesktop && !sideSheet"
+                  class="size-4 shrink-0 text-muted-foreground"
                   :class="sheetOpen && 'rotate-180'"
-                  aria-hidden="true"
                 />
-              </span>
-            </button>
+              </button>
+              <p v-if="data?.truncated" class="mt-2 text-hint" role="status">
+                {{ t('activities.heatmap.truncated', { count: tracks.length }) }}
+              </p>
+            </div>
+            <div
+              v-if="activeCard && selectedTrack && !(sideSheet && sheetOpen)"
+              class="shrink-0 px-4 pb-3"
+              :class="!panelOpen && 'lg:pt-4'"
+            >
+              <div class="flex items-start justify-between gap-2">
+                <button type="button" class="min-w-0 text-left" @click="focusTrack(selectedTrack)">
+                  <span class="block truncate text-item-title">{{ selectedTrack.name }}</span>
+                  <span class="block truncate text-hint"
+                    >{{ rideDate(selectedTrack, locale) }} ·
+                    {{ t(presentActivityType(selectedTrack.activityType).labelKey) }}</span
+                  >
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex size-7 shrink-0 items-center justify-center rounded-input text-muted-foreground hover:bg-muted"
+                  :aria-label="t('app.close')"
+                  @click="clearSelection"
+                >
+                  <X class="size-4" />
+                </button>
+              </div>
+              <dl class="my-3 grid grid-cols-3 gap-1 text-meta tabular-nums">
+                <div>
+                  <dt class="text-hint">{{ t('activities.metrics.distance') }}</dt>
+                  <dd>{{ distanceText(selectedTrack.distance) }}</dd>
+                </div>
+                <div>
+                  <dt class="text-hint">{{ t('activities.track.gain') }}</dt>
+                  <dd>
+                    {{
+                      selectedTrack.elevationGain !== null
+                        ? altitudeText(selectedTrack.elevationGain)
+                        : '—'
+                    }}
+                  </dd>
+                </div>
+                <div>
+                  <dt class="text-hint">{{ t('activities.metrics.avgSpeed') }}</dt>
+                  <dd>
+                    {{
+                      selectedTrack.averageSpeed !== null
+                        ? speedText(selectedTrack.averageSpeed)
+                        : '—'
+                    }}
+                  </dd>
+                </div>
+              </dl>
+              <Button as-child variant="secondary" size="sm" class="w-full">
+                <RouterLink
+                  :to="{ name: 'activity', params: { id: selectedTrack.id } }"
+                  @click.capture="rememberMap"
+                  >{{ t('activities.heatmap.openActivity') }}<ArrowUpRight class="size-4"
+                /></RouterLink>
+              </Button>
+            </div>
             <HeatmapTimeline
               v-if="
-                (inGallery || !(selectedTrack && !sheetOpen)) &&
-                replayTimes.length >= 2 &&
-                renderMode !== 'lines3d'
+                !isDesktop &&
+                timelineVisible &&
+                (!activeCard || sheetOpen) &&
+                !(sideSheet && sheetOpen)
               "
-              :times="replayTimes"
+              ref="timeline"
+              class="mx-4 mb-3 shrink-0"
+              :compact="sideSheet"
+              :rides="replayRides"
+              @seek="onReplayScrub"
               :index="replayIndex"
               :playing="replaying"
               :label="replayLabel"
               @update:index="onTimelineScrub"
               @toggle="toggleReplay"
             />
+            <button
+              v-if="!isDesktop && inGallery && !sheetOpen"
+              type="button"
+              class="mx-4 flex items-center justify-between py-3 text-left"
+              @click="sheetIndex = 2"
+            >
+              <span class="flex flex-col gap-1"
+                ><strong class="text-2xl"
+                  >{{ gallery.totals.value.photos }}
+                  {{ t('activities.heatmap.gallery.photos') }}</strong
+                ><span class="text-hint">{{ galleryMeta }}</span></span
+              ><ChevronUp class="size-4" />
+            </button>
             <HeatmapGallery
-              v-if="inGallery && !sheetOpen"
-              compact
+              v-if="inGallery && ((isDesktop && panelOpen) || (!isDesktop && sheetOpen))"
               :gallery="gallery"
               :loading="photosQuery.isPending.value"
               :error="photosQuery.isError.value"
@@ -1676,285 +2358,76 @@ function formatTrackDate(iso: string | null): string {
               @import="importOpen = true"
               @retry="() => photosQuery.refetch()"
             />
-          </div>
-
-          <!-- Totals for the current filter -->
-          <div
-            v-show="isDesktop || sheetOpen"
-            class="flex flex-col gap-3 border-b border-[var(--glass-border)] p-3 max-lg:border-t"
-          >
-            <div v-if="isDesktop" class="flex items-center justify-between gap-2">
-              <Segmented
-                v-model="panelView"
-                block
-                size="sm"
-                class="bg-foreground/5"
-                :options="panelViewOptions"
-                :label="t('activities.heatmap.view.label')"
-              />
-              <button
-                type="button"
-                class="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
-                :title="t('activities.heatmap.hidePanel')"
-                :aria-label="t('activities.heatmap.hidePanel')"
-                @click="panelOpen = false"
-              >
-                <PanelRightClose class="size-4" aria-hidden="true" />
-              </button>
-            </div>
-            <Select
-              v-model="typeFilter"
-              class="h-8 w-auto min-w-0 flex-1 bg-transparent text-xs"
-              :aria-label="t('summary.filters.type')"
-            >
-              <option value="">{{ t('activities.heatmap.allRideTypes') }}</option>
-              <option v-for="code in typeOptions" :key="code" :value="code">
-                {{ t(presentActivityType(code).labelKey) }}
-              </option>
-            </Select>
-
-            <section v-if="!inGallery" class="flex flex-col gap-2 max-lg:hidden">
-              <h3 class="text-caption">{{ t('activities.heatmap.sections.summary') }}</h3>
-              <dl class="grid grid-cols-2 gap-x-3 gap-y-2.5">
-                <div v-for="stat in panelStats" :key="stat.key" class="min-w-0">
-                  <dt class="text-caption">{{ stat.label }}</dt>
-                  <dd class="truncate text-metric font-semibold tabular-nums text-foreground">
-                    {{ stat.value
-                    }}<span v-if="stat.unit" class="ms-1 text-hint font-normal">{{
-                      stat.unit
-                    }}</span>
-                  </dd>
-                </div>
-              </dl>
-            </section>
-
-            <!-- Footprint tuning (points mode only) -->
-            <section
-              v-if="!inGallery && renderMode === 'points' && tracks.length > 0"
-              class="flex flex-col gap-2"
-            >
-              <h3 class="text-caption">{{ t('activities.heatmap.sections.display') }}</h3>
-              <div class="grid grid-cols-2 gap-3 text-xs">
-                <label class="flex flex-col gap-1">
-                  <span class="text-muted-foreground">{{ t('activities.heatmap.intensity') }}</span>
-                  <input
-                    v-model.number="dotOpacity"
-                    type="range"
-                    min="0.1"
-                    max="1"
-                    step="0.05"
-                    class="range-slim w-full"
-                    :style="{ '--range-pct': `${((dotOpacity - 0.1) / 0.9) * 100}%` }"
-                  />
-                </label>
-                <label class="flex flex-col gap-1">
-                  <span class="text-muted-foreground">{{ t('activities.heatmap.radius') }}</span>
-                  <input
-                    v-model.number="heatRadius"
-                    type="range"
-                    min="0.5"
-                    max="2.5"
-                    step="0.1"
-                    class="range-slim w-full"
-                    :style="{ '--range-pct': `${((heatRadius - 0.5) / 2) * 100}%` }"
-                  />
-                </label>
-              </div>
-            </section>
-
-            <!-- Explorer scores -->
             <div
-              v-if="!inGallery && explorer && explorer.tileCount > 0"
-              class="flex flex-col gap-1.5"
+              v-if="
+                !inGallery &&
+                tracks.length &&
+                ((isDesktop && panelOpen) || (!isDesktop && (sheetOpen || dragHeight !== null)))
+              "
+              class="flex min-h-0 flex-1 flex-col border-t"
             >
-              <div class="flex items-center justify-between gap-2">
-                <span class="inline-flex items-center gap-1.5 text-caption">
-                  <Grid3x3 class="size-3.5 text-primary" aria-hidden="true" />
-                  {{ t('activities.heatmap.explorer.title') }}
-                </span>
-                <button
-                  v-if="explorer.square"
-                  type="button"
-                  class="text-hint text-primary hover:underline"
-                  @click="focusMaxSquare"
-                >
-                  {{ t('activities.heatmap.explorer.showSquare') }}
-                </button>
+              <div class="flex items-center justify-between px-4 pt-3 pb-1.5 text-hint">
+                <span>{{ t('activities.heatmap.recentTracks') }}</span><span class="tabular-nums">{{
+                  tracks.length
+                }}</span>
               </div>
-              <dl class="grid grid-cols-3 gap-2 rounded-xl bg-foreground/5 px-2.5 py-2">
-                <div>
-                  <dt class="text-caption">{{ t('activities.heatmap.explorer.tiles') }}</dt>
-                  <dd class="text-metric font-semibold tabular-nums">{{ explorer.tileCount }}</dd>
-                </div>
-                <div>
-                  <dt class="text-caption">{{ t('activities.heatmap.explorer.cluster') }}</dt>
-                  <dd class="text-metric font-semibold tabular-nums">{{ explorer.clusterSize }}</dd>
-                </div>
-                <div>
-                  <dt class="text-caption">{{ t('activities.heatmap.explorer.square') }}</dt>
-                  <dd class="text-metric font-semibold tabular-nums">
-                    {{ explorer.squareSize
-                    }}<span class="text-hint font-normal">×{{ explorer.squareSize }}</span>
-                  </dd>
-                </div>
-              </dl>
-            </div>
-
-            <!-- Photos: the count and the way into the gallery, where they are imported too. -->
-            <div v-if="!inGallery" class="flex items-center justify-between gap-2">
-              <span class="inline-flex items-center gap-1.5 text-caption">
-                <Images class="size-3.5 text-primary" aria-hidden="true" />
-                {{ t('activities.heatmap.photos.count', { count: photos.length }) }}
-              </span>
-              <button
-                type="button"
-                class="inline-flex items-center text-hint text-primary hover:underline"
-                @click="panelView = 'gallery'"
-              >
-                {{ t('activities.heatmap.gallery.open') }}
-                <ChevronRight class="size-3.5" aria-hidden="true" />
-              </button>
-            </div>
-
-            <p v-if="!inGallery && data?.truncated" class="text-hint" role="status">
-              {{ t('activities.heatmap.truncated', { count: tracks.length }) }}
-            </p>
-          </div>
-
-          <!-- Selected track -->
-          <AnimatePresence>
-            <motion.div
-              v-if="selectedTrack && !inGallery"
-              :key="selectedTrack.id"
-              :initial="{ opacity: 0, height: 0 }"
-              :animate="{ opacity: 1, height: 'auto' }"
-              :exit="{ opacity: 0, height: 0 }"
-              :transition="{ type: 'spring', bounce: 0.15, duration: 0.4 }"
-              class="overflow-hidden border-b border-[var(--glass-border)] max-lg:border-b-0"
-            >
-              <div class="flex flex-col gap-2.5 p-3">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <p class="truncate text-item-title">{{ selectedTrack.name }}</p>
-                    <p class="text-hint">
-                      {{ t(presentActivityType(selectedTrack.activityType).labelKey) }} ·
-                      {{ formatTrackDate(selectedTrack.startTime) }}
-                    </p>
-                  </div>
+              <ul class="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-2">
+                <li v-for="tr in tracks" :key="tr.id">
                   <button
                     type="button"
-                    class="rounded-full p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-                    :aria-label="t('activities.gallery.close')"
-                    @click="clearSelection"
+                    class="group flex w-full items-center gap-3 rounded-input px-2 py-2.5 text-left transition-colors hover:bg-muted"
+                    :class="[
+                      selectedTrackId === tr.id && 'bg-primary/10',
+                      hoveredRide?.id === tr.id && 'ring-1 ring-inset ring-primary/60',
+                      currentRide?.id === tr.id && 'bg-primary/10',
+                      replayIndex !== null && orderOf(tr) > replayIndex && 'opacity-50',
+                    ]"
+                    :aria-pressed="selectedTrackId === tr.id"
+                    @click="focusTrack(tr)"
                   >
-                    <X class="size-4" />
-                  </button>
-                </div>
-                <div class="grid grid-cols-3 gap-2 text-xs">
-                  <div>
-                    <p class="text-caption">{{ t('activities.metrics.distance') }}</p>
-                    <p class="font-semibold tabular-nums text-foreground">
-                      {{ distanceText(selectedTrack.distance) }}
-                    </p>
-                  </div>
-                  <div>
-                    <p class="text-caption">{{ t('activities.metrics.elevationGain') }}</p>
-                    <p class="font-semibold tabular-nums text-foreground">
-                      {{
-                        selectedTrack.elevationGain !== null
-                          ? formatMetric(formatSummaryElevation(selectedTrack.elevationGain, units))
-                          : '—'
-                      }}
-                    </p>
-                  </div>
-                  <div>
-                    <p class="text-caption">{{ t('activities.metrics.avgSpeed') }}</p>
-                    <p class="font-semibold tabular-nums text-foreground">
-                      {{
-                        selectedTrack.averageSpeed !== null
-                          ? speedText(selectedTrack.averageSpeed)
-                          : '—'
-                      }}
-                    </p>
-                  </div>
-                </div>
-                <Button as-child size="sm" class="w-full">
-                  <RouterLink :to="{ name: 'activity', params: { id: selectedTrack.id } }">
-                    <span>{{ t('activities.heatmap.openActivity') }}</span>
-                    <ExternalLink class="ms-1.5 size-3.5" />
-                  </RouterLink>
-                </Button>
-              </div>
-            </motion.div>
-          </AnimatePresence>
-
-          <!-- Track list -->
-          <HeatmapGallery
-            v-if="inGallery && (isDesktop || sheetOpen)"
-            :gallery="gallery"
-            :loading="photosQuery.isPending.value"
-            :error="photosQuery.isError.value"
-            :truncated="photosQuery.data.value?.truncated ?? false"
-            :format-distance="distanceText"
-            @open-photos="openPhotos"
-            @import="importOpen = true"
-            @retry="() => photosQuery.refetch()"
-          />
-
-          <div
-            v-if="!inGallery && tracks.length > 0"
-            v-show="isDesktop || sheetOpen"
-            class="flex min-h-0 flex-1 flex-col"
-          >
-            <p class="px-3 pt-2.5 pb-1 text-caption">
-              {{ t('activities.heatmap.recentTracks') }} · {{ tracks.length }}
-            </p>
-            <ul class="max-h-80 min-h-0 flex-1 overflow-y-auto px-1.5 pb-1.5 lg:max-h-none">
-              <li v-for="tr in tracks" :key="tr.id">
-                <button
-                  type="button"
-                  class="group flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition-colors"
-                  :class="
-                    selectedTrackId === tr.id
-                      ? 'bg-primary/15 text-foreground'
-                      : 'hover:bg-foreground/5'
-                  "
-                  @click="focusTrack(tr)"
-                >
-                  <span class="min-w-0">
-                    <span class="block truncate text-meta font-medium text-foreground">{{
-                      tr.name
-                    }}</span>
-                    <span class="block text-caption tabular-nums"
-                      >{{ formatTrackDate(tr.startTime)
-                      }}<template v-if="gallery.photosPerRide.value.get(tr.id)">
-                        ·
-                        {{
-                          t(
-                            'activities.heatmap.gallery.photoCount',
-                            { count: gallery.photosPerRide.value.get(tr.id)! },
-                            gallery.photosPerRide.value.get(tr.id)!,
-                          )
-                        }}</template
-                      ></span
+                    <svg
+                      v-if="previews.get(tr.id)"
+                      viewBox="0 0 40 40"
+                      fill="none"
+                      aria-hidden="true"
+                      class="size-9 shrink-0 rounded-input bg-muted/70 text-primary/80 group-hover:text-primary"
                     >
-                  </span>
-                  <span
-                    class="shrink-0 text-xs font-semibold tabular-nums"
-                    :class="
-                      selectedTrackId === tr.id
-                        ? 'text-primary'
-                        : 'text-muted-foreground group-hover:text-foreground'
-                    "
-                  >
-                    {{ distanceText(tr.distance) }}
-                  </span>
-                </button>
-              </li>
-            </ul>
-          </div>
-        </motion.aside>
-      </AnimatePresence>
+                      <path
+                        :d="previews.get(tr.id)"
+                        stroke="currentColor"
+                        stroke-width="1.65"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate text-meta font-medium">{{ tr.name }}</span>
+                      <span class="block truncate text-hint tabular-nums"
+                        >{{ rideDate(tr, locale)
+                        }}<template v-if="gallery.photosPerRide.value.get(tr.id)">
+                          ·
+                          {{
+                            t(
+                              'activities.heatmap.gallery.photoCount',
+                              { count: gallery.photosPerRide.value.get(tr.id)! },
+                              gallery.photosPerRide.value.get(tr.id)!,
+                            )
+                          }}</template
+                        ></span
+                      >
+                    </span>
+                    <span
+                      class="shrink-0 text-meta tabular-nums"
+                      :class="selectedTrackId === tr.id && 'text-primary'"
+                      >{{ distanceText(tr.distance) }}</span
+                    >
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </motion.aside>
+        </AnimatePresence>
+      </div>
     </div>
 
     <PhotoImportDialog v-model:open="importOpen" />
@@ -1966,3 +2439,77 @@ function formatTrackDate(iso: string | null): string {
     />
   </section>
 </template>
+
+<style scoped>
+@reference "../../../assets/main.css";
+.map-tool {
+  @apply inline-flex size-10 shrink-0 items-center justify-center rounded-input border border-border/70 bg-card/95 text-foreground transition-colors hover:bg-muted;
+}
+.map-tool[aria-pressed='true'] {
+  @apply border-primary/50 bg-card text-primary;
+}
+.map-space {
+  background: #030915;
+}
+.map-space :deep(.maplibregl-marker-covered) {
+  visibility: hidden;
+}
+.mode-strip :deep(button > span),
+.panel-tabs :deep(button > span) {
+  @apply rounded-md shadow-none;
+}
+.panel-tabs :deep(button > span) {
+  @apply bg-card;
+}
+.panel-tabs :deep(button[aria-pressed='true']) {
+  @apply text-foreground;
+}
+.heatmap-stage :deep(.maplibregl-ctrl-attrib.maplibregl-compact-show) {
+  @apply bg-card/95 text-foreground max-lg:text-micro max-lg:leading-tight;
+}
+@media (width >= 64rem) {
+  .heatmap-stage :deep(.maplibregl-ctrl-attrib.maplibregl-compact-show) {
+    @apply bg-card/80 text-micro leading-tight;
+  }
+  .heatmap-stage :deep(.maplibregl-ctrl-bottom-left) {
+    bottom: 5rem;
+    left: 0.375rem;
+    max-width: calc(100% - 23rem);
+  }
+  .heatmap-stage:has(.dock-profile) :deep(.maplibregl-ctrl-bottom-left) {
+    bottom: 12.5rem;
+  }
+}
+@media (width < 64rem) {
+  .heatmap-stage :deep(.maplibregl-ctrl-bottom-left) {
+    max-width: calc(100% - max(3.5rem, var(--map-side-width, 0px)) - 0.75rem);
+  }
+}
+.heatmap-stage :deep(.maplibregl-ctrl-attrib-inner a) {
+  color: inherit;
+}
+.dock-navigation :deep(.maplibregl-ctrl-group) {
+  @apply m-0 flex items-center rounded-none bg-transparent shadow-none;
+}
+.dock-action,
+.dock-navigation :deep(.maplibregl-ctrl-group button) {
+  @apply inline-flex size-8 shrink-0 items-center justify-center rounded-input border-0 text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring xl:size-9;
+}
+.dock-navigation :deep(.maplibregl-ctrl-icon) {
+  @apply opacity-80;
+}
+:global(.dark .heatmap-stage .maplibregl-compact-show .maplibregl-ctrl-attrib-button),
+:global(.dark .heatmap-stage .maplibregl-ctrl-icon) {
+  filter: invert(1);
+}
+@media (width < 420px) {
+  .mode-strip :deep(button) {
+    @apply h-8 px-2;
+  }
+}
+@media (width < 360px) {
+  .mode-strip :deep(button) {
+    @apply px-1;
+  }
+}
+</style>

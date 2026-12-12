@@ -48,7 +48,8 @@ const router = createRouter({
       : createWebHistory(import.meta.env.BASE_URL),
   // Restore the saved position on back/forward, otherwise scroll to top so a
   // new view never opens halfway down the page.
-  scrollBehavior(_to, _from, savedPosition) {
+  scrollBehavior(to, from, savedPosition) {
+    if (to.path === from.path && to.query.quickSearch !== from.query.quickSearch) return false
     return savedPosition ?? { top: 0 }
   },
   routes: [

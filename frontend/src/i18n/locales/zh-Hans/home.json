@@ -27,6 +27,8 @@
     "error": "无法刷新活动"
   },
   "feed": {
+    "showMore": "展开",
+    "showLess": "收起",
     "scopeLabel": "动态范围",
     "myActivities": "我的活动",
     "loadMore": "加载更多",
@@ -55,7 +57,8 @@
       "time": "时间",
       "calories": "卡路里"
     },
-    "viewSummary": "查看统计"
+    "viewSummary": "查看统计",
+    "thisYear": "今年"
   },
   "sports": {
     "run": "跑步",
@@ -94,8 +97,9 @@
     "ridesAndTime": "{rides} 次 · {hours} 小时"
   },
   "header": {
-    "title": "骑行动态",
+    "title": "最近骑行",
     "summary": "{month} · {rides} 次 · {distance} {unit}",
-    "manage": "筛选与管理"
+    "manage": "筛选与管理",
+    "list": "骑行列表"
   }
 }

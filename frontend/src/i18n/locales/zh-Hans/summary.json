@@ -35,7 +35,7 @@
     "type": "类型"
   },
   "activities": {
-    "title": "此周期内的活动"
+    "title": "本期骑行"
   },
   "empty": {
     "description": "没有符合所选周期和类型的活动。"
@@ -47,12 +47,12 @@
   },
   "perfTruncated": "本期之最与单次表现图表仅展示前 {shown} / {total} 次骑行。",
   "charts": {
-    "trendTitle": "周期多维趋势",
+    "trendTitle": "周期趋势",
     "toggleKind": "切换柱状图或折线图",
     "cumulative": "累计",
     "cumulativeTitle": "年度累计曲线",
     "byTypeTitle": "运动类型对比",
-    "performanceTitle": "单次表现走势（距离 × 强度）"
+    "performanceTitle": "单次表现"
   },
   "calendar": {
     "title": "{year} 年度活动日历",
@@ -96,32 +96,28 @@
       "elevation": "累计爬升",
       "speed": "平均速度"
     },
-    "code": {
-      "distance": "Distance",
-      "rides": "Rides",
-      "duration": "Duration",
-      "elevation": "Climb",
-      "speed": "Avg speed"
-    },
     "note": {
-      "distance": "折合 {marathons} 个全程马拉松 · 单次平均 {avg} {unit}",
+      "distance": "单次平均 {avg} {unit}",
       "rides": "平均每 {days} 天骑一次",
       "duration": "平均单次 {minutes} 分钟",
-      "everest": "约等于爬了 {n} 座珠峰",
       "elevation": "单次平均 {avg} {unit}",
-      "speed": "均速最快的一次 {speed} {unit}"
+      "speed": "单次最快 {speed} {unit}"
     },
     "timesUnit": "次",
+    "periodStats": {
+      "rideDays": "骑行 {count} 天",
+      "daily": "每日里程",
+      "climb": "爬升密度",
+      "peak": "峰值 {metric}",
+      "coverage": "已记录 {count}/{total} 次",
+      "weighted": "按有记录的骑行时长加权"
+    },
     "trend": {
       "title": "里程走势",
-      "subtitle": "{range} · 峰值 {peak} {unit} · 平均 {avg} {unit}",
-      "legendPast": "往期",
       "legendFocus": "选中",
       "legendAvg": "平均",
-      "peak": "全期峰值，占 {share}%",
-      "low": "全期低谷，{n} 次骑行",
-      "focus": "较上期 {change}",
-      "focusNoPrev": "当前选中"
+      "peak": "峰值 · 占 {share}%",
+      "low": "最低 · 骑行 {n} 次"
     },
     "focus": {
       "yearMonth": "{year} 年 {month}",
@@ -142,11 +138,10 @@
     },
     "rides": {
       "title": "本期骑行 · {n} 次",
-      "total": "按里程排序 · 合计 {dist} {unit}"
+      "total": "按里程 · 共 {dist} {unit}"
     },
     "bests": {
       "title": "本期之最",
-      "code": "Best of period",
       "longest": "最长单次",
       "fastest": "最高均速",
       "climbiest": "最多爬升",
@@ -155,7 +150,7 @@
     "clock": {
       "title": "出发时段",
       "count": "{n} 次 · 24 小时",
-      "window": "出发时间集中在"
+      "window": "出发时间"
     }
   }
 }

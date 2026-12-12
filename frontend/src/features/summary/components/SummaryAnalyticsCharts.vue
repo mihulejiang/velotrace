@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Chart, registerables } from 'chart.js'
 import { BarChart3, LineChart } from '@lucide/vue'
@@ -13,7 +13,9 @@ import type {
   SummaryViewType,
 } from '@/features/summary/types'
 
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { useUnitFormat } from '@/composables/useUnitFormat'
 import { presentActivityType } from '@/features/activities/utils/activityType'
 import { bucketLabel as periodBucketLabel } from '@/features/summary/utils/period'
 import { accumulateValues, buildYearCumulativeSeries } from '@/features/summary/utils/yearCalendar'
@@ -48,7 +50,15 @@ const props = withDefaults(
 
 const { t, locale } = useI18n()
 
-const trendMetric = ref<TrendMetric>('distance')
+const { unitLabel } = useUnitFormat()
+
+// The main chart already shows distance. Prefer a second comparable metric until the user chooses.
+const selectedMetric = ref<TrendMetric | null>(null)
+const trendMetric = computed<TrendMetric>(() => {
+  if (selectedMetric.value) return selectedMetric.value
+  if (props.rows.filter((row) => row.totalDuration > 0).length >= 2) return 'duration'
+  return props.rows.some((row) => row.totalDistance > 0) ? 'distance' : 'count'
+})
 const trendKind = ref<'bar' | 'line'>('bar')
 const trendCumulative = ref(false)
 const perfMetric = ref<PerfMetric>('speed')
@@ -98,10 +108,10 @@ function bucketLabel(bucket: number): string {
 }
 
 function metricUnit(metric: TrendMetric): string {
-  if (metric === 'distance') return props.units === 'imperial' ? 'mi' : 'km'
-  if (metric === 'elevation') return props.units === 'imperial' ? 'ft' : 'm'
-  if (metric === 'duration') return 'h'
-  if (metric === 'calories') return 'kcal'
+  if (metric === 'distance') return unitLabel(props.units === 'imperial' ? 'mi' : 'km')
+  if (metric === 'elevation') return unitLabel(props.units === 'imperial' ? 'ft' : 'm')
+  if (metric === 'duration') return unitLabel('h')
+  if (metric === 'calories') return unitLabel('kcal')
   return ''
 }
 
@@ -133,13 +143,17 @@ const perfActivities = computed(() =>
 
 const availablePerfMetrics = computed<PerfMetric[]>(() => {
   const list: PerfMetric[] = []
-  if (perfActivities.value.some((a) => a.averageSpeed !== null && a.averageSpeed > 0)) {
+  if (
+    perfActivities.value.filter((a) => a.averageSpeed !== null && a.averageSpeed > 0).length >= 2
+  ) {
     list.push('speed')
   }
-  if (perfActivities.value.some((a) => a.averageHr !== null && a.averageHr > 0)) {
+  if (perfActivities.value.filter((a) => a.averageHr !== null && a.averageHr > 0).length >= 2) {
     list.push('hr')
   }
-  if (perfActivities.value.some((a) => a.averagePower !== null && a.averagePower > 0)) {
+  if (
+    perfActivities.value.filter((a) => a.averagePower !== null && a.averagePower > 0).length >= 2
+  ) {
     list.push('power')
   }
   return list
@@ -155,8 +169,14 @@ watch(
   { immediate: true },
 )
 
+// A single active period can still have several activity types or active days.
+const showTrend = computed(() => props.rows.filter((row) => row.activityCount > 0).length >= 2)
 const showYtdCumulative = computed(
-  () => props.viewType === 'year' && props.year !== undefined && props.daily.length > 0,
+  () =>
+    props.viewType === 'year' &&
+    props.year !== undefined &&
+    props.daily.length >= 1 &&
+    (props.daily.length >= 2 || props.previousYearDaily.length > 0),
 )
 
 const ytdSeries = computed(() =>
@@ -164,6 +184,10 @@ const ytdSeries = computed(() =>
     ? buildYearCumulativeSeries(props.year, props.daily, trendMetric.value, props.units)
     : [],
 )
+
+const showTypes = computed(() => props.typeRows.length >= 2)
+const showMetrics = computed(() => showTrend.value || ytdSeries.value.length > 0 || showTypes.value)
+const showPerformance = computed(() => availablePerfMetrics.value.length > 0)
 
 const prevYearCumulativeValues = computed<(number | null)[] | null>(() => {
   if (
@@ -205,13 +229,7 @@ function renderTrend(): void {
   const meta = TREND_OPTIONS.find((o) => o.key === trendMetric.value) ?? TREND_OPTIONS[0]!
   const unit = metricUnit(trendMetric.value)
   const useCumulative = props.viewType !== 'year' && trendCumulative.value
-  // Lifetime breakdown arrives newest-first from the backend; accumulate chronologically.
-  const sortedRows =
-    useCumulative && props.viewType === 'lifetime'
-      ? [...props.rows].sort((a, b) => a.bucket - b.bucket)
-      : props.rows
-  // Only the ridden stretch (as in the distance trend above), not empty months either side.
-  const orderedRows = visibleBuckets(sortedRows).map((i) => sortedRows[i]!)
+  const orderedRows = visibleBuckets(props.rows).map((i) => props.rows[i]!)
   const labels = orderedRows.map((r) => bucketLabel(r.bucket))
   const rawValues = orderedRows.map((r) => pickRowMetric(r, trendMetric.value))
   const values = useCumulative ? accumulateValues(rawValues) : rawValues
@@ -395,11 +413,7 @@ function renderTypeChart(): void {
 }
 
 function renderPerfChart(): void {
-  if (
-    !perfCanvas.value ||
-    perfActivities.value.length < 2 ||
-    availablePerfMetrics.value.length === 0
-  ) {
+  if (!perfCanvas.value || !showPerformance.value) {
     perfChart?.destroy()
     perfChart = null
     return
@@ -411,14 +425,15 @@ function renderPerfChart(): void {
       : perfMetric.value === 'hr'
         ? themeColor('--color-hr') || '#e24b4a'
         : themeColor('--color-effort') || '#ef9f27'
-  const unit =
+  const unit = unitLabel(
     perfMetric.value === 'speed'
       ? props.units === 'imperial'
         ? 'mph'
-        : 'km/h'
+        : 'kmh'
       : perfMetric.value === 'hr'
         ? 'bpm'
-        : 'W'
+        : 'w',
+  )
 
   const values = perfActivities.value.map((a) => {
     if (perfMetric.value === 'speed') {
@@ -476,7 +491,7 @@ function renderPerfChart(): void {
           callbacks: {
             label: (ctx) => {
               if (ctx.datasetIndex === 0) {
-                return `${ctx.dataset.label}: ${ctx.parsed.y} ${props.units === 'imperial' ? 'mi' : 'km'}`
+                return `${ctx.dataset.label}: ${ctx.parsed.y} ${metricUnit('distance')}`
               }
               return `${ctx.dataset.label}: ${ctx.parsed.y} ${unit}`
             },
@@ -490,13 +505,6 @@ function renderPerfChart(): void {
     },
   })
 }
-
-onMounted(() => {
-  renderTrend()
-  renderCumulativeChart()
-  renderTypeChart()
-  renderPerfChart()
-})
 
 watch(
   [
@@ -535,104 +543,101 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="rows.length > 0" class="grid gap-3 lg:grid-cols-2">
-    <!-- Period trend chart: full width unless a sibling chart shares its row. -->
-    <Card
-      class="flex min-w-0 flex-col gap-3"
-      :class="
-        typeRows.length === 0 && !(showYtdCumulative && ytdSeries.length > 0) ? 'lg:col-span-2' : ''
-      "
-    >
+  <div
+    v-if="showMetrics || showPerformance"
+    class="grid gap-4"
+    :class="showMetrics && showPerformance && !ytdSeries.length && !showTypes && 'lg:grid-cols-2'"
+  >
+    <Card v-if="showMetrics" class="flex min-w-0 flex-col gap-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-item-title">{{ t('summary.charts.trendTitle') }}</h2>
+        <h2 v-if="showTrend" class="text-item-title">
+          {{ t('summary.charts.trendTitle') }}
+          <span class="text-unit">{{ metricUnit(trendMetric) }}</span>
+        </h2>
         <div class="flex flex-wrap items-center gap-1">
-          <button
+          <Button
             v-for="opt in TREND_OPTIONS"
             :key="opt.key"
+            variant="ghost"
+            size="sm"
             type="button"
-            class="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
-            :class="
-              trendMetric === opt.key
-                ? 'border-border bg-secondary text-secondary-foreground'
-                : 'border-border bg-card text-muted-foreground hover:text-foreground'
-            "
-            @click="trendMetric = opt.key"
+            class="px-2 text-xs text-muted-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
+            :aria-pressed="trendMetric === opt.key"
+            @click="selectedMetric = opt.key"
           >
             {{ t(opt.labelKey) }}
-          </button>
-          <button
-            v-if="viewType !== 'year'"
+          </Button>
+          <Button
+            v-if="showTrend && viewType !== 'year'"
+            variant="ghost"
+            size="sm"
             type="button"
-            class="ms-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
-            :class="
-              trendCumulative
-                ? 'border-border bg-secondary text-secondary-foreground'
-                : 'border-border bg-card text-muted-foreground hover:text-foreground'
-            "
+            class="px-2 text-xs text-muted-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
+            :aria-pressed="trendCumulative"
             @click="trendCumulative = !trendCumulative"
           >
             {{ t('summary.charts.cumulative') }}
-          </button>
-          <button
-            v-if="viewType === 'year' || !trendCumulative"
-            type="button"
-            class="ms-1 inline-flex size-7 items-center justify-center rounded-input border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
+          </Button>
+          <Button
+            v-if="showTrend && (viewType === 'year' || !trendCumulative)"
+            variant="ghost"
+            size="icon"
+            class="size-8"
             :aria-label="t('summary.charts.toggleKind')"
             @click="trendKind = trendKind === 'bar' ? 'line' : 'bar'"
           >
-            <LineChart v-if="trendKind === 'bar'" class="size-3.5" />
-            <BarChart3 v-else class="size-3.5" />
-          </button>
+            <LineChart v-if="trendKind === 'bar'" class="size-4" aria-hidden="true" />
+            <BarChart3 v-else class="size-4" aria-hidden="true" />
+          </Button>
         </div>
       </div>
-      <div class="relative h-60 w-full min-w-0">
-        <canvas ref="trendCanvas" />
+
+      <div
+        v-if="showTrend || ytdSeries.length"
+        class="grid gap-4"
+        :class="showTrend && ytdSeries.length > 0 && 'lg:grid-cols-2'"
+      >
+        <div v-if="showTrend" class="relative h-48 w-full min-w-0 sm:h-56">
+          <canvas ref="trendCanvas" role="img" :aria-label="t('summary.charts.trendTitle')" />
+        </div>
+        <div v-if="ytdSeries.length" class="flex min-w-0 flex-col gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-item-title">{{ t('summary.charts.cumulativeTitle') }}</h2>
+            <span class="text-hint font-medium tabular-nums">{{ ytdLatestDisplay }}</span>
+          </div>
+          <div class="relative h-44 w-full min-w-0 sm:h-48">
+            <canvas
+              ref="cumulativeCanvas"
+              role="img"
+              :aria-label="t('summary.charts.cumulativeTitle')"
+            />
+          </div>
+        </div>
       </div>
+
+      <template v-if="showTypes">
+        <h2 class="text-item-title">
+          {{ t('summary.charts.byTypeTitle') }}
+          <span class="text-unit">{{ metricUnit(trendMetric) }}</span>
+        </h2>
+        <div class="relative w-full min-w-0" :style="{ height: `${typeRows.length * 40 + 36}px` }">
+          <canvas ref="typeCanvas" role="img" :aria-label="t('summary.charts.byTypeTitle')" />
+        </div>
+      </template>
     </Card>
 
-    <!-- Year-to-date cumulative curve -->
-    <Card v-if="showYtdCumulative && ytdSeries.length > 0" class="flex min-w-0 flex-col gap-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-item-title">{{ t('summary.charts.cumulativeTitle') }}</h2>
-        <span class="text-hint font-medium tabular-nums">{{ ytdLatestDisplay }}</span>
-      </div>
-      <div class="relative h-60 w-full min-w-0">
-        <canvas ref="cumulativeCanvas" />
-      </div>
-    </Card>
-
-    <!-- Type breakdown bar chart -->
-    <!-- Third half-width chart after trend + cumulative: take the whole row instead of leaving a gap. -->
-    <Card
-      v-if="typeRows.length > 0"
-      class="flex min-w-0 flex-col gap-3"
-      :class="showYtdCumulative && ytdSeries.length > 0 ? 'lg:col-span-2' : ''"
-    >
-      <h2 class="text-item-title">{{ t('summary.charts.byTypeTitle') }}</h2>
-      <!-- Sized to its rows: a few types should not stretch into a tall, mostly empty plot. -->
-      <div class="relative w-full min-w-0" :style="{ height: `${typeRows.length * 40 + 36}px` }">
-        <canvas ref="typeCanvas" />
-      </div>
-    </Card>
-
-    <!-- Per-ride performance progression -->
-    <Card
-      v-if="perfActivities.length >= 2 && availablePerfMetrics.length > 0"
-      class="flex min-w-0 flex-col gap-3 lg:col-span-2"
-    >
+    <Card v-if="showPerformance" class="flex min-w-0 flex-col gap-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-item-title">{{ t('summary.charts.performanceTitle') }}</h2>
-        <div class="flex items-center gap-1">
-          <button
+        <div v-if="availablePerfMetrics.length > 1" class="flex flex-wrap items-center gap-1">
+          <Button
             v-for="m in availablePerfMetrics"
             :key="m"
+            variant="ghost"
+            size="sm"
             type="button"
-            class="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
-            :class="
-              perfMetric === m
-                ? 'border-border bg-secondary text-secondary-foreground'
-                : 'border-border bg-card text-muted-foreground hover:text-foreground'
-            "
+            class="px-2 text-xs text-muted-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
+            :aria-pressed="perfMetric === m"
             @click="perfMetric = m"
           >
             {{
@@ -644,11 +649,11 @@ onBeforeUnmount(() => {
                     : 'activities.metrics.avgPower',
               )
             }}
-          </button>
+          </Button>
         </div>
       </div>
-      <div class="relative h-60 w-full min-w-0">
-        <canvas ref="perfCanvas" />
+      <div class="relative h-48 w-full min-w-0 sm:h-56">
+        <canvas ref="perfCanvas" role="img" :aria-label="t('summary.charts.performanceTitle')" />
       </div>
     </Card>
   </div>

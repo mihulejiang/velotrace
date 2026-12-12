@@ -52,11 +52,13 @@ describe('linked metric tracks', () => {
     expect(metric.props('values')[peak]).toBe(400)
     expect(metric.props('distance')[peak]).toBeCloseTo(0.016, 5)
     const from = points.findIndex((p) => p.timeS === 20)
+    const readings = metric.props('values')
     const selected = [from, gpsIndices[1]!] as const
     await power.setProps({
       selection: selected,
       summary: summarizeTrackMetrics(points, streams, selected),
     })
+    expect(metric.props('values')).toBe(readings)
     expect(metric.text()).toContain('0 W')
     expect(metric.text()).not.toContain('400')
     await power.setProps({ activeIndex: peak })

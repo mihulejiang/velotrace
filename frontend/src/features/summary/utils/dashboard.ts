@@ -7,11 +7,6 @@
 import type { ActivitySummary as ActivityRecord } from '@/features/activities/types'
 import type { SummaryBreakdownRow, SummaryTotals } from '@/features/summary/types'
 
-/** Length of a marathon, in metres. */
-export const MARATHON_M = 42_195
-/** Height of Everest, in metres. */
-export const EVEREST_M = 8_849
-
 const DAY_MS = 86_400_000
 
 /**
@@ -228,10 +223,10 @@ export function rideStamp(startTime: string | null, timezone: string | null): st
  * @returns Ascending indexes into `rows`; every index when none is ridden.
  */
 export function visibleBuckets(rows: readonly SummaryBreakdownRow[], minCount = 6): number[] {
-  let lo = rows.findIndex((r) => r.totalDistance > 0)
+  let lo = rows.findIndex((r) => r.activityCount > 0)
   if (lo < 0) return rows.map((_, i) => i)
   let hi = rows.length - 1
-  while (hi > lo && rows[hi]!.totalDistance <= 0) hi -= 1
+  while (hi > lo && rows[hi]!.activityCount <= 0) hi -= 1
   while (hi - lo + 1 < minCount && lo > 0) lo -= 1
   while (hi - lo + 1 < minCount && hi < rows.length - 1) hi += 1
   return Array.from({ length: hi - lo + 1 }, (_, k) => lo + k)

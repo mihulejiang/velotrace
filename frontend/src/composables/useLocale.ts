@@ -8,6 +8,7 @@ import { useAuthStore } from '@/features/auth/stores/auth'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import { useSavePreferredLanguage } from '@/features/profile/composables/useProfile'
 import { isStaleWrite } from '@/services/ifMatch'
+import { isOnlineDemo } from '@/services/runtime'
 
 /**
  * Locale controller exposing the active locale, the translator, and a
@@ -46,13 +47,10 @@ export function useLocale() {
    * @param next - The locale to activate.
    */
   async function setLocale(next: LocaleCode): Promise<void> {
-    await loadLocaleMessages(next)
-    setI18nLocale(next)
-    if (!isAuthenticated.value) {
-      return
-    }
     try {
-      await savePreferredLanguage(next)
+      await loadLocaleMessages(next)
+      setI18nLocale(next)
+      if (isAuthenticated.value && !isOnlineDemo()) await savePreferredLanguage(next)
     } catch (error) {
       toasts.error(isStaleWrite(error) ? t('app.staleError') : t('app.error.toast'))
     }

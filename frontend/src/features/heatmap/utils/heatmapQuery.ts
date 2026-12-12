@@ -9,7 +9,7 @@ import type { HeatmapDatePreset } from './dateRange'
  * track as a line; `lines3d` raises each road into a 3D line whose height and brightness
  * follow how many rides took it.
  */
-export type HeatmapRenderMode = 'points' | 'lines' | 'lines3d'
+export type HeatmapRenderMode = 'points' | 'lines' | 'lines3d' | 'elevation'
 
 /** What the side panel shows: the rides' totals and list, or the photos grouped into a gallery. */
 export type HeatmapPanelView = 'tracks' | 'gallery'
@@ -23,8 +23,10 @@ export interface HeatmapUrlState {
   from: string
   to: string
   mode: HeatmapRenderMode
+  globe: boolean
   basemap: string
   view: HeatmapPanelView
+  ride: string
 }
 
 export const DEFAULT_HEATMAP_STATE: HeatmapUrlState = {
@@ -34,13 +36,15 @@ export const DEFAULT_HEATMAP_STATE: HeatmapUrlState = {
   from: '',
   to: '',
   mode: 'points',
+  globe: false,
   basemap: 'dark',
   view: 'tracks',
+  ride: '',
 }
 
 const SPORTS: readonly HeatmapSportFilter[] = ['', 'bike', 'run', 'walk', 'hike', 'swim']
 const RANGES: readonly HeatmapDatePreset[] = ['all', 'year', '90d', '30d', 'custom']
-const MODES: readonly HeatmapRenderMode[] = ['points', 'lines', 'lines3d']
+const MODES: readonly HeatmapRenderMode[] = ['points', 'lines', 'lines3d', 'elevation']
 const VIEWS: readonly HeatmapPanelView[] = ['tracks', 'gallery']
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -74,7 +78,9 @@ export function heatmapStateFromQuery(
     from: ISO_DATE.test(from) ? from : '',
     to: ISO_DATE.test(to) ? to : '',
     mode: oneOf(scalar(query.mode), MODES, d.mode),
+    globe: scalar(query.globe) === '1',
     basemap: oneOf(scalar(query.map), basemaps, d.basemap),
+    ride: scalar(query.ride),
     view: oneOf(scalar(query.view), VIEWS, d.view),
   }
 }
@@ -97,7 +103,9 @@ export function heatmapStateToQuery(state: HeatmapUrlState): LocationQueryRaw {
     if (state.to) query.to = state.to
   }
   if (state.mode !== d.mode) query.mode = state.mode
+  if (state.globe) query.globe = '1'
   if (state.basemap !== d.basemap) query.map = state.basemap
+  if (state.ride) query.ride = state.ride
   if (state.view !== d.view) query.view = state.view
   return query
 }

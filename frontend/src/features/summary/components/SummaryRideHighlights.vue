@@ -123,18 +123,17 @@ const ticks = Array.from({ length: 24 }, (_, h) => h)
 </script>
 
 <template>
-  <div class="grid gap-3 lg:grid-cols-3">
+  <div
+    class="grid gap-4"
+    :class="starts.length >= 2 && bests.length ? 'lg:grid-cols-3' : 'lg:grid-cols-2'"
+  >
     <!-- Rides ranked by distance. -->
-    <Card
-      padding="none"
-      class="dash-rise flex min-w-0 flex-col gap-3 p-5"
-      :style="{ animationDelay: '240ms' }"
-    >
-      <div class="flex items-baseline justify-between gap-2">
-        <h2 class="text-section-heading font-semibold">
+    <Card class="flex min-w-0 flex-col gap-3 sm:p-4">
+      <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+        <h2 class="text-item-title">
           {{ t('summary.dash.rides.title', { n: activities.length }) }}
         </h2>
-        <p class="truncate text-hint">
+        <p class="text-hint">
           {{
             t('summary.dash.rides.total', {
               dist: formatFixed(dist(totalDistance), 2),
@@ -143,22 +142,22 @@ const ticks = Array.from({ length: 24 }, (_, h) => h)
           }}
         </p>
       </div>
-      <ul class="flex flex-col gap-2.5">
+      <ul class="flex flex-col">
         <li v-for="(r, i) in ranked" :key="r.activity.id">
           <RouterLink
             :to="{ name: 'activity', params: { id: r.activity.id } }"
-            class="group grid grid-cols-[4.75rem_1fr_3.5rem_3.75rem] items-center gap-2.5 text-[11px]"
+            class="group grid min-h-8 grid-cols-[auto_1fr_auto_auto] items-center gap-2 rounded-input text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
             :title="r.activity.name"
           >
             <span class="text-muted-foreground tabular-nums">{{ r.stamp }}</span>
             <span class="h-1.5 overflow-hidden rounded-full bg-foreground/6">
               <span
-                class="dash-grow-x block h-full rounded-full bg-linear-to-r from-primary/35 to-primary transition-opacity group-hover:opacity-100"
+                class="block h-full rounded-full bg-primary transition-opacity group-hover:opacity-100"
                 :class="i === 0 ? 'opacity-100' : 'opacity-75'"
-                :style="{ width: `${r.width}%`, animationDelay: `${300 + i * 50}ms` }"
+                :style="{ width: `${r.width}%` }"
               />
             </span>
-            <span class="text-end font-semibold tabular-nums group-hover:text-primary">{{
+            <span class="min-w-12 text-end font-medium tabular-nums group-hover:text-primary">{{
               formatFixed(dist(r.activity.distance), 2)
             }}</span>
             <span class="text-end text-muted-foreground tabular-nums">{{ r.time }}</span>
@@ -167,52 +166,33 @@ const ticks = Array.from({ length: 24 }, (_, h) => h)
       </ul>
     </Card>
 
-    <!-- The period's bests. -->
-    <Card
-      padding="none"
-      class="dash-rise flex min-w-0 flex-col gap-3 p-5"
-      :style="{ animationDelay: '290ms' }"
-    >
-      <div class="flex items-baseline justify-between gap-2">
-        <h2 class="text-section-heading font-semibold">{{ t('summary.dash.bests.title') }}</h2>
-        <p class="text-eyebrow max-sm:hidden">{{ t('summary.dash.bests.code') }}</p>
-      </div>
-      <ul
-        class="flex flex-col overflow-hidden rounded-xl border border-(--surface-border) bg-foreground/[0.02]"
-      >
-        <li
-          v-for="b in bests"
-          :key="b.key"
-          class="border-b border-(--surface-border) last:border-b-0"
-        >
+    <Card v-if="bests.length" class="flex min-w-0 flex-col gap-3 sm:p-4">
+      <h2 class="text-item-title">{{ t('summary.dash.bests.title') }}</h2>
+      <ul class="divide-y">
+        <li v-for="b in bests" :key="b.key">
           <RouterLink
             :to="{ name: 'activity', params: { id: b.activity.id } }"
-            class="flex items-center justify-between gap-3 px-3.5 py-3 transition-colors hover:bg-foreground/[0.03]"
+            class="flex min-h-10 items-center justify-between gap-3 rounded-input transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
             :title="b.activity.name"
           >
-            <span class="text-[12px] text-muted-foreground">{{
+            <span class="text-meta text-muted-foreground">{{
               t(`summary.dash.bests.${b.key}`)
             }}</span>
-            <span class="text-[15px] font-semibold tabular-nums"
-              >{{ b.value }} <span class="text-unit">{{ b.unit }}</span></span
-            >
+            <span class="text-item-title tabular-nums">
+              {{ b.value }} <span class="text-unit">{{ b.unit }}</span>
+            </span>
           </RouterLink>
         </li>
       </ul>
     </Card>
 
-    <!-- When the rides start, on a 24-hour dial. -->
-    <Card
-      padding="none"
-      class="dash-rise flex min-w-0 flex-col gap-3 p-5"
-      :style="{ animationDelay: '340ms' }"
-    >
-      <div class="flex items-baseline justify-between gap-2">
-        <h2 class="text-section-heading font-semibold">{{ t('summary.dash.clock.title') }}</h2>
+    <Card v-if="starts.length >= 2" class="flex min-w-0 flex-col gap-3 sm:p-4">
+      <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+        <h2 class="text-item-title">{{ t('summary.dash.clock.title') }}</h2>
         <p class="text-hint">{{ t('summary.dash.clock.count', { n: starts.length }) }}</p>
       </div>
-      <div class="flex flex-1 items-center gap-5">
-        <svg viewBox="-84 -84 168 168" class="size-40 shrink-0" aria-hidden="true">
+      <div class="flex flex-1 items-center justify-around gap-3">
+        <svg viewBox="-84 -84 168 168" class="size-32 shrink-0 xl:size-36" aria-hidden="true">
           <circle r="64" fill="none" stroke="currentColor" class="text-foreground/10" />
           <line
             v-for="h in ticks"
@@ -262,26 +242,16 @@ const ticks = Array.from({ length: 24 }, (_, h) => h)
             stroke-width="1.5"
           />
         </svg>
-        <div v-if="window_" class="min-w-0 text-[12px]">
+        <div v-if="window_" class="min-w-0 text-hint">
           <p class="text-muted-foreground">{{ t('summary.dash.clock.window') }}</p>
-          <p class="mt-1 text-[18px] font-semibold tabular-nums">
-            {{ clockLabel(window_.from) }} — {{ clockLabel(window_.to) }}
+          <p class="mt-1 text-item-title tabular-nums">
+            {{ clockLabel(window_.from)
+            }}<template v-if="window_.from !== window_.to">
+              — {{ clockLabel(window_.to) }}</template
+            >
           </p>
         </div>
       </div>
     </Card>
   </div>
 </template>
-
-<style scoped>
-.dash-grow-x {
-  animation: dash-grow-x 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-  transform-origin: left;
-}
-
-@keyframes dash-grow-x {
-  from {
-    transform: scaleX(0);
-  }
-}
-</style>

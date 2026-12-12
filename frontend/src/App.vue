@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { RouterView, useRoute } from 'vue-router'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+import { RouterView, useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { dropQueryParam } from '@/composables/useRouteQuery'
 import { MotionConfig } from 'motion-v'
 import { kProvider } from 'konsta/vue'
 
@@ -16,6 +19,9 @@ import { useAuthStore } from '@/features/auth/stores/auth'
 import ConfigErrorOverlay from '@/features/config/components/ConfigErrorOverlay.vue'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 
+const SearchView = defineAsyncComponent(() => import('@/features/search/views/SearchView.vue'))
+const { t } = useI18n()
+const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 
@@ -25,6 +31,21 @@ const { configError } = useAppConfig()
 
 // Auth screens (login/signup) render bare — no navbar, footer, or bottom nav.
 const showChrome = computed(() => !route.meta.bare)
+const quickSearch = computed(
+  () =>
+    showChrome.value &&
+    auth.isAuthenticated &&
+    route.name !== 'search' &&
+    route.query.quickSearch === '1',
+)
+
+function dismissSearch(open: boolean): void {
+  if (open || !quickSearch.value) return
+  // A directly opened URL may have no underlying page in this tab's history.
+  if (router.options.history.state.quickSearch === true) router.back()
+  else dropQueryParam(route, router, 'quickSearch')
+}
+
 // Wrap content views in the shared card container, mirroring v1. Bare screens
 // (login) and cardless views (menu) supply their own surfaces and opt out.
 const showCard = computed(() => showChrome.value && !route.meta.cardless)
@@ -85,6 +106,19 @@ const statusScrimVisible = computed(() => !route.meta.heroTop || scrolled.value)
         <!-- Footer on the desktop shell only; on mobile it lives in the menu view. -->
         <AppFooter v-if="showChrome" class="hidden lg:block" />
         <AppBottomNav v-if="showChrome" />
+        <Dialog :open="quickSearch" @update:open="dismissSearch">
+          <DialogContent
+            class="top-[max(env(safe-area-inset-top),1rem)] flex max-h-[85dvh] w-[calc(100%-1.5rem)] max-w-xl translate-y-0 flex-col gap-3 p-3 sm:top-[12dvh] sm:max-h-[76dvh] sm:p-4"
+            show-close
+            :close-label="t('app.close')"
+            :aria-describedby="undefined"
+          >
+            <DialogTitle class="pe-10">{{ t('search.title') }}</DialogTitle>
+            <ErrorBoundary>
+              <SearchView embedded />
+            </ErrorBoundary>
+          </DialogContent>
+        </Dialog>
         <ToastHost :below-navbar="showChrome" />
         <LiquidGlassDefs />
       </div>

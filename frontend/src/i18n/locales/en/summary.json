@@ -96,32 +96,28 @@
       "elevation": "Elevation",
       "speed": "Avg speed"
     },
-    "code": {
-      "distance": "Total",
-      "rides": "Count",
-      "duration": "Moving",
-      "elevation": "Climb",
-      "speed": "Pace"
-    },
     "note": {
-      "distance": "{marathons} marathons · {avg} {unit} per ride",
+      "distance": "{avg} {unit} per ride",
       "rides": "A ride every {days} days",
       "duration": "{minutes} min per ride",
-      "everest": "About {n} Everests climbed",
       "elevation": "{avg} {unit} per ride",
       "speed": "Fastest ride averaged {speed} {unit}"
     },
-    "timesUnit": "rides",
+    "timesUnit": "ride | rides",
+    "periodStats": {
+      "rideDays": "1 riding day | {count} riding days",
+      "daily": "Daily distance",
+      "climb": "Climb density",
+      "peak": "Peak {metric}",
+      "coverage": "{count}/{total} rides",
+      "weighted": "Averages weighted by recorded riding time"
+    },
     "trend": {
       "title": "Distance trend",
-      "subtitle": "{range} · peak {peak} {unit} · average {avg} {unit}",
-      "legendPast": "Past",
       "legendFocus": "Selected",
       "legendAvg": "Average",
-      "peak": "the peak, {share}% of the total",
-      "low": "the low, {n} rides",
-      "focus": "{change} on the one before",
-      "focusNoPrev": "selected"
+      "peak": "Peak · {share}% of total",
+      "low": "Low · {n} ride | Low · {n} rides"
     },
     "focus": {
       "yearMonth": "{month} {year}",
@@ -146,7 +142,6 @@
     },
     "bests": {
       "title": "Bests",
-      "code": "Best of period",
       "longest": "Longest ride",
       "fastest": "Fastest average",
       "climbiest": "Most climbing",
@@ -155,7 +150,7 @@
     "clock": {
       "title": "Start times",
       "count": "{n} rides · 24 h",
-      "window": "Rides start between"
+      "window": "Start window"
     }
   }
 }

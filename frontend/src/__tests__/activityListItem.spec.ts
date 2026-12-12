@@ -4,7 +4,10 @@ import { mount, RouterLinkStub } from '@vue/test-utils'
 
 import i18n from '@/i18n'
 import ActivityListItem from '@/features/activities/components/ActivityListItem.vue'
-import { ACTIVITY_METRIC_COLUMNS } from '@/features/activities/utils/activityListColumns'
+import {
+  ACTIVITY_METRIC_COLUMNS,
+  ACTIVITY_EXTRA_COLUMNS,
+} from '@/features/activities/utils/activityListColumns'
 import { makeActivitySummary } from './fixtures/activity'
 
 /** Stands in for the network-backed preview; renders its fallback slot. */
@@ -37,6 +40,17 @@ describe('ActivityListItem', () => {
     expect(preview.exists()).toBe(true)
     expect(preview.props('variant')).toBe('thumb')
     expect(preview.props('activityId')).toBe(wrapper.props('activity').id)
+  })
+
+  it('keeps each narrow-screen metric together without truncating the speed or sorted column', async () => {
+    const wrapper = mountItem()
+    await wrapper.setProps({
+      activity: makeActivitySummary({ activityType: 'ride', calories: 570 }),
+      columns: [...ACTIVITY_METRIC_COLUMNS, ACTIVITY_EXTRA_COLUMNS.calories],
+    })
+    const metrics = wrapper.get('p.sm\\:hidden')
+    expect(metrics.classes()).not.toContain('truncate')
+    expect(metrics.get('span:last-child').text()).toContain('570')
   })
 
   it('passes the activity type icon as the fallback until a route arrives', () => {

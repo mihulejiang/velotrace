@@ -19,6 +19,7 @@ import {
 import { HttpError } from '@/services/http'
 import { exchangeSessionForTokens } from '@/services/identityProviders'
 import { queryKeys } from '@/services/queryKeys'
+import { isOnlineDemo } from '@/services/runtime'
 import { fetchCurrentUser } from '@/features/auth/services/profile'
 import {
   changePasswordAtLogin,
@@ -93,6 +94,8 @@ let restorePromise: Promise<void> | null = null
  * @param nextUser - Hydrated authenticated user.
  */
 async function applyPreferredLocale(nextUser: User): Promise<void> {
+  // A recorded demo profile must not replace the visitor's local language.
+  if (isOnlineDemo()) return
   const locale = getLocaleForBackendLanguage(nextUser.preferredLanguage)
   if (!locale) {
     return

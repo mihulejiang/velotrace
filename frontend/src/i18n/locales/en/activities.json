@@ -13,8 +13,8 @@
   "openInVeloRealmError": "Could not launch VeloRealm. Check that VeloRealm is installed.",
   "sourceVeloRealm": "VeloRealm",
   "list": {
-    "title": "Activities",
-    "subtitle": "Browse, filter, and sort all your activities.",
+    "title": "All rides",
+    "subtitle": "Find rides by date, type or gear.",
     "searchPlaceholder": "Search by name or location",
     "clearSearch": "Clear search",
     "resultCount": "{count} activity | {count} activities",
@@ -290,6 +290,13 @@
     "hiit": "HIIT",
     "jumpRope": "Jump rope"
   },
+  "rideView": {
+    "overview": "Overview",
+    "replay": "Replay",
+    "exit": "Exit replay",
+    "create": "Create",
+    "heatmap": "Back to heatmap"
+  },
   "map3d": {
     "mode3d": "3D Terrain",
     "mode2d": "2D Map",
@@ -300,9 +307,6 @@
     "progress": "Route playback progress",
     "speed": "Playback speed",
     "camera": "Camera mode",
-    "gestureHintWindows": "Use Ctrl + scroll to zoom the map",
-    "gestureHintMac": "Use ⌘ + scroll to zoom the map",
-    "gestureHintMobile": "Use two fingers to move the map",
     "basemap": {
       "osm": "Standard",
       "dark": "Dark",
@@ -365,7 +369,7 @@
     "emptyDescription": "Sync your Strava account or upload a GPX/FIT/TCX ride to light up the map.",
     "intensity": "Opacity",
     "radius": "Dot size",
-    "openActivity": "Open 3D replay & charts",
+    "openActivity": "Ride details",
     "recentTracks": "Matching routes",
     "pointsCount": "{count} GPS points",
     "truncated": "Showing the most recent {count} activities; narrow the dates to see older ones.",
@@ -373,7 +377,20 @@
     "allRideTypes": "All ride types",
     "listLimit": "Latest {count} shown",
     "modePoints": "Footprints",
-    "mode3dLines": "3D tracks",
+    "mode3dLines": "3D heat",
+    "footprints": "Tracks",
+    "globe": "Globe view",
+    "layers": "Layers",
+    "filters": "Filters",
+    "height": "Ribbon height",
+    "relief": "Elevation scale",
+    "noElevation": "No elevation data for this ride",
+    "mapOnly": "Expand map",
+    "restoreMap": "Restore layout",
+    "inspect": "Inspect route elevation",
+    "showAll": "Show all rides",
+    "hint": "Drag to explore the route",
+    "mapError": "Unable to load map tiles.",
     "modeLabel": "Drawing mode",
     "rangeLabel": "Date range",
     "basemapLabel": "Basemap",
@@ -443,12 +460,12 @@
       "play": "Replay in time order",
       "pause": "Pause replay",
       "scrub": "Drag to show rides up to a day",
-      "until": "Up to {date} · {count} rides"
+      "until": "Up to {date} · {count} ride | Up to {date} · {count} rides"
     },
     "lines3d": {
-      "legendTitle": "Rides along here",
+      "legendTitle": "Passes",
       "legendHint": "Warmer colours = ridden more often; the busiest stretches glow. Drag the compass, or right-drag / Ctrl-drag, to rotate and tilt.",
-      "hovered": "{count} rides"
+      "hovered": "{count} ride | {count} rides"
     },
     "view": {
       "label": "Panel",
@@ -494,7 +511,7 @@
     "avgGrade": "Avg grade",
     "selection": "Selected",
     "clearSelection": "Clear selection",
-    "selectHint": "Drag across the profile to select a stretch of the route.",
+    "selectHint": "Tap for readings or drag horizontally to select a segment.",
     "profile": "Elevation profile",
     "tabAnalysis": "Analysis",
     "tabSplits": "Splits",

@@ -30,10 +30,7 @@ const phonePairs = computed(() => hasHero.value && tiles.value.length === 5)
 
 <template>
   <!-- Phones: distance leads as the hero figure, the rest sit three (or, for four, two) to a row beneath it. -->
-  <div
-    class="grid grid-cols-3 gap-x-3 gap-y-3 sm:gap-y-2 lg:grid-cols-3"
-    :class="{ 'max-sm:grid-cols-2': phonePairs }"
-  >
+  <div class="grid grid-cols-3 gap-3 sm:gap-y-2" :class="{ 'max-sm:grid-cols-2': phonePairs }">
     <MetricPill
       v-for="(tile, index) in tiles"
       :key="tile.key"
@@ -41,11 +38,12 @@ const phonePairs = computed(() => hasHero.value && tiles.value.length === 5)
       :value="tile.value"
       :unit="tile.unit ? unitLabel(tile.unit) : undefined"
       :accent="tile.accent"
-      :class="
-        index === 0 && hasHero
-          ? 'max-sm:col-span-full max-sm:[&>p:last-child]:text-[34px] max-sm:[&>p:last-child]:font-semibold max-sm:[&>p:last-child]:tracking-[-0.02em]'
-          : 'min-w-0'
-      "
+      class="min-w-0 [&>p:last-child]:flex [&>p:last-child]:flex-wrap [&>p:last-child]:items-baseline [&>p:last-child]:gap-x-1"
+      :class="{
+        'max-sm:col-span-full max-sm:[&>p:last-child]:text-[34px] max-sm:[&>p:last-child]:font-semibold max-sm:[&>p:last-child]:tracking-[-0.02em]':
+          index === 0 && hasHero,
+        'max-sm:col-span-2': hasHero && tiles.length === 6 && index === 4,
+      }"
     />
   </div>
 </template>

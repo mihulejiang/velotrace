@@ -12,6 +12,10 @@ describe('English plural forms', () => {
   it.each([
     ['activities.list.resultCount', 1, '1 activity'],
     ['activities.list.resultCount', 12, '12 activities'],
+    ['activities.heatmap.lines3d.hovered', 1, '1 ride'],
+    ['activities.heatmap.lines3d.hovered', 2, '2 rides'],
+    ['summary.dash.timesUnit', 1, 'ride'],
+    ['summary.dash.timesUnit', 2, 'rides'],
     ['settings.goals.count', 1, 'There is a total of 1 goal:'],
     ['settings.goals.count', 4, 'There is a total of 4 goals:'],
   ] as const)('%s with %i', (key, count, expected) => {
@@ -20,6 +24,20 @@ describe('English plural forms', () => {
 
   it('uses the plural form for zero', () => {
     expect(t('activities.list.resultCount', { count: 0 })).toBe('0 activities')
+  })
+
+  it.each([
+    [1, '1 ride'],
+    [3, '3 rides'],
+  ] as const)('pluralizes ride totals across the feed, replay and trends for %i', (n, rides) => {
+    const month = { month: 'May', rides: n, distance: '42.0', unit: 'km' }
+    expect(t('home.header.summary', month, n)).toBe(`May · ${rides} · 42.0 km`)
+    expect(t('home.feed.monthSummary', month, n)).toBe(`${rides} · 42.0 km`)
+    expect(t('home.period.ridesAndTime', { rides: n, hours: '2.0' }, n)).toBe(`${rides} · 2.0 h`)
+    expect(t('activities.heatmap.replay.until', { date: 'May 2', count: n })).toBe(
+      `Up to May 2 · ${rides}`,
+    )
+    expect(t('summary.dash.trend.low', { n })).toBe(`Low · ${rides}`)
   })
 
   it('pluralizes backup codes on the total', () => {

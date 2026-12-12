@@ -92,6 +92,10 @@ describe('nearestProjectedIndex', () => {
     expect(nearestProjectedIndex(projected, 58, 3, 20)).toBe(1)
   })
 
+  it('skips missing ridge samples without shifting the telemetry index', () => {
+    expect(nearestProjectedIndex([null, { x: 50, y: 0 }], 58, 3, 20)).toBe(1)
+  })
+
   it('returns null when every point is too far', () => {
     expect(nearestProjectedIndex(projected, 50, 40, 20)).toBeNull()
   })

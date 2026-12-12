@@ -2,26 +2,19 @@ import { computed, type MaybeRefOrGetter, onBeforeUnmount, ref, toValue, watch }
 import { storeToRefs } from 'pinia'
 import { useQuery } from '@tanstack/vue-query'
 
-import type { ActivitySummary } from '@/features/activities/types'
-import type { GearType } from '@/features/gears/types'
-import type { SearchScope } from '@/features/search/types'
+import type { ActivitySummary, ActivityType } from '@/features/activities/types'
 
 import { queryKeys } from '@/services/queryKeys'
-import { isLocalApp } from '@/services/runtime'
+import { useSearchStore } from '@/features/search/stores/search'
 import { searchActivitiesByName } from '@/features/activities/services/activities'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { useGearSearchQuery } from '@/features/gears/composables/useGears'
 import { useUserSearchQuery } from '@/features/users/composables/usePublicUser'
 import { MIN_USER_SEARCH_LENGTH } from '@/features/users/services/publicUsers'
-import {
-  ALL_ACTIVITY_CATEGORIES,
-  ALL_GEAR_TYPES,
-  filterActivitiesByCategory,
-  filterGearsByType,
-} from '@/features/search/utils/filters'
+import { ALL_ACTIVITY_CATEGORIES, filterGearsByType } from '@/features/search/utils/filters'
 
-/** Keystroke-to-request delay, matching the gears/users search inputs. */
-const SEARCH_DEBOUNCE_MS = 400
+/** Keystroke-to-request delay for the quick search panel. */
+const SEARCH_DEBOUNCE_MS = 220
 
 /**
  * Activity name "contains" search. Enabled only once the (debounced) term is
@@ -30,15 +23,19 @@ const SEARCH_DEBOUNCE_MS = 400
  * scopes share one shape.
  *
  * @param term - The reactive (debounced, scope-gated) search term.
+ * @param type - Only include the selected type of ride.
  * @returns The TanStack Query result for the matching activities.
  */
-function useActivitySearchQuery(term: MaybeRefOrGetter<string>) {
+function useActivitySearchQuery(
+  term: MaybeRefOrGetter<string>,
+  type: () => ActivityType | undefined,
+) {
   const { isAuthenticated } = storeToRefs(useAuthStore())
   const trimmed = computed(() => toValue(term).trim())
 
   return useQuery<ActivitySummary[]>({
-    queryKey: computed(() => queryKeys.activities.search(trimmed.value)),
-    queryFn: ({ signal }) => searchActivitiesByName(trimmed.value, signal),
+    queryKey: computed(() => queryKeys.activities.search(trimmed.value, type())),
+    queryFn: ({ signal }) => searchActivitiesByName(trimmed.value, signal, type()),
     enabled: computed(() => isAuthenticated.value && trimmed.value.length > 0),
   })
 }
@@ -54,10 +51,8 @@ function useActivitySearchQuery(term: MaybeRefOrGetter<string>) {
  * @returns Reactive state and helpers for the search view.
  */
 export function useSearch() {
-  // The desktop app has a single account, so there are no users to search there.
-  const scope = ref<SearchScope>(isLocalApp() ? 'activities' : 'users')
-  const searchTerm = ref('')
-  const debouncedSearch = ref('')
+  const { scope, searchTerm, activityCategory, gearTypeFilter } = storeToRefs(useSearchStore())
+  const debouncedSearch = ref(searchTerm.value.trim())
 
   // Debounce the search box so typing doesn't fire a request per keystroke.
   let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -65,8 +60,12 @@ export function useSearch() {
     if (searchTimer) {
       clearTimeout(searchTimer)
     }
+    const trimmed = value.trim()
+    if (trimmed === debouncedSearch.value) return
+    debouncedSearch.value = ''
+    if (!trimmed) return
     searchTimer = setTimeout(() => {
-      debouncedSearch.value = value
+      debouncedSearch.value = trimmed
     }, SEARCH_DEBOUNCE_MS)
   })
   onBeforeUnmount(() => {
@@ -82,22 +81,13 @@ export function useSearch() {
   const gearTerm = computed(() => (scope.value === 'gears' ? debouncedSearch.value : ''))
 
   const userQuery = useUserSearchQuery(userTerm)
-  const activityQuery = useActivitySearchQuery(activityTerm)
+  const activityQuery = useActivitySearchQuery(activityTerm, () =>
+    activityCategory.value === ALL_ACTIVITY_CATEGORIES ? undefined : activityCategory.value,
+  )
   const gearQuery = useGearSearchQuery(gearTerm)
 
-  // Sub-type filters applied client-side to the active scope's results, mirroring
-  // the v1 search page. Cleared whenever the scope changes (see watch below).
-  const activityCategory = ref<string>(ALL_ACTIVITY_CATEGORIES)
-  const gearTypeFilter = ref<GearType | typeof ALL_GEAR_TYPES>(ALL_GEAR_TYPES)
-  watch(scope, () => {
-    activityCategory.value = ALL_ACTIVITY_CATEGORIES
-    gearTypeFilter.value = ALL_GEAR_TYPES
-  })
-
   const userResults = computed(() => userQuery.data.value ?? [])
-  const activityResults = computed(() =>
-    filterActivitiesByCategory(activityQuery.data.value ?? [], activityCategory.value),
-  )
+  const activityResults = computed(() => activityQuery.data.value ?? [])
   const gearResults = computed(() =>
     filterGearsByType(gearQuery.data.value ?? [], gearTypeFilter.value),
   )
@@ -175,6 +165,7 @@ export function useSearch() {
     activityCategory,
     gearTypeFilter,
     isSearching,
+    isTyping: computed(() => searchTerm.value.trim() !== debouncedSearch.value),
     minUserSearchLength: MIN_USER_SEARCH_LENGTH,
     isPending,
     isError,
