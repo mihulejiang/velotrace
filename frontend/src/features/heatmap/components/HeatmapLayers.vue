@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, Grid3x3, Images, Layers, Mountain } from '@lucide/vue'
+import { Check, ChevronDown, Flame, Grid3x3, Images, Layers, Mountain } from '@lucide/vue'
 import satellitePreview from '@/assets/globe-satellite.webp'
 import standardPreview from '@/assets/globe-osm.webp'
 import darkPreview from '@/assets/globe-dark.webp'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { overlayTemplate } from '../utils/overlayTiles'
 import { Switch } from '@/components/ui/switch'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Segmented } from '@/components/ui/segmented'
@@ -19,10 +22,39 @@ const basemap = defineModel<BasemapId>('basemap', { required: true })
 const terrain = defineModel<boolean>('terrain', { required: true })
 const photos = defineModel<boolean>('photos', { required: true })
 const grid = defineModel<boolean>('grid', { required: true })
+const overlayUrl = defineModel<string>('overlayUrl', { required: true })
+const overlayOpacity = defineModel<number>('overlayOpacity', { required: true })
 const opacity = defineModel<number>('opacity', { required: true })
 const radius = defineModel<number>('radius', { required: true })
 const height = defineModel<number>('height', { required: true })
 const { t } = useI18n()
+const savedUrl = ref(overlayUrl.value)
+const draft = ref('')
+const editing = ref(false)
+const invalid = ref(false)
+
+function toggleEditor() {
+  draft.value = savedUrl.value
+  invalid.value = false
+  editing.value = !editing.value
+}
+
+function applyOverlay() {
+  const url = overlayTemplate(draft.value)
+  invalid.value = !url
+  if (!url) return
+  savedUrl.value = url
+  overlayUrl.value = url
+  editing.value = false
+}
+
+function clearOverlay() {
+  savedUrl.value = ''
+  overlayUrl.value = ''
+  draft.value = ''
+  editing.value = false
+}
+
 const previews = { satellite: satellitePreview, osm: standardPreview, dark: darkPreview }
 const footprints = computed(() => [
   { value: 'lines' as const, label: t('activities.heatmap.modeLines') },
@@ -111,6 +143,85 @@ const footprints = computed(() => [
             ><Images class="size-4" />{{ t('activities.heatmap.photos.layer') }}</span
           ></Switch
         >
+      </div>
+      <div class="flex flex-col gap-2 border-b pb-2">
+        <div class="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            class="flex min-h-8 flex-1 items-center gap-2 rounded-input text-meta focus-visible:ring-2 focus-visible:ring-ring"
+            :aria-expanded="editing"
+            @click="toggleEditor"
+          >
+            <Flame class="size-4" />
+            {{ t('activities.heatmap.overlay.title') }}
+            <ChevronDown class="size-4 text-muted-foreground" :class="{ 'rotate-180': editing }" />
+          </button>
+          <Switch
+            v-if="savedUrl"
+            :aria-label="t('activities.heatmap.overlay.title')"
+            :model-value="!!overlayUrl"
+            @update:model-value="overlayUrl = $event ? savedUrl : ''"
+          />
+          <Button
+            v-else-if="!editing"
+            type="button"
+            size="sm"
+            variant="secondary"
+            @click="toggleEditor"
+          >
+            {{ t('activities.heatmap.overlay.configure') }}
+          </Button>
+        </div>
+        <form v-if="editing" class="flex flex-col gap-2" @submit.prevent="applyOverlay">
+          <label class="flex flex-col gap-1 text-hint">
+            {{ t('activities.heatmap.overlay.address') }}
+            <Input
+              v-model="draft"
+              autocomplete="off"
+              autocapitalize="off"
+              :spellcheck="false"
+              placeholder="/tiles/{z}/{x}/{y}.png"
+              :aria-invalid="invalid"
+              @input="invalid = false"
+            />
+          </label>
+          <p v-if="invalid" role="alert" class="text-field-error">
+            {{ t('activities.heatmap.overlay.invalid') }}
+          </p>
+          <p class="text-hint text-muted-foreground">{{ t('activities.heatmap.overlay.hint') }}</p>
+          <div class="flex justify-end gap-1">
+            <Button
+              v-if="savedUrl"
+              type="button"
+              size="sm"
+              variant="ghostDestructive"
+              class="me-auto"
+              @click="clearOverlay"
+            >
+              {{ t('activities.heatmap.overlay.clear') }}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" @click="toggleEditor">{{
+              t('app.close')
+            }}</Button>
+            <Button type="submit" size="sm">{{ t('activities.heatmap.overlay.apply') }}</Button>
+          </div>
+        </form>
+        <label v-else-if="overlayUrl" class="flex flex-col gap-1.5 text-meta">
+          <span class="flex justify-between">
+            {{ t('activities.heatmap.overlay.opacity') }}
+            <span class="text-primary tabular-nums">{{ Math.round(overlayOpacity * 100) }}%</span>
+          </span>
+          <input
+            v-model.number="overlayOpacity"
+            type="range"
+            min=".05"
+            max="1"
+            step=".05"
+            :aria-label="t('activities.heatmap.overlay.opacity')"
+            :aria-valuetext="Math.round(overlayOpacity * 100) + '%'"
+            class="w-full accent-primary"
+          />
+        </label>
       </div>
       <template v-if="mode === 'lines' || mode === 'points'">
         <Segmented

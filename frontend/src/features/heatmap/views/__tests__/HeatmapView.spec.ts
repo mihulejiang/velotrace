@@ -44,6 +44,8 @@ const rides: HeatmapData = {
 const camera = { center: [116.31, 39.9] as [number, number], zoom: 12.3, bearing: 21, pitch: 45 }
 const padding = { top: 91, left: 62, right: 70, bottom: 113 }
 const addSource = vi.fn<(name: string, options: { data: GeoJSON.FeatureCollection }) => void>()
+const removeLayer = vi.fn<(id: string) => void>()
+const removeSource = vi.fn<(id: string) => void>()
 const fitBounds = vi.fn<() => void>()
 const jumpTo = vi.fn<(options: unknown) => void>()
 const setLayoutProperty = vi.fn<(id: string, property: string, value: string) => void>()
@@ -67,6 +69,7 @@ const handlers = new Map<
     point: { x: number; y: number }
     originalEvent?: MouseEvent | { touches: unknown[] }
     sourceId?: string
+    tile?: object
   }) => void
 >()
 vi.mock('@/utils/rideMapView', () => ({
@@ -122,8 +125,14 @@ vi.mock('@/features/activities/utils/map3d', async (original) => ({
       }
       addControl = vi.fn<() => void>()
       getLayer = (id: string) =>
+        (id === 'community-heatmap' && this.getSource(id)) ||
         ['heatmap-tracks-core', 'heatmap-selected-line', 'explorer-grid'].includes(id)
-      getSource = vi.fn<() => void>()
+      getSource = (id: string) =>
+        id === 'community-heatmap'
+          ? addSource.mock.calls.find(([key]) => key === id)?.[1]
+          : undefined
+      removeLayer = removeLayer
+      removeSource = removeSource
       addLayer = addLayer
       addSource = addSource
       off = vi.fn<() => void>()
@@ -579,6 +588,84 @@ describe('map gestures', () => {
     )
     expect(refreshTiles).not.toHaveBeenCalled()
     expect(setStyle).not.toHaveBeenCalled()
+  })
+
+  it('loads the overlay only on request, below personal data, with independent opacity', async () => {
+    data.value = rides
+    await open('', true, 'lines')
+    const layers = wrapper!.getComponent({ name: 'HeatmapLayers' })
+    const id = 'community-heatmap'
+    const url = 'https://tiles.example.org/{z}/{x}/{y}.png'
+    const count = () => addSource.mock.calls.filter(([key]) => key === id).length
+    expect(count()).toBe(0)
+    layers.vm.$emit('update:overlayUrl', url)
+    await nextTick()
+    expect(addSource).toHaveBeenCalledWith(
+      id,
+      expect.objectContaining({ type: 'raster', tiles: [url], tileSize: 256 }),
+    )
+    expect(addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({ id, source: id, type: 'raster', paint: { 'raster-opacity': 0.6 } }),
+      'globe-light',
+    )
+    layers.vm.$emit('update:overlayOpacity', 0.25)
+    layers.vm.$emit('update:basemap', 'satellite')
+    await nextTick()
+    expect(setPaintProperty).toHaveBeenCalledWith(id, 'raster-opacity', 0.25)
+    expect(count()).toBe(1)
+    handlers.get('webglcontextlost')?.({ point: { x: 0, y: 0 } })
+    load()
+    expect(count()).toBe(2)
+    expect(addLayer).toHaveBeenCalledWith(
+      expect.objectContaining({ id, paint: { 'raster-opacity': 0.25 } }),
+      'globe-light',
+    )
+    expect(wrapper!.vm.$route.fullPath).not.toContain('example.org')
+  })
+
+  it('reports missing coverage until the first overlay tile arrives', async () => {
+    data.value = rides
+    await open('', true, 'lines')
+    const layers = wrapper!.getComponent({ name: 'HeatmapLayers' })
+    layers.vm.$emit('update:overlayUrl', 'https://tiles.example.org/{z}/{x}/{y}.png')
+    await nextTick()
+    expect(wrapper!.text()).toContain('activities.heatmap.overlay.loading')
+    const point = { x: 0, y: 0 }
+    const sourceId = 'community-heatmap'
+    handlers.get('sourcedata')!({ point, sourceId })
+    handlers.get('sourcedata')!({ point, sourceId: 'basemap-streets', tile: {} })
+    handlers.get('idle')!({ point })
+    await nextTick()
+    expect(wrapper!.text()).toContain('activities.heatmap.overlay.empty')
+    handlers.get('sourcedata')!({ point, sourceId, tile: {} })
+    await nextTick()
+    expect(wrapper!.text()).not.toContain('activities.heatmap.overlay.empty')
+  })
+
+  it('isolates overlay errors and removes the layer before its source on disable', async () => {
+    data.value = rides
+    await open('', false, 'lines')
+    const layers = wrapper!.getComponent({ name: 'HeatmapLayers' })
+    const sourceId = 'community-heatmap'
+    layers.vm.$emit('update:overlayUrl', 'https://example.org/{z}/{x}/{y}.png')
+    await nextTick()
+    handlers.get('error')!({ point: { x: 0, y: 0 }, sourceId })
+    await nextTick()
+    expect(wrapper!.text()).not.toContain('activities.heatmap.mapError')
+    const retry = wrapper!
+      .findAll('button')
+      .find((b) => b.text().includes('activities.heatmap.overlay.error'))
+    expect(retry).toBeDefined()
+    await retry!.trigger('click')
+    expect(refreshTiles).toHaveBeenCalledExactlyOnceWith(sourceId)
+    layers.vm.$emit('update:overlayUrl', '')
+    await nextTick()
+    expect(removeLayer).toHaveBeenCalledWith(sourceId)
+    expect(removeSource).toHaveBeenCalledWith(sourceId)
+    expect(removeLayer).toHaveBeenCalledBefore(removeSource)
+    handlers.get('error')!({ point: { x: 0, y: 0 }, sourceId })
+    await nextTick()
+    expect(wrapper!.text()).not.toContain('activities.heatmap.overlay.error')
   })
 
   it('reloads each failed source once when connectivity resumes and retires old errors', async () => {
