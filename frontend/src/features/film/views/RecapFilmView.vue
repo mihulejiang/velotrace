@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft,
   ChevronLeft,
@@ -21,6 +21,7 @@ import { ErrorState } from '@/components/ui/error-state'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { resolveImageSource } from '@/components/ui/image/imageSource'
+import { parseActivityTypeFilterQuery, parseIsoDateQuery } from '@/composables/useRouteQuery'
 import { useToasts } from '@/composables/useToasts'
 import { useDisplayUnits } from '@/features/activities/composables/useActivityDetail'
 import {
@@ -28,8 +29,14 @@ import {
   getBasemapPreset,
   type BasemapId,
 } from '@/features/activities/utils/map3d'
+import {
+  activityTypeIsCycling,
+  presentActivityType,
+} from '@/features/activities/utils/activityType'
 import { formatHmsDuration } from '@/features/activities/utils/format'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
+import type { HeatmapFilters } from '@/features/heatmap/types'
+import { toLocalDateString } from '@/local/compute/metrics'
 import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
 import { parseIsoDate, rideStartMs, todayIsoDate, toIsoDate } from '@/utils/datetime'
 import {
@@ -65,25 +72,47 @@ const units = useDisplayUnits()
 
 // --- Period: a year, a date range, or the days of a trip ---
 type RecapMode = 'year' | 'range' | 'trip'
+const minYear = 1900
 const thisYear = new Date().getFullYear()
 const today = todayIsoDate()
 const mode = computed<RecapMode>(() =>
   route.query.mode === 'range' || route.query.mode === 'trip' ? route.query.mode : 'year',
 )
 const year = computed(() => {
-  const y = Number(route.query.year)
-  return Number.isInteger(y) && y > 1990 && y <= thisYear ? y : thisYear
+  const raw = route.query.year
+  const y = typeof raw === 'string' && /^\d{4}$/.test(raw) ? Number(raw) : thisYear
+  return y >= minYear && y <= thisYear ? y : thisYear
 })
-const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
-function daysAgo(n: number): string {
-  const d = parseIsoDate(today)
-  d.setUTCDate(d.getUTCDate() - n)
-  return toIsoDate(d)
-}
-const fromDate = computed(() =>
-  isDate(route.query.from) ? route.query.from : daysAgo(mode.value === 'trip' ? 6 : 29),
+const activityType = computed(() => {
+  const type = parseActivityTypeFilterQuery(route.query.type)
+  return type && activityTypeIsCycling(type) ? type : null
+})
+const typeLabel = computed(() =>
+  activityType.value ? t(presentActivityType(activityType.value).labelKey) : '',
 )
-const toDate = computed(() => (isDate(route.query.to) ? route.query.to : today))
+function calendarDate(value: unknown): string {
+  const date = parseIsoDateQuery(value)
+  // A week beginning on December 31 can extend through January 6.
+  if (!date || date < `${minYear}-01-01` || date > `${thisYear + 1}-01-06`) return ''
+  return toIsoDate(parseIsoDate(date)) === date ? date : ''
+}
+const toDate = computed(() => calendarDate(route.query.to) || today)
+const fromDate = computed(() => {
+  const from = calendarDate(route.query.from)
+  if (from && from <= toDate.value) return from
+  const d = parseIsoDate(toDate.value)
+  d.setUTCDate(d.getUTCDate() - (mode.value === 'trip' ? 6 : 29))
+  return d.getUTCFullYear() < minYear ? `${minYear}-01-01` : toIsoDate(d)
+})
+function backToSummary(): void {
+  const back = window.history.state?.back
+  const summary = { name: 'summary' }
+  if (typeof back === 'string' && back.split(/[?#]/, 1)[0] === router.resolve(summary).path) {
+    router.back()
+  } else {
+    void router.push(summary)
+  }
+}
 function setQuery(patch: Record<string, string | undefined>): void {
   void router.replace({ query: { ...route.query, ...patch } })
 }
@@ -105,29 +134,18 @@ const {
   isError,
   refetch,
 } = useHeatmapQuery(
-  computed(() => ({ ...range.value, activityType: null, sport: 'bike' as const })),
+  computed<HeatmapFilters>(() => ({
+    ...range.value,
+    activityType: activityType.value,
+    sport: activityType.value ? '' : 'bike',
+  })),
 )
 const { data: photoData } = useFootprintPhotosQuery(range, true)
 
 // --- Rides ---
 function localParts(ms: number, zone: string | null): { y: number; m: number; day: string } {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: zone ?? undefined,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(new Date(ms))
-    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
-    return {
-      y: Number(get('year')),
-      m: Number(get('month')) - 1,
-      day: `${get('year')}-${get('month')}-${get('day')}`,
-    }
-  } catch {
-    const d = new Date(ms)
-    return { y: d.getUTCFullYear(), m: d.getUTCMonth(), day: d.toISOString().slice(0, 10) }
-  }
+  const day = toLocalDateString(new Date(ms).toISOString(), zone ?? 'UTC')
+  return { day, y: Number(day.slice(0, 4)), m: Number(day.slice(5, 7)) - 1 }
 }
 /** Every ride of the period, before the user's selection and chapters. */
 const periodRides = computed(() =>
@@ -229,17 +247,29 @@ const totals = computed(() => recapStateAt(script.value, script.value.durationS)
 const highlights = computed(() => recapHighlights(sortedRides.value))
 const fontFamily = ref('sans-serif')
 const photos = shallowRef<HTMLImageElement[]>([])
+const recapPhotos = computed(() => {
+  const list = photoData.value?.photos ?? []
+  if (!activityType.value) return list
+  // The photo endpoint only accepts dates. Match photos to the selected rides here.
+  const ids = new Set(chosen.value.map((r) => r.track.id))
+  return list.filter((p) => p.activityId !== null && ids.has(p.activityId))
+})
 watch(
-  photoData,
-  (data) => {
-    const list = data?.photos ?? []
+  recapPhotos,
+  (list, _, onCleanup) => {
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
     const step = Math.max(1, Math.floor(list.length / 6))
     const picks = list.filter((_, i) => i % step === 0).slice(0, 6)
     photos.value = []
     for (const p of picks) {
       const img = new Image()
       img.crossOrigin = 'anonymous'
-      img.onload = () => (photos.value = [...photos.value, img])
+      img.onload = () => {
+        if (active) photos.value = [...photos.value, img]
+      }
       img.src = resolveImageSource(p.thumbUrl)
     }
   },
@@ -589,6 +619,7 @@ watch(
     year,
     fromDate,
     toDate,
+    activityType,
     excluded,
     tripTitle,
     durationS,
@@ -731,13 +762,25 @@ const chip = (active: boolean) =>
   <section class="flex flex-col gap-3">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-col gap-1">
-        <Button as-child variant="ghost" size="sm" class="self-start">
-          <RouterLink :to="{ name: 'summary' }">
-            <ArrowLeft class="size-4" />
-            {{ t('film.recap.back') }}
-          </RouterLink>
+        <Button variant="ghost" size="sm" class="self-start" @click="backToSummary">
+          <ArrowLeft class="size-4" />
+          {{ t('film.recap.back') }}
         </Button>
-        <h1 class="text-page-title">{{ t('film.recap.title') }}</h1>
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-page-title">{{ t('film.recap.title') }}</h1>
+          <Button
+            v-if="activityType"
+            variant="outline"
+            size="sm"
+            class="rounded-full max-lg:min-h-11"
+            :disabled="exporting"
+            :aria-label="t('film.recap.clearType', { type: typeLabel })"
+            @click="setQuery({ type: undefined })"
+          >
+            {{ typeLabel }}
+            <X class="size-4" aria-hidden="true" />
+          </Button>
+        </div>
         <p class="text-body">{{ t('film.recap.pageSubtitle') }}</p>
       </div>
       <div class="flex items-center gap-2">
@@ -887,7 +930,7 @@ const chip = (active: boolean) =>
             <Button
               variant="ghost"
               size="icon"
-              :disabled="exporting"
+              :disabled="exporting || year <= minYear"
               :aria-label="t('film.recap.previousYear')"
               @click="goYear(-1)"
             >
@@ -907,8 +950,9 @@ const chip = (active: boolean) =>
           <div v-else class="flex items-center gap-2 text-xs">
             <input
               type="date"
-              class="rounded-input border border-border bg-transparent px-2 py-1"
+              class="min-w-0 flex-1 rounded-input border border-border bg-transparent px-2 py-1"
               :value="fromDate"
+              :min="`${minYear}-01-01`"
               :max="toDate"
               :aria-label="t('film.recap.from')"
               :disabled="exporting"
@@ -917,10 +961,10 @@ const chip = (active: boolean) =>
             <span>–</span>
             <input
               type="date"
-              class="rounded-input border border-border bg-transparent px-2 py-1"
+              class="min-w-0 flex-1 rounded-input border border-border bg-transparent px-2 py-1"
               :value="toDate"
               :min="fromDate"
-              :max="today"
+              :max="toDate > today ? toDate : today"
               :aria-label="t('film.recap.to')"
               :disabled="exporting"
               @change="setQuery({ to: ($event.target as HTMLInputElement).value || undefined })"

@@ -50,6 +50,10 @@ const router = createRouter({
   // new view never opens halfway down the page.
   scrollBehavior(to, from, savedPosition) {
     if (to.path === from.path && to.query.quickSearch !== from.query.quickSearch) return false
+    // Selecting data on a chart replaces the query in place, often below the fold.
+    if (to.path === from.path && (to.name === 'summary' || to.name === 'training')) {
+      return savedPosition ?? false
+    }
     return savedPosition ?? { top: 0 }
   },
   routes: [

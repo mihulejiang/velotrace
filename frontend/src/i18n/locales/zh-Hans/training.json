@@ -35,6 +35,11 @@
     "withoutLoad": "这段时间有 {n} 次骑行没有负荷。",
     "setInProfile": "去个人资料设置",
     "rides": "近期骑行",
+    "dayRides": "{date}的骑行",
+    "noRides": "当天没有骑行记录。",
+    "unmeasured": "缺少负荷数据",
+    "map": "看地图",
+    "reset": "回到今天",
     "source": {
       "power": "功率",
       "heart_rate": "心率"

@@ -11,6 +11,7 @@
  */
 
 import type { SummaryViewType } from '@/features/summary/types'
+import type { Schemas } from '@/types'
 
 import {
   parseIsoDate,
@@ -96,6 +97,42 @@ export function shiftMonths(month: string, delta: number): string {
  */
 export function yearRange(year: number): PeriodRange {
   return { startDate: `${year}-01-01`, endDate: `${year}-12-31` }
+}
+
+/**
+ * Resolve an API breakdown bucket to the local dates it counts. Monthly rows
+ * can skip empty weeks, and the first and last weeks may be partial.
+ * @param viewType - Granularity of the parent period.
+ * @param periodStart - First day of the parent period.
+ * @param bucket - Weekday (Monday = 0), week number, month number, or year.
+ * @param firstDayOfWeek - Rider's configured week boundary.
+ * @returns Inclusive dates within the parent period.
+ */
+export function bucketRange(
+  viewType: SummaryViewType,
+  periodStart: string,
+  bucket: number,
+  firstDayOfWeek: Schemas['WeekDay'],
+): PeriodRange {
+  if (viewType === 'lifetime') return yearRange(bucket)
+  if (viewType === 'year') {
+    const month = periodStart.slice(0, 5) + String(bucket).padStart(2, '0')
+    return { startDate: monthStart(month), endDate: monthEnd(month) }
+  }
+  if (viewType === 'month') {
+    const start = shiftWeeks(weekStart(periodStart, firstDayOfWeek), bucket - 1)
+    const end = weekEnd(start, firstDayOfWeek)
+    const last = monthEnd(periodStart.slice(0, 7))
+    return {
+      startDate: start < periodStart ? periodStart : start,
+      endDate: end > last ? last : end,
+    }
+  }
+  const day = parseIsoDate(periodStart)
+  const weekday = (day.getUTCDay() + 6) % 7
+  day.setUTCDate(day.getUTCDate() + ((bucket - weekday + 7) % 7))
+  const iso = toIsoDate(day)
+  return { startDate: iso, endDate: iso }
 }
 
 /**

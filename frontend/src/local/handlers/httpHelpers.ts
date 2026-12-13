@@ -330,6 +330,14 @@ export function parseIntParam(params: URLSearchParams, key: string, fallback: nu
 
 export function weekDayIndex(firstDayOfWeek: string): number {
   switch (firstDayOfWeek) {
+    case 'tuesday':
+      return 1
+    case 'wednesday':
+      return 2
+    case 'thursday':
+      return 3
+    case 'friday':
+      return 4
     case 'sunday':
       return 6
     case 'saturday':

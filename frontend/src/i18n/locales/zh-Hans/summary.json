@@ -13,6 +13,9 @@
     "allTypes": "所有类型"
   },
   "period": {
+    "map": "地图",
+    "clear": "恢复整期",
+    "rides": "{n} 次骑行",
     "previous": "上一周期",
     "next": "下一周期",
     "picker": "选择周期",
@@ -65,6 +68,7 @@
     "viewWeek": "查看该周"
   },
   "kpi": {
+    "trend": "{metric}变化 · 实线为本期，虚线为上期",
     "elevationGain": "累计爬升",
     "rides": "骑行次数",
     "avgSpeed": "平均速度",
@@ -101,7 +105,7 @@
       "rides": "平均每 {days} 天骑一次",
       "duration": "平均单次 {minutes} 分钟",
       "elevation": "单次平均 {avg} {unit}",
-      "speed": "单次最快 {speed} {unit}"
+      "speed": "最佳 {speed} {unit}"
     },
     "timesUnit": "次",
     "periodStats": {

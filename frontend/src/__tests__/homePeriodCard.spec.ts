@@ -90,6 +90,7 @@ describe('Home period switcher', () => {
     })
     fetchSummary.mockReturnValueOnce(month).mockResolvedValueOnce(summary(0))
     await buttons[1]!.trigger('click')
+    expect(wrapper.emitted('update:period')).toEqual([['month']])
     await flushPromises()
     expect(wrapper.find('[aria-busy="true"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('12.50')

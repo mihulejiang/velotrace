@@ -6,6 +6,7 @@ import {
   formatMediumDateTime,
   formatRelativeTime,
   formatZonedDateTime,
+  rideLocalDay,
   todayIsoDate,
 } from '@/utils/datetime'
 
@@ -72,6 +73,17 @@ describe('todayIsoDate', () => {
 describe('formatZonedDateTime', () => {
   // 2024-01-15T17:00:00Z is 09:00 in Los Angeles (UTC-8) and 18:00 in Lisbon.
   const instant = '2024-01-15T17:00:00Z'
+
+  it.each([
+    ['2026-12-31T21:00:00Z', 'UTC+05:30', '2027-01-01', 'Jan 1, 2027, 2:30 AM'],
+    ['2027-01-01T02:00:00Z', 'GMT-0330', '2026-12-31', 'Dec 31, 2026, 10:30 PM'],
+    ['2026-12-31T20:00:00', '+0545', '2027-01-01', 'Jan 1, 2027, 1:45 AM'],
+  ])('respects the recorded calendar day for %s in %s', (start, zone, day, label) => {
+    expect(rideLocalDay(start, zone)).toBe(day)
+    expect(
+      formatZonedDateTime(start, zone, 'en', { dateStyle: 'medium', timeStyle: 'short' }),
+    ).toBe(label)
+  })
 
   it("renders the instant in the activity's timezone, not the viewer's", () => {
     expect(

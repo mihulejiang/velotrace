@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import { ChevronRight } from '@lucide/vue'
@@ -38,7 +38,7 @@ const props = defineProps<{
 const { t, locale } = useI18n()
 const { unitLabel, percent } = useUnitFormat()
 
-const period = ref<'week' | 'month' | 'year'>('week')
+const period = defineModel<'week' | 'month' | 'year'>('period', { default: 'week' })
 const options = computed(
   () =>
     [
