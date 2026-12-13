@@ -76,6 +76,21 @@ describe('heatmap globe', () => {
     },
   )
 
+  it('keeps the normal street and satellite styles until the community layer is enabled', () => {
+    const style = heatmapStyle('dark')
+    expect(style.state?.communityOverlay?.default).toBe(false)
+    const roads = style.layers.filter((l) => l.type === 'line' && l['source-layer'] === 'streets')
+    expect(roads.length).toBeGreaterThan(0)
+    for (const road of roads) {
+      expect(road).toMatchObject({ paint: { 'line-color': expect.arrayContaining(['case']) } })
+      expect(JSON.stringify(road.paint)).toContain('communityOverlay')
+    }
+    const satellite = style.layers.find((l) => l.id === 'basemap-satellite')
+    expect(satellite).toMatchObject({
+      paint: { 'raster-saturation': ['case', expect.any(Array), expect.any(Number), 0] },
+    })
+  })
+
   it('skips park detail and redundant polygon outline passes at overview scale', () => {
     const { layers } = heatmapStyle('dark')
     const fills = layers.filter((l) => l.type === 'fill' && l.source === 'basemap-streets')

@@ -60,10 +60,10 @@ const links = computed(() => [
 <template>
   <div
     v-if="primaryLinks.length"
-    class="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex items-center justify-center gap-2 px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] lg:hidden"
+    class="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex items-center justify-center gap-2 px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] max-[360px]:gap-1 max-[360px]:px-1.5 lg:hidden"
   >
     <nav
-      class="glass pointer-events-auto flex min-w-0 max-w-md flex-1 items-stretch gap-0.5 rounded-full p-1.5"
+      class="glass pointer-events-auto flex min-w-0 max-w-md flex-1 items-stretch gap-0.5 rounded-full p-1.5 max-[360px]:gap-1 max-[360px]:px-1"
       :aria-label="t('nav.primary')"
     >
       <!-- One colour class at a time: a static muted class would outrank active-class in the CSS. -->
@@ -77,7 +77,7 @@ const links = computed(() => [
         <a
           :href="href"
           :aria-current="isNavActive(link.name, route.name) ? 'page' : undefined"
-          class="flex min-w-0 flex-1 touch-manipulation flex-col items-center gap-0.5 rounded-full px-1 py-1.5 text-micro transition-[color,background-color,scale] select-none active:scale-95"
+          class="flex min-w-0 flex-1 touch-manipulation flex-col items-center gap-0.5 rounded-full px-1 py-1.5 text-micro transition-[color,background-color,scale] select-none active:scale-95 max-[360px]:min-w-11 max-[360px]:flex-auto max-[360px]:px-0"
           :class="
             isNavActive(link.name, route.name)
               ? 'bg-foreground/10 text-primary'
@@ -96,7 +96,7 @@ const links = computed(() => [
     <RouterLink
       :to="quickSearchTarget(route)"
       :aria-label="t('nav.search')"
-      class="glass pointer-events-auto flex size-12 shrink-0 touch-manipulation items-center justify-center rounded-full transition-transform active:scale-95"
+      class="glass pointer-events-auto flex size-12 shrink-0 touch-manipulation items-center justify-center rounded-full transition-transform active:scale-95 max-[360px]:size-11"
     >
       <Search class="size-5" aria-hidden="true" />
     </RouterLink>

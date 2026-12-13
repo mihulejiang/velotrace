@@ -1,0 +1,42 @@
+@reference "../../assets/main.css";
+/* Keep the map legible through the controls without filtering each frame. */
+.map-tool,
+.mode-strip,
+.map-panel-surface,
+.map-dock,
+.dock-profile {
+  box-shadow:
+    var(--card-highlight),
+    0 2px 8px -3px rgb(0 0 0 / 0.18);
+  border-color: var(--surface-border);
+}
+.map-tool {
+  @apply inline-flex size-10 max-lg:size-11 shrink-0 items-center justify-center rounded-input border border-border/70 bg-card/95 text-foreground transition-colors hover:bg-muted;
+}
+.map-tool[aria-pressed='true'] {
+  @apply border-primary/50 bg-card text-primary;
+}
+.dock-navigation :deep(.maplibregl-ctrl-group) {
+  @apply m-0 flex items-center rounded-none bg-transparent shadow-none;
+}
+.dock-action,
+.dock-navigation :deep(.maplibregl-ctrl-group button) {
+  @apply inline-flex size-8 shrink-0 items-center justify-center rounded-input border-0 text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring xl:size-9;
+}
+.dock-navigation :deep(.maplibregl-ctrl-icon) {
+  @apply opacity-80;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .map-tool,
+  .dock-action,
+  .dock-navigation :deep(button) {
+    transition-property: color, background-color, border-color, scale;
+  }
+  .map-tool:active,
+  .dock-action:active,
+  .dock-navigation :deep(button:active) {
+    scale: 0.97;
+    transition-duration: 16ms;
+  }
+}

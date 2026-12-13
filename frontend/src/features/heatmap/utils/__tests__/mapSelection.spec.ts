@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   nearestSample,
   frameRides,
+  primaryRegion,
   reconcileRide,
   rideDate,
+  rideDay,
   tracksUntil,
   replayCursor,
   sheetStop,
@@ -13,6 +15,48 @@ const rides = [
   { id: 'last', startTime: '2026-11-10T17:00:00Z', timezone: 'Asia/Shanghai' },
   { id: 'first', startTime: '2026-11-08T10:00:00Z', timezone: 'Asia/Shanghai' },
 ]
+
+describe('initial map framing', () => {
+  it('uses the same recorded day for the date label and training link', () => {
+    const ride = { startTime: '2026-12-31T21:00:00Z', timezone: 'UTC+05:30' }
+    expect(rideDay(ride)).toBe('2027-01-01')
+    expect(rideDate(ride, 'en-US')).toBe('Jan 1, 2027')
+    expect(rideDay({ ...ride, startTime: null })).toBeNull()
+  })
+  function ride(lng: number, lat: number) {
+    const points: [number, number][] = [
+      [lng, lat],
+      [lng + 0.01, lat],
+    ]
+    return { points }
+  }
+
+  it('frames a clear local majority before the first large gap, weighting each ride equally', () => {
+    const local = Array.from({ length: 55 }, (_, i) => ride(113 + i * 0.02, 23))
+    const remote = Array.from({ length: 31 }, () => ride(122, 39))
+    const regional = Array.from({ length: 3 }, () => ride(117, 23))
+    remote[0]!.points = Array.from({ length: 5000 }, () => [122, 39])
+    const all = [...remote, ...local, ...regional]
+    expect(primaryRegion(all)).toEqual(local)
+    expect(all).toEqual([...remote, ...local, ...regional])
+  })
+
+  it('keeps the full view for small samples, balanced regions and evenly spread rides', () => {
+    const near = ride(1, 1)
+    const far = ride(50, 20)
+    const crossing = { points: [...near.points, ...far.points] }
+    for (const tracks of [
+      [],
+      [crossing],
+      [near, near, near, far],
+      [near, far, near, far, far, near],
+      [near, near, near, near, near, ride(1.6, 1)],
+      Array.from({ length: 20 }, (_, i) => ride(i * 3, 30)),
+    ]) {
+      expect(primaryRegion(tracks)).toBe(tracks)
+    }
+  })
+})
 
 describe('heatmap interactions', () => {
   it('uses absolute insets to avoid counting the panel twice on repeated fits', () => {
@@ -26,7 +70,8 @@ describe('heatmap interactions', () => {
     expect(reconcileRide('first', undefined, 'lines3d')).toBe('first')
     expect(reconcileRide('first', rides, 'elevation')).toBe('first')
     expect(reconcileRide('first', rides.slice(0, 1), 'lines3d')).toBeNull()
-    expect(reconcileRide(null, rides, 'elevation')).toBe('last')
+    expect(reconcileRide(null, rides, 'elevation')).toBeNull()
+    expect(reconcileRide(null, rides.slice(0, 1), 'elevation')).toBe('last')
     expect(reconcileRide('first', [], 'elevation')).toBeNull()
   })
   it('uses ride-local dates, including the next day in Beijing', () => {

@@ -5,7 +5,7 @@ import type { HeatmapTrack } from '../../types'
 import { HeatRibbon, heatGradient } from '../heatRibbon'
 import { makeScene, project, type Vertex } from '@/utils/rideRibbon/geometry'
 import { RibbonLayer } from '@/utils/rideRibbon/ribbon'
-import { heatLegend } from '@/utils/rideRibbon/heatColor'
+import { elevationRamp, heatLegend, heatRgb } from '@/utils/rideRibbon/heatColor'
 
 const options = { terrain: false, factor: 1, selectedIds: [] }
 function ride(id: string, lat: number): HeatmapTrack {
@@ -35,8 +35,18 @@ function harness(ready?: (count: number) => void) {
   const uniforms = vi.fn<(name: string, v: number) => void>()
   const vectors = vi.fn<(name: string, x: number, y: number, z: number) => void>()
   const upload = vi.fn<(target: number, data: Float32Array) => void>()
+  const masks: [color: boolean, depth: boolean][] = []
+  let color = true
+  let depth = true
   const gl = new Proxy(
     {
+      colorMask: (enabled: boolean) => {
+        color = enabled
+      },
+      depthMask: (enabled: boolean) => {
+        depth = enabled
+      },
+      drawArrays: () => masks.push([color, depth]),
       uniform1f: uniforms,
       uniform1i: uniforms,
       uniform3f: vectors,
@@ -81,6 +91,7 @@ function harness(ready?: (count: number) => void) {
     map,
     render,
     upload,
+    masks,
     uniforms,
     vectors,
     events,
@@ -160,6 +171,108 @@ describe('heat ribbon worker', () => {
   })
 })
 
+describe('3D ribbon gradients', () => {
+  it('resolves the front wall before blending and keeps dimmed rides out of its depth mask', () => {
+    const { renderer, render, masks } = harness()
+    renderer.sync([ride('first', 40), ride('second', 40)], { ...options, selectedIds: ['first'] })
+    render()
+    expect(masks).toEqual([
+      [false, true],
+      [true, false],
+      [true, false],
+      [true, false],
+      [true, false],
+    ])
+  })
+
+  it('keeps the heat colours and crosses each interior stop at a continuous rate', () => {
+    const delta = 0.0001
+    for (const [stop, rgb] of [
+      [0.36, [192, 89, 244]],
+      [0.5, [255, 77, 121]],
+      [0.74, [255, 119, 71]],
+    ] as const) {
+      expect(heatRgb(stop)).toEqual(rgb)
+      const left = heatRgb(stop - delta)
+      const right = heatRgb(stop + delta)
+      rgb.forEach((v, i) => {
+        expect(Math.abs(v - left[i]! - (right[i]! - v))).toBeLessThan(0.001)
+      })
+    }
+  })
+
+  it('keeps the elevation midpoint moving from cyan to gold without overshooting green', () => {
+    const middle = (elevationRamp.length - 1) / 2
+    expect(elevationRamp[0]).toBe('#0abfc9')
+    expect(elevationRamp[middle]).toBe('#70ffa1')
+    expect(elevationRamp[elevationRamp.length - 1]).toBe('#ffd154')
+    const reds = elevationRamp.map((color) => parseInt(color.slice(1, 3), 16))
+    expect(reds[middle + 1]! - reds[middle - 1]!).toBeLessThan(40)
+    expect(reds[middle + 1]! - reds[middle - 1]!).toBeGreaterThan(10)
+  })
+
+  it('scales the elevation contour with zoom without displacing the recorded summits', () => {
+    const { map, render, setZoom, uniforms, upload } = harness()
+    const path = [
+      { lng: 116, lat: 40, distanceM: 0, value: 10 },
+      { lng: 116.01, lat: 40, distanceM: 850, value: 200 },
+    ]
+    const scene = makeScene({ paths: [path], min: 10, max: 200, distanceM: 850 }, 'elevation')
+    map.addLayer(new RibbonLayer(scene, false))
+    const width = (zoom: number) => {
+      setZoom(zoom)
+      uniforms.mockClear()
+      expect(render().heightScale).toBe(1)
+      return uniforms.mock.calls.find(([name]) => name === 'edgeWidth')![1]
+    }
+    const overview = width(8)
+    const city = width(10)
+    expect(city).toBeGreaterThan(overview)
+    expect(width(12)).toBeGreaterThan(city)
+    expect(upload).toHaveBeenCalledOnce()
+  })
+
+  it('uses the immediate edges around a tight switchback and interpolates the tip level', () => {
+    const { map, render, upload, uniforms } = harness()
+    const points = [
+      [116, 40],
+      [116.1, 40],
+      [116.1001, 40],
+      [116.1001, 40.0001],
+      [116, 40],
+    ] as const
+    const path = points.map(([lng, lat], i) => ({
+      lng,
+      lat,
+      distanceM: [0, 8500, 8510, 8520, 17020][i]!,
+      value: i,
+      trackId: 'hill',
+    }))
+    const scene = makeScene({ paths: [path], min: 0, max: 4, distanceM: 17020 }, 'elevation')
+    const layer = new RibbonLayer(scene, false)
+    map.addLayer(layer)
+    render()
+    const vertices = upload.mock.calls[0]![1]
+    const corner = 2 * 32
+    expect(vertices[corner + 4]).toBeGreaterThan(0)
+    expect(vertices[corner + 5]).toBeCloseTo(0)
+    expect(vertices[corner + 12]).toBeCloseTo(0)
+    expect(vertices[corner + 13]).toBeLessThan(0)
+    // The route returns to the same coordinates at a different altitude.
+    expect(vertices[4]).toBe(0)
+    expect(vertices[5]).toBe(0)
+    expect(vertices[4 * 32 + 12]).toBe(0)
+    // Centreline endpoints stay fixed when the round caps extend past them.
+    expect(Array.from(vertices.slice(corner + 8, corner + 12))).toEqual([0.5, 0.25, 8500, 8510])
+    layer.reveal('hill', 8505 / 17020)
+    render()
+    const visible = layer.visiblePath(scene.paths[0]!)
+    expect(visible[visible.length - 1]!.level).toBeCloseTo(0.375)
+    expect(uniforms).toHaveBeenCalledWith('tipLevel', expect.closeTo(0.375))
+    expect(upload).toHaveBeenCalledOnce()
+  })
+})
+
 describe('heat ribbon', () => {
   it('accepts empty and stationary rides and removes the layer and terrain listeners', () => {
     const { renderer, map, events } = harness()
@@ -200,6 +313,12 @@ describe('heat ribbon', () => {
     const distance = afterGap![afterGap!.length - 1]!.distanceM - afterGap![0]!.distanceM
     const data = upload.mock.calls[0]![1]
     expect(data[offset * 32 + 11]).toBe(0)
+    expect(data[offset * 32 + 10]).toBe(0)
+    expect(data[(offset + 1) * 32 + 10]).toBe(0)
+    expect(data[(offset + afterGap!.length - 1) * 32 + 10]).toBeCloseTo(
+      afterGap![afterGap!.length - 2]!.distanceM - afterGap![0]!.distanceM,
+      2,
+    )
     expect(data[(offset + afterGap!.length - 1) * 32 + 11]).toBeCloseTo(distance, 2)
     expect(vectors).toHaveBeenCalledWith(
       'trail',
@@ -288,12 +407,34 @@ describe('heat ribbon', () => {
     expect(uniforms).toHaveBeenCalledWith('layerAlpha', 0.35)
     expect(upload).toHaveBeenCalledOnce()
   })
+  it('uses the square-root range of the visible grid for overlap without dimming an isolated selection', () => {
+    const { renderer, render, uniforms, upload } = harness()
+    const tracks = ['a', 'b', 'c', 'd'].map((id) => ride(id, 40))
+    expect(renderer.sync(tracks, options)).toBe(4)
+    render()
+    expect(uniforms).toHaveBeenCalledWith('heatSpread', 1)
+    uniforms.mockClear()
+    renderer.sync(tracks, { ...options, selectedIds: ['a'] })
+    render()
+    expect(uniforms).toHaveBeenCalledWith('heatSpread', 0)
+    expect(upload).toHaveBeenCalledOnce()
+    uniforms.mockClear()
+    renderer.sync(tracks.slice(0, 1), options)
+    render()
+    expect(uniforms).toHaveBeenCalledWith('heatSpread', 0)
+  })
   it('narrows the glow at city scale without uploading the buffer again', () => {
     const { renderer, render, setZoom, uniforms, upload } = harness()
     renderer.sync([ride('first', 40)], options)
     setZoom(8)
     render()
     expect(uniforms).toHaveBeenCalledWith('edgeWidth', 8)
+    setZoom(8.1)
+    uniforms.mockClear()
+    render()
+    const width = uniforms.mock.calls.find(([name]) => name === 'edgeWidth')![1]
+    expect(width).toBeGreaterThan(8)
+    expect(width).toBeLessThan(8.1)
     setZoom(12)
     render()
     expect(uniforms).toHaveBeenCalledWith('edgeWidth', 20)
@@ -332,9 +473,22 @@ describe('heat ribbon', () => {
     for (const t of [1, 0.5]) {
       const top = point.ground + (point.top - point.ground) * layer.heightScale * t
       const pos = project(layer.matrix!, { ...point, top }, 800, 600)!
-      expect(renderer.pick(pos.x, pos.y, 1)).toEqual({ id: 'b', count: 2 })
+      const hits = new Set<string>()
+      expect(renderer.pick(pos.x, pos.y, 1, hits)).toEqual({ id: 'b', count: 2 })
+      expect(hits).toEqual(new Set(['a', 'b']))
     }
     expect(renderer.pick(0, 0, 1)).toBeNull()
+  })
+  it('does not label a neighbouring wall inside the touch tolerance as an overlap', () => {
+    const { renderer, render } = harness()
+    renderer.sync([ride('a', 40), ride('b', 40.00035)], options)
+    const layer = render()
+    const path = layer.scene.paths[0]!
+    const point = path[Math.floor(path.length / 2)]!
+    const pos = project(layer.matrix!, { ...point, top: point.ground }, 800, 600)!
+    const hits = new Set<string>()
+    renderer.pick(pos.x, pos.y, 18, hits)
+    expect([...hits]).toEqual(['a'])
   })
   it('does not pick removed rides before a replacement scene has rendered', () => {
     const { renderer, render } = harness()

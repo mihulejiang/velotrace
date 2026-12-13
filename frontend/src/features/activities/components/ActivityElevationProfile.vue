@@ -56,16 +56,18 @@ const extent = computed(() => {
 
 function altitudeGradient(u: uPlot, fill: boolean) {
   const { low, high } = extent.value
-  if (!(high > low)) return elevationRamp[0] + (fill ? '44' : '')
+  if (!(high > low)) return elevationRamp[0]! + (fill ? '44' : '')
   const gradient = u.ctx.createLinearGradient(
     0,
     u.valToPos(low, 'y', true),
     0,
     u.valToPos(high, 'y', true),
   )
-  elevationRamp.forEach((color, i) =>
-    gradient.addColorStop(i / 2, color + (fill ? ['30', '60', '99'][i] : '')),
-  )
+  elevationRamp.forEach((color, i) => {
+    const t = i / (elevationRamp.length - 1)
+    const opacity = Math.round(48 + 105 * t)
+    gradient.addColorStop(t, color + (fill ? opacity.toString(16) : ''))
+  })
   return gradient
 }
 

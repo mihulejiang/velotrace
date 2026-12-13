@@ -7,8 +7,13 @@
 export function overlayTemplate(input: string): string | null {
   const raw = input.trim()
   if (!/^(?:https?:\/\/|\/(?!\/))/i.test(raw) || /[\\\s#]/.test(raw)) return null
-  const url = URL.parse(raw, location.origin)
-  if (!url || url.username || url.password || /[{}]/.test(url.host)) return null
+  let url: URL
+  try {
+    url = new URL(raw, location.origin)
+  } catch {
+    return null
+  }
+  if (url.username || url.password || /[{}]/.test(url.host)) return null
   if (
     url.protocol !== 'https:' &&
     url.origin !== location.origin &&

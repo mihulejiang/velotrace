@@ -72,6 +72,10 @@
   },
   "map": {
     "label": "活动路线地图",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "compass": "拖动旋转地图，点击朝北",
+    "attribution": "显示或隐藏地图来源",
     "recenter": "重新居中地图"
   },
   "metrics": {
@@ -190,6 +194,7 @@
     "thumbnailPending": "正在生成地图预览…"
   },
   "gallery": {
+    "mapLoadError": "互动地图加载失败",
     "previous": "上一张",
     "next": "下一张",
     "goToSlide": "跳转到第 {index} 张",
@@ -370,9 +375,13 @@
     "intensity": "不透明度",
     "radius": "点大小",
     "openActivity": "骑行详情",
+    "replayRide": "回放本次",
+    "overlapping": "此处的骑行",
+    "chooseElevation": "选择一条骑行查看海拔",
     "recentTracks": "当前筛选轨迹",
     "pointsCount": "共 {count} 个轨迹点",
     "truncated": "只显示了最近 {count} 条活动的轨迹，缩小日期范围可查看更早的活动。",
+    "routeCount": "{count} 条 GPS 轨迹",
     "totalsLine": "{count} 次骑行",
     "allRideTypes": "全部骑行类型",
     "listLimit": "仅列出最近 {count} 条",
@@ -387,8 +396,8 @@
       "address": "XYZ 瓦片地址",
       "apply": "应用",
       "clear": "清除",
-      "opacity": "热力图透明度",
-      "hint": "仅使用已授权的 256 像素图源，请勿输入密钥。图源会收到当前浏览区域，地址仅在本页保留。",
+      "opacity": "社区不透明度",
+      "hint": "请使用已授权的 256 像素图源或其高清版，勿填密钥。图源会收到浏览区域，地址仅在本页保留。",
       "invalid": "请输入含三个 XYZ 占位符的 HTTPS 地址或本地路径。",
       "loading": "正在加载社区热力图…",
       "empty": "当前区域没有可用瓦片，请移动地图或检查图源。",

@@ -3,24 +3,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { ref } from 'vue'
+import type { Router } from 'vue-router'
 
 import { apiFetch } from '@/services/http'
+import { registerBackHandler } from '@/lib/nativeBack'
+import { inheritedRideView } from '@/utils/rideMapView'
 import i18n from '@/i18n'
 import ActivityDetailHeader from '@/features/activities/components/ActivityDetailHeader.vue'
 import ActivityDetailView from '@/features/activities/views/ActivityDetailView.vue'
 import { isVeloRealmActivity } from '@/features/activities/utils/activityType'
 import { activityUuid, makeActivity, userUuid } from './fixtures/activity'
 
-const { route, currentUser } = vi.hoisted(() => ({
-  route: { params: {} as Record<string, unknown> },
+const { route, router, currentUser } = vi.hoisted(() => ({
+  route: { params: {} as Record<string, unknown>, query: {} as Record<string, string>, hash: '' },
+  router: {
+    push: vi.fn<Router['push']>(),
+    replace: vi.fn<Router['replace']>(),
+    back: vi.fn<Router['back']>(),
+  },
   currentUser: { current: null as { id: string } | null },
 }))
 
 vi.mock('vue-router', () => ({
   useRoute: () => route,
-  useRouter: () => ({ push: vi.fn<(to: unknown) => Promise<void>>() }),
+  useRouter: () => router,
   RouterLink: { template: '<a><slot /></a>' },
 }))
+vi.mock('@/utils/rideMapView', () => ({ inheritedRideView: vi.fn<typeof inheritedRideView>() }))
+vi.mock('@/lib/nativeBack', () => ({ registerBackHandler: vi.fn<typeof registerBackHandler>() }))
 vi.mock('@/services/http', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/http')>()),
   apiFetch: vi.fn<typeof apiFetch>(),
@@ -36,6 +46,7 @@ vi.mock('@/features/auth/composables/useCurrentUser', () => ({
 
 const passthrough = { template: '<div><slot /></div>' }
 const DETAIL_STUBS = {
+  ActivityRoutePreview: { template: '<div class="route-preview" />' },
   DropdownMenu: passthrough,
   DropdownMenuTrigger: passthrough,
   DropdownMenuContent: passthrough,
@@ -43,7 +54,12 @@ const DETAIL_STUBS = {
     template: '<button type="button" @click="$emit(\'select\')"><slot /></button>',
   },
   ActivityDetailHeader: { template: '<div />' },
-  ActivityGallery: { template: '<div class="ride-gallery" />' },
+  ActivityGallery: {
+    template: `<div class="ride-gallery">
+      <button class="expand" @click="$emit('expand')" />
+      <button class="play" @click="$emit('replay')" />
+    </div>`,
+  },
   ActivityGearCard: { template: '<div />' },
   ActivityGradeCard: { template: '<div />' },
   ActivityHrZones: { template: '<div />' },
@@ -62,7 +78,13 @@ const DETAIL_STUBS = {
 async function mountView(stubs: Record<string, boolean | { template: string }> = {}) {
   const wrapper = mount(ActivityDetailView, {
     global: {
-      plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]],
+      plugins: [
+        i18n,
+        [
+          VueQueryPlugin,
+          { queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
+        ],
+      ],
       stubs,
     },
   })
@@ -72,6 +94,10 @@ async function mountView(stubs: Record<string, boolean | { template: string }> =
 
 describe('ActivityDetailView', () => {
   beforeEach(() => {
+    route.query = {}
+    vi.clearAllMocks()
+    vi.mocked(inheritedRideView).mockReturnValue(null)
+    vi.mocked(registerBackHandler).mockReturnValue(() => {})
     currentUser.current = null
     window.env = undefined
     window.velotraceDesktop = undefined
@@ -79,6 +105,7 @@ describe('ActivityDetailView', () => {
   })
 
   afterEach(() => {
+    window.history.replaceState(null, '')
     window.env = undefined
     window.velotraceDesktop = undefined
     vi.unstubAllGlobals()
@@ -96,7 +123,7 @@ describe('ActivityDetailView', () => {
     },
   )
 
-  it('separates overview and analysis, and reuses the map when leaving replay', async () => {
+  async function mountRideWithRoute(track: 'ready' | 'empty' | 'failed' | Promise<void> = 'ready') {
     const id = activityUuid(22)
     route.params = { id }
     currentUser.current = { id: userUuid(7) }
@@ -117,7 +144,9 @@ describe('ActivityDetailView', () => {
           sets: { items: [], next: null },
           workout_steps: { items: [], next: null },
         }
-      if (path.startsWith(`/activities/${id}/streams`))
+      if (track !== 'empty' && path.startsWith(`/activities/${id}/streams`)) {
+        if (track === 'failed') throw new Error('Failed to load track')
+        if (track instanceof Promise) await track
         return {
           items: [
             {
@@ -132,9 +161,197 @@ describe('ActivityDetailView', () => {
           ],
           next: null,
         }
+      }
       return { items: [], next: null }
     })
-    const wrapper = await mountView(DETAIL_STUBS)
+    return mountView(DETAIL_STUBS)
+  }
+
+  it('reserves the map slot during a direct visit while the track is loading', async () => {
+    let loaded!: () => void
+    const streams = new Promise<void>((resolve) => {
+      loaded = resolve
+    })
+    const wrapper = await mountRideWithRoute(streams)
+    expect(wrapper.find('[aria-busy=true]').exists()).toBe(true)
+    expect(wrapper.find('.ride-gallery').exists()).toBe(false)
+    expect(wrapper.find('.route-preview').exists()).toBe(false)
+    loaded()
+    await flushPromises()
+    expect(wrapper.find('[aria-busy=true]').exists()).toBe(false)
+    expect(wrapper.find('.ride-gallery').exists()).toBe(true)
+    expect(wrapper.find('.metrics').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('keeps a card preview in the map slot until the route has rendered', async () => {
+    window.history.replaceState({ rideCard: { id: activityUuid(22), owner: userUuid(7) } }, '')
+    let loaded!: () => void
+    const streams = new Promise<void>((resolve) => {
+      loaded = resolve
+    })
+    const wrapper = await mountRideWithRoute(streams)
+    expect(wrapper.find('.route-preview').exists()).toBe(true)
+    expect(wrapper.find('.ride-gallery').exists()).toBe(false)
+    loaded()
+    await flushPromises()
+    expect(wrapper.find('.route-preview').exists()).toBe(true)
+    wrapper.getComponent(DETAIL_STUBS.ActivityGallery).vm.$emit('routeReady')
+    await flushPromises()
+    expect(wrapper.find('.route-preview').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('exits replay and keeps the metrics if the map module fails', async () => {
+    route.query = { replay: '1' }
+    const wrapper = await mountRideWithRoute()
+    try {
+      expect(document.querySelector('[role=dialog] .ride-gallery')).not.toBeNull()
+      wrapper.getComponent(DETAIL_STUBS.ActivityGallery).vm.$emit('mapLoadError')
+      await flushPromises()
+      expect(document.querySelector('[role=dialog] .ride-gallery')).toBeNull()
+      expect(wrapper.find('.ride-gallery').exists()).toBe(true)
+      expect(wrapper.find('.metrics').exists()).toBe(true)
+      expect(wrapper.find('button[aria-haspopup=dialog]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it.each([
+    { id: activityUuid(23), owner: userUuid(7) },
+    { id: activityUuid(22), owner: userUuid(8) },
+  ])('ignores an unrelated card on a detail entry with %o', async (rideCard) => {
+    window.history.replaceState({ rideCard }, '')
+    const wrapper = await mountRideWithRoute()
+    expect(wrapper.find('.route-preview').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each(['empty', 'failed'] as const)('drops the preview on %s streams', async (state) => {
+    window.history.replaceState({ rideCard: { id: activityUuid(22), owner: userUuid(7) } }, '')
+    const wrapper = await mountRideWithRoute(state)
+    expect(wrapper.find('.route-preview').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each(['close', 'escape', 'native'])(
+    'plays a ride from the heatmap once its track loads and returns directly on %s',
+    async (action) => {
+      route.query = { replay: '1' }
+      vi.mocked(inheritedRideView).mockReturnValue({
+        center: [121.47, 31.23],
+        zoom: 13,
+        bearing: 22,
+        pitch: 52,
+        terrain: false,
+        basemap: 'dark',
+        elevation: true,
+        relief: 3,
+      })
+      const wrapper = await mountRideWithRoute()
+      try {
+        const map = document.querySelector('[role=dialog] .ride-gallery')
+        expect(map?.getAttribute('replay')).toBe('true')
+        if (action === 'close') {
+          const label = i18n.global.t('activities.rideView.exit')
+          document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click()
+        } else if (action === 'escape') {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+        } else {
+          const calls = vi.mocked(registerBackHandler).mock.calls
+          calls[calls.length - 1]![0]()
+        }
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+        expect(router.back).toHaveBeenCalledOnce()
+        expect(router.replace).not.toHaveBeenCalled()
+      } finally {
+        wrapper.unmount()
+      }
+    },
+  )
+
+  it('closes a direct replay link on the same detail without navigating back', async () => {
+    route.query = { replay: '1', source: 'direct' }
+    const wrapper = await mountRideWithRoute()
+    try {
+      expect(document.querySelector('[role=dialog] .ride-gallery')).not.toBeNull()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flushPromises()
+      expect(document.querySelector('[role=dialog]')).toBeNull()
+      expect(router.back).not.toHaveBeenCalled()
+      expect(router.replace).toHaveBeenCalledWith(
+        expect.objectContaining({ query: { source: 'direct' } }),
+      )
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps the loading state while replay waits for the track without flashing the detail', async () => {
+    let finish!: () => void
+    const track = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    route.query = { replay: '1' }
+    const wrapper = await mountRideWithRoute(track)
+    try {
+      expect(wrapper.find('[aria-busy=true]').exists()).toBe(true)
+      expect(wrapper.find('.metrics').exists()).toBe(false)
+      expect(document.querySelector('[role=dialog]')).toBeNull()
+      finish()
+      await flushPromises()
+      expect(document.querySelector('[role=dialog] .ride-gallery')).not.toBeNull()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it.each(['empty', 'failed'] as const)('skips replay if the GPS stream is %s', async (state) => {
+    route.query = { replay: '1' }
+    const wrapper = await mountRideWithRoute(state)
+    expect(document.querySelector('[role=dialog]')).toBeNull()
+    expect(wrapper.find('.metrics').exists()).toBe(true)
+    expect(router.back).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('expands the same map without playback and dismisses nested overlays first', async () => {
+    const wrapper = await mountRideWithRoute()
+    const map = wrapper.get('.ride-gallery').element
+    await wrapper.get('.expand').trigger('click')
+    expect(document.querySelector('[role=dialog] .ride-gallery')).toBe(map)
+    expect(map.getAttribute('expanded')).toBe('true')
+    expect(map.getAttribute('replay')).toBe('false')
+    const overlay = document.createElement('div')
+    overlay.dataset.state = 'open'
+    document.body.appendChild(overlay)
+    for (const role of ['dialog', 'alertdialog', 'menu']) {
+      overlay.setAttribute('role', role)
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flushPromises()
+      expect(map.getAttribute('expanded')).toBe('true')
+    }
+    overlay.remove()
+    const restore = i18n.global.t('activities.heatmap.restoreMap')
+    document.querySelector<HTMLButtonElement>(`button[aria-label="${restore}"]`)!.click()
+    await flushPromises()
+    expect(wrapper.get('.ride-gallery').element).toBe(map)
+    expect(map.getAttribute('expanded')).toBe('false')
+    await wrapper.get('.play').trigger('click')
+    expect(document.querySelector('[role=dialog] .ride-gallery')).toBe(map)
+    expect(map.getAttribute('replay')).toBe('true')
+    expect(map.getAttribute('expanded')).toBe('true')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.get('.ride-gallery').element).toBe(map)
+    expect(map.getAttribute('expanded')).toBe('false')
+    expect(map.getAttribute('replay')).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('separates overview and analysis, and reuses the map when leaving replay', async () => {
+    const wrapper = await mountRideWithRoute()
     expect(wrapper.find('.metrics').exists()).toBe(true)
     expect(wrapper.find('.analysis').exists()).toBe(false)
     const map = wrapper.get('.ride-gallery').element

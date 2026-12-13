@@ -5,7 +5,7 @@ import type {
   Map as LibreMap,
 } from 'maplibre-gl'
 import { compileMapProgram } from '../mapProgram'
-import { heatRgb } from './heatColor'
+import { elevationPalette, heatFloor, heatPalette, paletteSteps } from './heatColor'
 import { localMatrix, project, type GlobeProjection, type Scene, type Vertex } from './geometry'
 
 /**
@@ -42,8 +42,8 @@ export function watchTerrain(map: LibreMap, onReady: () => void) {
   }
 }
 
-// Each pair shares the same plan position. A vertical triangle strip forms the
-// wall. The two edge passes widen the projected crest and foot in CSS pixels.
+// A vertical triangle strip forms the wall. Resolve its front surface before
+// blending it, then widen the projected crest in CSS pixels.
 const vertexShader = `#version 300 es
 layout(location=0) in vec4 pos;
 layout(location=1) in vec4 tangent;
@@ -65,14 +65,14 @@ vec3 onSphere(vec3 local) {
 uniform float heightScale;
 uniform int tipPair;
 uniform vec4 tipPosition;
+uniform float tipLevel;
 uniform vec3 trail;
-out float trailProgress;
+flat out vec4 endpoints;
 uniform highp int pass;
 uniform vec2 viewport;
 uniform float edgeWidth;
 out float side;
-out vec3 tint;
-out float light;
+out float level;
 flat out vec4 segment;
 out vec2 screenPosition;
 vec4 projectEdge(vec4 edge, float t, vec3 local, vec3 point) {
@@ -89,16 +89,16 @@ vec2 direction(vec4 stepDir, vec4 clip) {
 }
 void main() {
   int pair=gl_VertexID/2;
-  side=heat ? float(gl_VertexID%2)*2.-1. : attr.w;
-  // Only the current continuous strip contributes. Interpolate signed distance
-  // before clamping so a sparse segment can carry a much shorter trail.
-  trailProgress=0.;
-  if(heat && pass==2 && pair<=tipPair && pair>=int(trail.x)) {
-    float behind=pair==tipPair ? 0. : trail.y-attr.w;
-    trailProgress=1.-behind/max(trail.z,.001);
+  side=float(gl_VertexID%2)*2.-1.;
+  level=pair==tipPair ? tipLevel : attr.x;
+  // Use the actual segment endpoints, not the extruded caps, for both colour
+  // and travel. A sparse segment can carry a much shorter trail.
+  endpoints=vec4(attr.y,level,0.,0.);
+  if(heat && pass==2 && pair<=tipPair && pair>int(trail.x)) {
+    vec2 distanceM=vec2(attr.z,pair==tipPair ? trail.y : attr.w);
+    endpoints.zw=1.-(trail.y-distanceM)/max(trail.z,.001);
   }
-  tint=attr.rgb;
-  float t=pass==0?0.0:pass==1?(side+1.0)*0.5:1.0;
+  float t=pass==2?1.:(side+1.)*.5;
   vec4 p=pair==tipPair?tipPosition:pos;
   vec3 local=vec3(p.xy,mix(p.z,p.w,t*heightScale));
   vec4 clip=matrix*vec4(local,1.);
@@ -109,89 +109,104 @@ void main() {
     horizon=dot(plane,vec4(point,1.));
     clip=mix(clip,globeMatrix*vec4(point,1.),globeMix);
   }
+  if(pass!=2) {
+    gl_Position=clip;
+    return;
+  }
   // Project the actual previous point on the globe, including a moving tip.
-  vec4 edge=heat ? -projectEdge(pos-p-tangent,t,local,point)
-                 : projectEdge(tangent,t,local,point);
+  vec4 edge=-projectEdge(pos-p-tangent,t,local,point);
   vec2 incoming=direction(edge,clip);
-  vec2 dir=incoming;
-  float width=edgeWidth;
-  segment=vec4(0.);
-  if(heat) {
-    // Both triangles of a segment end on the same vertex pair. Its incoming
-    // edge supplies the true centre line even if a wide strip folds at a bend.
-    vec4 prev=clip-edge;
-    segment=vec4(prev.xy/prev.w,clip.xy/clip.w)*viewport.xyxy*.5;
-    // Bisect the two projected edges. Limit the miter at hairpins and never
-    // use the unseen next turn to steer the advancing tip.
-    vec2 next=pair==tipPair?incoming:direction(projectEdge(outgoing,t,local,point),clip);
-    vec2 sum=incoming+next;
-    float len=length(sum);
-    dir=len>.05?sum/len:incoming;
-    width/=max(.72,len*.5);
-  }
+  // Both triangles end on the same vertex pair. Measure coverage from that
+  // segment, even when the projected strip folds back at a switchback.
+  vec4 prev=clip-edge;
+  segment=vec4(prev.xy/prev.w,clip.xy/clip.w)*viewport.xyxy*.5;
+  vec2 next=pair==tipPair?incoming:direction(projectEdge(outgoing,t,local,point),clip);
+  bool start=all(equal(tangent,vec4(0.)));
+  bool end=pair==tipPair || all(equal(outgoing,vec4(0.)));
+  if(start) incoming=next;
+  if(end) next=incoming;
+  vec2 sum=incoming+next;
+  float len=length(sum);
+  vec2 dir=len>.05?sum/len:incoming;
+  // Beyond 5.5 CSS pixels the widest halo contributes less than one colour step.
+  float width=min(edgeWidth,11.)/max(.72,len*.5);
   vec2 normal=vec2(-dir.y,dir.x);
-  light=.66+.34*abs(normal.y);
-  if(pass!=1) {
-    clip.xy+=normal*side*width/viewport*clip.w;
-    clip.z-=0.00001*clip.w;
-  }
+  // The distance test rounds the projected caps without joining GPS gaps.
+  float cap=start ? -1. : end ? 1. : 0.;
+  float diameter=pair==tipPair ? 7. : 4.;
+  clip.xy+=(normal*side*width+dir*cap*diameter)/viewport*clip.w;
+  clip.z-=0.00001*clip.w;
   screenPosition=clip.xy*viewport*.5;
   gl_Position=clip;
 }`
 const fragmentShader = `#version 300 es
 precision highp float;
 in float side;
-in float trailProgress;
-in vec3 tint;
-in float light;
+flat in vec4 endpoints;
+in float level;
 in float horizon;
 flat in vec4 segment;
 in vec2 screenPosition;
 uniform float edgeWidth;
 uniform highp int pass;
-uniform bool heat;
+const int steps=${paletteSteps};
+uniform vec3 palette[steps+1];
 uniform float opacity;
 uniform float layerAlpha;
+uniform float heatSpread;
 out vec4 color;
 void main(){
   if(horizon<0.) discard;
-  vec3 ink;
-  if(heat) {
-    ink=tint;
-  } else {
-    float level=tint.r;
-    ink=mix(vec3(.04,.75,.79),vec3(.44,1.,.63),smoothstep(.0,.52,level));
-    ink=mix(ink,vec3(1.,.82,.33),smoothstep(.5,.99,level));
+  if(pass==0){
+    color=vec4(0.);
+    return;
   }
-  float d=abs(side);
-  if(heat && pass!=1){
+  float position=level;
+  float trailProgress=0.;
+  float px=0.;
+  float overhang=0.;
+  if(pass==2){
     vec2 ab=segment.zw-segment.xy;
     vec2 ap=screenPosition*gl_FragCoord.w-segment.xy;
-    float u=clamp(dot(ap,ab)/max(dot(ab,ab),.000001),0.,1.);
-    d=2.*length(ap-u*ab)/edgeWidth;
+    float len=max(length(ab),.0001);
+    vec2 axis=ab/len;
+    float along=dot(ap,axis);
+    float nearest=clamp(along,0.,len);
+    float u=nearest/len;
+    position=mix(endpoints.x,endpoints.y,u);
+    trailProgress=mix(endpoints.z,endpoints.w,u);
+    overhang=abs(along-nearest);
+    px=length(ap-nearest*axis);
   }
+  float index=clamp(position,0.,1.)*float(steps);
+  int i=min(int(index),steps-1);
+  vec3 ink=mix(palette[i],palette[i+1],index-float(i));
+  // Undo the normalization in heatLevel. Keep the correction continuous
+  // through joins and bounded where many rides share just one sidewall.
+  float repeats=min(4.,position*heatSpread);
   float alpha;
-  if(pass==0){
-    alpha=.60*exp(-6.*d*d);
-    ink=mix(vec3(.0),ink,.64*exp(-160.*d*d));
-  }else if(pass==1){
-    float t=(side+1.)*.5;
-    alpha=.26+.57*t;
-    ink*=light*(.36+.72*pow(t,1.4));
+  if(pass==1){
+    float t=clamp((side+1.)*.5,0.,1.);
+    alpha=.66*t*t*(2.-t)/(1.+.09*repeats);
   }else{
-    float core=1.-smoothstep(.09,.19,d);
-    alpha=core+(1.-core)*.52*exp(-6.*d*d);
-    ink=mix(ink,vec3(1.),.69*(1.-smoothstep(.0,.145,d)));
+    float detail=(edgeWidth-8.)/12.;
+    float radius=mix(.8,1.12,detail);
+    float core=1.-smoothstep(radius-.62,radius+.62,px);
+    // Tiny back-to-back turns can project many outer triangles onto one
+    // pixel. Confine the halo to the segment while preserving its solid edge.
+    float halo=mix(.10,.17,detail)*exp(-mix(.42,.19,detail)*px*px);
+    halo*=(1.-smoothstep(0.,1.25,overhang))/(1.+repeats);
+    alpha=mix(halo,.96/(1.+.05*repeats),core);
+    ink=mix(ink,vec3(1.),.10*exp(-1.8*px*px)/(1.+.18*repeats));
   }
   color=vec4(ink*alpha,alpha);
   if(trailProgress>0.) {
     float t=smoothstep(0.,1.,trailProgress);
-    float px=d*edgeWidth*.5;
-    float radius=.3+2.4*t;
+    float radius=.4+2.1*t;
     float core=1.-smoothstep(radius-.45,radius+.45,px);
-    float halo=exp(-.22*px*px)*(1.-smoothstep(.7,1.,d));
-    vec3 mint=mix(vec3(.10,.98,.72),vec3(1.),t*(1.-smoothstep(0.,radius*.62,px)));
-    color=mix(color,vec4(mint,1.),t*(core+.42*halo*(1.-core)));
+    float halo=exp(-.22*px*px)*(1.-smoothstep(0.,1.25,overhang));
+    vec3 mint=mix(vec3(.10,.98,.72),vec3(1.),smoothstep(.78,1.,trailProgress));
+    color=mix(color,vec4(mint,1.),t*mix(.28*halo,1.,core));
   }
   // Apply the same opacity to the premultiplied crest and its moving trail.
   color*=opacity*layerAlpha;
@@ -203,6 +218,7 @@ export class RibbonLayer implements CustomLayerInterface {
   readonly renderingMode = '3d'
   heightScale = 1
   private factor?: number
+  private heatSpread = 0
   private layerAlpha = 1
   private selected = new Set<string>()
   private highlight: readonly [number, number] | null = null
@@ -223,15 +239,19 @@ export class RibbonLayer implements CustomLayerInterface {
   ) {}
 
   /** Update GPU uniforms without resampling rides, terrain or the vertex buffer. */
-  setHeatStyle(factor: number, selectedIds: readonly string[], opacity = 1) {
+  setHeatStyle(factor: number, selectedIds: readonly string[], maxCount: number, opacity = 1) {
+    const visibleMax = selectedIds.length ? Math.min(maxCount, selectedIds.length) : maxCount
+    const spread = Math.sqrt(visibleMax) - 1
     if (
       factor === this.factor &&
+      spread === this.heatSpread &&
       opacity === this.layerAlpha &&
       selectedIds.length === this.selected.size &&
       selectedIds.every((id) => this.selected.has(id))
     )
       return
     this.factor = factor
+    this.heatSpread = spread
     this.layerAlpha = opacity
     this.selected = new Set(selectedIds)
     this.map.triggerRepaint()
@@ -271,6 +291,7 @@ export class RibbonLayer implements CustomLayerInterface {
             y: mix(a.y, b.y),
             ground: mix(a.ground, b.ground),
             top: mix(a.top, b.top),
+            level: mix(a.level, b.level),
           },
         }
       }
@@ -340,61 +361,58 @@ export class RibbonLayer implements CustomLayerInterface {
     this.dirty = true
   }
 
+  private palettePosition(level: number) {
+    return this.heat ? (level - heatFloor) / (1 - heatFloor) : level
+  }
+
   private upload(gl: WebGL2RenderingContext) {
-    const stride = this.heat ? 16 : 12
+    const stride = 16
+    gl.uniform3fv(
+      gl.getUniformLocation(this.program, 'palette[0]'),
+      this.heat ? heatPalette : elevationPalette,
+    )
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
     for (let i = 0; i < stride / 4; i++) {
       gl.enableVertexAttribArray(i)
       gl.vertexAttribPointer(i, 4, gl.FLOAT, false, stride * 4, i * 16)
     }
-    if (!this.heat) gl.disableVertexAttribArray(3)
     const data = new Float32Array(
       this.scene.paths.reduce((n, path) => n + path.length * 2 * stride, 0),
     )
     let offset = 0
     for (const path of this.scene.paths) {
       const last = path.length - 1
-      const closed = last > 1 && path[0]!.x === path[last]!.x && path[0]!.y === path[last]!.y
-      // Elevation keeps its longer lighting tangent. Heat needs the immediate
-      // neighbours to join the edges in screen space, including a closed loop.
-      const windowM = this.scene.span * 0.013
-      let left = 0
-      let right = 0
+      const first = path[0]!
+      const final = path[last]!
+      const closed =
+        last > 1 &&
+        first.x === final.x &&
+        first.y === final.y &&
+        first.top === final.top &&
+        first.ground === final.ground
       path.forEach((p, i) => {
-        if (this.heat) {
-          left = i > 0 ? i - 1 : closed ? last - 1 : 0
-          right = i < last ? i + 1 : closed ? 1 : last
-        } else {
-          while (left + 1 < i && p.distanceM - path[left + 1]!.distanceM >= windowM) left++
-          while (right < last && path[right]!.distanceM - p.distanceM < windowM) right++
-        }
-        const a = path[left]!
-        const b = path[right]!
-        const end = this.heat && left !== i ? p : b
-        const start = right === i ? a : p
-        // Heat colors interpolate along the strip. Elevation keeps its original shader ramp.
-        const tint = this.heat ? heatRgb(p.level) : null
+        const a = path[i > 0 ? i - 1 : closed ? last - 1 : 0]!
+        const b = path[i < last ? i + 1 : closed ? 1 : last]!
+        const level = this.palettePosition(p.level)
+        const previous = this.palettePosition(a.level)
         for (let side = -1; side <= 1; side += 2) {
           data[offset++] = p.x
           data[offset++] = p.y
           data[offset++] = p.ground
           data[offset++] = p.top
-          data[offset++] = end.x - a.x
-          data[offset++] = end.y - a.y
-          data[offset++] = end.ground - a.ground
-          data[offset++] = end.top - a.top
-          data[offset++] = tint ? tint[0] / 255 : p.level
-          data[offset++] = tint ? tint[1] / 255 : 0
-          data[offset++] = tint ? tint[2] / 255 : 0
-          // Paired heat vertices get their side from gl_VertexID. Keep metres local
-          // to the strip so float precision is independent of previous rides.
-          data[offset++] = this.heat ? p.distanceM - path[0]!.distanceM : side
-          if (this.heat) {
-            data[offset++] = b.x - start.x
-            data[offset++] = b.y - start.y
-            data[offset++] = b.ground - start.ground
-            data[offset++] = b.top - start.top
-          }
+          data[offset++] = p.x - a.x
+          data[offset++] = p.y - a.y
+          data[offset++] = p.ground - a.ground
+          data[offset++] = p.top - a.top
+          data[offset++] = level
+          data[offset++] = previous
+          // Metres stay local to each strip to preserve precision during replay.
+          data[offset++] = a.distanceM - first.distanceM
+          data[offset++] = p.distanceM - first.distanceM
+          data[offset++] = b.x - p.x
+          data[offset++] = b.y - p.y
+          data[offset++] = b.ground - p.ground
+          data[offset++] = b.top - p.top
         }
       })
     }
@@ -417,17 +435,19 @@ export class RibbonLayer implements CustomLayerInterface {
       gl.uniform4fv(loc('plane'), new Float32Array(data.clippingPlane))
       gl.uniform3f(loc('origin'), origin.x, origin.y, origin.scale)
     }
-    // Narrow the glow over dense networks. Keep the original width on individual rides.
-    let edgeWidth = 20
+    // Ease both contours through the city scale. Only heat has a screen-space
+    // height limit: elevation must stay aligned with the projected samples.
+    const zoom = this.map.getZoom()
+    const t = Math.min(1, Math.max(0, (zoom - 8) / 4))
+    const detail = t * t * (3 - 2 * t)
+    const edgeWidth = this.heat ? 8 + 12 * detail : 11 + 7 * detail
     if (this.factor !== undefined) {
-      const zoom = this.map.getZoom()
-      edgeWidth = Math.min(20, Math.max(8, 8 + (zoom - 8) * 3))
       const pixels = this.scene.span * this.scene.origin.scale * 512 * 2 ** zoom
       const maxHeight = 16 + 2 * edgeWidth
-      const detail = Math.min(1, Math.max(0, (zoom - 8) / 4))
-      const scale = 0.85 + 0.15 * detail * detail * (3 - 2 * detail)
+      const scale = 0.85 + 0.15 * detail
       this.heightScale = this.factor * scale * Math.min(1, maxHeight / (pixels * 0.154))
     }
+    gl.uniform1f(loc('heatSpread'), this.heatSpread)
     gl.uniform1f(loc('edgeWidth'), edgeWidth)
     gl.uniform1f(loc('heightScale'), this.heightScale)
     gl.uniformMatrix4fv(loc('matrix'), false, this.matrix)
@@ -447,22 +467,27 @@ export class RibbonLayer implements CustomLayerInterface {
         if (strip === path) break
         tipPair += strip.length
       }
+      gl.uniform1f(loc('tipLevel'), this.palettePosition(point.level))
       gl.uniform4f(loc('tipPosition'), point.x, point.y, point.ground, point.top)
       const first = path[0]!.distanceM
       const length = path[path.length - 1]!.distanceM - first
-      const tail = length * replayTrailFraction(length * origin.scale, this.map.getZoom())
+      const tail = length * replayTrailFraction(length * origin.scale, zoom)
       gl.uniform3f(loc('trail'), tipPair - end, point.distanceM - first, tail)
     }
     gl.uniform1i(loc('tipPair'), tipPair)
     const opacity = loc('opacity')
     gl.uniform1f(loc('layerAlpha'), this.layerAlpha)
     for (const pass of [0, 1, 2]) {
+      // Resolve the front wall first so near-coincident rides don't build up
+      // dark bands whose opacity depends on their drawing order.
+      const depthOnly = pass === 0
+      gl.colorMask(!depthOnly, !depthOnly, !depthOnly, !depthOnly)
+      gl.depthMask(depthOnly)
       gl.uniform1i(loc('pass'), pass)
       let start = 0
       const draw = (from: number, to: number, dimmed: boolean) => {
-        if (from >= to) return
-        gl.uniform1f(opacity, dimmed ? 0.16 : 1)
-        gl.depthMask(pass === 1 && !dimmed)
+        if (from >= to || (depthOnly && dimmed)) return
+        if (!depthOnly) gl.uniform1f(opacity, dimmed ? 0.16 : 1)
         gl.drawArrays(gl.TRIANGLE_STRIP, start + from * 2, (to - from + 1) * 2)
       }
       for (const path of this.scene.paths) {

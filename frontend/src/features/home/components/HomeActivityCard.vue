@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { Globe, Lock, Users, type LucideIcon } from '@lucide/vue'
 
 import type {
@@ -21,6 +21,7 @@ import ActivityGallery from '@/features/activities/components/ActivityGallery.vu
 import ActivityRoutePreview from '@/features/activities/components/ActivityRoutePreview.vue'
 import { INTEGRATION_LOGOS } from '@/constants/integrationLogos'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useActivityOwnerQuery } from '@/features/activities/composables/useActivityDetail'
 import { useRoutePreviewQuery } from '@/features/heatmap/composables/useHeatmapQuery'
 import { formatZonedDateTime } from '@/utils/datetime'
@@ -139,12 +140,68 @@ const showTypeBadge = computed(() => presentation.value.badge !== 'cycling')
 const canSeeMap = computed(
   () => isOwner.value && canViewField(props.activity, 'hideMap', props.currentUserId),
 )
-const routePreviewQuery = useRoutePreviewQuery(() => props.activity.id, canSeeMap)
+// Fetch roughly a screen ahead, then stop observing. Cached tracks still render
+// immediately on back navigation, before the browser restores the scroll offset.
+const overview = useTemplateRef<HTMLElement>('overview')
+const nearFeedViewport = ref(typeof IntersectionObserver === 'undefined')
+useInfiniteScroll(
+  computed(() => (canSeeMap.value && !nearFeedViewport.value ? overview.value : null)),
+  () => {
+    nearFeedViewport.value = true
+  },
+  { rootMargin: '1080px 0px' },
+)
+const routePreviewQuery = useRoutePreviewQuery(
+  () => props.activity.id,
+  () => canSeeMap.value && nearFeedViewport.value,
+)
 const hasRoutePreview = computed(
   () => canSeeMap.value && (routePreviewQuery.data.value?.length ?? 0) >= 2,
 )
 
-const activityRoute = computed(() => ({ name: 'activity', params: { id: props.activity.id } }))
+const emit = defineEmits<{ openRide: [event: MouseEvent] }>()
+const router = useRouter()
+const opening = ref(false)
+const activityRoute = computed(() => ({
+  name: 'activity',
+  params: { id: props.activity.id },
+  // Only the existing, owner-visible preview can stand in for the live map.
+  state: hasRoutePreview.value
+    ? { rideCard: { id: props.activity.id, owner: props.currentUserId } }
+    : undefined,
+}))
+
+async function openRide(event: MouseEvent) {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.shiftKey
+  )
+    return
+  emit('openRide', event)
+  if (
+    !hasRoutePreview.value ||
+    !document.startViewTransition ||
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  )
+    return
+
+  // RouterLink's built-in transition starts the push before taking the old
+  // snapshot. A cached detail route can then replace the card in both frames.
+  event.preventDefault()
+  const destination = activityRoute.value
+  opening.value = true
+  try {
+    await document.startViewTransition(async () => {
+      await router.push(destination)
+    }).finished
+  } finally {
+    opening.value = false
+  }
+}
 
 /** Route to the activity owner's profile, when their user id is known. */
 const ownerRoute = computed(() =>
@@ -155,6 +212,7 @@ const ownerRoute = computed(() =>
 <template>
   <Card
     as="article"
+    :data-ride-id="activity.id"
     padding="none"
     :class="
       cn(
@@ -164,12 +222,15 @@ const ownerRoute = computed(() =>
     "
   >
     <div
+      ref="overview"
       class="ride-overview relative isolate grid min-w-0 grid-cols-1"
       :class="{ mapped: hasRoutePreview }"
     >
       <ActivityRoutePreview
         v-if="hasRoutePreview"
         :activity-id="activity.id"
+        :opening="opening"
+        :style="opening ? { viewTransitionName: 'ride-map' } : undefined"
         class="ride-map absolute inset-y-0 end-0 -z-10 w-3/5"
       />
       <div class="row-start-1 flex min-w-0 items-start gap-2 px-3 pt-3 @lg:px-4 @lg:pt-4">
@@ -194,7 +255,9 @@ const ownerRoute = computed(() =>
             >
           </p>
           <RouterLink
+            data-ride-link
             :to="activityRoute"
+            @click.capture="openRide"
             :title="activity.name"
             class="line-clamp-2 wrap-anywhere transition-colors after:absolute after:inset-0 hover:text-primary focus-visible:outline-none"
             :class="featured ? 'text-page-title' : 'text-card-heading'"
@@ -302,6 +365,7 @@ const ownerRoute = computed(() =>
     </div>
     <HomeActivityNote
       v-if="activity.description?.trim()"
+      :activity-id="activity.id"
       :key="activity.description"
       :source="activity.description"
       class="mx-3 mb-3 @lg:mx-4 @lg:mb-4"
@@ -318,6 +382,15 @@ const ownerRoute = computed(() =>
 
 <style scoped>
 @reference "../../../assets/main.css";
+@media (prefers-reduced-motion: no-preference) {
+  .ride-overview {
+    transition: scale 140ms ease-out;
+  }
+  .ride-overview:has([data-ride-link]:active) {
+    scale: 0.99;
+    transition-duration: 60ms;
+  }
+}
 .ride-map {
   mask-image: linear-gradient(to bottom, black 80%, transparent);
 }

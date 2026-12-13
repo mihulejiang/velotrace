@@ -85,23 +85,94 @@ function blendJoin(left: Vertex[], right: Vertex[], radiusM: number) {
   }
 }
 
+// A clipped join can be much narrower than a heat cell. Average the missing
+// width along the path, weighting by metres rather than by GPS sample density.
+function smoothShortRuns(path: Vertex[], edges: number[], width: number, closed: boolean) {
+  const length = path[path.length - 1]!.distanceM - path[0]!.distanceM
+  const radius = Math.min(width, length) / 2
+  if (radius <= 0) return
+
+  // Both edges of the window move forward. Integrate the linear segments once
+  // per edge, wrapping a loop or extending the first/last level of an open path.
+  function cursor() {
+    let i = 0
+    let area = 0
+    let offset = closed ? -length : 0
+    return (distance: number) => {
+      for (;;) {
+        const a = path[i]!
+        const b = path[i + 1]
+        const dx = distance - offset - a.distanceM
+        if (dx <= 0) return area + dx * a.level
+        if (!b) {
+          if (!closed) return area + dx * a.level
+          offset += length
+          i = 0
+          continue
+        }
+        const span = b.distanceM - a.distanceM
+        if (dx < span) return area + dx * (a.level + ((b.level - a.level) * dx) / (2 * span))
+        area += ((a.level + b.level) * span) / 2
+        i++
+      }
+    }
+  }
+  const left = cursor()
+  const right = cursor()
+  if (closed) {
+    const next = edges[0]! + length
+    edges.unshift(edges[edges.length - 1]! - length)
+    edges.push(next)
+  }
+  let edge = 0
+  const levels = new Float64Array(path.length)
+  for (let i = 0; i < path.length; i++) {
+    const { distanceM: d, level } = path[i]!
+    while (edge < edges.length && edges[edge]! < d) edge++
+    // Fade the correction out before it reaches unrelated long gradients.
+    const gap = Math.min(d - (edges[edge - 1] ?? -Infinity), (edges[edge] ?? Infinity) - d)
+    const t = Math.min(1, 2 - gap / radius)
+    levels[i] = level
+    if (t <= 0) continue
+    const average = (right(d + radius) - left(d - radius)) / (2 * radius)
+    levels[i] = level + (average - level) * t * t * (3 - 2 * t)
+  }
+  for (let i = 0; i < path.length; i++) path[i]!.level = levels[i]!
+}
+
 function joinHeatRuns(runs: Vertex[][], radiusM: number) {
   const paths: Vertex[][] = []
   let first = 0
+  const edges: number[] = []
+  let width = 0
   for (let i = 0; i < runs.length; i++) {
     const run = runs[i]!
     const end = run[run.length - 1]!
+    const start = run[0]!
+    const missing = radiusM - (end.distanceM - start.distanceM)
+    // Skip sub-pixel corrections, where area differences can lose precision.
+    if (missing > radiusM / 18) {
+      edges.push(start.distanceM, end.distanceM)
+      width = Math.max(width, missing)
+    }
     const next = runs[i + 1]?.[0]
     if (next && samePosition(end, next) && end.distanceM === next.distanceM) {
       blendJoin(run, runs[i + 1]!, radiusM)
       continue
     }
-    if (i > first && samePosition(end, runs[first]![0]!)) blendJoin(run, runs[first]!, radiusM)
+    const closed = i > first && samePosition(end, runs[first]![0]!)
+    if (closed) blendJoin(run, runs[first]!, radiusM)
     // Adjacent runs share a vertex. Keep one copy for a continuous GPU strip and tangent.
-    paths.push(
-      runs.slice(first, i + 1).flatMap((part, j) => (j === i - first ? part : part.slice(0, -1))),
-    )
+    const path = runs
+      .slice(first, i + 1)
+      .flatMap((part, j) => (j === i - first ? part : part.slice(0, -1)))
+    if (i > first && edges.length) smoothShortRuns(path, edges, width, closed)
+    // The renderer detects a shared tangent by exact equality at the seam.
+    if (closed) end.level = path[0]!.level
+    paths.push(path)
     first = i + 1
+    edges.length = 0
+    width = 0
   }
   return paths
 }

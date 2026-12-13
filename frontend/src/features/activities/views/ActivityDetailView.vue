@@ -43,6 +43,7 @@ import {
   useVeloRealmInstalled,
 } from '@/services/runtime'
 import ActivityDetailHeader from '@/features/activities/components/ActivityDetailHeader.vue'
+import ActivityRoutePreview from '@/features/activities/components/ActivityRoutePreview.vue'
 import ActivityGallery from '@/features/activities/components/ActivityGallery.vue'
 import ActivityGearCard from '@/features/activities/components/ActivityGearCard.vue'
 import ActivityGradeCard from '@/features/activities/components/ActivityGradeCard.vue'
@@ -74,6 +75,7 @@ import {
   streamMetricVisibility,
 } from '@/features/activities/utils/privacy'
 import { extractHrZones } from '@/features/activities/utils/hrZones'
+import { getBasemapPreset } from '@/features/activities/utils/map3d'
 import {
   buildStreamCharts,
   extractTrackPoints,
@@ -120,7 +122,11 @@ const activityId = computed(() => {
 const { data: activity, isLoading, isError, refetch } = useActivityQuery(activityId)
 
 const activityLoaded = computed(() => !!activity.value)
-const { data: streams } = useActivityStreamsQuery(activityId, activityLoaded)
+const {
+  data: streams,
+  isLoading: streamsLoading,
+  isError: streamsError,
+} = useActivityStreamsQuery(activityId, activityLoaded)
 const { data: laps } = useActivityLapsQuery(activityId, activityLoaded)
 
 const currentUserId = computed(() => currentUser.value?.id ?? null)
@@ -224,28 +230,64 @@ const chartSummary = computed(
 )
 
 // Leave room for the linked profile above the phone navigation, even on shorter screens.
-const mapHeight = 'h-[clamp(16rem,100svh-29rem,44svh)] lg:h-[calc(100dvh-8rem)] lg:min-h-96'
-const replay = ref(false)
+const mapHeight = 'h-[clamp(20rem,100svh-27rem,48svh)] lg:h-[calc(100dvh-8rem)] lg:min-h-96'
+type FullscreenMode = 'expanded' | 'replay'
+const fullscreenMode = ref<FullscreenMode | null>(null)
+const expanded = computed(() => fullscreenMode.value !== null)
+const replay = computed(() => fullscreenMode.value === 'replay')
+const replayLink = computed(() => route.query.replay === '1')
+const exitLabel = computed(() =>
+  replay.value ? t('activities.rideView.exit') : t('activities.heatmap.restoreMap'),
+)
 const startButton = ref<HTMLButtonElement | null>(null)
 const exitButton = ref<HTMLButtonElement | null>(null)
+let opener: HTMLElement | null = null
 const initialView = computed(() => inheritedRideView(activityId.value))
 const backLabel = computed(() =>
   initialView.value ? t('activities.rideView.heatmap') : t('activities.back'),
 )
 
+function openMap(mode: FullscreenMode) {
+  if (!expanded.value)
+    opener = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null
+  fullscreenMode.value = mode
+}
+
+let returningToMap = false
+function closeMap() {
+  if (replay.value && replayLink.value) {
+    // Only a matching, adjacent in-app heatmap entry can own the return trip.
+    if (initialView.value) {
+      if (!returningToMap) {
+        returningToMap = true
+        router.back()
+      }
+      return
+    }
+    const query = { ...route.query }
+    delete query.replay
+    void router.replace({ query, hash: route.hash })
+  }
+  fullscreenMode.value = null
+}
+
 function exitOnEscape(e: KeyboardEvent) {
   if (
     e.key === 'Escape' &&
     !e.defaultPrevented &&
-    !document.querySelector('[role="menu"][data-state="open"]')
+    !document.querySelector(
+      '[data-state="open"]:is([role="menu"],[role="dialog"],[role="alertdialog"])',
+    )
   )
-    replay.value = false
+    closeMap()
 }
 watch(
-  replay,
+  expanded,
   (open, _, onCleanup) => {
     if (!open) {
-      startButton.value?.focus({ preventScroll: true })
+      const target = opener?.isConnected ? opener : startButton.value
+      target?.focus({ preventScroll: true })
+      opener = null
       return
     }
     const root = document.getElementById('app')
@@ -253,7 +295,7 @@ watch(
     exitButton.value?.focus({ preventScroll: true })
     document.addEventListener('keydown', exitOnEscape)
     const unregister = registerBackHandler(() => {
-      replay.value = false
+      closeMap()
       return true
     })
     onCleanup(() => {
@@ -268,10 +310,23 @@ const detailTab = ref('overview')
 // Active tab when both laps and workout sets are available (v1's pill switch).
 const splitsTab = ref('laps')
 
+const routeState = ref<'pending' | 'ready' | 'failed'>('pending')
+async function revealRoute() {
+  const id = activityId.value
+  // A warm cache can paint the live track before its snapshot has finished moving.
+  if (document.activeViewTransition) await document.activeViewTransition.finished
+  if (id === activityId.value && routeState.value === 'pending') routeState.value = 'ready'
+}
+function onMapLoadError() {
+  routeState.value = 'failed'
+  fullscreenMode.value = null
+}
 watch(activityId, () => {
+  routeState.value = 'pending'
+  returningToMap = false
   selection.value = null
   activeTrackIndex.value = null
-  replay.value = false
+  fullscreenMode.value = null
   detailTab.value = 'overview'
   splitsTab.value = 'laps'
 })
@@ -292,9 +347,59 @@ const hasProfile = computed(
 /** Map + profile render as linked track charts; without them the plain stream charts remain. */
 const hasTrackAnalysis = computed(() => showMap.value && alignedTrack.value.length > 1)
 
-const canReplay = computed(() => showMap.value && chartTrack.value.points.length > 1)
-watch(canReplay, (available) => {
-  if (!available) replay.value = false
+const mapPointCount = computed(() => (showMap.value ? chartTrack.value.points.length : 0))
+const canReplay = computed(() => mapPointCount.value > 1 && routeState.value !== 'failed')
+// Only a same-owner feed visit may reuse a preview from the route cache.
+const fromCard = computed(() => {
+  const entry = window.history.state?.rideCard
+  return (
+    !!activityId.value &&
+    !!currentUserId.value &&
+    !replayLink.value &&
+    entry?.id === activityId.value &&
+    entry.owner === currentUserId.value &&
+    (!activity.value || isOwner.value)
+  )
+})
+// A direct visit receives the ride before its GPS stream. Keep the map column
+// in place until its contents are known, without delaying the rider's metrics.
+const awaitingMap = computed(
+  () =>
+    streamsLoading.value &&
+    !!activity.value &&
+    canViewField(activity.value, 'hideMap', currentUserId.value),
+)
+const loadingView = computed(
+  () => isLoading.value || ((replayLink.value || fromCard.value) && awaitingMap.value),
+)
+const mapPending = computed(() => loadingView.value || awaitingMap.value)
+const showPreview = computed(
+  () =>
+    fromCard.value &&
+    !expanded.value &&
+    !isError.value &&
+    !streamsError.value &&
+    routeState.value === 'pending' &&
+    (loadingView.value || mapPointCount.value > 0),
+)
+const requestedReplay = computed(
+  () =>
+    replayLink.value &&
+    !loadingView.value &&
+    !isError.value &&
+    !streamsError.value &&
+    canReplay.value,
+)
+watch(
+  [activityId, requestedReplay],
+  ([, requested], [, previous]) => {
+    if (requested) openMap('replay')
+    else if (previous) fullscreenMode.value = null
+  },
+  { immediate: true },
+)
+watch(mapPointCount, (count) => {
+  if (!count || (replay.value && count < 2)) fullscreenMode.value = null
 })
 
 const gradeSummary = computed(() => {
@@ -370,7 +475,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
     <div class="flex min-w-0 items-center gap-2">
       <button
         type="button"
-        class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-input px-2 text-meta text-muted-foreground hover:bg-muted hover:text-foreground"
+        class="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-input px-2 text-meta text-muted-foreground hover:bg-muted hover:text-foreground max-lg:min-h-11 max-lg:min-w-11"
         :aria-label="backLabel"
         :title="backLabel"
         @click="goBack"
@@ -387,7 +492,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
         </h1>
         <DropdownMenu>
           <DropdownMenuTrigger
-            class="inline-flex h-9 items-center gap-1.5 rounded-input border bg-card px-2.5 text-meta hover:bg-muted"
+            class="inline-flex h-9 items-center gap-1.5 rounded-input border bg-card px-2.5 text-meta hover:bg-muted max-lg:h-11"
             :aria-label="t('activities.rideView.create')"
           >
             <Palette class="size-4 max-sm:hidden" />
@@ -434,28 +539,19 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
         <button
           v-if="canReplay"
           ref="startButton"
-          class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-input bg-primary px-3 text-meta font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-input bg-primary px-3 text-meta font-medium text-primary-foreground transition-colors hover:bg-primary/90 max-lg:h-11"
           type="button"
           aria-haspopup="dialog"
-          @click="replay = true"
+          @click="openMap('replay')"
         >
           <Play class="size-3.5 fill-current" />{{ t('activities.rideView.replay') }}
         </button>
       </template>
     </div>
 
-    <div v-if="isLoading" class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_24rem]" aria-busy="true">
-      <Skeleton class="h-[45svh] w-full rounded-card lg:h-[calc(100dvh-8rem)]" />
-      <div class="flex flex-col gap-3">
-        <Skeleton class="h-20 w-full rounded-card" />
-        <Skeleton class="h-9 w-full rounded-input" />
-        <Skeleton class="h-40 w-full rounded-card" />
-      </div>
-    </div>
-
     <!-- Network error -->
     <ErrorState
-      v-else-if="isError"
+      v-if="isError"
       :title="t('activities.error.title')"
       :description="t('activities.error.description')"
     >
@@ -487,36 +583,47 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
     </Card>
 
     <div
-      v-else-if="activity && metricVisibility"
+      v-else-if="loadingView || (activity && metricVisibility)"
+      :aria-busy="mapPending || undefined"
       class="grid min-w-0 items-start gap-3"
-      :class="showMap && 'lg:grid-cols-[minmax(0,1fr)_23rem] xl:grid-cols-[minmax(0,1fr)_25rem]'"
+      :class="
+        (showMap || mapPending) &&
+        'lg:grid-cols-[minmax(0,1fr)_23rem] xl:grid-cols-[minmax(0,1fr)_25rem]'
+      "
     >
-      <div v-if="showMap" class="min-w-0 lg:sticky lg:top-[4.25rem]" :class="replay && mapHeight">
-        <Teleport to="body" :disabled="!replay">
+      <div
+        v-if="mapPending || showMap"
+        class="relative min-w-0 lg:sticky lg:top-[4.25rem]"
+        :class="expanded && mapHeight"
+        :style="fromCard && !expanded ? { viewTransitionName: 'ride-map' } : undefined"
+      >
+        <Skeleton v-if="mapPending" class="w-full rounded-card" :class="mapHeight" />
+        <Teleport v-else-if="activity" to="body" :disabled="!expanded">
           <div
             :class="
-              replay
-                ? 'ride-replay fixed inset-0 z-50 bg-background [--map-inset-left:3rem] [--map-inset-bottom:env(safe-area-inset-bottom)] [--map-inset-top:env(safe-area-inset-top)]'
+              expanded
+                ? 'ride-replay fixed inset-0 z-50 bg-background [--map-inset-left:calc(env(safe-area-inset-left)+3rem)] [--map-inset-bottom:env(safe-area-inset-bottom)] [--map-inset-top:env(safe-area-inset-top)]'
                 : 'relative [--map-inset-bottom:0.375rem]'
             "
-            :role="replay ? 'dialog' : undefined"
-            :aria-modal="replay || undefined"
-            :aria-label="replay ? activity.name : undefined"
+            :role="expanded ? 'dialog' : undefined"
+            :aria-modal="expanded || undefined"
+            :aria-label="expanded ? activity.name : undefined"
           >
             <button
               ref="exitButton"
-              v-if="replay"
+              v-if="expanded"
               type="button"
-              class="absolute top-[calc(env(safe-area-inset-top)+0.75rem)] left-3 z-20 inline-flex size-10 items-center justify-center rounded-input border bg-card/95 text-foreground hover:bg-muted"
-              :aria-label="t('activities.rideView.exit')"
-              :title="t('activities.rideView.exit')"
-              @click="replay = false"
+              class="absolute top-[calc(env(safe-area-inset-top)+0.75rem)] left-[calc(env(safe-area-inset-left)+0.75rem)] z-20 inline-flex size-10 items-center justify-center rounded-input border bg-card/95 text-foreground hover:bg-muted max-lg:size-11"
+              :aria-label="exitLabel"
+              :title="exitLabel"
+              @click="closeMap"
             >
               <Minimize2 class="size-4" />
             </button>
             <ActivityGallery
               :key="activity.id"
               v-model:active-index="activeTrackIndex"
+              :expanded="expanded"
               :replay="replay"
               :initial-view="initialView"
               :points="trackPoints"
@@ -525,13 +632,41 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
               :activity-id="activity.id"
               :is-owner="isOwner"
               :highlight-range="selection"
-              :height-class="replay ? 'h-dvh' : mapHeight"
-              :class="replay && 'rounded-none border-0'"
+              :height-class="expanded ? 'h-dvh' : mapHeight"
+              @route-ready="revealRoute"
+              @map-load-error="onMapLoadError"
+              @expand="openMap('expanded')"
+              @replay="openMap('replay')"
             />
           </div>
         </Teleport>
+        <Transition
+          leave-active-class="motion-safe:transition-opacity motion-safe:duration-200"
+          leave-to-class="opacity-0"
+        >
+          <ActivityRoutePreview
+            v-if="showPreview && activityId"
+            :key="activityId"
+            :activity-id="activityId"
+            variant="entry"
+            data-ride-preview
+            class="absolute inset-0 z-10 rounded-card"
+            :style="{
+              backgroundColor: getBasemapPreset(initialView?.basemap ?? 'dark').backgroundColor,
+            }"
+          />
+        </Transition>
       </div>
-      <div class="flex min-w-0 flex-col gap-3">
+      <div v-if="loadingView" class="flex flex-col gap-3">
+        <Skeleton class="h-20 w-full rounded-card" />
+        <Skeleton class="h-9 w-full rounded-input" />
+        <Skeleton class="h-40 w-full rounded-card" />
+      </div>
+      <div
+        v-else-if="activity && metricVisibility"
+        class="flex min-w-0 flex-col gap-3"
+        :class="fromCard && 'ride-data'"
+      >
         <Card padding="sm">
           <ActivityDetailHeader
             :activity="activity"
@@ -542,7 +677,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
         </Card>
         <ActivityPrivacyAlerts :activity="activity" :current-user-id="currentUserId" />
         <ActivityGallery
-          v-if="!showMap"
+          v-if="!showMap && !mapPending"
           :points="[]"
           :activity-id="activity.id"
           :is-owner="isOwner"
@@ -695,5 +830,53 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
 <style scoped>
 :global(html:has(.ride-replay)) {
   overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ride-data {
+    animation: ride-data-in 180ms 120ms ease-out backwards;
+  }
+}
+@keyframes ride-data-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+</style>
+
+<style>
+/* The map and track move independently. Do not cross-fade feed text over
+   the incoming detail page while its own metrics are appearing. */
+:root:has([data-ride-preview])::view-transition-old(root) {
+  display: none;
+}
+:root:has([data-ride-preview])::view-transition-new(root) {
+  animation: none;
+}
+::view-transition-group(ride-map),
+::view-transition-group(ride-track) {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+::view-transition-group(ride-track) {
+  z-index: 1;
+}
+::view-transition-old(ride-track) {
+  display: none;
+}
+::view-transition-new(ride-track) {
+  animation: none;
+  height: 100%;
+}
+::view-transition-image-pair(ride-map) {
+  overflow: clip;
+  border-radius: var(--radius-card);
+}
+::view-transition-old(ride-map),
+::view-transition-new(ride-map) {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
 }
 </style>

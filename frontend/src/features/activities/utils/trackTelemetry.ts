@@ -62,7 +62,7 @@ export interface PowerZoneBucket {
 /** Legend metadata rendered beside the map for the active colour mode. */
 export interface ColorLegend {
   mode: TrackColorMode
-  stops: readonly { color: string; label: string }[]
+  stops: readonly ({ color: string; label: string } | { color: string; value: number })[]
 }
 
 const POWER_ZONE_SPEC: ReadonlyArray<{
@@ -985,17 +985,6 @@ export function buildColoredTrackGeoJson(
     }
   }
 
-  const unitSuffix =
-    mode === 'elevation'
-      ? 'm'
-      : mode === 'speed'
-        ? 'km/h'
-        : mode === 'hr'
-          ? 'bpm'
-          : mode === 'power'
-            ? 'W'
-            : '%'
-
   const legend: ColorLegend =
     mode === 'grade'
       ? {
@@ -1012,10 +1001,11 @@ export function buildColoredTrackGeoJson(
       : {
           mode,
           stops: [
-            { color: '#06b6d4', label: `${Math.round(minVal)} ${unitSuffix}` },
-            { color: '#22c55e', label: `${Math.round(minVal + span * 0.35)}` },
-            { color: '#f59e0b', label: `${Math.round(minVal + span * 0.68)}` },
-            { color: '#ef4444', label: `${Math.round(maxVal)} ${unitSuffix}` },
+            { color: rampColor(0), value: minVal },
+            { color: rampColor(0.25), value: minVal + span * 0.25 },
+            { color: rampColor(0.5), value: minVal + span * 0.5 },
+            { color: rampColor(0.75), value: minVal + span * 0.75 },
+            { color: rampColor(1), value: maxVal },
           ],
         }
 

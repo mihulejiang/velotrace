@@ -17,7 +17,8 @@ import { buildStaticMap, type FitBox } from '@/features/activities/utils/staticM
 const props = withDefaults(
   defineProps<{
     activityId: string
-    variant?: 'card' | 'thumb'
+    variant?: 'card' | 'thumb' | 'entry'
+    opening?: boolean
     /** Whether the viewer may see this activity's map. */
     enabled?: boolean
     class?: HTMLAttributes['class']
@@ -37,7 +38,7 @@ const TILE_TEMPLATES = {
 const { theme } = useTheme()
 const query = useRoutePreviewQuery(
   () => props.activityId,
-  () => props.enabled,
+  () => props.enabled && props.variant !== 'entry',
 )
 
 const root = ref<HTMLElement | null>(null)
@@ -46,6 +47,10 @@ let observer: ResizeObserver | null = null
 
 onMounted(() => {
   if (!root.value) return
+  // The destination snapshot is taken before the first ResizeObserver callback.
+  if (props.variant === 'entry') {
+    size.value = { width: root.value.clientWidth, height: root.value.clientHeight }
+  }
   observer = new ResizeObserver(([entry]) => {
     if (!entry) return
     size.value = {
@@ -62,6 +67,18 @@ const fitBox = computed<FitBox>(() => {
   if (props.variant === 'thumb') {
     return { left: 4, top: 4, right: width - 4, bottom: height - 4 }
   }
+  if (props.variant === 'entry') {
+    const scale = Math.min(1, height / 480)
+    const side = Math.round(32 * scale)
+    // Mirror the inline map's toolbar and dock until their measured sizes are available.
+    const compact = width < 800
+    return {
+      left: side,
+      top: compact ? 74 : 68,
+      right: width - side,
+      bottom: height - (compact ? 112 : 92),
+    }
+  }
   // The left part of a card preview is faded out, so the route lives on the right.
   // Leave the top corner clear for the source link and actions on narrow cards.
   return { left: width * 0.38, top: width < 440 ? 40 : 14, right: width - 14, bottom: height - 14 }
@@ -74,10 +91,32 @@ const layout = computed(() => {
     width: size.value.width,
     height: size.value.height,
     fit: fitBox.value,
+    continuous: props.variant !== 'thumb',
     tileTemplate: TILE_TEMPLATES[theme.value === 'dark' ? 'dark' : 'light'],
     // One zoom level sharper on high-DPI screens.
     tileSize: typeof window !== 'undefined' && window.devicePixelRatio >= 1.5 ? 128 : 256,
   })
+})
+
+// Give the line its own tight snapshot. The card and detail map have different
+// aspect ratios and centres, so cross-fading the two whole SVGs doubles the track.
+const trackFrame = computed(() => {
+  if (!layout.value || (!props.opening && props.variant !== 'entry')) return null
+  const { left, top, right, bottom } = layout.value.bounds
+  const x = left - 5
+  const y = top - 5
+  const width = right - left + 10
+  const height = bottom - top + 10
+  return {
+    viewBox: [x, y, width, height].join(' '),
+    style: {
+      viewTransitionName: 'ride-track',
+      left: x + 'px',
+      top: y + 'px',
+      width: width + 'px',
+      height: height + 'px',
+    },
+  }
 })
 
 const pathD = computed(() =>
@@ -102,6 +141,7 @@ const fadeMask =
 
 <template>
   <div
+    v-if="variant !== 'entry' || query.data.value?.length"
     ref="root"
     aria-hidden="true"
     :class="cn('pointer-events-none relative overflow-hidden', props.class)"
@@ -109,6 +149,7 @@ const fadeMask =
     <div v-if="layout" class="absolute inset-0" :style="fadeMask">
       <!-- Tiles fade in once the first one arrives; the route shows straight away. -->
       <div
+        v-if="variant !== 'entry'"
         class="absolute inset-0 transition-opacity duration-300"
         :class="[
           loadedTiles > 0 ? 'opacity-100' : 'opacity-0',
@@ -134,7 +175,11 @@ const fadeMask =
           @load="loadedTiles++"
         />
       </div>
-      <svg class="absolute inset-0 size-full" :viewBox="`0 0 ${size.width} ${size.height}`">
+      <svg
+        class="absolute inset-0 size-full"
+        :style="trackFrame?.style"
+        :viewBox="trackFrame?.viewBox ?? `0 0 ${size.width} ${size.height}`"
+      >
         <path
           :d="pathD"
           class="fill-none stroke-primary opacity-30"
@@ -149,7 +194,7 @@ const fadeMask =
           stroke-linecap="round"
           stroke-linejoin="round"
         />
-        <template v-if="variant === 'card'">
+        <template v-if="variant !== 'thumb'">
           <circle
             v-if="start"
             :cx="start[0]"

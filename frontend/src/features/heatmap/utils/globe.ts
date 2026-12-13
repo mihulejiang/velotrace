@@ -48,6 +48,12 @@ export function byZoom(stops: readonly (readonly [number, number])[]): Expressio
 
 // Render geometry only. Shortbread stores road labels, shields and POIs separately.
 export const STREET_SOURCE = 'basemap-streets'
+export const communityActive: ExpressionSpecification = [
+  'boolean',
+  ['global-state', 'communityOverlay'],
+  false,
+]
+
 // Theme changes affect paint alone, keeping decoded tiles and line geometry in place.
 function streetColor(dark: string, light: string): ExpressionSpecification {
   return ['case', ['boolean', ['global-state', 'lightStreets'], false], light, dark]
@@ -72,7 +78,13 @@ function roads(
     filter: id === 'local' ? ['any', group, link] : ['all', group, ['!', link]],
     layout: { 'line-join': 'round', 'line-cap': 'round' },
     paint: {
-      'line-color': streetColor('#545a61', '#a0a8ad'),
+      // Keep the road hierarchy visible under the heat tiles without competing with them.
+      'line-color': [
+        'case',
+        communityActive,
+        streetColor('#39444e', '#c6cdcf'),
+        streetColor('#545a61', '#a0a8ad'),
+      ],
       'line-width': byZoom([
         [start, 0.55],
         [start + 2, width],
@@ -92,7 +104,12 @@ const regionFade = byZoom([
   [3.5, 0],
   [5, 1],
 ])
-const water = streetColor('#171c22', '#a9d4e5')
+const water: ExpressionSpecification = [
+  'case',
+  communityActive,
+  streetColor('#101c29', '#b6d6e4'),
+  streetColor('#171c22', '#a9d4e5'),
+]
 // The canvas already uses MSAA. Skip MapLibre's extra polygon outline pass
 // and defer detailed green spaces until they are legible at street scale.
 const streetLayers: LayerSpecification[] = [
@@ -104,7 +121,12 @@ const streetLayers: LayerSpecification[] = [
     minzoom: 10,
     filter: ['in', 'kind', 'forest', 'wood', 'park', 'grass', 'grassland'],
     paint: {
-      'fill-color': streetColor('#20312f', '#b8d9b6'),
+      'fill-color': [
+        'case',
+        communityActive,
+        streetColor('#1e3434', '#c2d9cf'),
+        streetColor('#20312f', '#b8d9b6'),
+      ],
       'fill-antialias': false,
       'fill-opacity': byZoom([
         [10, 0],
@@ -160,7 +182,7 @@ export function heatmapStyle(id: BasemapId, tileUrl?: string, deferred = false) 
     type: ['interpolate', ['linear'], ['zoom'], 5, 'vertical-perspective', 6, 'mercator'],
   }
   style.sky = globeSky(id)
-  style.state = { lightStreets: { default: id === 'osm' } }
+  style.state = { lightStreets: { default: id === 'osm' }, communityOverlay: { default: false } }
   const activeBase = themeLayers(id, tileUrl)[1]
   // MapLibre terrain requests DEM tiles one level coarser than its declared
   // size. Match that footprint for shading so both reuse the same tile URLs.
@@ -200,7 +222,12 @@ export function heatmapStyle(id: BasemapId, tileUrl?: string, deferred = false) 
         minzoom: 3.5,
         layout: { visibility },
         paint: {
-          'background-color': streetColor('#25272a', '#f5f5f0'),
+          'background-color': [
+            'case',
+            communityActive,
+            streetColor('#20272f', '#f2f4f3'),
+            streetColor('#25272a', '#f5f5f0'),
+          ],
           'background-opacity': regionFade,
         },
       })
@@ -223,6 +250,10 @@ export function heatmapStyle(id: BasemapId, tileUrl?: string, deferred = false) 
       layout: { visibility },
       paint: {
         ...regional.paint,
+        ...(theme === 'satellite' && {
+          'raster-saturation': ['case', communityActive, -0.52, 0],
+          'raster-brightness-max': ['case', communityActive, 0.8, 1],
+        }),
         'raster-opacity':
           theme === 'satellite'
             ? byZoom([

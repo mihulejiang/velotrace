@@ -9,6 +9,7 @@ import HomePeriodCard from '@/features/home/components/HomePeriodCard.vue'
 import UserGoalResults from '@/features/home/components/UserGoalResults.vue'
 import HomeActivityCard from '@/features/home/components/HomeActivityCard.vue'
 import HomeActivityCardSkeleton from '@/features/home/components/HomeActivityCardSkeleton.vue'
+import { useFeedReturn } from '@/features/home/composables/useFeedReturn'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ErrorState } from '@/components/ui/error-state'
@@ -55,6 +56,7 @@ const showGoals = computed(
 
 // --- Feed (center): the viewer's own activities only ---
 const mine = useUserActivitiesFeed(currentUserId)
+const { period, restoring, rememberRide } = useFeedReturn(currentUserId, mine)
 
 const activities = computed(() => mine.data.value?.pages.flatMap((slice) => slice.items) ?? [])
 const latest = computed(() => activities.value[0])
@@ -77,7 +79,7 @@ function refetchFeed(): void {
 
 const sentinel = ref<HTMLElement | null>(null)
 useInfiniteScroll(sentinel, () => fetchNextPage(), {
-  enabled: () => hasNextPage.value && !isFetchingNextPage.value,
+  enabled: () => !restoring.value && hasNextPage.value && !isFetchingNextPage.value,
 })
 
 // --- Add activity (file upload: multi-file picker + page drag-and-drop) ---
@@ -255,7 +257,11 @@ const headerSummary = computed(() => {
 
 <template>
   <div
+    ref="home"
     class="relative flex flex-col gap-4"
+    @pointerdown="restoring = false"
+    @wheel.passive="restoring = false"
+    @keydown="restoring = false"
     @dragenter="onDragEnter"
     @dragover="onDragOver"
     @dragleave="onDragLeave"
@@ -355,6 +361,7 @@ const headerSummary = computed(() => {
             :units="units"
             :current-user-id="currentUserId"
             featured
+            @open-ride="rememberRide"
           />
         </template>
       </div>
@@ -363,6 +370,7 @@ const headerSummary = computed(() => {
         class="flex min-w-0 flex-col gap-4 lg:sticky lg:top-17 lg:col-span-4 lg:row-span-2 2xl:col-span-3"
       >
         <HomePeriodCard
+          v-model:period="period"
           :units="units"
           :first-day-of-week="currentUser?.firstDayOfWeek ?? 'monday'"
         />
@@ -379,7 +387,7 @@ const headerSummary = computed(() => {
         class="grid gap-4 lg:col-span-8 2xl:col-span-9 2xl:grid-cols-2"
         aria-busy="true"
       >
-        <HomeActivityCardSkeleton v-for="n in 2" :key="n" />
+        <HomeActivityCardSkeleton v-for="n in 6" :key="n" />
       </div>
       <section
         v-else-if="!isError && (earlier.length || hasNextPage)"
@@ -392,7 +400,12 @@ const headerSummary = computed(() => {
             :month="monthStarts.get(index + 1)!"
             :units="units"
           />
-          <HomeActivityCard :activity="activity" :units="units" :current-user-id="currentUserId" />
+          <HomeActivityCard
+            :activity="activity"
+            :units="units"
+            :current-user-id="currentUserId"
+            @open-ride="rememberRide"
+          />
         </template>
         <div v-if="hasNextPage" ref="sentinel" class="flex justify-center 2xl:col-span-2">
           <Button variant="ghost" :disabled="isFetchingNextPage" @click="fetchNextPage">

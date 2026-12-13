@@ -1,15 +1,19 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CustomRenderMethodInput, Map as LibreMap } from 'maplibre-gl'
 import { RibbonLayer } from '@/utils/rideRibbon/ribbon'
 import { buildCameraPath } from '../../utils/cameraPath'
 import type { AlignedTrackPoint } from '../../utils/trackTelemetry'
 import Activity3DMap from '../Activity3DMap.vue'
+import type { RideMapView } from '@/utils/rideMapView'
+import MapProgress from '@/components/map/MapProgress.vue'
+import RideMapLayers from '@/components/map/RideMapLayers.vue'
 
 vi.mock(import('../../utils/cameraPath'), { spy: true })
 vi.mock('vue-i18n', async (original) => ({
   ...(await original<typeof import('vue-i18n')>()),
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({ t: (key: string) => key, locale: ref('en') }),
 }))
 vi.mock('@/features/config/composables/useAppConfig', () => ({
   useAppConfig: () => ({ config: { value: { map: {} } } }),
@@ -18,7 +22,12 @@ vi.mock('@/features/activities/utils/map3d', async (original) => ({
   ...(await original<typeof import('@/features/activities/utils/map3d')>()),
   loadMapLibre: async () => ({
     Map: TestMap,
-    NavigationControl: class {},
+    NavigationControl: class {
+      onAdd() {
+        return document.createElement('div')
+      }
+      onRemove() {}
+    },
     AttributionControl: class {},
   }),
   collapseCompactAttribution: vi.fn<() => void>(),
@@ -34,14 +43,26 @@ class TestMap {
   on = (name: string, handler: (data: object) => void) => this.handlers.set(name, handler)
   fire = (name: string, event: object = {}) => this.handlers.get(name)?.(event)
   addControl = vi.fn<() => void>()
+  scrollZoom = {
+    setWheelZoomRate: vi.fn<(n: number) => void>(),
+    setZoomRate: vi.fn<(n: number) => void>(),
+  }
+  setLayoutProperty = vi.fn<(id: string, key: string, value: string) => void>()
+  moveLayer = vi.fn<() => void>()
+  setGlobalStateProperty = vi.fn<(key: string, value: boolean) => void>()
+  setSky = vi.fn<() => void>()
+  setSourceTileLodParams = vi.fn<() => void>()
   writes = vi.fn<(name: string, data: GeoJSON.FeatureCollection) => void>()
   sources = new Set<string>()
-  addSource = (id: string) => this.sources.add(id)
+  addSource = vi.fn<(id: string, options: unknown) => void>((id) => {
+    this.sources.add(id)
+  })
   getSource = (id: string) =>
     this.sources.has(id)
       ? { setData: (data: GeoJSON.FeatureCollection) => this.writes(id, data) }
       : undefined
   setPaintProperty = vi.fn<(layer: string, key: string, value: unknown) => void>()
+  isSourceLoaded = vi.fn<(id: string) => boolean>(() => false)
   triggerRepaint = vi.fn<() => void>()
   getCanvas = () => this.options.container as HTMLElement
   project = vi.fn<([lng]: [number, number]) => { x: number; y: number }>(([lng]) => ({
@@ -52,15 +73,20 @@ class TestMap {
   upload = vi.fn<() => void>()
   draws: [start: number, count: number, opacity: number][] = []
   opacity = 1
+  colorEnabled = true
   gl = new Proxy(
     {
+      colorMask: (enabled: boolean) => {
+        this.colorEnabled = enabled
+      },
       uniform1f: (name: string, value: number) => {
         if (name === 'opacity') this.opacity = value
       },
       bufferData: this.upload,
       getUniformLocation: (_: unknown, key: string) => key,
-      drawArrays: (_: unknown, start: number, count: number) =>
-        this.draws.push([start, count, this.opacity]),
+      drawArrays: (_: unknown, start: number, count: number) => {
+        if (this.colorEnabled) this.draws.push([start, count, this.opacity])
+      },
     },
     { get: (target, name: string) => Reflect.get(target, name) ?? (() => true) },
   ) as unknown as WebGL2RenderingContext
@@ -78,10 +104,12 @@ class TestMap {
     } as unknown as CustomRenderMethodInput)
   }
   getLayer = vi.fn<(id: string) => boolean>((id) =>
-    ['elevation-ribbon', 'route-line', 'playback-trail-line'].includes(id),
+    ['elevation-ribbon', 'route-line', 'route-highlight-line', 'playback-trail-line'].includes(id),
   )
   removeLayer = vi.fn<(id: string) => void>()
-  off = vi.fn<() => void>()
+  off(name: string, handler: (data: object) => void) {
+    if (this.handlers.get(name) === handler) this.handlers.delete(name)
+  }
   getCenter = () => ({ lng: 116, lat: 40 })
   getBearing = () => 22
   getPitch = () => 52
@@ -126,10 +154,14 @@ const telemetry = Array.from({ length: 6 }, (_, index) => ({
   timeS: index * 10,
 }))
 let cleanup: () => void
-async function setup(points: AlignedTrackPoint[] = telemetry) {
+async function setup(
+  points: AlignedTrackPoint[] = telemetry,
+  view: RideMapView | null = initialView,
+  replay = false,
+) {
   vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
   const wrapper = mount(Activity3DMap, {
-    props: { points: [], telemetry: points, initialView, replay: false, activeIndex: 2 },
+    props: { points: [], telemetry: points, initialView: view, replay, activeIndex: 2 },
   })
   cleanup = () => wrapper.unmount()
   await flushPromises()
@@ -145,9 +177,112 @@ async function setup(points: AlignedTrackPoint[] = telemetry) {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
 describe('ride map', () => {
+  it('preserves GPS geometry on the route, replay trail and selected range', async () => {
+    await setup(telemetry, null)
+    for (const id of ['route-segments', 'playback-trail', 'route-highlight']) {
+      expect(map.addSource).toHaveBeenCalledWith(id, expect.objectContaining({ tolerance: 0 }))
+    }
+  })
+
+  it('hands off the preview on the first rendered route, independently of basemap tiles', async () => {
+    const wrapper = await setup(telemetry, null)
+    map.fire('render')
+    expect(wrapper.emitted('routeReady')).toBeUndefined()
+    map.isSourceLoaded.mockImplementation((id) => id === 'route-segments')
+    map.fire('render')
+    expect(wrapper.emitted('routeReady')).toHaveLength(1)
+    map.fire('render')
+    expect(wrapper.emitted('routeReady')).toHaveLength(1)
+  })
+
+  it('opens a card on the same globe, street theme and controls as the main map', async () => {
+    const wrapper = await setup(telemetry, null)
+    expect(map.options).toMatchObject({
+      style: {
+        projection: { type: expect.arrayContaining(['vertical-perspective', 'mercator']) },
+        state: { lightStreets: { default: false } },
+      },
+      dragRotate: { around: 'center', movement: 'linear' },
+      rotateSpeed: 0.3,
+      pitchSpeed: -0.22,
+      maxPitch: 75,
+    })
+    expect(map.scrollZoom.setWheelZoomRate).toHaveBeenCalledWith(1 / 800)
+    expect(map.scrollZoom.setZoomRate).toHaveBeenCalledWith(1 / 180)
+    const layers = wrapper.getComponent(RideMapLayers)
+    expect(layers.props('basemap')).toBe('dark')
+    expect(wrapper.get('[aria-pressed=true]').text()).toContain('activities.heatmap.footprints')
+    layers.vm.$emit('update:basemap', 'osm')
+    await flushPromises()
+    expect(map.setGlobalStateProperty).toHaveBeenCalledWith('lightStreets', true)
+    expect(map.setPaintProperty).toHaveBeenCalledWith('route-line', 'line-color', '#008062')
+    expect(map.setPaintProperty).toHaveBeenCalledWith(
+      'route-highlight-line',
+      'line-color',
+      '#074637',
+    )
+    expect(map.writes).not.toHaveBeenCalled()
+    await wrapper.get('[aria-label="activities.heatmap.globe"]').trigger('click')
+    expect(map.easeTo).toHaveBeenCalledWith(
+      expect.objectContaining({ pitch: 0, bearing: 0, duration: 640 }),
+    )
+    await wrapper.get('[aria-label="activities.heatmap.globe"]').trigger('click')
+    expect(map.fitBounds).toHaveBeenCalledOnce()
+    await wrapper.get('[aria-label="activities.heatmap.mapOnly"]').trigger('click')
+    expect(wrapper.emitted('expand')).toHaveLength(1)
+    expect(wrapper.emitted('replay')).toBeUndefined()
+  })
+  it('enables terrain on right drag, suspending it on the planet without resetting the switch', async () => {
+    const wrapper = await setup(telemetry, null)
+    map.fire('rotatestart', { originalEvent: new MouseEvent('mousemove', { buttons: 2 }) })
+    await flushPromises()
+    expect(map.setTerrain).toHaveBeenLastCalledWith({ source: 'terrain-dem', exaggeration: 1 })
+    expect(map.easeTo).not.toHaveBeenCalled()
+    map.getZoom = () => 4
+    map.fire('zoom')
+    expect(map.setTerrain).toHaveBeenLastCalledWith(null)
+    expect(wrapper.getComponent(RideMapLayers).props('terrain')).toBe(true)
+    map.getZoom = () => 9
+    map.fire('zoom')
+    expect(map.setTerrain).toHaveBeenLastCalledWith({ source: 'terrain-dem', exaggeration: 1 })
+  })
+  it('frames the elevation track around its legend and leaves a manual pan alone', async () => {
+    const wrapper = await setup(telemetry, null)
+    await wrapper.findAll('.mode-strip button')[1]!.trigger('click')
+    await flushPromises()
+    expect(map.fitBounds).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ pitch: 52 }),
+    )
+    map.fitBounds.mockClear()
+    map.fire('dragstart', { originalEvent: new MouseEvent('mousedown') })
+    await wrapper.findAll('.mode-strip button')[0]!.trigger('click')
+    await flushPromises()
+    expect(map.fitBounds).not.toHaveBeenCalled()
+  })
+  it('uses the same elevation units on the ribbon, replay legend and live reading', async () => {
+    const wrapper = await setup()
+    await wrapper.setProps({ units: 'imperial' })
+    expect(wrapper.get('.legend').text()).toContain('units.ft')
+    await wrapper.setProps({ replay: true })
+    expect(wrapper.get('.legend').text()).toContain('units.ft')
+  })
+  it('lets the globe take over an in-flight entry without leaving playback stuck', async () => {
+    const wrapper = await setup(telemetry, null)
+    await wrapper.setProps({ replay: true })
+    await wrapper.get('[aria-label="activities.heatmap.globe"]').trigger('click')
+    vi.advanceTimersByTime(150)
+    await flushPromises()
+    expect(wrapper.text()).toContain('activities.map3d.cameraMode.free')
+    expect(map.jumpTo).not.toHaveBeenCalled()
+    expect(
+      wrapper.get<HTMLInputElement>('input[type=range]').element.valueAsNumber,
+    ).toBeGreaterThan(0)
+  })
   it('rebuilds the selected elevation after WebGL recovery without moving the camera', async () => {
     const wrapper = await setup()
     await wrapper.setProps({ highlightRange: [1, 4] })
@@ -201,7 +336,7 @@ describe('ride map', () => {
       [2, 4, 1],
       [6, 4, 1],
     ])
-    expect(map.draws).toHaveLength(9)
+    expect(map.draws).toHaveLength(6)
     await wrapper.setProps({ highlightRange: null })
     map.renderRibbon()
     expect(map.draws.slice(0, 2)).toEqual([
@@ -239,6 +374,27 @@ describe('ride map', () => {
     await wrapper.setProps({ replay: true })
     expect(buildCameraPath).toHaveBeenCalledOnce()
     expect(map.writes.mock.calls.map(([name]) => name)).toContain('playback-trail')
+  })
+  it('starts on style readiness and marks only photos within a continuous timed segment', async () => {
+    const start = Date.UTC(2026, 11, 1)
+    const wrapper = await setup(
+      telemetry.map((point, i) => ({
+        ...point,
+        timestampMs: start + point.timeS * 1000,
+        breakBefore: i === 3,
+      })),
+      {
+        ...initialView,
+        photoTimes: [-1, 8, 9, 24, 31, 50, 60].map((s) => start + s * 1000),
+      },
+      true,
+    )
+    await flushPromises()
+    expect(buildCameraPath).toHaveBeenCalled()
+    expect(wrapper.find('[aria-label="activities.map3d.pause"]').exists()).toBe(true)
+    expect(wrapper.getComponent(MapProgress).props('photoIndices')).toEqual([1, 3, 5])
+    await wrapper.setProps({ telemetry })
+    expect(wrapper.getComponent(MapProgress).props('photoIndices')).toEqual([])
   })
   it('changes the route opacity only when playback switches states', async () => {
     const wrapper = await setup()
@@ -302,6 +458,36 @@ describe('ride map', () => {
     expect(map.addLayer).toHaveBeenCalledWith(expect.objectContaining({ id: 'elevation-ribbon' }))
     await wrapper.setProps({ replay: true })
     expect(map.removeLayer).toHaveBeenCalledWith('elevation-ribbon')
+  })
+  it('plays the whole ride in a fixed frame with reduced motion until the rider opts into flight', async () => {
+    const wrapper = await setup()
+    await wrapper.setProps({ highlightRange: [1, 3] })
+    map.fitBounds.mockClear()
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+    }))
+    await wrapper.setProps({ replay: true })
+    vi.advanceTimersByTime(160)
+    await flushPromises()
+    expect(wrapper.text()).toContain('activities.map3d.cameraMode.free')
+    expect(wrapper.getComponent(RideMapLayers).props('terrain')).toBe(false)
+    expect(map.fitBounds).toHaveBeenCalledExactlyOnceWith(
+      [
+        [116, 40],
+        [116.005, 40],
+      ],
+      expect.anything(),
+    )
+    expect(map.easeTo).not.toHaveBeenCalled()
+    expect(map.jumpTo).not.toHaveBeenCalled()
+    expect(
+      wrapper.get<HTMLInputElement>('input[type=range]').element.valueAsNumber,
+    ).toBeGreaterThan(0)
+    await wrapper.get('[title="activities.map3d.camera"]').trigger('click')
+    expect(wrapper.text()).toContain('activities.map3d.cameraMode.fly')
+    map.finishEntry()
+    vi.advanceTimersByTime(96)
+    expect(map.jumpTo).toHaveBeenCalled()
   })
   it('only follows when the entry finishes and yields to a manual camera', async () => {
     const wrapper = await setup()

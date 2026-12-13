@@ -13,6 +13,7 @@ import {
 } from '@/features/activities/composables/useTrackChart'
 import { computeSegmentStats } from '@/features/activities/utils/trackSegment'
 import { buildAlignedTrack } from '@/features/activities/utils/trackTelemetry'
+import { elevationRamp } from '@/utils/rideRibbon/heatColor'
 
 vi.mock('@/features/activities/composables/useTrackChart', () => ({
   useTrackChart: vi.fn<(opts: TrackChartOptions) => void>(),
@@ -52,7 +53,9 @@ it('uses a continuous elevation gradient in overview and keeps measured grades i
   }
   draw()
   expect(gradient).toHaveBeenCalledWith(0, 90, 0, 75)
-  expect(addColorStop.mock.calls.map(([at]) => at)).toEqual([0, 0.5, 1])
+  expect(addColorStop.mock.calls.map(([at, color]) => [at, color.slice(0, 7)])).toEqual(
+    elevationRamp.map((color, i) => [i / (elevationRamp.length - 1), color]),
+  )
   await wrapper.setProps({ byGrade: true })
   draw()
   expect(gradient).toHaveBeenLastCalledWith(10, 0, 410, 0)

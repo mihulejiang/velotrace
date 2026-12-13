@@ -22,6 +22,20 @@ describe('buildStaticMap', () => {
     expect(buildStaticMap(ROUTE, { ...options, width: 0 })).toBeNull()
   })
 
+  it('fills the card fit box without changing tile level or distorting the route', () => {
+    const base = buildStaticMap(ROUTE, options)!
+    const card = buildStaticMap(ROUTE, { ...options, continuous: true })!
+    const width = card.path[2]![0] - card.path[0]![0]
+    expect(width).toBeCloseTo(options.fit.right - options.fit.left)
+    expect(card.bounds.left).toBeCloseTo(options.fit.left)
+    expect(card.bounds.right).toBeCloseTo(options.fit.right)
+    expect(card.bounds.top).toBeCloseTo(card.path[1]![1])
+    expect(card.tiles[0]!.key.split('/')[0]).toBe(base.tiles[0]!.key.split('/')[0])
+    expect(width / (base.path[2]![0] - base.path[0]![0])).toBeCloseTo(card.tileSize / base.tileSize)
+    const point = buildStaticMap([ROUTE[0]!, ROUTE[0]!], { ...options, continuous: true })!
+    expect(point.tileSize).toBe(256)
+  })
+
   it('fits the route inside the fit box, centred in it', () => {
     const layout = buildStaticMap(ROUTE, options)!
     const xs = layout.path.map(([x]) => x)

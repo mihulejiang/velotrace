@@ -4,6 +4,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HeatmapData } from '../../types'
+import { getStorageItem, removeStorageItem, setStorageItem } from '@/lib/storage'
 import { rememberRideView } from '@/utils/rideMapView'
 import HeatmapView from '../HeatmapView.vue'
 import { HeatRibbon } from '../../utils/heatRibbon'
@@ -57,6 +58,7 @@ const setZoomRate = vi.fn<(rate: number) => void>()
 const setWheelZoomRate = vi.fn<(rate: number) => void>()
 const addLayer = vi.fn<(layer: { id: string }) => void>()
 const easeTo = vi.fn<(options: unknown) => void>()
+const queryRenderedFeatures = vi.fn<() => { properties: { id: string } }[]>(() => [])
 const getZoom = vi.fn<() => number>(() => camera.zoom)
 const getPitch = vi.fn<() => number>(() => camera.pitch)
 const refreshTiles = vi.fn<(source: string) => void>()
@@ -73,6 +75,7 @@ const handlers = new Map<
   }) => void
 >()
 vi.mock('@/utils/rideMapView', () => ({
+  useRideViews: () => ({ lastOverview: null }),
   returnedRideView: () => ({
     rideId: 'abc',
     view: { ...camera, basemap: 'dark', terrain: true, elevation: false, relief: 3 },
@@ -117,6 +120,7 @@ vi.mock('@/features/activities/utils/map3d', async (original) => ({
       getZoom = getZoom
       getBearing = () => camera.bearing
       getPadding = () => padding
+      queryRenderedFeatures = queryRenderedFeatures
       getCanvas = () => document.createElement('canvas')
       isMoving = () => false
       on = (name: string, handler: () => void) => {
@@ -161,7 +165,11 @@ vi.mock('@/features/activities/composables/useActivities', () => ({
   useUserActivityTypesQuery: () => ({ data: {} }),
 }))
 vi.mock('../../composables/useHeatElevation', () => ({
-  useHeatElevation: () => ({ data: shallowRef(null) }),
+  useHeatElevation: () => ({
+    data: shallowRef(null),
+    loading: shallowRef(false),
+    failed: shallowRef(false),
+  }),
 }))
 vi.mock('../../composables/useHeatmapQuery', () => ({
   useHeatmapQuery: () => ({
@@ -177,9 +185,13 @@ vi.mock('../../composables/useHeatmapQuery', () => ({
   useFootprintPhotosQuery: () => ({ data: {} }),
 }))
 let wrapper: ReturnType<typeof shallowMount> | undefined
+let desktopMatches: boolean
 async function open(ride = 'abc', desktop = true, mode = 'lines') {
+  desktopMatches = desktop
   vi.stubGlobal('matchMedia', () => ({
-    matches: desktop,
+    get matches() {
+      return desktopMatches
+    },
     addEventListener: vi.fn<() => void>(),
     removeEventListener: vi.fn<() => void>(),
   }))
@@ -197,6 +209,7 @@ async function open(ride = 'abc', desktop = true, mode = 'lines') {
     history: createMemoryHistory(),
     routes: [
       { path: '/heatmap', component: HeatmapView },
+      { path: '/training', name: 'training', component: {} },
       { path: '/activity/:id', name: 'activity', component: {} },
     ],
   })
@@ -204,7 +217,12 @@ async function open(ride = 'abc', desktop = true, mode = 'lines') {
   wrapper = shallowMount(HeatmapView, {
     global: {
       renderStubDefaultSlot: true,
-      stubs: { RouterLink: false, HeatmapTimeline: false, HeatmapLegend: false },
+      stubs: {
+        RouterLink: false,
+        HeatmapTimeline: false,
+        MapProgress: false,
+        HeatmapLegend: false,
+      },
       plugins: [router, [VueQueryPlugin, { queryClient: new QueryClient() }]],
     },
   })
@@ -220,6 +238,141 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.clearAllMocks()
 })
+describe('ride selection and playback', () => {
+  const track = rides.tracks[0]!
+  const twoRides = { ...rides, tracks: [track, { ...track, id: 'b', name: 'Second ride' }] }
+  const mode = (name: string) =>
+    wrapper!.getComponent({ name: 'Segmented' }).vm.$emit('update:modelValue', name)
+  const point = { x: 124, y: 80 }
+  it.each([true, false])(
+    'lets the rider choose among overlapping routes (desktop=%s)',
+    async (desktop) => {
+      data.value = twoRides
+      await open('', desktop)
+      queryRenderedFeatures.mockReturnValueOnce(
+        ['abc', 'b', 'abc'].map((id) => ({ properties: { id } })),
+      )
+      handlers.get('click')!({ point })
+      await nextTick()
+      expect(wrapper!.text()).toContain('activities.heatmap.overlapping')
+      expect(wrapper!.findAll('li')).toHaveLength(2)
+      expect(fitBounds).toHaveBeenCalledOnce()
+      await wrapper!.findAll('li button')[1]!.trigger('click')
+      expect(wrapper!.get('a[href="/training?day=2026-11-11"]').text()).toContain('training.title')
+      expect(wrapper!.get('a[href="/activity/b?replay=1"]').text()).toContain(
+        'activities.heatmap.replayRide',
+      )
+      expect(wrapper!.findComponent({ name: 'HeatmapTimeline' }).exists()).toBe(false)
+      expect(fitBounds).toHaveBeenCalledTimes(2)
+      await wrapper!.get('[aria-label="app.close"]').trigger('click')
+      expect(easeTo).toHaveBeenLastCalledWith(expect.objectContaining({ ...camera, padding }))
+      expect(wrapper!.findComponent({ name: 'HeatmapTimeline' }).exists()).toBe(true)
+    },
+  )
+  it('prefers a direct tap over an adjacent road in the larger touch target', async () => {
+    data.value = twoRides
+    await open('', false)
+    queryRenderedFeatures.mockReturnValueOnce([{ properties: { id: 'b' } }])
+    handlers.get('click')!({ point })
+    await nextTick()
+    expect(queryRenderedFeatures).toHaveBeenCalledExactlyOnceWith(point, {
+      layers: ['heatmap-tracks-core'],
+    })
+    expect(wrapper!.find('a[href="/activity/b?replay=1"]').exists()).toBe(true)
+  })
+  it('asks before entering elevation and restores the footprint camera and mode', async () => {
+    data.value = twoRides
+    await open('', true, 'points')
+    mode('elevation')
+    await nextTick()
+    expect(wrapper!.text()).toContain('activities.heatmap.chooseElevation')
+    expect(fitBounds).toHaveBeenCalledOnce()
+    await wrapper!.findAll('li button')[1]!.trigger('click')
+    expect(wrapper!.getComponent({ name: 'HeatmapLayers' }).props('mode')).toBe('elevation')
+    expect(wrapper!.find('a[href="/activity/b"]').exists()).toBe(true)
+    expect(fitBounds).toHaveBeenCalledTimes(2)
+    await wrapper!.get('[aria-label="app.close"]').trigger('click')
+    expect(wrapper!.getComponent({ name: 'HeatmapLayers' }).props('mode')).toBe('points')
+    expect(easeTo).toHaveBeenLastCalledWith(expect.objectContaining({ ...camera, padding }))
+  })
+  it('keeps the chooser usable when a desktop is resized to phone width', async () => {
+    data.value = twoRides
+    await open('', true)
+    mode('elevation')
+    await nextTick()
+    desktopMatches = false
+    measureStage()
+    await nextTick()
+    expect(wrapper!.findAll('li button')).toHaveLength(2)
+  })
+  it('waits for an explicit elevation choice even when data is pending', async () => {
+    await open('', false, 'elevation')
+    data.value = twoRides
+    await nextTick()
+    expect(wrapper!.find('a[href="/activity/abc"]').exists()).toBe(false)
+    expect(wrapper!.text()).toContain('activities.heatmap.chooseElevation')
+    await wrapper!.get('[aria-label="app.close"]').trigger('click')
+    expect(wrapper!.getComponent({ name: 'HeatmapLayers' }).props('mode')).toBe('lines')
+  })
+  it('starts in the main riding area, follows a distant scrub and respects manual navigation', async () => {
+    const remote = {
+      ...track,
+      id: 'remote',
+      points: [
+        [113, 23],
+        [113.2, 23.2],
+      ] as [number, number][],
+    }
+    data.value = {
+      ...rides,
+      tracks: [...['a', 'b', 'c', 'd', 'e'].map((id) => ({ ...track, id })), remote],
+    }
+    await open('', true)
+    expect(wrapper!.findAll('li')).toHaveLength(6)
+    const timeline = wrapper!.getComponent({ name: 'HeatmapTimeline' })
+    timeline.vm.$emit('begin')
+    timeline.vm.$emit('seek', 5.2)
+    await nextTick()
+    expect(fitBounds).toHaveBeenCalledExactlyOnceWith(
+      [
+        [116, 40],
+        [116.01, 40],
+      ],
+      expect.anything(),
+    )
+    timeline.vm.$emit('end')
+    await nextTick()
+    expect(fitBounds).toHaveBeenLastCalledWith(remote.points, expect.anything())
+    handlers.get('movestart')!({ point, originalEvent: new MouseEvent('mousedown') })
+    timeline.vm.$emit('seek', 1)
+    await nextTick()
+    expect(fitBounds).toHaveBeenCalledTimes(2)
+    await wrapper!.get('[aria-label="activities.map.recenter"]').trigger('click')
+    expect(fitBounds).toHaveBeenLastCalledWith(
+      [
+        [113, 23],
+        [116.01, 40],
+      ],
+      expect.anything(),
+    )
+  })
+  it('resumes a scrub only if playback was running before the drag', async () => {
+    data.value = twoRides
+    await open('', false)
+    const timeline = wrapper!.getComponent({ name: 'HeatmapTimeline' })
+    for (const playing of [false, true]) {
+      if (playing) timeline.vm.$emit('toggle')
+      timeline.vm.$emit('begin')
+      timeline.vm.$emit('seek', 0.48)
+      await nextTick()
+      expect(timeline.props('playing')).toBe(false)
+      timeline.vm.$emit('end')
+      await nextTick()
+      expect(timeline.props('playing')).toBe(playing)
+    }
+  })
+})
+
 describe('map playback', () => {
   it('rebuilds lost WebGL layers at the same replay position and camera', async () => {
     data.value = rides
@@ -237,6 +390,23 @@ describe('map playback', () => {
     expect(fitBounds).toHaveBeenCalledOnce()
   })
 
+  it('keeps the selected ride when Escape dismisses its photo', async () => {
+    data.value = rides
+    await open()
+    const viewer = wrapper!.getComponent({ name: 'PhotoLightbox' })
+    viewer.vm.$emit('update:index', 0)
+    await nextTick()
+    const selection = 'a[href*="/training?day="]'
+    expect(wrapper!.find(selection).exists()).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    await nextTick()
+    expect(wrapper!.find(selection).exists()).toBe(true)
+    viewer.vm.$emit('update:index', null)
+    await nextTick()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    await nextTick()
+    expect(wrapper!.find(selection).exists()).toBe(false)
+  })
   it('relabels map pins on locale change without reloading the source or restarting replay', async () => {
     data.value = rides
     await open('', true)
@@ -440,9 +610,11 @@ describe('heatmap return from ride details', () => {
       }),
     )
     await resizeTo(568, 320)
+    // The compact panel still fits the localized speed, with a 12px gutter on each side.
+    expect((stage as HTMLElement).style.getPropertyValue('--map-side-width')).toBe('236px')
     expect(fitBounds).toHaveBeenLastCalledWith(
       expect.any(Array),
-      expect.objectContaining({ padding: expect.objectContaining({ right: 251 }) }),
+      expect.objectContaining({ padding: expect.objectContaining({ right: 260 }) }),
     )
     // A hidden or cropped stage may briefly have less room than the map controls.
     await resizeTo(1, 1)
@@ -462,6 +634,13 @@ describe('heatmap return from ride details', () => {
     })
     await resizeTo(390, 720)
     expect(fitBounds).toHaveBeenCalledTimes(5)
+  })
+  it('disables geometry simplification on both the overview and selected GPS lines', async () => {
+    data.value = rides
+    await open()
+    for (const id of ['heatmap-lines', 'heatmap-selected']) {
+      expect(addSource).toHaveBeenCalledWith(id, expect.objectContaining({ tolerance: 0 }))
+    }
   })
   it('keeps duplicate 2D coordinates out of the 3D scene', async () => {
     data.value = rides
@@ -515,6 +694,9 @@ describe('heatmap return from ride details', () => {
     expect(
       wrapper!.get('[aria-label="activities.heatmap.moreOptions"]').attributes('aria-expanded'),
     ).toBe('true')
+    expect(wrapper!.find('a[href="/activity/abc?replay=1"]').exists()).toBe(true)
+    expect(wrapper!.findComponent({ name: 'HeatmapTimeline' }).exists()).toBe(false)
+    await wrapper!.get('[aria-label="app.close"]').trigger('click')
     expect(wrapper!.getComponent({ name: 'HeatmapTimeline' }).props('index')).toBe(0)
     expect(fitBounds).not.toHaveBeenCalled()
   })
@@ -590,6 +772,54 @@ describe('map gestures', () => {
     expect(setStyle).not.toHaveBeenCalled()
   })
 
+  it('remembers only the switch for the same-origin community preset', async () => {
+    const path = '/tiles/{z}/{x}/{y}.png'
+    const url = location.origin + path
+    vi.stubGlobal('env', { COMMUNITY_HEATMAP_PATH: path })
+    data.value = rides
+    try {
+      await open('', true)
+      const layers = wrapper!.getComponent({ name: 'HeatmapLayers' })
+      expect(layers.props('presetUrl')).toBe(url)
+      expect(layers.props('overlayUrl')).toBe('')
+      expect(addSource.mock.calls.some(([id]) => id === 'community-heatmap')).toBe(false)
+      layers.vm.$emit('update:overlayUrl', url)
+      await nextTick()
+      expect(getStorageItem('community-heatmap')).toBe(true)
+      wrapper!.unmount()
+      await open('', false)
+      const mobile = wrapper!.getComponent({ name: 'HeatmapLayers' })
+      expect(mobile.props('overlayUrl')).toBe(url)
+      mobile.vm.$emit('update:overlayUrl', '')
+      await nextTick()
+      expect(getStorageItem('community-heatmap')).toBe(false)
+      mobile.vm.$emit('update:overlayUrl', url)
+      await nextTick()
+      mobile.vm.$emit('update:overlayUrl', 'https://tiles.example.org' + path)
+      await nextTick()
+      expect(getStorageItem('community-heatmap')).toBe(false)
+    } finally {
+      removeStorageItem('community-heatmap')
+    }
+  })
+
+  it.each([
+    '//tiles.example.org/{z}/{x}/{y}',
+    'https://tiles.example.org/{z}/{x}/{y}',
+    '/tiles/{x}/{y}',
+  ])('does not auto-load the invalid community preset %s', async (path) => {
+    vi.stubGlobal('env', { COMMUNITY_HEATMAP_PATH: path })
+    data.value = rides
+    try {
+      setStorageItem('community-heatmap', true)
+      await open('')
+      expect(wrapper!.getComponent({ name: 'HeatmapLayers' }).props('presetUrl')).toBeFalsy()
+      expect(addSource.mock.calls.some(([id]) => id === 'community-heatmap')).toBe(false)
+    } finally {
+      removeStorageItem('community-heatmap')
+    }
+  })
+
   it('loads the overlay only on request, below personal data, with independent opacity', async () => {
     data.value = rides
     await open('', true, 'lines')
@@ -598,14 +828,28 @@ describe('map gestures', () => {
     const url = 'https://tiles.example.org/{z}/{x}/{y}.png'
     const count = () => addSource.mock.calls.filter(([key]) => key === id).length
     expect(count()).toBe(0)
+    const glow = addLayer.mock.calls.find(([layer]) => layer.id === 'heatmap-tracks-glow')
+    expect(glow?.[0]).toMatchObject({
+      paint: { 'line-width': expect.arrayContaining(['interpolate', ['zoom']]) },
+    })
+    expect(JSON.stringify(glow)).toContain('communityOverlay')
     layers.vm.$emit('update:overlayUrl', url)
     await nextTick()
+    expect(setGlobalStateProperty).toHaveBeenCalledWith('communityOverlay', true)
     expect(addSource).toHaveBeenCalledWith(
       id,
       expect.objectContaining({ type: 'raster', tiles: [url], tileSize: 256 }),
     )
     expect(addLayer).toHaveBeenCalledWith(
-      expect.objectContaining({ id, source: id, type: 'raster', paint: { 'raster-opacity': 0.6 } }),
+      expect.objectContaining({
+        id,
+        source: id,
+        type: 'raster',
+        paint: expect.objectContaining({
+          'raster-opacity': 0.6,
+          'raster-opacity-transition': { duration: 0 },
+        }),
+      }),
       'globe-light',
     )
     layers.vm.$emit('update:overlayOpacity', 0.25)
@@ -617,7 +861,7 @@ describe('map gestures', () => {
     load()
     expect(count()).toBe(2)
     expect(addLayer).toHaveBeenCalledWith(
-      expect.objectContaining({ id, paint: { 'raster-opacity': 0.25 } }),
+      expect.objectContaining({ id, paint: expect.objectContaining({ 'raster-opacity': 0.25 }) }),
       'globe-light',
     )
     expect(wrapper!.vm.$route.fullPath).not.toContain('example.org')
@@ -663,6 +907,8 @@ describe('map gestures', () => {
     expect(removeLayer).toHaveBeenCalledWith(sourceId)
     expect(removeSource).toHaveBeenCalledWith(sourceId)
     expect(removeLayer).toHaveBeenCalledBefore(removeSource)
+    expect(setGlobalStateProperty).toHaveBeenLastCalledWith('communityOverlay', false)
+    expect(setStyle).not.toHaveBeenCalled()
     handlers.get('error')!({ point: { x: 0, y: 0 }, sourceId })
     await nextTick()
     expect(wrapper!.text()).not.toContain('activities.heatmap.overlay.error')

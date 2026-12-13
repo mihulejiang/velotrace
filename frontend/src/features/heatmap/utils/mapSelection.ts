@@ -1,6 +1,8 @@
 import type { FitBoundsOptions, PaddingOptions } from 'maplibre-gl'
 import { MercatorCoordinate } from 'maplibre-gl'
-import { formatZonedDateTime } from '@/utils/datetime'
+import { haversineMeters } from '@/features/activities/utils/map3d'
+import { toLocalDateString } from '@/local/compute/metrics'
+import { formatMediumDate } from '@/utils/datetime'
 import type { HeatmapTrack } from '../types'
 import type { HeatmapRenderMode } from './heatmapQuery'
 
@@ -11,12 +13,20 @@ export function reconcileRide(
   mode: HeatmapRenderMode,
 ) {
   if (!tracks || tracks.some((track) => track.id === id)) return id
-  return mode === 'elevation' ? (tracks[0]?.id ?? null) : null
+  return mode === 'elevation' && tracks.length === 1 ? tracks[0]!.id : null
 }
 
 /** Use the activity's own calendar day, as on the detail page. */
+export function rideDay(ride: Pick<HeatmapTrack, 'startTime' | 'timezone'>) {
+  return ride.startTime && Number.isFinite(Date.parse(ride.startTime))
+    ? toLocalDateString(ride.startTime, ride.timezone ?? 'UTC')
+    : null
+}
+
+/** Use the same day for the label and the training destination. */
 export function rideDate(ride: Pick<HeatmapTrack, 'startTime' | 'timezone'>, locale: string) {
-  return formatZonedDateTime(ride.startTime, ride.timezone, locale, { dateStyle: 'medium' })
+  const day = rideDay(ride)
+  return day ? formatMediumDate(day, locale, 'UTC') : ''
 }
 
 /** Epoch time used by the 2D filter and the 3D subset. */
@@ -72,6 +82,38 @@ export function sheetStop(height: number, velocity: number, stops: readonly numb
       Math.abs(value - projected) < Math.abs(stops[best]! - projected) ? index : best,
     0,
   )
+}
+
+/**
+ * Find a geographically isolated majority for the initial camera fit.
+ * @param tracks - All rides, in display order.
+ * @returns The local rides in display order, or the original list when uncertain.
+ */
+export function primaryRegion<T extends Pick<HeatmapTrack, 'points'>>(
+  tracks: readonly T[],
+): readonly T[] {
+  if (tracks.length < 6) return tracks
+  // One sample per ride keeps the centre independent of GPS density and route length.
+  const samples: [number, number][] = []
+  for (const { points } of tracks) {
+    const point = points[points.length >> 1]
+    if (!point) return tracks
+    samples.push(point)
+  }
+  const median = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1]!
+  const lng = median(samples.map((p) => p[0]))
+  const lat = median(samples.map((p) => p[1]))
+  const distances = samples.map(([x, y]) => haversineMeters(lat, lng, y, x))
+  const radii = [...distances].sort((a, b) => a - b)
+  // A regional gap must be large both in metres and relative to the area already in view.
+  for (let i = Math.ceil(tracks.length * 0.6); i < tracks.length; i++) {
+    const inner = radii[i - 1]!
+    const outer = radii[i]!
+    if (outer - inner >= 100_000 && outer >= 2.5 * inner) {
+      return tracks.filter((_, index) => distances[index]! <= inner)
+    }
+  }
+  return tracks
 }
 
 /** MapLibre otherwise adds the stored map padding to the fit padding on every subsequent fit. */

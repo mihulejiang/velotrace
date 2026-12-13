@@ -2,16 +2,19 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
+import { formatDateSpan } from '@/utils/datetime'
 import {
   ChevronDown,
   ChevronUp,
   CalendarDays,
   Flame,
+  Gauge,
   Images,
   LocateFixed,
   Maximize2,
   Minimize2,
   Mountain,
+  Play,
   PanelRightClose,
   PanelRightOpen,
   Route,
@@ -49,6 +52,7 @@ import { buildStaticMap } from '@/features/activities/utils/staticMap'
 import { useTheme } from '@/composables/useTheme'
 import { useToasts } from '@/composables/useToasts'
 import { useUnitFormat } from '@/composables/useUnitFormat'
+import { getStorageItem, setStorageItem } from '@/lib/storage'
 import { registerBackHandler } from '@/lib/nativeBack'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
@@ -62,7 +66,6 @@ import {
   BASEMAP_PRESETS,
   collapseCompactAttribution,
   coordinateBounds,
-  getBasemapPreset,
   loadMapLibre,
   type BasemapId,
 } from '@/features/activities/utils/map3d'
@@ -84,6 +87,7 @@ import {
 } from '../composables/useHeatmapQuery'
 import { usePhotoGallery } from '../composables/usePhotoGallery'
 import { squareToGeoJson, tileBounds, tilesToGeoJson } from '../utils/explorerTiles'
+import { overlayTemplate } from '../utils/overlayTiles'
 import { HeatRibbon } from '../utils/heatRibbon'
 import { RideElevation } from '@/utils/rideRibbon/elevation'
 import { replayTrailFraction } from '@/utils/rideRibbon/ribbon'
@@ -91,22 +95,34 @@ import { useHeatElevation } from '../composables/useHeatElevation'
 import { project, type Scene, type Vertex } from '@/utils/rideRibbon/geometry'
 import {
   frameRides,
+  primaryRegion,
   nearestSample,
   reconcileRide,
   rideDate,
+  rideDay,
   tracksUntil,
   replayCursor,
   trackTime,
   sheetStop,
 } from '../utils/mapSelection'
 import HeatmapProfile from '../components/HeatmapProfile.vue'
-import { globeLight } from '../utils/globeLight'
-import { transformTileRequest } from '@/providers/mapLibreMapProvider'
+import {
+  configureRideZoom,
+  localizeRideMap,
+  GLOBE_TRANSITION_MS,
+  rideMapInk,
+  rideMapOptions,
+  prepareRideGlobe,
+  terrainGesture,
+  terrainAtZoom,
+  switchRideBasemap,
+  finishRideBasemap,
+} from '@/utils/rideMap'
 import {
   STREET_SOURCE,
   byZoom,
+  communityActive,
   earthZoom,
-  globeSky,
   heatmapStyle,
   rideZoom,
   themeLayers,
@@ -123,7 +139,12 @@ import {
   type HeatmapRenderMode,
 } from '../utils/heatmapQuery'
 import { useRouteQueryReplacement } from '@/composables/useRouteQuery'
-import { rememberRideView, returnedRideView } from '@/utils/rideMapView'
+import {
+  rememberRideView,
+  returnedRideView,
+  useRideViews,
+  type MapOverview,
+} from '@/utils/rideMapView'
 
 type RenderMode = HeatmapRenderMode
 
@@ -144,6 +165,11 @@ const initial = heatmapStateFromQuery(
 const departure = returnedRideView()
 const returned = departure?.rideId === initial.ride ? departure : null
 const controls = returned?.controls
+const views = useRideViews()
+let overview = controls?.overview
+let restoring = false
+let manuallyPositioned = false
+let regionId: string | undefined
 const typeFilter = ref<ActivityType | ''>(initial.type as ActivityType | '')
 const datePreset = ref<HeatmapDatePreset>(initial.range)
 const customStart = ref(initial.from)
@@ -180,7 +206,12 @@ const is3D = ref(returned?.view.terrain ?? false)
 let terrainActive = false
 // The tile address stays out of shared route state and ride history.
 const overlayId = 'community-heatmap'
-const overlayUrl = ref('')
+const presetPath = window.env?.COMMUNITY_HEATMAP_PATH
+const presetUrl =
+  typeof presetPath === 'string' && presetPath.startsWith('/')
+    ? (overlayTemplate(presetPath) ?? '')
+    : ''
+const overlayUrl = ref(presetUrl && getStorageItem(overlayId) === true ? presetUrl : '')
 const overlayOpacity = ref(0.6)
 const overlayStatus = ref<'loading' | 'empty' | 'error' | null>(null)
 const dotOpacity = ref(controls?.dotOpacity ?? 0.5)
@@ -271,6 +302,26 @@ const selectedTrack = computed(
   () => tracks.value.find((tr) => tr.id === selectedTrackId.value) ?? null,
 )
 
+const selectedDay = computed(() => (selectedTrack.value ? rideDay(selectedTrack.value) : null))
+
+// A single list handles both ambiguous map hits and choosing a ride for elevation.
+const chooser = shallowRef<{ elevation: boolean; ids?: Set<string> } | null>(null)
+const listedTracks = computed(() => {
+  const ids = chooser.value?.ids
+  return ids ? tracks.value.filter((track) => ids.has(track.id)) : tracks.value
+})
+function chooseRide(elevation: boolean, ids?: Set<string>) {
+  pauseReplay()
+  panelView.value = 'tracks'
+  chooser.value = { elevation, ids }
+  if (!isDesktop.value) sheetIndex.value = sideSheet.value ? 2 : 1
+}
+function dismissChooser() {
+  previewTrack(null)
+  chooser.value = null
+  if (!isDesktop.value) sheetIndex.value = 0
+}
+
 const summaryDurationText = computed(() => {
   const sec = data.value?.totalDuration ?? 0
   const { hours, minutes } = formatSummaryDuration(sec)
@@ -289,8 +340,15 @@ const footprintMode = ref<'points' | 'lines'>(
   controls?.footprintMode ?? (initial.mode === 'points' ? 'points' : 'lines'),
 )
 const mainMode = computed({
-  get: () => (ribbonMode.value ? renderMode.value : 'lines'),
+  get: () =>
+    chooser.value?.elevation ? 'elevation' : ribbonMode.value ? renderMode.value : 'lines',
   set: (mode: RenderMode) => {
+    if (mode === 'elevation' && !selectedTrack.value && tracks.value.length > 1) {
+      chooseRide(true, chooser.value?.ids)
+      return
+    }
+    if (chooser.value) dismissChooser()
+    if (mode === 'elevation' && !overview) overview = captureOverview()
     renderMode.value = mode === 'lines' ? footprintMode.value : mode
   },
 })
@@ -320,7 +378,7 @@ const sideSheet = computed(
     stageWidth.value > stageHeight.value,
 )
 const sideWidth = computed(() =>
-  sideSheet.value ? Math.min(288, Math.round(stageWidth.value * 0.4)) : 0,
+  sideSheet.value ? Math.min(288, Math.max(236, Math.round(stageWidth.value * 0.4))) : 0,
 )
 const compactProfile = computed(() => sideSheet.value && elevationMode.value)
 function measureStage() {
@@ -334,9 +392,9 @@ const sheetIndex = ref(controls?.sheetIndex ?? 0)
 const sheetOpen = computed(() => sheetIndex.value > 0)
 const peekHeight = computed(() => {
   if (inGallery.value) return 120
-  if (selectedTrackId.value) return 184
-  if (!timelineVisible.value) return 106
-  return replayRides.value.length === 1 ? 160 : 184
+  if (selectedTrackId.value) return 204
+  if (!timelineVisible.value) return 120
+  return replayRides.value.length === 1 ? 188 : 204
 })
 const stops = computed(() => {
   const room = Math.max(peekHeight.value, stageHeight.value - 158)
@@ -387,7 +445,7 @@ watch(
     unregisterSheetBack?.()
     unregisterSheetBack = active
       ? registerBackHandler(() => {
-          sheetIndex.value = 0
+          dismissChooser()
           return true
         })
       : null
@@ -395,8 +453,10 @@ watch(
   { immediate: true },
 )
 function escapeMap(e: KeyboardEvent) {
-  if (e.key === 'Escape' && !e.defaultPrevented) {
-    if (immersive.value) immersive.value = false
+  if (e.key === 'Escape' && !e.defaultPrevented && lightboxIndex.value === null) {
+    if (chooser.value) dismissChooser()
+    else if (immersive.value) immersive.value = false
+    else if (activeCard.value) clearSelection()
     else if (sheetOpen.value) sheetIndex.value = 0
   }
 }
@@ -405,9 +465,28 @@ function chooseDate(value: HeatmapDatePreset) {
   if (value !== 'custom') dateOpen.value = false
 }
 /** Label of the active date range, shown on the phone range picker. */
-const rangeLabel = computed(
-  () => dateOptions.value.find((option) => option.value === datePreset.value)?.label ?? '',
-)
+const rangeLabel = computed(() => {
+  const { startDate, endDate } = resolvedRange.value
+  if (
+    datePreset.value === 'custom' &&
+    startDate &&
+    endDate &&
+    startDate <= endDate &&
+    Number.isFinite(Date.parse(startDate)) &&
+    Number.isFinite(Date.parse(endDate))
+  ) {
+    if (stageWidth.value < 380 && startDate !== endDate) {
+      const short = new Intl.DateTimeFormat(locale.value, {
+        month: 'numeric',
+        day: 'numeric',
+        timeZone: 'UTC',
+      })
+      return short.format(new Date(startDate)) + '–\n' + short.format(new Date(endDate))
+    }
+    return formatDateSpan(startDate, endDate, locale.value, 'numeric')
+  }
+  return dateOptions.value.find((option) => option.value === datePreset.value)?.label ?? ''
+})
 function buildLineGeoJson(): GeoJSON.FeatureCollection<
   GeoJSON.LineString,
   { id: string; name: string; order: number }
@@ -512,6 +591,7 @@ function worldZoom(lat: number) {
 function showGlobe(duration: number, keepCenter = false) {
   if (!map) return
   autoBounds = null
+  regionId = undefined
   globeView.value = true
   const bounds = keepCenter ? null : tracksBounds(tracks.value)
   const center: [number, number] = bounds
@@ -528,7 +608,10 @@ function showGlobe(duration: number, keepCenter = false) {
 }
 
 function recenter() {
-  fitAllTracks(elevationMode.value && selectedTrack.value ? [selectedTrack.value] : tracks.value)
+  regionId = undefined
+  manuallyPositioned = false
+  views.lastOverview = null
+  fitAllTracks(activeCard.value && selectedTrack.value ? [selectedTrack.value] : tracks.value)
 }
 
 /** Terrain and the 3D traces both look at the map at an angle. */
@@ -536,17 +619,90 @@ function tilted(): boolean {
   return is3D.value || ribbonMode.value
 }
 
-function focusTrack(tr: HeatmapTrack): void {
+function cameraSnapshot() {
+  if (!map || !container.value) return
+  const { top = 0, right = 0, bottom = 0, left = 0 } = map.getPadding()
+  return {
+    camera: {
+      center: map.getCenter().toArray(),
+      zoom: map.getZoom(),
+      pitch: map.getPitch(),
+      bearing: map.getBearing(),
+    },
+    padding: { top, right, bottom, left },
+    width: container.value.clientWidth,
+    height: container.value.clientHeight,
+  }
+}
+function captureOverview(): MapOverview | undefined {
+  const snapshot = cameraSnapshot()
+  if (!snapshot || renderMode.value === 'elevation') return
+  return {
+    ...snapshot,
+    mode: renderMode.value,
+    regionId,
+    globe: globeView.value,
+    terrain: is3D.value,
+    panelOpen: panelOpen.value,
+  }
+}
+function restoreOverview(view: MapOverview, immediate = false) {
+  if (!map || !container.value) return
+  autoBounds = null
+  globeView.value = view.globe
+  is3D.value = view.terrain
+  regionId = view.regionId
+  const sameSize =
+    view.width === container.value.clientWidth &&
+    view.height === container.value.clientHeight &&
+    view.panelOpen === panelOpen.value
+  const target = { ...view.camera, padding: sameSize ? view.padding : tracksPadding() }
+  if (immediate) map.jumpTo(target)
+  else map.easeTo({ ...target, duration: 480 })
+}
+function focusTrack(tr: HeatmapTrack, fit = true): void {
+  if (!selectedTrackId.value && !overview) overview = captureOverview()
+  const enterElevation = chooser.value?.elevation && !elevationMode.value
+  chooser.value = null
+  previewTrack(null)
   stopReplay()
   if (replayIndex.value !== null && orderOf(tr) > replayIndex.value) replayIndex.value = null
   panelView.value = 'tracks'
   sheetIndex.value = 0
   selectedTrackId.value = tr.id
-  fitAllTracks([tr])
+  if (enterElevation) renderMode.value = 'elevation'
+  else if (fit) fitAllTracks([tr])
 }
 
 /** Rides drawn on top: the selected ride, or in the gallery the selected group's rides. */
+const previewId = ref<string | null>(null)
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+let pendingId: string | null = null
+function previewTrack(id: string | null) {
+  if (pendingId === id) return
+  pendingId = id
+  clearTimeout(previewTimer)
+  if (id === null || replaying.value || inGallery.value || elevationMode.value)
+    previewId.value = null
+  else
+    previewTimer = setTimeout(() => {
+      previewId.value = id
+    }, 75)
+}
+watch(previewId, () => {
+  if (renderMode.value === 'lines3d') syncHeatTracesLayer()
+  else syncSelectedLayer()
+})
 const highlightedTracks = computed<HeatmapTrack[]>(() => {
+  if (
+    previewId.value &&
+    !inGallery.value &&
+    !elevationMode.value &&
+    (!currentRide.value || chooser.value)
+  ) {
+    const preview = visibleTracks.value.find((tr) => tr.id === previewId.value)
+    if (preview) return [preview]
+  }
   if (!inGallery.value)
     return selectedTrack.value &&
       (replayIndex.value === null || orderOf(selectedTrack.value) <= replayIndex.value)
@@ -561,12 +717,13 @@ const highlightedTracks = computed<HeatmapTrack[]>(() => {
 function syncSelectedLayer(): void {
   if (!map || !styleReady) return
   const src = map.getSource('heatmap-selected') as GeoJSONSource | undefined
+  const playingRide = chooser.value && previewId.value ? null : currentRide.value
   const geo: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
     type: 'FeatureCollection',
     features: (renderMode.value === 'lines3d' || (elevationMode.value && elevation.data.value)
       ? []
-      : currentRide.value
-        ? [currentRide.value]
+      : playingRide
+        ? [playingRide]
         : highlightedTracks.value
     ).map((tr) => ({
       type: 'Feature',
@@ -576,7 +733,7 @@ function syncSelectedLayer(): void {
   }
   src?.setData(geo)
   if (map.getLayer('heatmap-selected-line')) {
-    if (currentRide.value && !ribbonMode.value) drawReplay()
+    if (playingRide && !ribbonMode.value) drawReplay()
     else map.setPaintProperty('heatmap-selected-line', 'line-gradient', undefined)
   }
 }
@@ -630,7 +787,7 @@ function syncHeatmapLayers(): void {
   if (lineSrc) {
     lineSrc.setData(lineGeo)
   } else {
-    map.addSource('heatmap-lines', { type: 'geojson', data: lineGeo })
+    map.addSource('heatmap-lines', { type: 'geojson', tolerance: 0, data: lineGeo })
     map.addLayer({
       id: 'heatmap-tracks-glow',
       type: 'line',
@@ -641,7 +798,18 @@ function syncHeatmapLayers(): void {
         visibility: renderMode.value === 'lines' ? 'visible' : 'none',
       },
       paint: {
-        'line-width': 7,
+        // Keep overlapping personal halos from covering community routes at city scale.
+        'line-width': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          8,
+          ['case', communityActive, 1.8, 7],
+          12,
+          ['case', communityActive, 3.5, 7],
+          16,
+          7,
+        ],
         'line-opacity': renderMode.value === 'lines' ? 0.35 : 0.22,
         'line-blur': 3,
       },
@@ -664,6 +832,7 @@ function syncHeatmapLayers(): void {
   if (!map.getSource('heatmap-selected')) {
     map.addSource('heatmap-selected', {
       type: 'geojson',
+      tolerance: 0,
       lineMetrics: true,
       data: { type: 'FeatureCollection', features: [] },
     })
@@ -684,8 +853,28 @@ function syncHeatmapLayers(): void {
   syncSelectedLayer()
   if (needsFit && tracks.value.length) {
     needsFit = false
+    const firstOverview =
+      firstFit &&
+      !initial.ride &&
+      !inGallery.value &&
+      !typeFilter.value &&
+      datePreset.value === 'all'
+    const saved = views.lastOverview
     if (globeView.value) showGlobe(0)
-    else fitAllTracks(selectedTrack.value ? [selectedTrack.value] : tracks.value, firstFit)
+    else if (selectedTrack.value) fitAllTracks([selectedTrack.value], firstFit)
+    else if (
+      firstOverview &&
+      saved &&
+      saved.userId === currentUser.value?.id &&
+      saved.view.mode === renderMode.value
+    ) {
+      manuallyPositioned = true
+      restoreOverview(saved.view, true)
+    } else {
+      const region = firstOverview ? primaryRegion(tracks.value) : tracks.value
+      regionId = region !== tracks.value ? region[0]?.id : undefined
+      fitAllTracks(region, firstFit)
+    }
     firstFit = false
   }
   if (data.value) applyBasemap()
@@ -777,23 +966,10 @@ function changeAngle(value: number) {
   if (!globeView.value) map?.easeTo({ pitch: value, duration: 430 })
 }
 
-// Let MapLibre own the gesture. Starting a second camera animation here cancels the drag.
-let tiltAfterRotation = false
-function enableTerrainOnDrag({ originalEvent }: { originalEvent?: MouseEvent | TouchEvent }) {
-  if (!originalEvent || is3D.value) return
-  const rotate =
-    'touches' in originalEvent
-      ? originalEvent.touches.length >= 2
-      : (originalEvent.buttons & 2) !== 0
-  if (!map || !rotate) return
-  tiltAfterRotation = map.getPitch() === 0
-  is3D.value = true
-}
-
 // MapLibre only supports terrain fully on the Mercator side of the transition.
 function syncTerrain(force = false) {
   if (!map || !styleReady) return
-  const enabled = is3D.value && map.getZoom() >= 6.25
+  const enabled = terrainAtZoom(is3D.value, map.getZoom())
   if (!force && terrainActive === enabled) return
   terrainActive = enabled
   applyTerrain(map, enabled, 1)
@@ -806,6 +982,7 @@ function toggleTerrain(enabled: boolean) {
 }
 
 watch(renderMode, (mode, previous) => {
+  previewTrack(null)
   heatHit.value = null
   if (mode === 'lines' || mode === 'points') footprintMode.value = mode
   if (elevationMode.value) {
@@ -822,6 +999,10 @@ watch(renderMode, (mode, previous) => {
   syncPointsLayer()
   syncSelectedLayer()
   syncHeatTracesLayer()
+  if (restoring) {
+    restoring = false
+    return
+  }
   if (!map) return
   if (elevationMode.value && selectedTrack.value) fitAllTracks([selectedTrack.value])
   else if (tilted() && map.getPitch() < 20) changeAngle(52)
@@ -836,28 +1017,13 @@ watch(elevation.data, () => {
   syncHeatTracesLayer()
 })
 
-/** Reads an app theme token, so map layers follow the light/dark palette. */
-function themeToken(name: '--primary' | '--foreground'): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#1d9e75'
-}
-
-// The street palette can be opposite to the app theme.
-function mapInk() {
-  if (layersFor(basemap.value)[1] === STREET_SOURCE) {
-    return basemap.value === 'osm'
-      ? { streets: true, brand: '#008062', outline: '#074637' }
-      : { streets: true, brand: '#5dcaa5', outline: '#e1f5ee' }
-  }
-  return { streets: false, brand: themeToken('--primary'), outline: themeToken('--foreground') }
-}
-
 let replayInk: string
 function applyRenderPaint(): void {
   if (!map || !styleReady) return
   const points = renderMode.value === 'points'
   // Only line mode draws the brand-coloured tracks; the other modes keep them as a click target.
   const lines = renderMode.value === 'lines' || elevationMode.value
-  const { streets, brand, outline } = mapInk()
+  const { streets, brand, outline } = rideMapInk(basemap.value, mapTileUrl)
   const inkChanged = replayInk !== brand
   replayInk = brand
   // The gallery puts the photos first: the rides fade back, further when a group is picked.
@@ -964,6 +1130,7 @@ function syncOverlay() {
   overlayStatus.value = null
   if (map.getLayer(overlayId)) map.removeLayer(overlayId)
   if (map.getSource(overlayId)) map.removeSource(overlayId)
+  map.setGlobalStateProperty('communityOverlay', !!overlayUrl.value)
   if (!overlayUrl.value) return
   overlayStatus.value = 'loading'
   map.addSource(overlayId, {
@@ -978,7 +1145,11 @@ function syncOverlay() {
       id: overlayId,
       source: overlayId,
       type: 'raster',
-      paint: { 'raster-opacity': overlayOpacity.value },
+      paint: {
+        'raster-opacity': overlayOpacity.value,
+        'raster-opacity-transition': { duration: 0 },
+        'raster-fade-duration': 160,
+      },
     },
     'globe-light',
   )
@@ -990,7 +1161,10 @@ function retryOverlay() {
   map.refreshTiles(overlayId)
 }
 
-watch(overlayUrl, syncOverlay)
+watch(overlayUrl, (url) => {
+  if (presetUrl) setStorageItem(overlayId, url === presetUrl)
+  syncOverlay()
+})
 watch(overlayOpacity, (opacity) => {
   if (styleReady && overlayUrl.value) map?.setPaintProperty(overlayId, 'raster-opacity', opacity)
 })
@@ -998,35 +1172,20 @@ watch(overlayOpacity, (opacity) => {
 function applyBasemap() {
   const next = basemap.value
   if (!map || !styleReady || displayedTheme === next) return
-  const [earth, base, ...detail] = layersFor(next)
+  const [, base] = layersFor(next)
   const previous = displayedTheme && layersFor(displayedTheme)
   const reuse = previous?.[1] === base
   if (previous) failedSources.delete(previous[0])
   if (!reuse || !failedSources.size) resetTileErrors()
-  // Stack the incoming layers over the previous one while its tiles fade in.
-  // Keep the same camera, terrain, worker and custom route layers throughout.
   switchingTheme = displayedTheme !== null
+  switchRideBasemap(map, next, displayedTheme, mapTileUrl)
   displayedTheme = next
-  map.moveLayer(earth, reuse ? base : 'hillshade-layer')
-  map.setLayoutProperty(earth, 'visibility', 'visible')
-  if (!reuse) {
-    for (const layer of [base, ...detail]) {
-      map.moveLayer(layer, 'hillshade-layer')
-      map.setLayoutProperty(layer, 'visibility', 'visible')
-    }
-  }
-  if (base === STREET_SOURCE) map.setGlobalStateProperty('lightStreets', next === 'osm')
-  map.setPaintProperty('background', 'background-color', getBasemapPreset(next).backgroundColor)
-  map.setPaintProperty('hillshade-layer', 'hillshade-exaggeration', next === 'dark' ? 0.35 : 0.45)
-  map.setSky(globeSky(next))
 }
 
 function finishThemeSwitch() {
   if (!map || !switchingTheme || !displayedTheme) return
   switchingTheme = false
-  const outgoing = new Set<string>(BASEMAP_PRESETS.flatMap(({ id }) => layersFor(id)))
-  for (const layer of layersFor(displayedTheme)) outgoing.delete(layer)
-  for (const layer of outgoing) map.setLayoutProperty(layer, 'visibility', 'none')
+  finishRideBasemap(map, displayedTheme, mapTileUrl)
 }
 
 watch(basemap, () => {
@@ -1046,24 +1205,11 @@ async function initMap(): Promise<void> {
   map = new maplibregl.Map({
     container: container.value,
     style: heatmapStyle(basemap.value, mapTileUrl, deferred),
-    canvasContextAttributes: { antialias: true },
+    ...rideMapOptions(worldZoom),
     center: [104.1, 35.8],
     zoom: 3.5,
-    dragRotate: { around: 'center', movement: 'linear' },
-    rotateSpeed: 0.3,
-    pitchSpeed: -0.22,
-    // The wheel zooms the map directly at every width, with no modifier key.
-    maxPitch: 75,
-    // Level the camera progressively so even a pitched ride zooms out to a whole planet.
-    transformCameraUpdate: ({ center, zoom, pitch }) => ({
-      zoom: Math.max(zoom, worldZoom(center.lat) - 0.1),
-      pitch: Math.min(pitch, Math.max(0, (zoom - 3) * 25)),
-    }),
-    attributionControl: false,
-    transformRequest: transformTileRequest,
   })
-  map.scrollZoom.setWheelZoomRate(1 / 800)
-  map.scrollZoom.setZoomRate(1 / 180)
+  configureRideZoom(map)
   if (returned && !needsFit) {
     const { center, zoom, bearing, pitch: savedPitch } = returned.view
     const { width, height, padding } = returned.controls
@@ -1081,6 +1227,7 @@ async function initMap(): Promise<void> {
   navigation = new maplibregl.NavigationControl({ visualizePitch: true })
   navigationHost.value?.append(navigation.onAdd(map))
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
+  localizeRideMap(container.value, navigationHost.value, t)
   // Keep the OpenStreetMap credit visible until the first map interaction.
   if (layersFor(basemap.value)[1] !== STREET_SOURCE || globeView.value)
     collapseCompactAttribution(map)
@@ -1092,27 +1239,44 @@ async function initMap(): Promise<void> {
     photoLabels(),
   )
 
-  function pickTrack(e: MapMouseEvent) {
+  function pickTrack(e: MapMouseEvent, hits?: Set<string>) {
     if (!map || !styleReady || !map.getLayer('heatmap-tracks-core')) return null
-    if (heatLayer) {
-      return heatLayer.pick(e.point.x, e.point.y, isDesktop.value ? 9 : 18)
+    const { x, y } = e.point
+    if (heatLayer) return heatLayer.pick(x, y, isDesktop.value ? 9 : 18, hits)
+    const options = { layers: ['heatmap-tracks-core'] }
+    // Resolve a direct hit first. Expand the target only when a tap misses the stroke.
+    let features = map.queryRenderedFeatures(e.point, options)
+    if (!features.length && hits) {
+      const radius = isDesktop.value ? 3 : 10
+      features = map.queryRenderedFeatures(
+        [
+          [x - radius, y - radius],
+          [x + radius, y + radius],
+        ],
+        options,
+      )
     }
-    const id = map.queryRenderedFeatures(e.point, { layers: ['heatmap-tracks-core'] })[0]
-      ?.properties?.id
-    return typeof id === 'string' ? { id, count: null } : null
+    let first: string | undefined
+    for (const feature of features) {
+      const id = feature.properties?.id
+      if (typeof id !== 'string') continue
+      first ??= id
+      if (!hits) break
+      hits.add(id)
+    }
+    return first ? { id: first, count: null } : null
   }
   map.on('click', (e) => {
-    const hit = pickTrack(e)
+    const hits = new Set<string>()
+    const hit = pickTrack(e, hits)
     if (!isDesktop.value) inspectHeat(hit)
     const track = hit && tracks.value.find((t) => t.id === hit.id)
-    if (!track) return
-    if (elevationMode.value) focusTrack(track)
-    else {
-      stopReplay()
-      panelView.value = 'tracks'
-      selectedTrackId.value = track.id
-      sheetIndex.value = 0
+    if (!track) {
+      if (chooser.value) dismissChooser()
+      return
     }
+    if (hits.size > 1) chooseRide(elevationMode.value || !!chooser.value?.elevation, hits)
+    else focusTrack(track, elevationMode.value)
   })
   let pointer: MapMouseEvent
   map.on('mousemove', (e) => {
@@ -1123,29 +1287,34 @@ async function initMap(): Promise<void> {
       hoverFrame = 0
       if (!map || map.isMoving()) return
       const hit = pickTrack(pointer)
-      if (isDesktop.value) inspectHeat(hit)
+      if (isDesktop.value) {
+        inspectHeat(hit)
+        previewTrack(hit?.id ?? null)
+      }
       map.getCanvas().style.cursor = hit ? 'pointer' : ''
     })
   })
   map.on('mouseout', () => {
     cancelAnimationFrame(hoverFrame)
     hoverFrame = 0
+    previewTrack(null)
     if (isDesktop.value) heatHit.value = null
   })
-  map.on('rotatestart', enableTerrainOnDrag)
-  map.on('pitchstart', (event) => {
-    enableTerrainOnDrag(event)
-    tiltAfterRotation = false
-  })
-  map.on('moveend', () => {
-    if (!tiltAfterRotation) return
-    tiltAfterRotation = false
+  const gesture = terrainGesture(map, is3D, () => {
     if (terrainActive) changeAngle(52)
   })
+  map.on('rotatestart', gesture.rotate)
+  map.on('pitchstart', gesture.pitch)
+  map.on('moveend', gesture.end)
   map.on('zoom', () => syncTerrain())
   map.on('movestart', (e) => {
     finishThemeSwitch()
-    if (e.originalEvent) autoBounds = null
+    previewTrack(null)
+    if (e.originalEvent) {
+      autoBounds = null
+      manuallyPositioned = true
+      regionId = undefined
+    }
     heatHit.value = null
   })
   map.on('zoomend', () => {
@@ -1211,8 +1380,7 @@ async function initMap(): Promise<void> {
   map.on('style.load', () => {
     pointsDataTracks = null
     styleReady = true
-    map?.setSourceTileLodParams(10, 1.6)
-    if (map) map.addLayer(globeLight(map, () => basemap.value))
+    if (map) prepareRideGlobe(map, () => basemap.value)
     syncOverlay()
     syncTerrain(true)
     syncHeatmapLayers()
@@ -1330,7 +1498,7 @@ function syncExplorerLayer(): void {
 
 function applyExplorerPaint() {
   if (!map || !styleReady || !map.getLayer('explorer-grid')) return
-  const { brand, outline } = mapInk()
+  const { brand, outline } = rideMapInk(basemap.value, mapTileUrl)
   map.setPaintProperty('explorer-fill', 'fill-color', brand)
   map.setPaintProperty('explorer-grid', 'line-color', brand)
   map.setPaintProperty('explorer-square-line', 'line-color', outline)
@@ -1393,7 +1561,12 @@ const replayLabel = computed(() => {
   })
 })
 const timelineVisible = computed(
-  () => replayRides.value.length > 0 && !elevationMode.value && !inGallery.value,
+  () =>
+    replayRides.value.length > 0 &&
+    !selectedTrackId.value &&
+    !chooser.value &&
+    !elevationMode.value &&
+    !inGallery.value,
 )
 function applyReplayFilter(): void {
   if (!map || !styleReady || renderMode.value === 'lines3d') return
@@ -1456,7 +1629,11 @@ function pauseReplay() {
   replaying.value = false
   cancelAnimationFrame(replayFrame)
 }
+let scrubbing = false
+let resumeAfterScrub = false
 function stopReplay() {
+  scrubbing = false
+  resumeAfterScrub = false
   pauseReplay()
   replayFraction.value = null
   moveTip(null)
@@ -1468,14 +1645,11 @@ function toggleReplay() {
     return
   }
   const total = replayRides.value.length
-  if (!total) return
+  if (!total || !timelineVisible.value) return
+  previewTrack(null)
   if (replayFraction.value === null) {
     replayIndex.value = replayIndex.value === null ? 0 : (replayIndex.value + 1) % total
     replayFraction.value = 0
-    if (selectedTrackId.value) {
-      clearSelection()
-      fitAllTracks()
-    }
   }
   replaying.value = true
   let last: number | undefined
@@ -1488,7 +1662,7 @@ function toggleReplay() {
     // Do not skip a ride on a slow grid, after a style change or on return from a background tab.
     const elapsed = last === undefined ? 0 : Math.max(0, Math.min(100, now - last))
     last = now
-    if (styleReady && !buildingGrid.value) {
+    if (styleReady && !buildingGrid.value && !(regionId && map?.isMoving())) {
       if (replayFraction.value < 1) {
         const durationMs = Math.min(2600, Math.max(1000, 750 + ride.distance / 32))
         replayFraction.value = Math.min(
@@ -1509,9 +1683,47 @@ function toggleReplay() {
   replayFrame = requestAnimationFrame(step)
 }
 
+// Follow a distant group once, keeping a steady camera throughout rides in that area.
+// A manual gesture or explicit full-map view relinquishes this automatic framing.
+const replayRegions = computed(() => {
+  const groups = new Map<string, readonly HeatmapTrack[]>()
+  let remaining = tracks.value
+  while (remaining.length) {
+    const group = primaryRegion(remaining)
+    for (const ride of group) groups.set(ride.id, group)
+    if (group === remaining) break
+    remaining = remaining.filter((ride) => !groups.has(ride.id))
+  }
+  return groups
+})
+function frameReplayRegion() {
+  if (!regionId || scrubbing || !timelineVisible.value || replayIndex.value === null) return
+  const ride = replayRides.value[replayIndex.value]?.ride
+  if (!ride) return
+  const group = replayRegions.value.get(ride.id)
+  if (!group || group === replayRegions.value.get(regionId)) return
+  regionId = ride.id
+  fitAllTracks(group)
+}
+watch(replayIndex, frameReplayRegion)
+
+function beginScrub() {
+  scrubbing = true
+  resumeAfterScrub = replaying.value
+  pauseReplay()
+}
+function endScrub() {
+  scrubbing = false
+  frameReplayRegion()
+  const resume = resumeAfterScrub
+  resumeAfterScrub = false
+  if (resume && replayIndex.value !== null && !replaying.value) toggleReplay()
+}
 function onTimelineScrub(index: number | null) {
-  stopReplay()
+  pauseReplay()
+  replayFraction.value = null
   replayIndex.value = index
+  moveTip(null)
 }
 
 const timeline = ref<InstanceType<typeof HeatmapTimeline>>()
@@ -1538,6 +1750,9 @@ watch(
   filters,
   () => {
     stopReplay()
+    previewTrack(null)
+    if (chooser.value) dismissChooser()
+    overview = undefined
     replayIndex.value = null
     if (!selectedTrackId.value) needsFit = true
   },
@@ -1567,7 +1782,10 @@ function photoLabels() {
     cluster: (count: number) => t('activities.heatmap.photos.clusterLabel', { count }),
   }
 }
-watch(locale, () => photoLayer?.setLabels(photoLabels()))
+watch(locale, () => {
+  photoLayer?.setLabels(photoLabels())
+  localizeRideMap(container.value, navigationHost.value, t)
+})
 
 function syncPhotoLayer(): void {
   if (!map || !styleReady || !photoLayer) return
@@ -1659,12 +1877,20 @@ watch(gallery.selectedGroup, (group, previous) => {
 })
 
 // Each view keeps its own pick: the ride card belongs to the rides view, a group to the gallery.
+watch(isDesktop, (desktop) => {
+  if (!desktop && chooser.value) sheetIndex.value = sideSheet.value ? 2 : 1
+})
+watch(sheetOpen, (open) => {
+  if (!open && !isDesktop.value && chooser.value) dismissChooser()
+})
 watch(panelView, () => {
+  previewTrack(null)
   stopReplay()
   if (inGallery.value) {
     replayIndex.value = null
+    chooser.value = null
   }
-  if (!isDesktop.value) sheetIndex.value = inGallery.value ? 2 : 0
+  if (!isDesktop.value && !chooser.value) sheetIndex.value = inGallery.value ? 2 : 0
   syncSelectedLayer()
   syncHeatTracesLayer()
   applyRenderPaint()
@@ -1679,28 +1905,31 @@ function rememberMap(event: MouseEvent) {
     event.ctrlKey ||
     event.altKey ||
     event.shiftKey ||
-    !map ||
-    !container.value ||
     !selectedTrack.value
   )
     return
-  const { top = 0, right = 0, bottom = 0, left = 0 } = map.getPadding()
+  const snapshot = cameraSnapshot()
+  if (!snapshot) return
+  const id = selectedTrack.value.id
+  const photoTimes = photos.value
+    .filter((photo) => photo.activityId === id && photo.takenAt)
+    .map((photo) => Date.parse(photo.takenAt!))
+    .filter(Number.isFinite)
   rememberRideView(
-    selectedTrack.value.id,
+    id,
     {
-      center: map.getCenter().toArray(),
-      zoom: map.getZoom(),
-      pitch: map.getPitch(),
-      bearing: map.getBearing(),
+      ...snapshot.camera,
+      ...(photoTimes.length ? { photoTimes } : {}),
       terrain: is3D.value,
       basemap: basemap.value,
       elevation: ribbonMode.value,
       relief: relief.value,
     },
     {
-      width: container.value.clientWidth,
-      height: container.value.clientHeight,
-      padding: { top, right, bottom, left },
+      width: snapshot.width,
+      height: snapshot.height,
+      padding: snapshot.padding,
+      overview,
       panelOpen: panelOpen.value,
       sheetIndex: sheetIndex.value,
       heatHeight: heatHeight.value,
@@ -1718,8 +1947,23 @@ function rememberMap(event: MouseEvent) {
 }
 
 function clearSelection(): void {
-  if (elevationMode.value) renderMode.value = 'lines3d'
+  const previous = overview
+  overview = undefined
   selectedTrackId.value = null
+  if (elevationMode.value) {
+    restoring = !!previous
+    renderMode.value = previous?.mode ?? footprintMode.value
+  }
+  if (previous) {
+    // An explicit change between footprint and 3D should keep the new projection.
+    if (previous.mode !== renderMode.value && map) {
+      restoreOverview({
+        ...previous,
+        terrain: is3D.value,
+        camera: { ...previous.camera, pitch: map.getPitch() },
+      })
+    } else restoreOverview(previous)
+  }
 }
 watch(selectedTrackId, () => {
   if (heatHit.value?.id !== selectedTrackId.value) heatHit.value = null
@@ -1747,7 +1991,7 @@ const heroMeta = computed(() =>
     .filter((stat) => stat.key !== 'distance')
     .map((stat) =>
       stat.key === 'rides'
-        ? t('activities.heatmap.totalsLine', { count: tracks.value.length }, tracks.value.length)
+        ? t('activities.heatmap.routeCount', { count: tracks.value.length }, tracks.value.length)
         : stat.unit
           ? `${stat.value} ${stat.unit}`
           : stat.value,
@@ -1758,6 +2002,10 @@ watch(
   (next) => {
     if (!next) return
     const ride = reconcileRide(selectedTrackId.value, next.tracks, renderMode.value)
+    if (elevationMode.value && !ride && next.tracks.length > 1) {
+      renderMode.value = overview?.mode ?? footprintMode.value
+      chooseRide(true)
+    }
     if (ride !== selectedTrackId.value) {
       needsFit = true
       selectedTrackId.value = ride
@@ -1779,6 +2027,19 @@ watch([renderMode, basemap, dotOpacity, heatRadius, useTheme().theme], applyRend
 })
 
 onBeforeUnmount(() => {
+  const userId = currentUser.value?.id
+  if (
+    userId &&
+    manuallyPositioned &&
+    !inGallery.value &&
+    !typeFilter.value &&
+    datePreset.value === 'all' &&
+    !globeView.value
+  ) {
+    const view = selectedTrack.value ? overview : captureOverview()
+    if (view && !view.regionId) views.lastOverview = { userId, view }
+  }
+  clearTimeout(previewTimer)
   cancelAnimationFrame(hoverFrame)
   stopReplay()
   unregisterSheetBack?.()
@@ -1946,7 +2207,7 @@ const expandTitle = computed(() =>
         <!-- The map owns the viewport. Layer and filter details stay in popovers. -->
         <div
           class="pointer-events-none absolute top-[calc(env(safe-area-inset-top)+0.75rem)] left-3 z-20 flex items-center gap-2 max-lg:right-3 lg:top-4 lg:left-4"
-          :class="panelOverMap ? 'lg:right-[22rem]' : 'lg:right-4'"
+          :class="panelOverMap || chooser ? 'lg:right-[22rem]' : 'lg:right-4'"
         >
           <Segmented
             v-model="mainMode"
@@ -1956,16 +2217,16 @@ const expandTitle = computed(() =>
             size="sm"
           />
           <div
-            class="pointer-events-auto inline-flex h-10 min-w-0 items-center rounded-input border border-border/70 bg-card/95 max-lg:ms-auto"
+            class="map-panel-surface filter-strip pointer-events-auto inline-flex h-10 max-lg:h-[46px] min-w-0 items-center rounded-input border border-border/70 bg-card/95 max-lg:ms-auto"
           >
             <Popover v-model:open="dateOpen">
               <PopoverTrigger
                 class="inline-flex h-full min-w-0 items-center gap-1.5 rounded-md px-3 text-meta whitespace-nowrap transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:text-primary max-lg:px-2 max-sm:gap-1 max-sm:px-1.5"
                 :aria-label="t('activities.heatmap.rangeLabel')"
-                :title="t('activities.heatmap.rangeLabel')"
+                :title="datePreset === 'custom' ? rangeLabel : t('activities.heatmap.rangeLabel')"
               >
                 <CalendarDays class="size-4 shrink-0 text-muted-foreground max-lg:hidden" /><span
-                  class="truncate"
+                  class="truncate max-[380px]:text-xs max-[380px]:leading-tight max-[380px]:whitespace-pre"
                   >{{ rangeLabel }}</span
                 ><ChevronDown class="size-3.5 shrink-0 text-muted-foreground max-[360px]:hidden" />
               </PopoverTrigger>
@@ -1977,7 +2238,7 @@ const expandTitle = computed(() =>
                   v-for="opt in dateOptions"
                   :key="opt.value"
                   type="button"
-                  class="flex h-9 items-center justify-between rounded-input px-2.5 text-meta hover:bg-muted"
+                  class="flex h-11 lg:h-9 items-center justify-between rounded-input px-2.5 text-meta hover:bg-muted"
                   :aria-pressed="datePreset === opt.value"
                   @click="chooseDate(opt.value)"
                 >
@@ -2016,7 +2277,7 @@ const expandTitle = computed(() =>
               :aria-pressed="globeView"
               :aria-label="t('activities.heatmap.globe')"
               :title="t('activities.heatmap.globe')"
-              @click="globeView ? recenter() : showGlobe(900)"
+              @click="globeView ? recenter() : showGlobe(GLOBE_TRANSITION_MS)"
             >
               <Earth class="size-4" />
             </button>
@@ -2027,6 +2288,7 @@ const expandTitle = computed(() =>
               @update:terrain="toggleTerrain"
               v-model:photos="showPhotos"
               v-model:grid="showExplorer"
+              :preset-url="presetUrl"
               v-model:overlay-url="overlayUrl"
               v-model:overlay-opacity="overlayOpacity"
               v-model:opacity="layerOpacity"
@@ -2040,14 +2302,14 @@ const expandTitle = computed(() =>
               v-if="!isDesktop"
               type="button"
               class="map-tool"
-              :title="t('activities.map.recenter')"
+              :title="t(activeCard ? 'activities.map.recenter' : 'activities.heatmap.showAll')"
               :aria-label="t('activities.map.recenter')"
               @click="recenter"
             >
               <LocateFixed class="size-4" />
             </button>
             <button
-              v-if="isDesktop && !panelOpen"
+              v-if="isDesktop && !panelOpen && !chooser"
               type="button"
               class="map-tool"
               :title="t('activities.heatmap.showPanel')"
@@ -2106,7 +2368,7 @@ const expandTitle = computed(() =>
           class="pointer-events-none absolute inset-x-3 bottom-4 z-10 flex gap-2 lg:left-4"
           :class="[
             compactProfile ? 'items-end' : 'flex-col',
-            panelOverMap ? 'lg:right-[22rem]' : 'lg:right-4',
+            panelOverMap || chooser ? 'lg:right-[22rem]' : 'lg:right-4',
             dragHeight === null &&
               'transition-[right,bottom] duration-200 motion-reduce:transition-none',
           ]"
@@ -2158,13 +2420,16 @@ const expandTitle = computed(() =>
             v-show="
               isDesktop || (!inGallery && !legendInSheet && showLegend && (sideSheet || !sheetOpen))
             "
-            class="map-dock flex w-fit items-center gap-3 rounded-card border border-border/75 bg-card/95 px-3 py-2 backdrop-blur-xl lg:pointer-events-auto lg:self-end lg:py-2.5 xl:gap-5"
+            class="map-dock flex w-fit items-center gap-3 rounded-card border border-border/75 bg-card/95 px-3 py-2 lg:pointer-events-auto lg:self-end lg:py-2.5 xl:gap-5"
             :class="isDesktop && timelineVisible && 'lg:w-full'"
           >
             <HeatmapTimeline
               v-if="isDesktop && timelineVisible"
               ref="timeline"
               class="flex-1"
+              :format-distance="distanceText"
+              @begin="beginScrub"
+              @end="endScrub"
               :rides="replayRides"
               :index="replayIndex"
               :playing="replaying"
@@ -2210,7 +2475,7 @@ const expandTitle = computed(() =>
                 class="dock-action"
                 type="button"
                 :aria-label="t('activities.map.recenter')"
-                :title="t('activities.map.recenter')"
+                :title="t(activeCard ? 'activities.map.recenter' : 'activities.heatmap.showAll')"
                 @click="recenter"
               >
                 <LocateFixed class="size-4" />
@@ -2230,15 +2495,15 @@ const expandTitle = computed(() =>
         </div>
         <AnimatePresence>
           <motion.aside
-            v-if="panelOpen || !isDesktop || activeCard"
+            v-if="panelOpen || !isDesktop || activeCard || chooser"
             key="map-rides"
             :initial="{ opacity: 0, x: isDesktop ? 16 : 0 }"
             :animate="{ opacity: 1, x: 0 }"
             :exit="{ opacity: 0, x: 16 }"
             :transition="{ duration: 0.2 }"
-            class="absolute z-20 flex flex-col overflow-hidden rounded-card border border-border/80 bg-card/95 backdrop-blur-xl max-lg:inset-x-3 max-lg:bottom-[calc(env(safe-area-inset-bottom)+5.25rem)] lg:right-4 lg:w-80"
+            class="map-panel-surface absolute z-20 flex flex-col overflow-hidden rounded-card border border-border/80 bg-card/95 max-lg:inset-x-3 max-lg:bottom-[calc(env(safe-area-inset-bottom)+5.25rem)] lg:right-4 lg:w-80"
             :class="[
-              panelOpen ? 'lg:inset-y-4' : 'lg:top-16',
+              panelOpen || chooser ? 'lg:inset-y-4' : 'lg:top-16',
               sideSheet && !sheetOpen && 'overflow-y-auto overscroll-contain',
               dragHeight === null &&
                 'transition-[height] duration-200 motion-reduce:transition-none',
@@ -2246,10 +2511,10 @@ const expandTitle = computed(() =>
             :style="panelStyle"
           >
             <button
-              v-if="!isDesktop"
+              v-if="!isDesktop && (!sideSheet || (sheetOpen ? !chooser : activeCard))"
               type="button"
-              class="flex h-6 w-full shrink-0 touch-none items-center justify-center"
-              :class="sideSheet && 'sticky top-0 z-10 bg-card'"
+              class="flex h-11 shrink-0 touch-none items-center justify-center"
+              :class="sideSheet && !sheetOpen ? 'absolute left-0 top-1 size-11' : 'w-full'"
               :aria-label="t('activities.heatmap.moreOptions')"
               :aria-expanded="sheetOpen"
               @pointerdown="beginSheet"
@@ -2266,7 +2531,10 @@ const expandTitle = computed(() =>
               <span v-else class="h-1 w-10 rounded-full bg-muted-foreground/55"></span>
             </button>
             <div
-              v-if="(panelOpen && isDesktop) || (!isDesktop && (sheetOpen || dragHeight !== null))"
+              v-if="
+                !chooser &&
+                ((panelOpen && isDesktop) || (!isDesktop && (sheetOpen || dragHeight !== null)))
+              "
               class="flex shrink-0 items-center justify-between gap-3 px-4 pb-3 lg:pt-4"
             >
               <Segmented
@@ -2289,9 +2557,9 @@ const expandTitle = computed(() =>
               </button>
             </div>
             <div
-              v-if="!inGallery && !activeCard && !(sideSheet && sheetOpen)"
+              v-if="!chooser && !inGallery && !activeCard && !(sideSheet && sheetOpen)"
               class="shrink-0"
-              :class="sideSheet ? 'px-2 pb-1' : 'px-4 pb-3'"
+              :class="sideSheet ? 'px-3 pt-3 pb-2' : 'px-4 pb-3'"
             >
               <button
                 type="button"
@@ -2321,7 +2589,7 @@ const expandTitle = computed(() =>
                   }}</span>
                 </span>
                 <ChevronUp
-                  v-if="!isDesktop && !sideSheet"
+                  v-if="!isDesktop"
                   class="size-4 shrink-0 text-muted-foreground"
                   :class="sheetOpen && 'rotate-180'"
                 />
@@ -2331,28 +2599,47 @@ const expandTitle = computed(() =>
               </p>
             </div>
             <div
-              v-if="activeCard && selectedTrack && !(sideSheet && sheetOpen)"
-              class="shrink-0 px-4 pb-3"
-              :class="!panelOpen && 'lg:pt-4'"
+              v-if="!chooser && activeCard && selectedTrack && !(sideSheet && sheetOpen)"
+              class="shrink-0"
+              :class="[!panelOpen && 'lg:pt-4', sideSheet ? 'px-2 pt-1 pb-2' : 'px-4 pb-3']"
             >
-              <div class="flex items-start justify-between gap-2">
-                <button type="button" class="min-w-0 text-left" @click="focusTrack(selectedTrack)">
+              <div class="flex items-start justify-between gap-2" :class="sideSheet && 'ps-9'">
+                <button
+                  type="button"
+                  class="min-w-0 text-left max-lg:min-h-11"
+                  @click="focusTrack(selectedTrack)"
+                >
                   <span class="block truncate text-item-title">{{ selectedTrack.name }}</span>
                   <span class="block truncate text-hint"
                     >{{ rideDate(selectedTrack, locale) }} ·
                     {{ t(presentActivityType(selectedTrack.activityType).labelKey) }}</span
                   >
                 </button>
+                <RouterLink
+                  v-if="selectedDay"
+                  :to="{ name: 'training', query: { day: selectedDay } }"
+                  class="ms-auto inline-flex h-11 shrink-0 items-center justify-center gap-1 rounded-input px-1.5 text-meta font-medium text-primary hover:bg-primary/10 lg:h-8"
+                  @click.capture="rememberMap"
+                >
+                  <Gauge class="size-4" aria-hidden="true" />{{ t('training.title') }}
+                </RouterLink>
                 <button
                   type="button"
-                  class="inline-flex size-7 shrink-0 items-center justify-center rounded-input text-muted-foreground hover:bg-muted"
+                  class="inline-flex size-11 lg:size-8 shrink-0 items-center justify-center rounded-input text-muted-foreground hover:bg-muted"
                   :aria-label="t('app.close')"
                   @click="clearSelection"
                 >
                   <X class="size-4" />
                 </button>
               </div>
-              <dl class="my-3 grid grid-cols-3 gap-1 text-meta tabular-nums">
+              <dl
+                class="grid gap-1 tabular-nums [&_dd]:font-medium"
+                :class="
+                  sideSheet
+                    ? 'my-1 grid-cols-[1fr_auto_minmax(max-content,1.1fr)] text-xs'
+                    : 'my-2 grid-cols-[1fr_1fr_minmax(max-content,1fr)] text-meta lg:my-3'
+                "
+              >
                 <div>
                   <dt class="text-hint">{{ t('activities.metrics.distance') }}</dt>
                   <dd>{{ distanceText(selectedTrack.distance) }}</dd>
@@ -2378,24 +2665,38 @@ const expandTitle = computed(() =>
                   </dd>
                 </div>
               </dl>
-              <Button as-child variant="secondary" size="sm" class="w-full">
-                <RouterLink
-                  :to="{ name: 'activity', params: { id: selectedTrack.id } }"
-                  @click.capture="rememberMap"
-                  >{{ t('activities.heatmap.openActivity') }}<ArrowUpRight class="size-4"
-                /></RouterLink>
-              </Button>
+              <div
+                class="grid grid-cols-2 gap-2"
+                :class="sideSheet && '[&_a]:px-1 [&_a]:text-xs [&_svg]:hidden'"
+              >
+                <Button as-child size="sm" class="max-lg:h-11">
+                  <RouterLink
+                    :to="{
+                      name: 'activity',
+                      params: { id: selectedTrack.id },
+                      query: { replay: '1' },
+                    }"
+                    @click.capture="rememberMap"
+                    ><Play class="size-3.5" />{{ t('activities.heatmap.replayRide') }}</RouterLink
+                  >
+                </Button>
+                <Button as-child variant="secondary" size="sm" class="max-lg:h-11">
+                  <RouterLink
+                    :to="{ name: 'activity', params: { id: selectedTrack.id } }"
+                    @click.capture="rememberMap"
+                    >{{ t('activities.heatmap.openActivity') }}<ArrowUpRight class="size-4"
+                  /></RouterLink>
+                </Button>
+              </div>
             </div>
             <HeatmapTimeline
-              v-if="
-                !isDesktop &&
-                timelineVisible &&
-                (!activeCard || sheetOpen) &&
-                !(sideSheet && sheetOpen)
-              "
+              v-if="!isDesktop && timelineVisible && !(sideSheet && sheetOpen)"
               ref="timeline"
               class="mx-4 mb-3 shrink-0"
               :compact="sideSheet"
+              :format-distance="distanceText"
+              @begin="beginScrub"
+              @end="endScrub"
               :rides="replayRides"
               @seek="onReplayScrub"
               :index="replayIndex"
@@ -2432,27 +2733,59 @@ const expandTitle = computed(() =>
               v-if="
                 !inGallery &&
                 tracks.length &&
-                ((isDesktop && panelOpen) || (!isDesktop && (sheetOpen || dragHeight !== null)))
+                ((isDesktop && (panelOpen || chooser)) ||
+                  (!isDesktop && (sheetOpen || dragHeight !== null)))
               "
-              class="flex min-h-0 flex-1 flex-col border-t"
+              class="flex min-h-0 flex-1 flex-col"
+              :class="!chooser && 'border-t'"
             >
-              <div class="flex items-center justify-between px-4 pt-3 pb-1.5 text-hint">
+              <div
+                v-if="chooser"
+                class="flex shrink-0 items-center justify-between gap-2 pl-4 pr-2 lg:pt-2"
+              >
+                <span class="text-meta font-medium" role="status"
+                  >{{
+                    t(
+                      chooser.elevation
+                        ? 'activities.heatmap.chooseElevation'
+                        : 'activities.heatmap.overlapping',
+                    )
+                  }}
+                  · {{ listedTracks.length }}</span
+                >
+                <button
+                  type="button"
+                  class="inline-flex size-11 lg:size-9 shrink-0 items-center justify-center rounded-input text-muted-foreground hover:bg-muted"
+                  :aria-label="t('app.close')"
+                  @click="dismissChooser"
+                >
+                  <X class="size-4" />
+                </button>
+              </div>
+              <div v-else class="flex items-center justify-between px-4 pt-3 pb-1.5 text-hint">
                 <span>{{ t('activities.heatmap.recentTracks') }}</span><span class="tabular-nums">{{
                   tracks.length
                 }}</span>
               </div>
-              <ul class="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-2">
-                <li v-for="tr in tracks" :key="tr.id">
+              <ul
+                :key="chooser ? 'choices' : 'tracks'"
+                class="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-2"
+              >
+                <li v-for="tr in listedTracks" :key="tr.id">
                   <button
                     type="button"
                     class="group flex w-full items-center gap-3 rounded-input px-2 py-2.5 text-left transition-colors hover:bg-muted"
                     :class="[
                       selectedTrackId === tr.id && 'bg-primary/10',
-                      hoveredRide?.id === tr.id && 'ring-1 ring-inset ring-primary/60',
+                      previewId === tr.id && 'bg-primary/10',
                       currentRide?.id === tr.id && 'bg-primary/10',
                       replayIndex !== null && orderOf(tr) > replayIndex && 'opacity-50',
                     ]"
                     :aria-pressed="selectedTrackId === tr.id"
+                    @pointerenter="isDesktop && previewTrack(tr.id)"
+                    @pointerleave="previewTrack(null)"
+                    @focus="isDesktop && previewTrack(tr.id)"
+                    @blur="previewTrack(null)"
                     @click="focusTrack(tr)"
                   >
                     <svg
@@ -2510,14 +2843,9 @@ const expandTitle = computed(() =>
   </section>
 </template>
 
+<style scoped src="../../../components/map/controls.css"></style>
 <style scoped>
 @reference "../../../assets/main.css";
-.map-tool {
-  @apply inline-flex size-10 shrink-0 items-center justify-center rounded-input border border-border/70 bg-card/95 text-foreground transition-colors hover:bg-muted;
-}
-.map-tool[aria-pressed='true'] {
-  @apply border-primary/50 bg-card text-primary;
-}
 .map-space {
   background: #030915;
 }
@@ -2558,28 +2886,33 @@ const expandTitle = computed(() =>
 .heatmap-stage :deep(.maplibregl-ctrl-attrib-inner a) {
   color: inherit;
 }
-.dock-navigation :deep(.maplibregl-ctrl-group) {
-  @apply m-0 flex items-center rounded-none bg-transparent shadow-none;
-}
-.dock-action,
-.dock-navigation :deep(.maplibregl-ctrl-group button) {
-  @apply inline-flex size-8 shrink-0 items-center justify-center rounded-input border-0 text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring xl:size-9;
-}
-.dock-navigation :deep(.maplibregl-ctrl-icon) {
-  @apply opacity-80;
-}
 :global(.dark .heatmap-stage .maplibregl-compact-show .maplibregl-ctrl-attrib-button),
 :global(.dark .heatmap-stage .maplibregl-ctrl-icon) {
   filter: invert(1);
 }
-@media (width < 420px) {
-  .mode-strip :deep(button) {
-    @apply h-8 px-2;
+@media (width < 64rem) {
+  .mode-strip,
+  .panel-tabs {
+    @apply shrink-0 p-0;
+  }
+  .mode-strip :deep(button),
+  .panel-tabs :deep(button) {
+    @apply h-11 min-w-11 px-2;
+  }
+  .mode-strip :deep(button > span),
+  .panel-tabs :deep(button > span) {
+    @apply inset-1;
+  }
+  .filter-strip :deep(button) {
+    @apply min-w-11;
   }
 }
-@media (width < 360px) {
+@media (width < 380px) {
   .mode-strip :deep(button) {
-    @apply px-1;
+    @apply px-1.5;
+  }
+  .mode-strip :deep(button > span) {
+    @apply inset-x-0.5;
   }
 }
 </style>
