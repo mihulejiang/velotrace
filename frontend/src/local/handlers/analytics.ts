@@ -13,6 +13,7 @@ import {
   computeRideLoad,
   DEFAULT_RESTING_HEART_RATE,
   EXPLORER_ZOOM,
+  gpsCoordinates,
   POWER_BEST_DURATIONS_SECONDS,
   PRODUCT_ACTIVITY_TYPES,
   resampleTrackByDistance,
@@ -663,7 +664,14 @@ export async function handleAnalyticsRoutes(
     const sportParam = search.get('sport')
     const limit = parseIntParam(search, 'limit', 500)
     const maxPtsParam = search.get('max_points_per_track')
-    const maxPoints = maxPtsParam ? parseIntParam(search, 'max_points_per_track', 200) : 250
+    const maxPoints = maxPtsParam === null ? null : Number(maxPtsParam)
+    if (maxPoints !== null && (!Number.isInteger(maxPoints) || maxPoints < 20 || maxPoints > 600)) {
+      return problemResponse(
+        422,
+        'invalid-input',
+        'max_points_per_track must be an integer from 20 to 600',
+      )
+    }
 
     let rows = await ctx.db.query<ActivityRow>(
       'SELECT * FROM activities WHERE has_gps = 1 ORDER BY start_time DESC',
@@ -686,22 +694,11 @@ export async function handleAnalyticsRoutes(
     let totalPoints = 0
 
     for (const row of selected) {
-      let points: Array<[number, number]> = []
-      if (row.route_preview_json && maxPoints <= 250) {
-        try {
-          points = JSON.parse(row.route_preview_json) as Array<[number, number]>
-        } catch {
-          points = []
-        }
-      }
-      if (points.length < 2) {
-        const bundle = await ctx.db.readActivityStreams(row.id)
-        const gps = (bundle?.lat_lon ?? []).map((p): [number, number] => [p.lon, p.lat])
-        if (gps.length >= 2) {
-          points = resampleTrackByDistance(gps, maxPoints)
-        }
-      }
-      if (points.length < 2) continue
+      // route_preview_json is a thumbnail. Never use it as the source of a zoomable route.
+      const bundle = await ctx.db.readActivityStreams(row.id)
+      const recorded = gpsCoordinates(bundle?.lat_lon ?? [])
+      if (recorded.length < 2) continue
+      const points = maxPoints === null ? recorded : resampleTrackByDistance(recorded, maxPoints)
 
       tracks.push({
         id: row.id,

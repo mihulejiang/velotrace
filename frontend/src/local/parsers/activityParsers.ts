@@ -25,6 +25,7 @@ import {
   formatUtcIso,
   formatUtcSecond,
   geodesicDistanceMeters,
+  gpsCoordinates,
   isRunningCadenceType,
   offsetSecondsToTimezone,
   pauseThresholdSeconds,
@@ -305,17 +306,7 @@ function finalizePayload(
   fileExt: 'fit' | 'gpx' | 'tcx',
 ): ParsedActivityPayload {
   const powerBests = streams.power?.length ? computePowerBests(streams.power) : {}
-  const gpsPairs: Array<[number, number]> = (streams.lat_lon ?? [])
-    .filter(
-      (p) =>
-        Number.isFinite(p.lat) &&
-        Number.isFinite(p.lon) &&
-        p.lat >= -90 &&
-        p.lat <= 90 &&
-        p.lon >= -180 &&
-        p.lon <= 180,
-    )
-    .map((p) => [p.lon, p.lat])
+  const gpsPairs = gpsCoordinates(streams.lat_lon ?? [])
   const explorerTiles = gpsPairs.length > 0 ? tilesOfTrack(gpsPairs) : []
   const routePreview =
     gpsPairs.length >= 2 ? resampleTrackByDistance(gpsPairs, ROUTE_PREVIEW_MAX_POINTS) : []

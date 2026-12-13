@@ -69,7 +69,7 @@ def _extract_valid_points(waypoints: list[dict[str, Any]]) -> list[tuple[float, 
         waypoints: Raw GPS stream waypoints containing ``lat`` and ``lon`` keys.
 
     Returns:
-        Ordered ``(longitude, latitude)`` tuples rounded to 5 decimal places (~1.1 m precision).
+        Ordered ``(longitude, latitude)`` tuples at the recorded precision, including repeated positions.
     """
     valid: list[tuple[float, float]] = []
     for wp in waypoints:
@@ -83,7 +83,7 @@ def _extract_valid_points(waypoints: list[dict[str, Any]]) -> list[tuple[float, 
             continue
         if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
             continue
-        valid.append((round(lon, 5), round(lat, 5)))
+        valid.append((lon, lat))
     return valid
 
 
@@ -100,7 +100,7 @@ def _extract_simplified_points(
     Returns:
         Ordered ``(longitude, latitude)`` tuples rounded to 5 decimal places (~1.1 m precision).
     """
-    valid = _extract_valid_points(waypoints)
+    valid = [(round(lon, 5), round(lat, 5)) for lon, lat in _extract_valid_points(waypoints)]
     if len(valid) < 2:
         return valid
     return _resample_by_distance(valid, max_points)

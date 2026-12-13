@@ -78,6 +78,9 @@ def test_build_heatmap_returns_every_recorded_point_by_default(monkeypatch) -> N
     waypoints = [{"lat": 40.0 + i * 0.00005, "lon": 116.0} for i in range(300)] + [
         {"lat": 40.015, "lon": 116.0} for _ in range(50)
     ]
+    # Adjacent samples on a tight bend must remain distinct even within the same fifth decimal.
+    waypoints[1] = {"lat": 40.000001234, "lon": 116.000003456}
+    waypoints[2] = {"lat": 40.000002345, "lon": 116.000001234}
     row = SimpleNamespace(
         id=ride,
         name="Ride",
@@ -101,6 +104,7 @@ def test_build_heatmap_returns_every_recorded_point_by_default(monkeypatch) -> N
     raw = heatmap_service.build_heatmap(uuid.uuid4(), db=None)  # type: ignore[arg-type]
     assert len(raw.tracks[0].points) == 350
     assert raw.total_points == 350
+    assert raw.tracks[0].points == [(point["lon"], point["lat"]) for point in waypoints]
 
     resampled = heatmap_service.build_heatmap(uuid.uuid4(), db=None, max_points_per_track=50)  # type: ignore[arg-type]
     assert len(resampled.tracks[0].points) <= 50

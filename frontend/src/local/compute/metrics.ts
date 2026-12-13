@@ -1013,6 +1013,24 @@ export function analyzeExplorerTiles(tiles: ReadonlyArray<[number, number]>): {
   return { tiles: uniqueTiles, clusterTiles, square }
 }
 
+/** Keep recorded positions in order at their original precision, including revisits. */
+export function gpsCoordinates(
+  samples: readonly { lon: number; lat: number }[],
+): [number, number][] {
+  const points: [number, number][] = []
+  for (const { lon, lat } of samples) {
+    if (
+      Number.isFinite(lon) &&
+      Number.isFinite(lat) &&
+      Math.abs(lon) <= 180 &&
+      Math.abs(lat) <= 90
+    ) {
+      points.push([lon, lat])
+    }
+  }
+  return points
+}
+
 /** Resamples a `(lon, lat)` track evenly by distance, matching `heatmap_service._resample_by_distance`. */
 export function resampleTrackByDistance(
   points: ReadonlyArray<[number, number]>,
