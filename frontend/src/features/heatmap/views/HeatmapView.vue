@@ -178,6 +178,11 @@ useRouteQueryReplacement(
 )
 const is3D = ref(returned?.view.terrain ?? false)
 let terrainActive = false
+// The tile address stays out of shared route state and ride history.
+const overlayId = 'community-heatmap'
+const overlayUrl = ref('')
+const overlayOpacity = ref(0.6)
+const overlayStatus = ref<'loading' | 'empty' | 'error' | null>(null)
 const dotOpacity = ref(controls?.dotOpacity ?? 0.5)
 const heatOpacity = ref(controls?.heatOpacity ?? 0.6)
 const layerOpacity = computed({
@@ -954,6 +959,42 @@ function reconnect() {
   }
 }
 
+function syncOverlay() {
+  if (!map || !styleReady) return
+  overlayStatus.value = null
+  if (map.getLayer(overlayId)) map.removeLayer(overlayId)
+  if (map.getSource(overlayId)) map.removeSource(overlayId)
+  if (!overlayUrl.value) return
+  overlayStatus.value = 'loading'
+  map.addSource(overlayId, {
+    type: 'raster',
+    tiles: [overlayUrl.value],
+    tileSize: 256,
+    attribution: new URL(overlayUrl.value).hostname,
+  })
+  // Globe lighting stays above the basemap and below all personal layers across theme switches.
+  map.addLayer(
+    {
+      id: overlayId,
+      source: overlayId,
+      type: 'raster',
+      paint: { 'raster-opacity': overlayOpacity.value },
+    },
+    'globe-light',
+  )
+}
+
+function retryOverlay() {
+  if (!map || !styleReady || !overlayUrl.value) return
+  overlayStatus.value = 'loading'
+  map.refreshTiles(overlayId)
+}
+
+watch(overlayUrl, syncOverlay)
+watch(overlayOpacity, (opacity) => {
+  if (styleReady && overlayUrl.value) map?.setPaintProperty(overlayId, 'raster-opacity', opacity)
+})
+
 function applyBasemap() {
   const next = basemap.value
   if (!map || !styleReady || displayedTheme === next) return
@@ -1124,6 +1165,10 @@ async function initMap(): Promise<void> {
   })
   map.on('error', (event: MapErrorEvent & { sourceId?: string; tile?: Tile }) => {
     const source = event.sourceId ?? ''
+    if (source === overlayId) {
+      if (overlayUrl.value) overlayStatus.value = 'error'
+      return
+    }
     const [earth, base] = layersFor(basemap.value)
     if (
       source !== earth &&
@@ -1145,7 +1190,14 @@ async function initMap(): Promise<void> {
     tileError.value = true
     if (!retried) retryTimer ??= setTimeout(reconnect, 1600)
   })
+  map.on('sourcedata', (event) => {
+    if (event.sourceId === overlayId && event.tile && overlayStatus.value !== 'error') {
+      overlayStatus.value = null
+    }
+  })
   map.on('idle', () => {
+    // MapLibre treats 404s as missing coverage and tries parent tiles without an error event.
+    if (overlayStatus.value === 'loading') overlayStatus.value = 'empty'
     finishThemeSwitch()
     if (!failedSources.size) retried = false
   })
@@ -1161,6 +1213,7 @@ async function initMap(): Promise<void> {
     styleReady = true
     map?.setSourceTileLodParams(10, 1.6)
     if (map) map.addLayer(globeLight(map, () => basemap.value))
+    syncOverlay()
     syncTerrain(true)
     syncHeatmapLayers()
     // A style change drops every source, the photo source included.
@@ -1974,6 +2027,8 @@ const expandTitle = computed(() =>
               @update:terrain="toggleTerrain"
               v-model:photos="showPhotos"
               v-model:grid="showExplorer"
+              v-model:overlay-url="overlayUrl"
+              v-model:overlay-opacity="overlayOpacity"
               v-model:opacity="layerOpacity"
               v-model:radius="heatRadius"
               v-model:height="ribbonHeight"
@@ -2004,15 +2059,30 @@ const expandTitle = computed(() =>
           </div>
         </div>
         <div
-          v-if="(!isDesktop && typeFilter) || tileError"
+          v-if="(!isDesktop && typeFilter) || tileError || overlayStatus"
           role="status"
-          class="absolute top-16 left-4 z-10 flex max-w-64 items-center gap-2 rounded-input bg-card/95 px-2 py-1.5 text-hint max-lg:top-[calc(env(safe-area-inset-top)+6.75rem)]"
+          class="absolute top-16 left-4 z-10 flex max-w-64 flex-wrap items-center gap-2 rounded-input bg-card/95 px-2 py-1.5 text-hint max-lg:top-[calc(env(safe-area-inset-top)+6.75rem)]"
         >
           <template v-if="!isDesktop && typeFilter"
             >{{ t(presentActivityType(typeFilter).labelKey)
             }}<button type="button" :aria-label="t('app.close')" @click="typeFilter = ''">
               <X class="size-4" /></button
           ></template>
+          <button
+            v-if="overlayStatus === 'error'"
+            type="button"
+            class="flex items-center gap-1"
+            @click="retryOverlay"
+          >
+            {{ t('activities.heatmap.overlay.error') }}
+            <span class="text-primary">{{ t('activities.error.retry') }}</span>
+          </button>
+          <span v-else-if="overlayStatus === 'empty'">{{
+            t('activities.heatmap.overlay.empty')
+          }}</span>
+          <span v-else-if="overlayStatus === 'loading'">{{
+            t('activities.heatmap.overlay.loading')
+          }}</span>
           <button v-if="tileError" type="button" class="flex items-center gap-1" @click="reconnect">
             {{ t('activities.heatmap.mapError') }}
             <span class="text-primary">{{ t('activities.error.retry') }}</span>
