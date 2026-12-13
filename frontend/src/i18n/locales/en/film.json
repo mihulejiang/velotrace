@@ -209,6 +209,7 @@
     "title": "Recap film",
     "pageSubtitle": "Rides of a year, a date range or a trip drawn onto the map in order, with running totals and a closing summary.",
     "back": "Back to stats",
+    "clearType": "Clear {type} filter",
     "subtitle": "Year on the bike",
     "introLine": "{n} rides · {distance}",
     "rides": "Rides",

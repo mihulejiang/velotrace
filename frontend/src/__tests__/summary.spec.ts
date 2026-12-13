@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { apiFetch } from '@/services/http'
+import { startOfWeekIso, weekDayIndex } from '@/local/handlers/httpHelpers'
 import { fetchActivitySummary } from '@/features/summary/services/summary'
 import {
+  bucketRange,
   formatPeriodDate,
   monthEnd,
   monthLabel,
@@ -171,6 +173,38 @@ describe('fetchActivitySummary', () => {
 })
 
 describe('period boundaries', () => {
+  it('uses weekday numbers rather than array positions across a year boundary', () => {
+    expect(bucketRange('week', '2025-12-28', 0, 'sunday')).toEqual({
+      startDate: '2025-12-29',
+      endDate: '2025-12-29',
+    })
+    expect(bucketRange('week', '2025-12-28', 5, 'sunday')).toEqual({
+      startDate: '2026-01-03',
+      endDate: '2026-01-03',
+    })
+    expect(weekDayIndex('thursday')).toBe(3)
+    expect(startOfWeekIso('2026-01-03', 'thursday')).toBe('2026-01-01')
+  })
+
+  it('uses the configured week number even when rows skip weeks and clips both ends of the month', () => {
+    expect(bucketRange('month', '2026-11-01', 1, 'monday')).toEqual({
+      startDate: '2026-11-01',
+      endDate: '2026-11-01',
+    })
+    expect(bucketRange('month', '2026-11-01', 5, 'monday')).toEqual({
+      startDate: '2026-11-23',
+      endDate: '2026-11-29',
+    })
+    expect(bucketRange('month', '2026-11-01', 6, 'monday')).toEqual({
+      startDate: '2026-11-30',
+      endDate: '2026-11-30',
+    })
+    expect(bucketRange('month', '2026-11-01', 1, 'sunday')).toEqual({
+      startDate: '2026-11-01',
+      endDate: '2026-11-07',
+    })
+    expect(bucketRange('year', '2024-01-01', 2, 'monday').endDate).toBe('2024-02-29')
+  })
   it('computes Monday-start week boundaries with an inclusive Sunday end', () => {
     // 2024-06-12 is a Wednesday.
     expect(weekStart('2024-06-12', 'monday')).toBe('2024-06-10')

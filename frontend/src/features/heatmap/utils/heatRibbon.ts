@@ -232,7 +232,7 @@ export class HeatRibbon {
       this.layer.update(scene, true)
     }
     this.selected = new Set(options.selectedIds.filter((id) => rides.some((t) => t.id === id)))
-    this.layer.setHeatStyle(options.factor, [...this.selected], options.opacity)
+    this.layer.setHeatStyle(options.factor, [...this.selected], maxCount, options.opacity)
     return maxCount
   }
 
@@ -246,9 +246,15 @@ export class HeatRibbon {
    * @param x - Horizontal CSS pixel within the canvas.
    * @param y - Vertical CSS pixel within the canvas.
    * @param threshold - Additional edge tolerance in CSS pixels.
+   * @param hits - On click, collect rides that overlap the nearest wall.
    * @returns The picked ride and its original count, or null off the ribbons.
    */
-  pick(x: number, y: number, threshold: number): { id: string; count: number } | null {
+  pick(
+    x: number,
+    y: number,
+    threshold: number,
+    hits?: Set<string>,
+  ): { id: string; count: number } | null {
     const layer = this.layer
     if (!layer?.matrix) return null
     if (this.projected?.matrix !== layer.matrix) {
@@ -258,6 +264,7 @@ export class HeatRibbon {
         paths: screenPaths(layer, layer.matrix, clientWidth, clientHeight),
       }
     }
+    const distances = hits && new Map<string, number>()
     let bestDistance = threshold ** 2
     let bestDepth = Infinity
     let picked: { id: string; count: number } | null = null
@@ -279,6 +286,9 @@ export class HeatRibbon {
           inside(a, b, d, x, y) || inside(a, c, d, x, y)
             ? 0
             : Math.min(distanceSquared(a, c, x, y), distanceSquared(b, d, x, y))
+        if (distances && dist <= threshold ** 2 && dist < (distances.get(p.id) ?? Infinity)) {
+          distances.set(p.id, dist)
+        }
         if (dist > bestDistance) continue
         if (dist === bestDistance && picked) {
           const selected = this.selected.has(p.id)
@@ -288,6 +298,11 @@ export class HeatRibbon {
         bestDepth = p.depth
         picked = { id: p.id, count: p.count }
       }
+    }
+    // A finger can miss a narrow wall. Nearby parallel routes aren't necessarily overlaps.
+    if (hits && distances && picked) {
+      const limit = (Math.sqrt(bestDistance) + 1.5) ** 2
+      for (const [id, distance] of distances) if (distance <= limit) hits.add(id)
     }
     return picked
   }

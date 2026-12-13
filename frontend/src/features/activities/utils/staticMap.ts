@@ -20,6 +20,8 @@ export interface StaticMapTile {
 export interface StaticMapLayout {
   tiles: StaticMapTile[]
   tileSize: number
+  /** Projected route extent, independent of the surrounding basemap. */
+  bounds: FitBox
   /** Route vertices in viewport pixels, in track order. */
   path: [number, number][]
 }
@@ -40,26 +42,23 @@ export interface StaticMapOptions {
   tileTemplate: string
   /** CSS pixels per tile (128 renders one zoom level sharper on high-DPI screens). */
   tileSize?: number
+  /** Fill the available space between whole tile levels on a ride card. */
+  continuous?: boolean
   minZoom?: number
   maxZoom?: number
 }
 
 const MAX_LAT = 85.05112878
 
-/** Projects a point to world pixels at `zoom` for tiles of `tileSize` CSS px. */
-function project([lon, lat]: LonLat, zoom: number, tileSize: number): [number, number] {
-  const world = tileSize * 2 ** zoom
+// Project in world units so the same coordinates can be reused at any scale.
+function project([lon, lat]: LonLat): [number, number] {
   const clamped = Math.max(-MAX_LAT, Math.min(MAX_LAT, lat))
   const sin = Math.sin((clamped * Math.PI) / 180)
-  return [
-    ((lon + 180) / 360) * world,
-    (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * world,
-  ]
+  return [(lon + 180) / 360, 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)]
 }
 
 /**
- * Lays out a static map so `points` fill `fit` as tightly as a whole zoom level
- * allows, centred in it.
+ * Lays out a static map so `points` fill `fit`, centred at the selected zoom.
  *
  * @param points - The route, `[lon, lat]` in track order (at least 2).
  * @param options - Viewport size, fit box, tile template and zoom bounds.
@@ -68,7 +67,16 @@ function project([lon, lat]: LonLat, zoom: number, tileSize: number): [number, n
  */
 export function buildStaticMap(
   points: readonly LonLat[],
-  { width, height, fit, tileTemplate, tileSize = 256, minZoom = 2, maxZoom = 16 }: StaticMapOptions,
+  {
+    width,
+    height,
+    fit,
+    tileTemplate,
+    tileSize = 256,
+    minZoom = 2,
+    maxZoom = 16,
+    continuous,
+  }: StaticMapOptions,
 ): StaticMapLayout | null {
   const fitWidth = fit.right - fit.left
   const fitHeight = fit.bottom - fit.top
@@ -76,26 +84,26 @@ export function buildStaticMap(
     return null
   }
 
-  // Largest zoom whose projected route still fits; the route's extent doubles per level.
-  let zoom = minZoom
-  for (let z = maxZoom; z >= minZoom; z--) {
-    const projected = points.map((p) => project(p, z, tileSize))
-    const xs = projected.map(([x]) => x)
-    const ys = projected.map(([, y]) => y)
-    if (
-      Math.max(...xs) - Math.min(...xs) <= fitWidth &&
-      Math.max(...ys) - Math.min(...ys) <= fitHeight
-    ) {
-      zoom = z
-      break
-    }
+  // Project once in world units. The route and tiles share the same fractional scale.
+  const projected = points.map(project)
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const [x, y] of projected) {
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    maxX = Math.max(maxX, x)
+    maxY = Math.max(maxY, y)
   }
-
-  const projected = points.map((p) => project(p, zoom, tileSize))
-  const xs = projected.map(([x]) => x)
-  const ys = projected.map(([, y]) => y)
-  const centreX = (Math.min(...xs) + Math.max(...xs)) / 2
-  const centreY = (Math.min(...ys) + Math.max(...ys)) / 2
+  const spanX = maxX - minX
+  const spanY = maxY - minY
+  const ideal = Math.min(fitWidth / spanX, fitHeight / spanY)
+  const zoom = Math.max(minZoom, Math.min(maxZoom, Math.floor(Math.log2(ideal / tileSize))))
+  if (continuous && zoom < maxZoom) tileSize = Math.max(tileSize, ideal / 2 ** zoom)
+  const world = tileSize * 2 ** zoom
+  const centreX = (minX + spanX / 2) * world
+  const centreY = (minY + spanY / 2) * world
   const originX = centreX - (fit.left + fitWidth / 2)
   const originY = centreY - (fit.top + fitHeight / 2)
 
@@ -120,6 +128,12 @@ export function buildStaticMap(
   return {
     tiles,
     tileSize,
-    path: projected.map(([x, y]) => [x - originX, y - originY]),
+    bounds: {
+      left: minX * world - originX,
+      right: maxX * world - originX,
+      top: minY * world - originY,
+      bottom: maxY * world - originY,
+    },
+    path: projected.map(([x, y]) => [x * world - originX, y * world - originY]),
   }
 }

@@ -197,7 +197,7 @@
   --secondary: #e1f5ee;
   --secondary-foreground: #0f6e56;
   --muted: #f1efe8;
-  --muted-foreground: #888780;
+  --muted-foreground: #706f68;
   --accent: #e1f5ee;
   --accent-foreground: #0f6e56;
   --destructive: #e24b4a;
@@ -226,7 +226,7 @@
   --surface-sheen-end: rgb(255 255 255 / 0.2);
   --surface-border: rgb(0 0 0 / 0.06);
   --surface-border-hover: rgb(0 0 0 / 0.12);
-  --surface-shadow: 0 1px 2px rgb(40 40 30 / 0.04), 0 12px 32px -18px rgb(40 40 30 / 0.22);
+  --surface-shadow: var(--card-highlight), 0 2px 8px -4px rgb(40 40 30 / 0.12);
   --grain-opacity: 0.025;
 
   /*
@@ -286,7 +286,7 @@
   --surface-sheen-end: rgb(255 255 255 / 0.012);
   --surface-border: rgb(255 255 255 / 0.075);
   --surface-border-hover: rgb(255 255 255 / 0.14);
-  --surface-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.06), 0 18px 40px -24px rgb(0 0 0 / 0.8);
+  --surface-shadow: var(--card-highlight), 0 2px 8px -4px rgb(0 0 0 / 0.26);
   --grain-opacity: 0.045;
   --glass-bg: rgb(28 28 26 / 0.78);
   --glass-muted: #d0cec6;

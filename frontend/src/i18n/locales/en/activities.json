@@ -72,6 +72,10 @@
   },
   "map": {
     "label": "Activity route map",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "compass": "Drag to rotate the map, click to face north",
+    "attribution": "Show or hide map attribution",
     "recenter": "Recenter map"
   },
   "metrics": {
@@ -190,6 +194,7 @@
     "thumbnailPending": "Generating map preview…"
   },
   "gallery": {
+    "mapLoadError": "Couldn't load the interactive map.",
     "previous": "Previous",
     "next": "Next",
     "goToSlide": "Go to slide {index}",
@@ -370,9 +375,13 @@
     "intensity": "Opacity",
     "radius": "Dot size",
     "openActivity": "Ride details",
+    "replayRide": "Replay ride",
+    "overlapping": "Rides here",
+    "chooseElevation": "Choose a ride for elevation",
     "recentTracks": "Matching routes",
     "pointsCount": "{count} GPS points",
     "truncated": "Showing the most recent {count} activities; narrow the dates to see older ones.",
+    "routeCount": "{count} GPS route | {count} GPS routes",
     "totalsLine": "{count} ride | {count} rides",
     "allRideTypes": "All ride types",
     "listLimit": "Latest {count} shown",
@@ -387,8 +396,8 @@
       "address": "XYZ tile URL",
       "apply": "Apply",
       "clear": "Clear",
-      "opacity": "Heatmap opacity",
-      "hint": "Use an authorized 256 px source without secrets. The provider sees the area in view. The URL is kept only on this page.",
+      "opacity": "Community opacity",
+      "hint": "Use an authorized 256 px source or its 2× version. Omit secrets. The provider sees the area in view. The URL stays on this page.",
       "invalid": "Enter an HTTPS URL or local path with all three XYZ placeholders.",
       "loading": "Loading heatmap tiles…",
       "empty": "No heatmap tiles here. Move the map or check the URL.",

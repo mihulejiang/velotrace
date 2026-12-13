@@ -19,7 +19,7 @@
     "zone": {
       "fresh": "Fresh",
       "neutral": "Maintaining",
-      "productive": "Productive training",
+      "productive": "Productive",
       "overreaching": "Overreaching"
     },
     "zoneHint": "Form bands are estimates. Above 5 is fresh, −10 to 5 is maintaining, −30 to below −10 is productive, and below −30 is overreaching.",
@@ -35,6 +35,11 @@
     "withoutLoad": "{n} ride in this window has no load. | {n} rides in this window have no load.",
     "setInProfile": "Set in profile",
     "rides": "Recent rides",
+    "dayRides": "Rides on {date}",
+    "noRides": "No rides on this day.",
+    "unmeasured": "No load data",
+    "map": "Map",
+    "reset": "Back to today",
     "source": {
       "power": "Power",
       "heart_rate": "Heart rate"

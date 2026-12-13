@@ -43,28 +43,48 @@ function step(delta: number) {
 }
 
 let start: Touch | undefined
+let axis: 'page' | 'dismiss' | undefined
 const drag = ref(0)
+const pull = ref(0)
 function resetSwipe() {
   start = undefined
+  axis = undefined
   drag.value = 0
+  pull.value = 0
 }
 function beginSwipe(event: TouchEvent) {
   resetSwipe()
-  if (event.touches.length === 1 && props.photos.length > 1) start = event.touches[0]
+  if (event.touches.length === 1 && (window.visualViewport?.scale ?? 1) <= 1)
+    start = event.touches[0]
 }
 function moveSwipe(event: TouchEvent) {
-  if (!start || event.touches.length !== 1) return resetSwipe()
-  const finger = event.touches[0]!
+  if (event.touches.length !== 1) return resetSwipe()
+  trackSwipe(event.touches[0]!)
+}
+function trackSwipe(finger: Touch) {
+  if (!start) return
   const x = finger.clientX - start.clientX
   const y = finger.clientY - start.clientY
-  if (!drag.value && Math.max(Math.abs(x), Math.abs(y)) < 6) return
-  if (Math.abs(y) > Math.abs(x)) return resetSwipe()
+  if (!axis) {
+    if (Math.max(Math.abs(x), Math.abs(y)) < 6) return
+    if (Math.abs(x) > Math.abs(y) * 1.2 && props.photos.length > 1) axis = 'page'
+    else if (y > Math.abs(x) * 1.2) axis = 'dismiss'
+    else return resetSwipe()
+  }
+  if (axis === 'dismiss') {
+    pull.value = Math.max(0, y)
+    return
+  }
   const atEdge = x > 0 ? props.index === 0 : props.index === props.photos.length - 1
   drag.value = atEdge ? x / 4 : x
 }
 function finishSwipe(event: TouchEvent) {
-  if (Math.abs(drag.value) > 6 && event.cancelable) event.preventDefault()
-  if (Math.abs(drag.value) >= 44) step(drag.value < 0 ? 1 : -1)
+  // A fast flick or a reversal may end between two touchmove events.
+  const end = event.changedTouches?.[0]
+  if (end) trackSwipe(end)
+  if (axis && event.cancelable) event.preventDefault()
+  if (pull.value >= 96) open.value = false
+  else if (Math.abs(drag.value) >= 44) step(drag.value < 0 ? 1 : -1)
   resetSwipe()
 }
 </script>
@@ -83,7 +103,7 @@ function finishSwipe(event: TouchEvent) {
       >
         <DialogTitle class="sr-only">{{ t('activities.gallery.lightbox') }}</DialogTitle>
         <div
-          class="absolute inset-0 touch-pan-y touch-pinch-zoom select-none"
+          class="absolute inset-0 touch-pinch-zoom select-none"
           @touchstart.passive="beginSwipe"
           @touchmove.passive="moveSwipe"
           @touchcancel="resetSwipe"
@@ -98,9 +118,10 @@ function finishSwipe(event: TouchEvent) {
             class="absolute inset-0 flex items-center justify-center"
             :class="
               !drag &&
+              !pull &&
               'motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out'
             "
-            :style="{ transform: `translate3d(calc(${offset * 100}% + ${drag}px),0,0)` }"
+            :style="{ transform: `translate3d(calc(${offset * 100}% + ${drag}px),${pull}px,0)` }"
             @click.self="open = false"
           >
             <LoaderCircle
@@ -122,6 +143,7 @@ function finishSwipe(event: TouchEvent) {
               :alt="t('activities.media.alt')"
               :draggable="false"
               loading="eager"
+              :fetchpriority="offset === 0 ? 'high' : 'low'"
               class="max-h-full max-w-full object-contain motion-safe:transition-opacity"
               :class="!imageState.has(photo.url) && 'opacity-0'"
               @load="imageState.set(photo.url, 'ready')"

@@ -209,6 +209,7 @@
     "title": "回顾影片",
     "pageSubtitle": "把一年、一段日期或一次旅行的骑行按时间顺序画到地图上，配合累计数据和片尾总结。",
     "back": "返回统计",
+    "clearType": "清除{type}筛选",
     "subtitle": "年度骑行回顾",
     "introLine": "{n} 次骑行 · {distance}",
     "rides": "次数",

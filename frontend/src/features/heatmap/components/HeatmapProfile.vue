@@ -70,7 +70,7 @@ function inspect(event: PointerEvent) {
           <stop
             v-for="(color, index) in elevationRamp"
             :key="color"
-            :offset="index / 2"
+            :offset="index / (elevationRamp.length - 1)"
             :stop-color="color"
           />
         </linearGradient>

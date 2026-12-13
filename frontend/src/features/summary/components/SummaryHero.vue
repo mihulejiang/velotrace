@@ -4,12 +4,19 @@ import { useI18n } from 'vue-i18n'
 
 import type { ActivitySummary as ActivityRecord } from '@/features/activities/types'
 import type { Units } from '@/features/activities/utils/format'
-import type { SummaryTotals, SummaryViewType } from '@/features/summary/types'
+import type { Schemas } from '@/types'
+import type { SummaryBreakdownRow, SummaryTotals, SummaryViewType } from '@/features/summary/types'
 import type { UnitKey } from '@/i18n'
 
 import { Card } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 import { useUnitFormat } from '@/composables/useUnitFormat'
-import { averageSpeedKmh, relativeChange } from '@/features/summary/utils/dashboard'
+import { bucketRange, monthStart, shiftMonths, shiftWeeks } from '@/features/summary/utils/period'
+import {
+  averageSpeedKmh,
+  elapsedDays as daysThrough,
+  relativeChange,
+} from '@/features/summary/utils/dashboard'
 import { formatFixed } from '@/utils/formatNumber'
 import { kmToMiles } from '@/utils/units'
 
@@ -17,12 +24,17 @@ const props = defineProps<{
   totals: SummaryTotals
   /** The previous period's totals, for the change badges (none for lifetime). */
   previous: SummaryTotals | null
+  loadingComparison?: boolean
   viewType: SummaryViewType
   units: Units
   /** The period's rides, for the fastest one. */
   activities: ActivityRecord[]
   /** Days the period has run, or `null` (lifetime). */
   elapsedDays: number | null
+  periodStart?: string | null
+  firstDayOfWeek?: Schemas['WeekDay']
+  rows?: SummaryBreakdownRow[]
+  previousRows?: SummaryBreakdownRow[]
 }>()
 
 const { t } = useI18n()
@@ -37,14 +49,91 @@ const toDist = (m: number) => (imperial.value ? kmToMiles(m / 1000) : m / 1000)
 const toSpeed = (kmh: number) => (imperial.value ? kmToMiles(kmh) : kmh)
 const toElev = (m: number) => (imperial.value ? m * 3.28084 : m)
 
+// Sample both periods in elapsed calendar days. The monthly API only includes
+// ridden weeks, and the first and last weeks can be shorter than seven days.
+function cumulative(rows: SummaryBreakdownRow[], start: string, days: number) {
+  const points = [
+    {
+      day: 0,
+      totalDistance: 0,
+      totalDuration: 0,
+      totalElevationGain: 0,
+      totalCalories: 0,
+      activityCount: 0,
+    },
+  ]
+  for (const row of rows) {
+    const range = bucketRange(props.viewType, start, row.bucket, props.firstDayOfWeek ?? 'monday')
+    const before = daysThrough(start, range.startDate, range.startDate)! - 1
+    if (before >= days) break
+    const last = points[points.length - 1]!
+    if (before > last.day) points.push({ ...last, day: before })
+    points.push({
+      day: Math.min(days, daysThrough(start, range.endDate, range.endDate)!),
+      totalDistance: last.totalDistance + row.totalDistance,
+      totalDuration: last.totalDuration + row.totalDuration,
+      totalElevationGain: last.totalElevationGain + row.totalElevationGain,
+      totalCalories: last.totalCalories + row.totalCalories,
+      activityCount: last.activityCount + row.activityCount,
+    })
+  }
+  const last = points[points.length - 1]!
+  if (last.day < days) points.push({ ...last, day: days })
+  return points
+}
+
+const series = computed(() => {
+  const { periodStart: start, viewType, rows, previousRows, elapsedDays: days } = props
+  if (
+    !start ||
+    !days ||
+    viewType === 'lifetime' ||
+    !rows?.length ||
+    !previousRows?.length ||
+    !props.previous?.activityCount ||
+    !props.totals.activityCount
+  )
+    return null
+  const prior =
+    viewType === 'week'
+      ? shiftWeeks(start, -1)
+      : monthStart(shiftMonths(start.slice(0, 7), viewType === 'year' ? -12 : -1))
+  const previousDays = daysThrough(prior, start, start)! - 1
+  return {
+    current: cumulative(rows, start, days),
+    previous: cumulative(previousRows, prior, previousDays),
+    days: Math.max(previousDays, days),
+  }
+})
+
+type Metric = (x: SummaryTotals) => number | null
+function trend(pick: Metric) {
+  const data = series.value
+  if (!data) return null
+  const samples = (rows: typeof data.current) =>
+    rows.flatMap((row) => {
+      const value = pick(row)
+      return value === null ? [] : [{ day: row.day, value }]
+    })
+  const current = samples(data.current)
+  const previous = samples(data.previous)
+  if (current.length < 2 || previous.length < 2) return null
+  const peak = Math.max(...current.concat(previous).map((point) => point.value))
+  if (!peak) return null
+  const line = (points: typeof current) =>
+    points.map(({ day, value }) => day + ',' + (19 - (value / peak) * 18)).join(' ')
+  return { current: line(current), previous: line(previous), days: data.days }
+}
+
 interface Tile {
   key: string
-  value: number
+  value: number | null
   digits: number
   unit: UnitKey | null
   /** Context line under the figure, or `null`. */
   note: string | null
   change: number | null
+  trend: ReturnType<typeof trend>
 }
 
 const tiles = computed<Tile[]>(() => {
@@ -53,11 +142,14 @@ const tiles = computed<Tile[]>(() => {
   const count = tot.activityCount
   const speed = averageSpeedKmh(tot)
   const fastest = props.activities.reduce((top, a) => Math.max(top, (a.averageSpeed ?? 0) * 3.6), 0)
-  const change = (pick: (x: SummaryTotals) => number | null) => {
-    if (!prev) return null
+  const compare = (pick: Metric) => {
+    if (!prev) return { change: null, trend: null }
     const now = pick(tot)
     const before = pick(prev)
-    return now === null || before === null ? null : relativeChange(now, before)
+    return {
+      change: now === null || before === null ? null : relativeChange(now, before),
+      trend: trend(pick),
+    }
   }
   return [
     {
@@ -72,7 +164,7 @@ const tiles = computed<Tile[]>(() => {
               unit: unitLabel(distUnit.value),
             })
           : null,
-      change: change((x) => x.totalDistance),
+      ...compare((x) => x.totalDistance),
     },
     {
       key: 'rides',
@@ -83,7 +175,7 @@ const tiles = computed<Tile[]>(() => {
         props.elapsedDays && count > 1
           ? t('summary.dash.note.rides', { days: formatFixed(props.elapsedDays / count, 1) })
           : null,
-      change: change((x) => x.activityCount),
+      ...compare((x) => x.activityCount),
     },
     {
       key: 'duration',
@@ -96,7 +188,7 @@ const tiles = computed<Tile[]>(() => {
               minutes: Math.round(tot.totalDuration / count / 60),
             })
           : null,
-      change: change((x) => x.totalDuration),
+      ...compare((x) => x.totalDuration),
     },
     {
       key: 'elevation',
@@ -110,13 +202,13 @@ const tiles = computed<Tile[]>(() => {
               unit: unitLabel(elevUnit.value),
             })
           : null,
-      change: change((x) => x.totalElevationGain),
+      ...compare((x) => x.totalElevationGain),
     },
     {
       key: 'speed',
-      value: speed === null ? 0 : toSpeed(speed),
+      value: speed === null ? null : toSpeed(speed),
       digits: 1,
-      unit: speedUnit.value,
+      unit: speed === null ? null : speedUnit.value,
       note:
         count > 1 && fastest > 0
           ? t('summary.dash.note.speed', {
@@ -124,7 +216,7 @@ const tiles = computed<Tile[]>(() => {
               unit: unitLabel(speedUnit.value),
             })
           : null,
-      change: change(averageSpeedKmh),
+      ...compare(averageSpeedKmh),
     },
   ]
 })
@@ -171,11 +263,42 @@ function formatChange(value: number): string {
                 : 'text-metric font-semibold'
             "
           >
-            {{ formatFixed(tile.value, tile.digits) }}
+            {{ tile.value === null ? '—' : formatFixed(tile.value, tile.digits) }}
           </span>
           <span v-if="tile.unit" class="text-unit">{{ unitLabel(tile.unit) }}</span>
         </dd>
         <dd v-if="tile.note" class="text-hint text-balance break-keep">{{ tile.note }}</dd>
+        <dd v-if="tile.trend" class="mt-auto">
+          <svg
+            class="h-5 w-full overflow-visible"
+            :viewBox="`0 0 ${tile.trend.days} 20`"
+            preserveAspectRatio="none"
+            fill="none"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            role="img"
+            :aria-label="t('summary.kpi.trend', { metric: t(`summary.dash.tile.${tile.key}`) })"
+          >
+            <title>
+              {{ t('summary.kpi.trend', { metric: t(`summary.dash.tile.${tile.key}`) }) }}
+            </title>
+            <polyline
+              :points="tile.trend.previous"
+              class="stroke-muted-foreground/65"
+              stroke-dasharray="3 4"
+              vector-effect="non-scaling-stroke"
+            />
+            <polyline
+              :points="tile.trend.current"
+              class="stroke-primary"
+              stroke-width="1.75"
+              vector-effect="non-scaling-stroke"
+            />
+          </svg>
+        </dd>
+        <dd v-else-if="loadingComparison && totals.activityCount > 0" class="mt-auto">
+          <Skeleton class="h-5 w-full" />
+        </dd>
       </div>
     </dl>
   </Card>

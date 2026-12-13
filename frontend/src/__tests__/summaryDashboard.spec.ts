@@ -3,6 +3,7 @@ import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 
 import i18n, { loadLocaleMessages } from '@/i18n'
 import SummaryAnalyticsCharts from '@/features/summary/components/SummaryAnalyticsCharts.vue'
+import SummaryFocusPanel from '@/features/summary/components/SummaryFocusPanel.vue'
 import SummaryHero from '@/features/summary/components/SummaryHero.vue'
 import SummaryPeriodStats from '@/features/summary/components/SummaryPeriodStats.vue'
 import SummaryRideHighlights from '@/features/summary/components/SummaryRideHighlights.vue'
@@ -53,6 +54,24 @@ afterEach(() => {
 })
 
 describe('summary dashboard', () => {
+  it('distinguishes missing duration from zero speed in the selected bucket', async () => {
+    const view = mount(SummaryFocusPanel, {
+      global,
+      props: {
+        rows: [empty],
+        year: 2026,
+        units: 'metric',
+        focus: 0,
+        viewType: 'month',
+        totalDistance: 0,
+      },
+    })
+    const speed = () => view.get('dl > div:last-child dd').text()
+    expect(speed()).toBe('—')
+    await view.setProps({ rows: [{ ...first, totalDistance: 0 }] })
+    expect(speed()).toContain('0.0')
+  })
+
   it('shows just the localized headings and the current totals immediately on a period change', async () => {
     await loadLocaleMessages('zh-Hans')
     i18n.global.locale.value = 'zh-Hans'
@@ -115,9 +134,19 @@ describe('summary dashboard', () => {
     vi.spyOn(dates().element, 'getBoundingClientRect').mockReturnValue(new DOMRect(60, 0, 280, 48))
     await dates().trigger('pointermove', { pointerType: 'mouse', clientX: 339 })
     expect(dates().attributes('aria-valuetext')).toContain('12月6日')
+    expect(wrapper.emitted('pick')).toBeUndefined()
+    await dates().trigger('click')
+    expect(wrapper.emitted('pick')).toEqual([['2026-12-06']])
+    await dates().setValue('1')
+    await dates().trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('pick')).toEqual([['2026-12-06'], ['2026-12-01']])
     await dates().setValue('0')
     expect(dates().attributes('aria-valuetext')).toContain('11月30日')
     expect(dates().attributes('aria-valuetext')).toContain('无活动记录')
+    // Chromium on touch screens sends pointerup without a click for a native slider.
+    await dates().trigger('pointerup', { pointerType: 'touch', button: 0 })
+    await dates().trigger('click', { detail: 1 })
+    expect(wrapper.emitted('pick')).toEqual([['2026-12-06'], ['2026-12-01'], ['2026-11-30']])
     await wrapper.setProps({
       start: '2026-12-01',
       end: '2026-12-31',
@@ -127,6 +156,10 @@ describe('summary dashboard', () => {
     expect(wrapper.text()).toContain('骑行 1 天')
     expect(dates().attributes('max')).toBe('30')
     expect(dates().attributes('aria-valuetext')).toContain('24.85 英里')
+    await wrapper.setProps({ selection: { startDate: '2026-12-01', endDate: '2026-12-06' } })
+    expect(wrapper.text()).toContain('12/1')
+    expect(wrapper.text()).toContain('12/6')
+    expect(wrapper.text()).toContain('24.85 英里')
     expect(wrapper.text()).toContain('79.2')
     expect(wrapper.text()).toContain('英尺/英里')
   })
@@ -285,8 +318,18 @@ describe('summary dashboard', () => {
       props: { viewType: 'week', rows: [first, second], units: 'metric', focus: 1 },
       global,
     })
+    await wrapper.setProps({
+      rows: [
+        { ...empty, bucket: 0 },
+        ...Array.from({ length: 6 }, (_, i) => ({ ...second, bucket: i + 1 })),
+      ],
+    })
+    expect(wrapper.findAll('button[aria-label]')).toHaveLength(7)
+    await wrapper.setProps({ rows: [first, second] })
     const monday = wrapper.get('button[aria-label="Monday 12.5 km"]')
     await monday.trigger('click')
     expect(wrapper.emitted('update:focus')).toEqual([[0]])
+    await wrapper.get('button[aria-pressed=true]').trigger('click')
+    expect(wrapper.emitted('update:focus')).toEqual([[0], [1]])
   })
 })

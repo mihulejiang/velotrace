@@ -11,10 +11,24 @@ export interface RideMapView {
   basemap: BasemapId
   elevation: boolean
   relief: number
+  photoTimes?: number[]
+}
+
+export interface MapOverview {
+  regionId?: string
+  mode: 'lines' | 'lines3d' | 'points'
+  camera: Pick<RideMapView, 'center' | 'zoom' | 'bearing' | 'pitch'>
+  padding: { top: number; right: number; bottom: number; left: number }
+  width: number
+  height: number
+  globe: boolean
+  terrain: boolean
+  panelOpen: boolean
 }
 
 /** Heatmap controls that aren't already encoded in its URL. */
 export interface HeatmapControls {
+  overview?: MapOverview
   panelOpen: boolean
   sheetIndex: number
   heatHeight: number
@@ -41,8 +55,12 @@ interface Departure {
 }
 
 // Only a token goes into the browser history. GPS coordinates stay in this running app.
-const useRideViews = defineStore('rideMapViews', {
-  state: () => ({ nextToken: 0, departures: {} as Record<number, Departure> }),
+export const useRideViews = defineStore('rideMapViews', {
+  state: () => ({
+    lastOverview: null as { userId: string; view: MapOverview } | null,
+    nextToken: 0,
+    departures: {} as Record<number, Departure>,
+  }),
 })
 
 /** Capture the exact view before Vue Router pushes the activity entry. */

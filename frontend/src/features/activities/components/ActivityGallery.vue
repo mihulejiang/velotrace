@@ -1,8 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch, type HTMLAttributes } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  onErrorCaptured,
+  reactive,
+  ref,
+  watch,
+  type HTMLAttributes,
+} from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
-import { ChevronLeft, ChevronRight, Trash2 } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, ImageOff, Images, Trash2 } from '@lucide/vue'
 
 import type { RideMapView } from '@/utils/rideMapView'
 import type { GeoPoint } from '@/composables/useMapProvider'
@@ -10,13 +18,15 @@ import type { ActivityMedia } from '@/features/activities/types'
 import type { Units } from '@/features/activities/utils/format'
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
+import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Image } from '@/components/ui/image'
 import { Skeleton } from '@/components/ui/skeleton'
-import Activity3DMap from '@/features/activities/components/Activity3DMap.vue'
 import ActivityPhotoViewer from './ActivityPhotoViewer.vue'
 import ActivityMap from '@/features/activities/components/ActivityMap.vue'
+import { useTelemetry } from '@/composables/useTelemetry'
 import { useToasts } from '@/composables/useToasts'
+import { isChunkLoadError } from '@/lib/staleChunkReload'
 import { cn } from '@/lib/utils'
 import {
   useActivityMediaQuery,
@@ -25,11 +35,14 @@ import {
 
 defineOptions({ inheritAttrs: false })
 
+// Feed photos and static route previews never need the WebGL renderer.
+const Activity3DMap = defineAsyncComponent(() => import('./Activity3DMap.vue'))
+
 const props = withDefaults(
   defineProps<{
-    /** GPS track points; when non-empty the interactive map leads the slides. */
+    /** GPS track points for the detail map. */
     points: GeoPoint[]
-    /** The activity whose photos populate the remaining slides. */
+    /** The activity whose photos populate the gallery. */
     activityId: string
     /**
      * Static map thumbnail used as the lead slide when no GPS `points` are
@@ -47,11 +60,12 @@ const props = withDefaults(
     thumbnailPending?: boolean
     /** Show a compact photo grid in the activity feed. */
     feed?: boolean
-    /** Tailwind height classes for the detail carousel. */
+    /** Tailwind height classes for the detail map or carousel. */
     heightClass?: string
     /** Whether the viewer owns the activity (gates the per-photo delete button). */
     isOwner?: boolean
-    /** Full-screen playback uses the same live map as the ride overview. */
+    /** The same map stays mounted in full-screen view and during playback. */
+    expanded?: boolean
     replay?: boolean
     initialView?: RideMapView | null
     /** Optional aligned multi-metric telemetry enabling 3D terrain & playback mode. */
@@ -72,6 +86,7 @@ const props = withDefaults(
     feed: false,
     heightClass: 'h-72 lg:h-150',
     isOwner: false,
+    expanded: false,
     replay: false,
     initialView: null,
     telemetry: () => [],
@@ -84,6 +99,10 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:activeIndex': [index: number | null]
+  routeReady: []
+  mapLoadError: []
+  expand: []
+  replay: []
 }>()
 
 const { t } = useI18n()
@@ -93,6 +112,22 @@ const { data: media } = useActivityMediaQuery(() => props.activityId)
 const deleteMutation = useDeleteActivityMediaMutation(() => props.activityId)
 const photos = computed(() => media.value ?? [])
 const hasMap = computed(() => props.points.length > 0)
+const interactiveMap = computed(() => hasMap.value && props.telemetry.length > 0)
+// This import runs after navigation. Keep the ride and its photos usable
+// when an old tab references a map chunk removed by a new build.
+const mapLoadFailed = ref(false)
+onErrorCaptured((error) => {
+  if (!interactiveMap.value || !isChunkLoadError(error)) return
+  useTelemetry().captureError(error, { scope: 'Activity3DMap' })
+  mapLoadFailed.value = true
+  emit('mapLoadError')
+  return false
+})
+
+function reloadPage() {
+  window.location.reload()
+}
+
 // The static thumbnail stands in for the map when no live track is supplied.
 const hasThumbnail = computed(() => !hasMap.value && Boolean(props.thumbnailUrl))
 // Placeholder for a thumbnail still being rendered: it takes the exact slide the
@@ -107,17 +142,18 @@ type Slide =
   | { kind: 'thumbnailPending' }
   | { kind: 'photo'; media: ActivityMedia; index: number }
 
-// The lead slide (interactive map or static thumbnail) comes first, mirroring
-// v1's gallery, then the photos.
-const slides = computed<Slide[]>(() => [
-  ...(hasMap.value ? [{ kind: 'map' as const }] : []),
-  ...(hasThumbnail.value ? [{ kind: 'thumbnail' as const }] : []),
-  ...(hasPendingThumbnail.value ? [{ kind: 'thumbnailPending' as const }] : []),
-  ...photos.value.map((item, index) => ({ kind: 'photo' as const, media: item, index })),
-])
+// The interactive map opens photos on demand without mounting a carousel.
+const slides = computed<Slide[]>(() => {
+  if (props.feed || interactiveMap.value) return []
+  return [
+    ...(hasMap.value ? [{ kind: 'map' as const }] : []),
+    ...(hasThumbnail.value ? [{ kind: 'thumbnail' as const }] : []),
+    ...(hasPendingThumbnail.value ? [{ kind: 'thumbnailPending' as const }] : []),
+    ...photos.value.map((item, index) => ({ kind: 'photo' as const, media: item, index })),
+  ]
+})
 
 const current = ref(0)
-const visibleSlide = computed(() => (props.replay ? 0 : current.value))
 
 // Keep the active index valid as the slide set changes (e.g. a photo upload, or
 // the map appearing once the streams resolve).
@@ -131,6 +167,7 @@ function go(index: number): void {
 }
 
 const previews = computed(() => photos.value.slice(0, 5))
+const previewState = reactive(new Map<string, 'ready' | 'failed'>())
 const lightboxOpen = ref(false)
 const lightboxIndex = ref(0)
 
@@ -139,9 +176,13 @@ function openLightbox(index: number) {
   lightboxOpen.value = true
 }
 
-watch(photos, (next) => {
+watch(photos, (next, previous) => {
   if (!next.length) lightboxOpen.value = false
-  lightboxIndex.value = Math.min(lightboxIndex.value, Math.max(0, next.length - 1))
+  // An upload or removal can change the index while the viewed photo still exists.
+  const id = previous[lightboxIndex.value]?.id
+  const found = next.findIndex((photo) => photo.id === id)
+  lightboxIndex.value =
+    found >= 0 ? found : Math.min(lightboxIndex.value, Math.max(0, next.length - 1))
 })
 
 // ── Delete ────────────────────────────────────────────────────────────────────
@@ -183,10 +224,20 @@ async function confirmDelete(): Promise<void> {
       :aria-label="t('activities.media.expand') + ' · ' + (index + 1) + ' / ' + photos.length"
       @click="openLightbox(index)"
     >
+      <ImageOff
+        v-if="previewState.get(photo.url) === 'failed'"
+        class="mx-auto size-5 text-muted-foreground"
+        aria-hidden="true"
+      />
       <Image
+        v-else
         :src="photo.url"
         alt=""
-        class="absolute inset-0 -z-10 size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:ease-out motion-safe:group-hover:scale-105 motion-safe:group-active:scale-100"
+        :draggable="false"
+        class="absolute inset-0 -z-10 size-full object-cover motion-safe:transition-[opacity,scale] motion-safe:duration-200 motion-safe:ease-out motion-safe:group-hover:scale-105 motion-safe:group-active:scale-100"
+        :class="{ 'opacity-0': !previewState.has(photo.url) }"
+        @load="previewState.set(photo.url, 'ready')"
+        @error="previewState.set(photo.url, 'failed')"
       />
       <span v-if="index === 2 && photos.length > 3" class="more-photos compact-count"
         >+{{ photos.length - 3 }}</span
@@ -197,38 +248,71 @@ async function confirmDelete(): Promise<void> {
     </button>
   </div>
   <div
-    v-else-if="!feed && slides.length > 0"
+    v-else-if="!feed && interactiveMap"
+    :class="
+      cn(
+        'relative overflow-hidden bg-muted',
+        !expanded && 'rounded-card border border-border',
+        heightClass,
+        props.class,
+      )
+    "
+  >
+    <div
+      v-if="mapLoadFailed"
+      class="flex size-full flex-col items-center justify-center gap-3 p-4 text-center"
+      role="alert"
+    >
+      <p class="text-body">{{ t('activities.gallery.mapLoadError') }}</p>
+      <div class="flex flex-wrap justify-center gap-2">
+        <Button class="max-lg:h-11" @click="reloadPage">{{ t('app.configError.reload') }}</Button>
+        <Button
+          v-if="photos.length"
+          variant="outline"
+          class="max-lg:h-11"
+          @click="openLightbox(lightboxIndex)"
+        >
+          <Images class="size-4" />{{ t('activities.heatmap.gallery.photoCount', photos.length) }}
+        </Button>
+      </div>
+    </div>
+    <Activity3DMap
+      v-else
+      :points="points"
+      :telemetry="telemetry"
+      :initial-view="initialView"
+      :expanded="expanded"
+      :replay="replay"
+      :photo-count="photos.length"
+      :active-index="activeIndex"
+      :units="units"
+      :highlight-range="highlightRange"
+      @update:active-index="emit('update:activeIndex', $event)"
+      @route-ready="emit('routeReady')"
+      @photos="openLightbox(lightboxIndex)"
+      @expand="emit('expand')"
+      @replay="emit('replay')"
+    />
+  </div>
+  <div
+    v-else-if="slides.length > 0"
     :class="cn('relative overflow-hidden rounded-card border border-border bg-muted', props.class)"
   >
     <!-- Every slide stays mounted (translated, never `display:none`) so the
          map keeps its measured size as the carousel moves. -->
     <div
-      :class="[
-        'flex',
-        !replay && 'transition-transform duration-300 ease-out motion-reduce:transition-none',
-      ]"
-      :style="{ transform: `translateX(-${visibleSlide * 100}%)` }"
+      class="flex transition-transform duration-300 ease-out motion-reduce:transition-none"
+      :style="{ transform: `translateX(-${current * 100}%)` }"
     >
       <div
         v-for="(slide, index) in slides"
         :key="slide.kind === 'photo' ? `photo-${slide.media.id}` : slide.kind"
         class="relative w-full shrink-0"
         :class="heightClass"
-        :aria-hidden="index !== visibleSlide"
-        :inert="index !== visibleSlide"
+        :aria-hidden="index !== current"
+        :inert="index !== current"
       >
-        <Activity3DMap
-          v-if="slide.kind === 'map' && telemetry.length > 0"
-          :points="points"
-          :telemetry="telemetry"
-          :initial-view="initialView"
-          :replay="replay"
-          :active-index="activeIndex"
-          :units="units"
-          :highlight-range="highlightRange"
-          @update:active-index="emit('update:activeIndex', $event)"
-        />
-        <ActivityMap v-else-if="slide.kind === 'map'" :points="points" />
+        <ActivityMap v-if="slide.kind === 'map'" :points="points" />
         <component
           :is="thumbnailTo ? RouterLink : 'div'"
           v-else-if="slide.kind === 'thumbnail'"
@@ -271,7 +355,7 @@ async function confirmDelete(): Promise<void> {
       </div>
     </div>
 
-    <template v-if="!replay && slides.length > 1">
+    <template v-if="slides.length > 1">
       <button
         type="button"
         class="absolute left-2 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-card/80 text-foreground backdrop-blur transition-colors hover:bg-card disabled:opacity-40"
@@ -310,7 +394,7 @@ async function confirmDelete(): Promise<void> {
     v-if="lightboxOpen && photos.length"
     v-model:index="lightboxIndex"
     :photos="photos"
-    :can-delete="feed && isOwner"
+    :can-delete="isOwner && (feed || interactiveMap)"
     @close="lightboxOpen = false"
     @delete="requestDelete"
   />
@@ -349,7 +433,7 @@ async function confirmDelete(): Promise<void> {
   grid-row: span 2;
 }
 .more-photos {
-  @apply absolute inset-0 flex items-center justify-center bg-black/45 text-card-heading text-white tabular-nums transition-colors group-hover:bg-black/30;
+  @apply absolute end-1.5 bottom-1.5 rounded-full bg-black/60 px-2 py-0.5 text-meta font-medium text-white tabular-nums;
 }
 @container (width < 32rem) {
   .feed-grid > :nth-child(n + 4) {

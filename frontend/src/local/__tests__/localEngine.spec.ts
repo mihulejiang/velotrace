@@ -51,6 +51,45 @@ describe('LocalApiEngine full SQLite DAO & API lifecycle', () => {
     drivers.length = 0
   })
 
+  it('serves the recorded coordinates in order and only samples on explicit request', async () => {
+    const driver = new NodeSqliteDriver()
+    drivers.push(driver)
+    const db = new LocalDatabase(driver)
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    const points = Array.from({ length: 321 }, (_, i) => [
+      121.47123456789 + Math.min(i, 320 - i) * 0.00018,
+      31.23123456789 + (i > 160 ? 0.00005 : 0),
+    ])
+    const nodes = points.map(([lon, lat], i) => {
+      const time = new Date(Date.UTC(2026, 9, 1, 1, 0, i)).toISOString()
+      return `<trkpt lat="${lat}" lon="${lon}"><time>${time}</time></trkpt>`
+    })
+    const form = new FormData()
+    const xml = `<gpx version="1.1"><trk><type>cycling</type><trkseg>${nodes.join('')}</trkseg></trk></gpx>`
+    form.append('file', new File([xml], 'switchback.gpx', { type: 'application/gpx+xml' }))
+    const upload = await apiJson<{ activity_ids: string[] }>(engine, '/activities/upload', {
+      method: 'POST',
+      body: form,
+    })
+    const path = '/activities/heatmap'
+    const preview = await apiJson<{ points: number[][] }>(
+      engine,
+      `${path}/previews/${upload.data.activity_ids[0]}`,
+    )
+    expect(preview.data.points).toHaveLength(200)
+    type Result = { total_points: number; tracks: { points: number[][] }[] }
+    const full = await apiJson<Result>(engine, path)
+    expect(full.data.total_points).toBe(points.length)
+    expect(full.data.tracks[0]?.points).toEqual(points)
+    const sampled = await apiJson<Result>(engine, path + '?max_points_per_track=20')
+    expect(sampled.data.tracks[0]?.points).toHaveLength(20)
+    for (const invalid of ['19', '601', '25.5', 'abc']) {
+      expect((await apiJson(engine, path + '?max_points_per_track=' + invalid)).status).toBe(422)
+    }
+    await driver.close()
+  })
+
   it('runs upload, dedup, queries, analytics, HLC edit, tombstone delete, and survives DB reopen', async () => {
     const driver1 = new NodeSqliteDriver()
     drivers.push(driver1)

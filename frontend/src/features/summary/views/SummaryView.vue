@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { storeToRefs } from 'pinia'
 import {
   Activity as ActivityIcon,
+  CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Gauge,
+  Map as MapIcon,
+  X,
 } from '@lucide/vue'
 
 import {
@@ -22,7 +26,7 @@ import type { ActivitySummary } from '@/features/activities/types'
 import { queryKeys } from '@/services/queryKeys'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import type { ActivitySummaryParams } from '@/features/summary/services/summary'
-import type { SummaryViewType } from '@/features/summary/types'
+import type { SummaryBreakdownRow, SummaryViewType } from '@/features/summary/types'
 
 import ActivitySortPicker from '@/features/activities/components/ActivitySortPicker.vue'
 import ActivityListItem from '@/features/activities/components/ActivityListItem.vue'
@@ -70,11 +74,14 @@ import {
   sortActivityTypesByLabel,
 } from '@/features/activities/utils/activityType'
 import {
+  bucketRange,
+  type PeriodRange,
   currentMonth,
   currentWeekAnchor,
   currentYear,
   formatPeriodDate,
   monthEnd,
+  monthLabel,
   monthStart,
   shiftMonths,
   shiftWeeks,
@@ -83,7 +90,7 @@ import {
   yearRange,
 } from '@/features/summary/utils/period'
 import { defaultFocusIndex, elapsedDays } from '@/features/summary/utils/dashboard'
-import { todayIsoDate } from '@/utils/datetime'
+import { formatDateSpan, parseIsoDate, toIsoDate, todayIsoDate } from '@/utils/datetime'
 
 const { t, locale } = useI18n()
 const { data: currentUser } = useCurrentUser()
@@ -229,25 +236,6 @@ function jumpToWeek(isoDate: string): void {
   viewType.value = 'week'
 }
 
-// Mirror the active filter state into the URL query so it survives page
-// refreshes and can be bookmarked/shared; browser back/forward then also works.
-const summaryQueryState = computed<Record<string, string>>(() => {
-  const params: Record<string, string> = { viewType: viewType.value }
-  if (viewType.value === 'week') {
-    params.weekAnchor = safeWeekAnchor.value
-  } else if (viewType.value === 'month') {
-    params.month = safeMonth.value
-  } else if (viewType.value === 'year') {
-    params.year = String(year.value)
-  }
-  if (typeFilter.value) {
-    params.type = typeFilter.value
-  }
-  return params
-})
-
-useRouteQueryReplacement(summaryQueryState)
-
 const showPeriodNav = computed(() => viewType.value !== 'lifetime')
 // A per-type split only says something when the period has more than one ride type.
 const showTypeBreakdown = computed(
@@ -341,13 +329,113 @@ const activityRange = computed<{ startDate: string | null; endDate: string | nul
   }
 })
 
-const activityFilters = computed<ActivityListFilters>(() => ({
+// A click narrows only the ride list and its destinations. Keep the parent
+// period intact for totals, comparisons, and the chart that made the selection.
+const pick = ref(parseIsoDateQuery(route.query.day) || getScalarQueryString(route.query.bucket))
+watch([viewType, safeWeekAnchor, safeMonth, year], () => {
+  pick.value = ''
+})
+const pickedRange = computed<PeriodRange | null>(() => {
+  const { startDate, endDate } = activityRange.value
+  const value = pick.value
+  if (!value || !startDate || !endDate) return null
+  if (parseIsoDateQuery(value)) {
+    if (value < startDate || value > endDate || toIsoDate(parseIsoDate(value)) !== value)
+      return null
+    return { startDate: value, endDate: value }
+  }
+  if (!/^([0-9]|1[0-2])$/.test(value)) return null
+  const bucket = Number(value)
+  if (viewType.value === 'week' ? bucket > 6 : bucket < 1) return null
+  const range = bucketRange(viewType.value, startDate, bucket, firstDayOfWeek.value)
+  return range.startDate <= range.endDate ? range : null
+})
+const pickedDay = computed(() =>
+  pickedRange.value && pick.value.includes('-') ? pick.value : undefined,
+)
+const pickedLabel = computed(() => {
+  const range = pickedRange.value
+  if (!range) return ''
+  return formatDateSpan(range.startDate, range.endDate, locale.value)
+})
+const listHeader = useTemplateRef<HTMLElement>('listHeader')
+async function showRides(value: string) {
+  pick.value = value
+  await nextTick()
+  listHeader.value?.scrollIntoView?.({
+    block: 'nearest',
+    behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+  })
+}
+
+// Mirror the active filter state into the URL query so it survives page
+// refreshes and can be bookmarked/shared; browser back/forward then also works.
+const summaryQueryState = computed<Record<string, string>>(() => {
+  const params: Record<string, string> = { viewType: viewType.value }
+  if (viewType.value === 'week') {
+    params.weekAnchor = safeWeekAnchor.value
+  } else if (viewType.value === 'month') {
+    params.month = safeMonth.value
+  } else if (viewType.value === 'year') {
+    params.year = String(year.value)
+  }
+  if (typeFilter.value) {
+    params.type = typeFilter.value
+  }
+  if (pickedRange.value) params[pickedDay.value ? 'day' : 'bucket'] = pick.value
+  return params
+})
+
+useRouteQueryReplacement(summaryQueryState)
+
+const rangeActions = computed(() => {
+  if (showActivities.value && !isListPending.value && !isListError.value && !totalCount.value)
+    return []
+  const { startDate, endDate } = pickedRange.value ?? activityRange.value
+  const type = typeFilter.value ? { type: typeFilter.value } : {}
+  const dates = startDate && endDate ? { from: startDate, to: endDate } : null
+  const fullYear = viewType.value === 'year' && !pickedRange.value
+  return [
+    {
+      label: t('summary.period.map'),
+      icon: MapIcon,
+      to: {
+        name: 'heatmap',
+        query: { mode: 'lines', ...(dates && { range: 'custom', ...dates }), ...type },
+      },
+    },
+    ...(startDate && startDate === endDate
+      ? [
+          {
+            label: t('training.title'),
+            icon: Gauge,
+            to: { name: 'training', query: { day: startDate } },
+          },
+        ]
+      : []),
+    {
+      label: fullYear ? t('film.recap.open') : t('film.recap.openRange'),
+      icon: Clapperboard,
+      to: {
+        name: 'recap-film',
+        query: fullYear
+          ? { year: String(year.value), ...type }
+          : { mode: 'range', ...dates, ...type },
+      },
+    },
+  ]
+})
+
+const periodFilters = computed<ActivityListFilters>(() => ({
   type: selectedType.value,
   startDate: activityRange.value.startDate,
   endDate: activityRange.value.endDate,
   nameSearch: null,
 }))
 
+const activityFilters = computed(() =>
+  pickedRange.value ? { ...periodFilters.value, ...pickedRange.value } : periodFilters.value,
+)
 const listUserId = computed(() => (viewType.value === 'lifetime' ? null : userId.value))
 const listQuery = useUserActivitiesQuery(
   listUserId,
@@ -371,7 +459,7 @@ const perfQuery = useQuery({
     queryKeys.activities.list({
       scope: 'summary-perf',
       userId: listUserId.value,
-      filters: activityFilters.value,
+      filters: periodFilters.value,
       pageSize: PERF_CHART_PAGE_SIZE,
       maxPages: PERF_CHART_MAX_PAGES,
     }),
@@ -387,7 +475,7 @@ const perfQuery = useQuery({
           userId: uid,
           page: currentPage,
           numRecords: PERF_CHART_PAGE_SIZE,
-          filters: activityFilters.value,
+          filters: periodFilters.value,
           sortBy: 'start_time',
           sortOrder: 'asc',
         },
@@ -412,15 +500,54 @@ const periodDays = computed(() =>
   elapsedDays(activityRange.value.startDate, activityRange.value.endDate, todayIsoDate()),
 )
 
+// Monthly responses omit weeks without rides. Keep those dates selectable
+// and compare adjacent calendar weeks even when a type filter leaves gaps.
+const trendRows = computed(() => {
+  const rows = summary.value?.breakdown ?? []
+  const start = activityRange.value.startDate
+  if (viewType.value !== 'month' || !start || !rows.length) return rows
+  const calendar: SummaryBreakdownRow[] = []
+  const today = todayIsoDate()
+  for (let bucket = 1; bucket <= 6; bucket++) {
+    const week = bucketRange('month', start, bucket, firstDayOfWeek.value)
+    if (week.startDate > week.endDate || week.startDate > today) break
+    calendar.push(
+      rows.find((row) => row.bucket === bucket) ?? {
+        bucket,
+        activityCount: 0,
+        totalDistance: 0,
+        totalDuration: 0,
+        totalElevationGain: 0,
+        totalCalories: 0,
+      },
+    )
+  }
+  return calendar
+})
+
 // The trend chart's highlighted bucket: the latest one ridden, until the user picks another.
-const focusIndex = ref(-1)
-watch(
-  () => summary.value?.breakdown,
-  (rows) => {
-    focusIndex.value = rows ? defaultFocusIndex(rows) : -1
-  },
-  { immediate: true },
-)
+const lifetimeFocus = ref<number | null>(null)
+const focusIndex = computed(() => {
+  const rows = trendRows.value
+  if (viewType.value === 'lifetime' && lifetimeFocus.value !== null && rows[lifetimeFocus.value])
+    return lifetimeFocus.value
+  const start = activityRange.value.startDate
+  if (pickedRange.value && start) {
+    const day = pickedRange.value.startDate
+    const index = rows.findIndex(({ bucket }) => {
+      const range = bucketRange(viewType.value, start, bucket, firstDayOfWeek.value)
+      return range.startDate <= day && day <= range.endDate
+    })
+    if (index >= 0) return index
+  }
+  return defaultFocusIndex(rows)
+})
+function selectBucket(index: number) {
+  const row = trendRows.value[index]
+  if (!row) return
+  if (viewType.value === 'lifetime') lifetimeFocus.value = index
+  else void showRides(String(row.bucket))
+}
 const totalCount = computed(() => listQuery.data.value?.total ?? 0)
 const { totalPages: listTotalPages, reset: resetPage } = useListPagination(
   page,
@@ -450,18 +577,30 @@ function refetchList(): void {
   <section class="flex min-w-0 flex-col gap-4">
     <header class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-page-title">{{ t('summary.title') }}</h1>
-      <Button as-child variant="outline" size="sm">
-        <RouterLink
-          :to="
-            viewType === 'year'
-              ? { name: 'recap-film', query: { year: String(year) } }
-              : { name: 'recap-film', query: { mode: 'range' } }
-          "
-        >
-          <Clapperboard class="size-4" aria-hidden="true" />
-          {{ viewType === 'year' ? t('film.recap.open') : t('film.recap.openRange') }}
-        </RouterLink>
+      <Button
+        v-if="pickedRange"
+        size="sm"
+        variant="secondary"
+        class="max-lg:min-h-11"
+        :aria-label="t('summary.period.clear')"
+        @click="pick = ''"
+      >
+        {{ pickedLabel }}<X class="size-3.5" aria-hidden="true" />
       </Button>
+      <div v-else class="flex items-center gap-1.5">
+        <Button
+          v-for="action in rangeActions"
+          :key="action.to.name"
+          as-child
+          variant="outline"
+          size="sm"
+          class="max-lg:min-h-11 max-sm:px-2"
+        >
+          <RouterLink :to="action.to">
+            <component :is="action.icon" class="size-4" aria-hidden="true" />{{ action.label }}
+          </RouterLink>
+        </Button>
+      </div>
     </header>
 
     <div
@@ -471,7 +610,7 @@ function refetchList(): void {
         v-model="viewType"
         :options="viewTypeOptions"
         :label="t('summary.viewType.label')"
-        class="max-w-full overflow-x-auto bg-muted/60 [&>button]:h-8"
+        class="max-w-full overflow-x-auto bg-muted/60 [&>button]:h-8 max-[360px]:[&>button]:px-1.5 max-lg:[&>button]:min-h-10"
         size="sm"
       />
 
@@ -482,7 +621,7 @@ function refetchList(): void {
         <Button
           variant="ghost"
           size="icon"
-          class="size-9"
+          class="size-9 max-lg:size-11"
           :disabled="isAtEarliestPeriod"
           :aria-label="t('summary.period.previous')"
           @click="goPrevious"
@@ -490,24 +629,41 @@ function refetchList(): void {
           <ChevronLeft class="size-4" aria-hidden="true" />
         </Button>
         <Label for="summary-period-picker" class="sr-only">{{ t('summary.period.picker') }}</Label>
-        <Input
-          v-if="viewType === 'week'"
-          id="summary-period-picker"
-          v-model="weekAnchor"
-          type="date"
-          :max="maxWeekAnchor"
-          class="h-9 w-44 min-w-0 bg-transparent max-md:flex-1 dark:scheme-dark"
-          :aria-label="t('summary.period.picker')"
-        />
-        <Input
-          v-else-if="viewType === 'month'"
-          id="summary-period-picker"
-          v-model="month"
-          type="month"
-          :max="maxMonth"
-          class="h-9 w-52 min-w-0 bg-transparent max-md:flex-1 dark:scheme-dark"
-          :aria-label="t('summary.period.picker')"
-        />
+        <!-- Native fields follow the OS language. Localize the resting label,
+             and keep the actual picker and its keyboard editing on focus. -->
+        <div
+          v-if="viewType === 'week' || viewType === 'month'"
+          class="relative w-52 min-w-0 rounded-input border border-input hover:border-foreground/25 max-md:flex-1"
+        >
+          <Input
+            v-if="viewType === 'week'"
+            id="summary-period-picker"
+            v-model="weekAnchor"
+            type="date"
+            :max="maxWeekAnchor"
+            class="peer h-9 w-full min-w-0 border-0 bg-transparent opacity-0 focus:opacity-100 max-lg:h-11 dark:scheme-dark"
+          />
+          <Input
+            v-else
+            id="summary-period-picker"
+            v-model="month"
+            type="month"
+            :max="maxMonth"
+            class="peer h-9 w-full min-w-0 border-0 bg-transparent opacity-0 focus:opacity-100 max-lg:h-11 dark:scheme-dark"
+          />
+          <div
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-0 flex items-center justify-between gap-1 px-3 text-body peer-focus:hidden"
+          >
+            <time v-if="viewType === 'month'" :datetime="safeMonth">{{
+              monthLabel(monthStart(safeMonth), locale)
+            }}</time>
+            <time v-else :datetime="safeWeekAnchor">{{
+              formatPeriodDate(safeWeekAnchor, locale)
+            }}</time>
+            <CalendarDays class="size-4 shrink-0 text-muted-foreground" />
+          </div>
+        </div>
         <Input
           v-else
           id="summary-period-picker"
@@ -515,13 +671,13 @@ function refetchList(): void {
           type="number"
           min="1900"
           :max="thisYear"
-          class="h-9 w-24 bg-transparent max-md:flex-1"
+          class="h-9 w-24 bg-transparent max-md:flex-1 max-lg:h-11"
           :aria-label="t('summary.period.picker')"
         />
         <Button
           variant="ghost"
           size="icon"
-          class="size-9"
+          class="size-9 max-lg:size-11"
           :disabled="isAtLatestPeriod"
           :aria-label="t('summary.period.next')"
           @click="goNext"
@@ -533,9 +689,10 @@ function refetchList(): void {
         }}</span>
       </div>
 
-      <div class="ms-auto min-w-0 [&_button]:h-9 [&_button]:text-meta">
+      <div class="ms-auto min-w-0 [&_button]:h-9 [&_button]:text-meta max-lg:[&_button]:size-11">
         <TypePicker
           v-model="typeFilter"
+          compact
           :options="typeOptions"
           :option-label="(code) => t(presentActivityType(code).labelKey)"
           :label="t('summary.filters.type')"
@@ -577,45 +734,80 @@ function refetchList(): void {
         <Skeleton class="h-4 w-28" />
         <Skeleton v-for="n in 4" :key="n" class="h-5 w-full" />
       </Card>
+      <div class="grid gap-4 lg:grid-cols-3">
+        <Skeleton class="h-72 rounded-card lg:col-span-2" />
+        <Skeleton class="h-72 rounded-card" />
+      </div>
+      <Skeleton v-if="showActivities" class="h-56 rounded-card" />
     </div>
 
     <template v-else-if="summary">
       <SummaryHero
         :totals="summary.totals"
         :previous="previousTotals"
+        :loading-comparison="hasPreviousPeriod && previousQuery.isPending.value"
+        :period-start="activityRange.startDate"
+        :first-day-of-week="firstDayOfWeek"
+        :rows="summary.breakdown"
+        :previous-rows="hasPreviousPeriod ? previousQuery.data.value?.breakdown : undefined"
         :view-type="viewType"
         :units="units"
         :activities="perfActivities"
         :elapsed-days="periodDays"
       />
-      <SummaryPeriodStats
+      <!-- Totals and individual rides resolve independently. Reserve the daily
+           panel so loading it does not move the trend while it is in use. -->
+      <template
         v-if="
           (viewType === 'week' || viewType === 'month') &&
           activityRange.startDate &&
           activityRange.endDate &&
-          summary.totals.activityCount > 0 &&
-          !isPerfTruncated &&
-          perfActivities.length === summary.totals.activityCount
+          summary.totals.activityCount > 0
         "
-        :activities="perfActivities"
-        :start="activityRange.startDate"
-        :end="activityRange.endDate"
-        :units="units"
-      />
-      <!-- A trend needs at least two ridden buckets (a lifetime of one year is a single bar). -->
+      >
+        <Card
+          v-if="perfQuery.isLoading.value"
+          aria-busy="true"
+          class="grid h-[18.5rem] grid-cols-2 items-center gap-4 sm:h-52 sm:grid-cols-4 sm:p-4 lg:h-[7.25rem] lg:grid-cols-[2.6fr_repeat(4,1fr)]"
+        >
+          <div class="col-span-full space-y-3 lg:col-span-1">
+            <Skeleton class="h-4 w-24" />
+            <Skeleton class="h-8 w-full" />
+          </div>
+          <div v-for="n in 4" :key="n" class="space-y-2">
+            <Skeleton class="h-3 w-2/3" />
+            <Skeleton class="h-5 w-1/2" />
+          </div>
+        </Card>
+        <SummaryPeriodStats
+          v-else-if="!isPerfTruncated && perfActivities.length === summary.totals.activityCount"
+          :selection="pickedRange"
+          :activities="perfActivities"
+          :start="activityRange.startDate"
+          :end="activityRange.endDate"
+          :units="units"
+          @pick="showRides"
+        />
+      </template>
+      <!-- Keep a single ridden week accessible in a sparse month. -->
       <div
-        v-if="summary.breakdown.filter((r) => r.totalDistance > 0).length >= 2"
+        v-if="
+          summary.breakdown.filter((r) => r.totalDistance > 0).length >= 2 ||
+          (viewType === 'month' && summary.breakdown.length > 0)
+        "
         class="grid gap-4 lg:grid-cols-3"
+        :class="pickedDay && 'order-last'"
       >
         <SummaryTrendPanel
-          v-model:focus="focusIndex"
+          :focus="focusIndex"
+          @update:focus="selectBucket"
           class="lg:col-span-2"
-          :rows="summary.breakdown"
+          :rows="trendRows"
           :view-type="viewType"
           :units="units"
         />
         <SummaryFocusPanel
-          :rows="summary.breakdown"
+          :rows="trendRows"
           :focus="focusIndex"
           :view-type="viewType"
           :units="units"
@@ -634,56 +826,58 @@ function refetchList(): void {
           })
         }}
       </p>
-      <SummaryRideHighlights
-        v-if="perfActivities.length >= 2"
-        :activities="perfActivities"
-        :units="units"
-      />
-      <!-- All-time view: the Eddington number is a lifetime score. -->
-      <SummaryEddingtonCard v-if="viewType === 'lifetime'" :type="selectedType" :units="units" />
-      <SummaryYearCalendar
-        v-if="viewType === 'year' && summary.daily.length > 0"
-        :year="year"
-        :daily="summary.daily"
-        :units="units"
-        :first-day-of-week="firstDayOfWeek"
-        @select-week="jumpToWeek"
-      />
-      <SummaryAnalyticsCharts
-        :view-type="viewType"
-        :rows="summary.breakdown"
-        :type-rows="showTypeBreakdown ? summary.typeBreakdown : []"
-        :activities="perfActivities"
-        :units="units"
-        :year="year"
-        :daily="summary.daily"
-        :previous-year-daily="previousYearDaily"
-      />
-      <button
-        type="button"
-        class="inline-flex min-h-9 items-center gap-1.5 self-start rounded-input px-2 text-meta font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        :aria-expanded="showDetails"
-        @click="showDetails = !showDetails"
-      >
-        <ChevronDown
-          class="size-4 transition-transform duration-200 motion-reduce:transition-none"
-          :class="showDetails && 'rotate-180'"
-          aria-hidden="true"
-        />
-        {{ showDetails ? t('summary.details.hide') : t('summary.details.show') }}
-      </button>
-      <template v-if="showDetails">
-        <SummaryBreakdownTable :view-type="viewType" :rows="summary.breakdown" :units="units" />
-        <SummaryTypeBreakdownTable
-          v-if="showTypeBreakdown"
-          :rows="summary.typeBreakdown"
+      <div class="flex min-w-0 flex-col gap-4" :class="pickedRange && 'order-last'">
+        <SummaryRideHighlights
+          v-if="perfActivities.length >= 2"
+          :activities="perfActivities"
           :units="units"
         />
-      </template>
+        <!-- All-time view: the Eddington number is a lifetime score. -->
+        <SummaryEddingtonCard v-if="viewType === 'lifetime'" :type="selectedType" :units="units" />
+        <SummaryYearCalendar
+          v-if="viewType === 'year' && summary.daily.length > 0"
+          :year="year"
+          :daily="summary.daily"
+          :units="units"
+          :first-day-of-week="firstDayOfWeek"
+          @select-week="jumpToWeek"
+        />
+        <SummaryAnalyticsCharts
+          :view-type="viewType"
+          :rows="summary.breakdown"
+          :type-rows="showTypeBreakdown ? summary.typeBreakdown : []"
+          :activities="perfActivities"
+          :units="units"
+          :year="year"
+          :daily="summary.daily"
+          :previous-year-daily="previousYearDaily"
+        />
+        <button
+          type="button"
+          class="inline-flex min-h-9 items-center gap-1.5 self-start rounded-input px-2 text-meta font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          :aria-expanded="showDetails"
+          @click="showDetails = !showDetails"
+        >
+          <ChevronDown
+            class="size-4 transition-transform duration-200 motion-reduce:transition-none"
+            :class="showDetails && 'rotate-180'"
+            aria-hidden="true"
+          />
+          {{ showDetails ? t('summary.details.hide') : t('summary.details.show') }}
+        </button>
+        <template v-if="showDetails">
+          <SummaryBreakdownTable :view-type="viewType" :rows="summary.breakdown" :units="units" />
+          <SummaryTypeBreakdownTable
+            v-if="showTypeBreakdown"
+            :rows="summary.typeBreakdown"
+            :units="units"
+          />
+        </template>
+      </div>
     </template>
 
     <!-- Activities recorded in the selected period (hidden for lifetime). -->
-    <section v-if="showActivities" class="flex flex-col gap-3">
+    <section v-if="showActivities && !isSummaryPending" class="flex flex-col gap-3">
       <ListPanel
         v-model:page="page"
         :is-loading="isListPending"
@@ -697,15 +891,64 @@ function refetchList(): void {
         @retry="refetchList"
       >
         <template #header>
-          <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-4">
-            <h2 class="text-item-title">
+          <div
+            ref="listHeader"
+            class="flex scroll-mt-36 scroll-mb-72 lg:scroll-mb-52 flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-4"
+          >
+            <div
+              v-if="pickedRange"
+              class="flex flex-wrap items-center gap-2"
+              :class="totalCount > 1 && 'max-[380px]:flex-col max-[380px]:gap-0.5'"
+            >
+              <Button
+                data-clear-period
+                size="sm"
+                variant="secondary"
+                class="max-lg:min-h-11"
+                :aria-label="t('summary.period.clear')"
+                @click="pick = ''"
+              >
+                {{ pickedLabel }}<X class="size-3.5" aria-hidden="true" />
+              </Button>
+              <h2
+                v-if="!isListPending && !isListError"
+                class="text-meta tabular-nums"
+                aria-live="polite"
+              >
+                {{ t('summary.period.rides', totalCount) }}
+              </h2>
+            </div>
+            <h2 v-else class="text-item-title">
               {{
                 isListPending || isListError
                   ? t('summary.activities.title')
                   : t('summary.dash.rides.title', { n: totalCount })
               }}
             </h2>
+            <div
+              v-if="pickedRange && rangeActions.length"
+              class="flex items-center gap-1 max-sm:order-last max-sm:w-full"
+            >
+              <Button
+                v-for="action in rangeActions"
+                :key="action.to.name"
+                as-child
+                variant="ghost"
+                size="sm"
+                class="text-primary max-lg:min-h-11 max-sm:flex-auto max-sm:gap-1 max-sm:text-meta max-sm:has-[>svg]:px-1"
+              >
+                <RouterLink :to="action.to">
+                  <component :is="action.icon" class="size-4" aria-hidden="true" />{{
+                    action.label
+                  }}
+                </RouterLink>
+              </Button>
+            </div>
             <ActivitySortPicker
+              v-if="!pickedRange || totalCount > 1"
+              :class="
+                pickedRange && 'max-[380px]:flex-1 max-[380px]:justify-end max-[380px]:[&>div]:w-24'
+              "
               v-model:sort-by="sortBy"
               v-model:order="sortOrder"
               :options="SUMMARY_ACTIVITY_SORT_OPTIONS"

@@ -111,10 +111,10 @@ const tiles = computed<Tile[]>(() => {
     <h2 class="text-section-heading">{{ t('training.records.title') }}</h2>
     <div
       v-if="records.isPending.value || curve.isPending.value"
-      class="grid grid-cols-2 gap-3 sm:grid-cols-4"
+      class="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-flow-col xl:auto-cols-fr xl:grid-cols-none"
       aria-busy="true"
     >
-      <Skeleton v-for="i in 4" :key="i" class="h-16" />
+      <Skeleton v-for="i in 7" :key="i" class="h-22" />
     </div>
     <ErrorState
       v-else-if="isError"

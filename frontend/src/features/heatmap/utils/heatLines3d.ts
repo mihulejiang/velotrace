@@ -104,7 +104,7 @@ function samplePieces(points: Points, size: number, step: number, maxGap: number
     } else {
       const base = piece.dist[piece.dist.length - 1]!
       const steps = Math.max(1, Math.ceil(len / step))
-      for (let i = 1; i <= steps; i++) {
+      for (let i = 1; i < steps; i++) {
         const t = i / steps
         add(
           [prev.ll[0] + (ll[0] - prev.ll[0]) * t, prev.ll[1] + (ll[1] - prev.ll[1]) * t],
@@ -113,6 +113,7 @@ function samplePieces(points: Points, size: number, step: number, maxGap: number
           base + len * t,
         )
       }
+      add([ll[0], ll[1]], xy[0], xy[1], base + len)
     }
     prev = { ll, xy }
   }
@@ -159,25 +160,6 @@ function countRuns(
   return settled
 }
 
-// Retain every run boundary and at least one interior sample of a tiny closed loop.
-// Traversed length bounds the error even on switchbacks, independent of latitude.
-function drawingPoints(piece: Piece, start: number, end: number, spacing: number) {
-  if (spacing === 0 || end - start < 2) return piece.coords.slice(start, end + 1)
-  const result = [piece.coords[start]!]
-  let last = start
-  for (let i = start + 1; i < end; i++) {
-    if (piece.dist[i]! - piece.dist[last]! < spacing) continue
-    const point = piece.coords[i]!
-    const previous = piece.coords[last]!
-    if (point[0] === previous[0] && point[1] === previous[1]) continue
-    result.push(point)
-    last = i
-  }
-  if (result.length === 1) result.push(piece.coords[start + 1]!)
-  result.push(piece.coords[end]!)
-  return result
-}
-
 /**
  * Counts, per grid cell, how many rides passed (once per ride however often it went back
  * and forth), then splits each ride's own track into runs by those counts. Sparse samples
@@ -185,16 +167,10 @@ function drawingPoints(piece: Piece, start: number, end: number, spacing: number
  *
  * @param tracks - Each ride's ordered `[lng, lat]` points.
  * @param level - Grid level from {@link heatGridLevel}.
- * @param compact - Thin sub-pixel samples after counting, except at the finest grid.
  * @returns Trace runs and the highest count.
  */
-export function buildHeatTraces(
-  tracks: readonly Points[],
-  level: number,
-  compact = false,
-): HeatTraces {
+export function buildHeatTraces(tracks: readonly Points[], level: number): HeatTraces {
   const width = (CELL_PIXELS * METERS_PER_PIXEL_Z0) / 2 ** level
-  const spacing = compact && level < MAX_ZOOM_LEVEL ? (width / CELL_PIXELS) * 0.45 : 0
   // Hexagon "size" is the centre-to-corner radius; a pointy-top hexagon is √3·size wide.
   const size = width / SQRT3
   const rides = tracks.map((points) =>
@@ -223,7 +199,7 @@ export function buildHeatTraces(
           properties: { trackIndex, count: run.count, level: levelOf(run.count) },
           geometry: {
             type: 'LineString',
-            coordinates: drawingPoints(piece, run.start, end, spacing),
+            coordinates: piece.coords.slice(run.start, end + 1),
           },
         })
       })

@@ -18,7 +18,20 @@ vi.mock('@/features/activities/composables/useActivityDetail', () => ({
   useDisplayUnits: () => 'metric',
 }))
 
+const route = { query: {} as Record<string, string> }
+const replace = vi.fn<(location: unknown) => Promise<void>>().mockResolvedValue()
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRoute: () => route,
+  useRouter: () => ({ replace }),
+}))
+
 enableAutoUnmount(afterEach)
+afterEach(() => {
+  route.query = {}
+  replace.mockClear()
+  vi.useRealTimers()
+})
 
 const { t } = i18n.global
 const sample: Schemas['TrainingLoadResponse'] = {
@@ -68,6 +81,150 @@ function mountTraining(
 }
 
 describe('TrainingView', () => {
+  it('previews all four readings, pins a day for the ride list and map, and restores recent rides on Escape', async () => {
+    const view = mountTraining({
+      ...sample,
+      rides: [
+        ...sample.rides!,
+        { activity_id: '2', date: '2026-12-02', name: 'Reset', load: 0, source: 'heart_rate' },
+      ],
+    })
+    await flushPromises()
+    const chart = view.get('[role="slider"]')
+    vi.spyOn(chart.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 0, 200, 120))
+    await chart.trigger('pointermove', { pointerType: 'mouse', clientX: 30 })
+    expect(
+      view
+        .get('dl')
+        .findAll('dd')
+        .map((value) => value.text()),
+    ).toEqual([expect.stringContaining('-9'), '23', '41', '84'])
+    expect(view.text()).toContain('Reset')
+    await chart.trigger('pointerdown', { pointerType: 'mouse', clientX: 30 })
+    await chart.trigger('pointerup', { pointerType: 'mouse', clientX: 30 })
+    await chart.trigger('pointerleave', { pointerType: 'mouse' })
+    expect(view.text()).not.toContain('Reset')
+    expect(view.get('ul').text()).toContain(t('training.load.source.power'))
+    expect(view.get('dd').text()).toContain('-9')
+    expect(view.findAllComponents(RouterLinkStub).map((link) => link.props('to'))).toContainEqual({
+      name: 'heatmap',
+      query: { range: 'custom', from: sample.start_date, to: sample.start_date, mode: 'lines' },
+    })
+    await chart.trigger('keydown', { key: 'End' })
+    await chart.trigger('keydown', { key: 'Enter' })
+    expect(view.get('ul').text()).toContain(t('training.load.source.heart_rate'))
+    expect(view.get('dl').findAll('dd')[3]!.text()).toBe('0')
+    expect(view.get('ul').text()).not.toContain(t('training.load.source.power'))
+    await chart.trigger('keydown', { key: 'Escape' })
+    expect(view.text()).toContain(t('training.load.rides'))
+    expect(view.get('dl').findAll('dd')[3]!.text()).toBe('84')
+  })
+
+  it('keeps highlighted series when changing range and opens a linked date outside the current window', async () => {
+    vi.setSystemTime(new Date(2028, 0, 15))
+    route.query = { day: sample.end_date }
+    const view = mountTraining()
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith(
+      `/activities/summaries/training-load?start_date=${windowStart(90, sample.end_date)}&end_date=${sample.end_date}`,
+      expect.anything(),
+    )
+    const metric = () =>
+      view.findAll('button').find((b) => b.text() === t('training.load.fatigue'))!
+    await metric().trigger('click')
+    await view.get('header [role="group"]').findAll('button')[1]!.trigger('click')
+    await flushPromises()
+    expect(metric().attributes('aria-pressed')).toBe('true')
+    expect(replace).toHaveBeenLastCalledWith({
+      query: expect.objectContaining({ day: sample.end_date, window: '180' }),
+    })
+    await view.get('[role="slider"]').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith(
+      `/activities/summaries/training-load?start_date=${windowStart(180)}&end_date=${windowStart(1)}`,
+      expect.anything(),
+    )
+  })
+
+  it('only resolves unmeasured rides on a selected day and never turns a missing load into zero', async () => {
+    const view = mountTraining({ ...sample, rides_without_load: 1 })
+    await flushPromises()
+    expect(apiFetch).not.toHaveBeenCalledWith(
+      expect.stringContaining('/activities?'),
+      expect.anything(),
+    )
+    vi.mocked(apiFetch).mockResolvedValueOnce({
+      items: [{ id: '3', name: 'Missing HR' }],
+      next: null,
+    })
+    const chart = view.get('[role="slider"]')
+    await chart.trigger('keydown', { key: 'End' })
+    await chart.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith(
+      expect.stringContaining('/activities?start_date=2026-12-02&end_date=2026-12-02'),
+      expect.anything(),
+    )
+    expect(view.text()).toContain('Missing HR')
+    expect(view.get('dl').findAll('dd')[3]!.text()).toBe('—')
+    expect(chart.attributes('aria-valuetext')).toContain('—')
+  })
+
+  it('ignores invalid dates and commits a touch drag only on release, including confirmed rest days', async () => {
+    vi.setSystemTime(new Date(2026, 11, 2))
+    route.query = { day: '2025-02-29', window: '365' }
+    const view = mountTraining({ ...sample, rides_without_load: 1 })
+    await flushPromises()
+    expect(replace).toHaveBeenLastCalledWith({ query: { window: '365' } })
+    const chart = view.get('[role="slider"]')
+    vi.spyOn(chart.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 0, 200, 120))
+    await chart.trigger('pointerdown', { pointerType: 'touch', clientX: 30 })
+    await chart.trigger('pointermove', { pointerType: 'touch', clientX: 180 })
+    expect(view.get('dl').findAll('dd')[3]!.text()).toBe('—')
+    await chart.trigger('pointercancel', { pointerType: 'touch' })
+    expect(view.get('dl').findAll('dd')[3]!.text()).toBe('84')
+    expect(apiFetch).not.toHaveBeenCalledWith(
+      expect.stringContaining('/activities?'),
+      expect.anything(),
+    )
+    vi.mocked(apiFetch).mockResolvedValueOnce({ items: [], next: null })
+    await chart.trigger('pointerdown', { pointerType: 'touch', clientX: 30 })
+    await chart.trigger('pointerup', { pointerType: 'touch', clientX: 180 })
+    await flushPromises()
+    expect(view.get('dl').findAll('dd')[3]!.text()).toBe('0')
+    expect(view.text()).toContain(t('training.load.noRides'))
+    await view.get(`[aria-label="${t('training.load.reset')}"]`).trigger('click')
+    expect(view.text()).toContain(t('training.load.rides'))
+  })
+
+  it('keeps a highlighted series through a range with no load data', async () => {
+    const view = mountTraining()
+    await flushPromises()
+    const metric = () => view.findAll('button').find((b) => b.text() === t('training.load.form'))!
+    await metric().trigger('click')
+    vi.mocked(apiFetch).mockResolvedValueOnce({ ...sample, days: [], rides: [] })
+    const ranges = view.get('header [role="group"]').findAll('button')
+    await ranges[1]!.trigger('click')
+    await flushPromises()
+    expect(view.find('[role="slider"]').exists()).toBe(false)
+    await ranges[0]!.trigger('click')
+    await flushPromises()
+    expect(metric().attributes('aria-pressed')).toBe('true')
+  })
+
+  it('opens a linked ride when the rider’s local day is ahead of the viewer', async () => {
+    vi.setSystemTime(new Date(2026, 11, 1, 22))
+    route.query = { day: sample.end_date }
+    const view = mountTraining()
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith(
+      `/activities/summaries/training-load?start_date=${windowStart(90, sample.end_date)}&end_date=${sample.end_date}`,
+      expect.anything(),
+    )
+    expect(view.get('time').attributes('datetime')).toBe(sample.end_date)
+    expect(view.text()).toContain(t('training.load.noRides'))
+  })
+
   it('leads with form and weekly load, with the calculation and reference values folded away', async () => {
     const view = mountTraining()
     expect(view.find('[aria-busy="true"]').exists()).toBe(true)
@@ -103,7 +260,7 @@ describe('TrainingView', () => {
     await view.get('header [role="group"]').findAll('button')[1]!.trigger('click')
     await flushPromises()
     expect(apiFetch).toHaveBeenCalledWith(
-      `/activities/summaries/training-load?start_date=${windowStart(180)}`,
+      `/activities/summaries/training-load?start_date=${windowStart(180)}&end_date=${windowStart(1)}`,
       expect.anything(),
     )
     expect(view.get('[role="slider"]').attributes('aria-valuetext')).toContain('22.5')

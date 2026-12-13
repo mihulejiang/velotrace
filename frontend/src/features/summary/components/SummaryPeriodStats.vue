@@ -9,7 +9,8 @@ import type { ActivitySummary } from '@/features/activities/types'
 import type { Units } from '@/features/activities/utils/format'
 import { formatSummaryDistance } from '../utils/summaryFormat'
 import { toLocalDateString } from '@/local/compute/metrics'
-import { parseIsoDate, toIsoDate } from '@/utils/datetime'
+import type { PeriodRange } from '../utils/period'
+import { formatDateSpan, parseIsoDate, toIsoDate } from '@/utils/datetime'
 import { formatFixed, formatNumber } from '@/utils/formatNumber'
 import { kmToMiles } from '@/utils/units'
 
@@ -18,7 +19,9 @@ const props = defineProps<{
   start: string
   end: string
   units: Units
+  selection?: PeriodRange | null
 }>()
+const emit = defineEmits<{ pick: [date: string] }>()
 
 const { t, locale } = useI18n()
 const { unitLabel, formatMetric, withUnit } = useUnitFormat()
@@ -48,14 +51,22 @@ const days = computed(() => {
 const ridden = computed(() => days.value.filter((day) => day.distance !== null))
 const maxDistance = computed(() => Math.max(1, ...days.value.map((day) => day.distance ?? 0)))
 const selected = ref<number | null>(null)
-watch(days, () => {
+watch([days, () => props.selection], () => {
   selected.value = null
 })
-const index = computed(
-  () =>
-    selected.value ??
-    days.value.reduce((latest, day, i) => (day.distance !== null ? i : latest), 0),
-)
+const index = computed(() => {
+  if (selected.value !== null) return selected.value
+  const pinned = props.selection
+    ? days.value.findIndex((day) => day.iso === props.selection?.startDate)
+    : -1
+  return pinned >= 0
+    ? pinned
+    : days.value.reduce((latest, day, i) => (day.distance !== null ? i : latest), 0)
+})
+function pickDay() {
+  const day = days.value[index.value]
+  if (day) emit('pick', day.iso)
+}
 const readout = computed(() => {
   const day = days.value[index.value]
   if (!day) return ''
@@ -70,6 +81,19 @@ const readout = computed(() => {
       : formatMetric(formatSummaryDistance(day.distance, props.units))
   return `${date} · ${distance}`
 })
+// Keep a selected week's span visible until the rider inspects another day.
+const span = computed(() => {
+  const range = props.selection
+  if (!range || selected.value !== null || range.startDate === range.endDate) return null
+  const included = days.value.filter(({ iso }) => range.startDate <= iso && iso <= range.endDate)
+  const total = included.reduce((sum, day) => sum + (day.distance ?? 0), 0)
+  const label = formatDateSpan(range.startDate, range.endDate, locale.value, 'numeric')
+  const distance = formatMetric(formatSummaryDistance(total, props.units))
+  return { label: label + ' · ' + distance, ...range }
+})
+function highlighted(iso: string, i: number) {
+  return span.value ? iso >= span.value.startDate && iso <= span.value.endDate : i === index.value
+}
 const ticks = computed(() => {
   const weekly = days.value.length === 7
   const label = new Intl.DateTimeFormat(locale.value, {
@@ -179,9 +203,11 @@ const metrics = computed(() => {
     class="flex min-w-0 flex-col gap-3 sm:p-4 lg:flex-row lg:items-center lg:gap-6"
   >
     <div v-if="ridden.length" class="min-w-0 flex-1">
-      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <h2 class="text-item-title">{{ t('summary.dash.periodStats.rideDays', ridden.length) }}</h2>
-        <span class="text-meta tabular-nums">{{ readout }}</span>
+      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 max-[360px]:gap-x-1">
+        <h2 class="text-item-title max-[360px]:text-meta">
+          {{ t('summary.dash.periodStats.rideDays', ridden.length) }}
+        </h2>
+        <span class="text-meta tabular-nums">{{ span?.label ?? readout }}</span>
       </div>
       <div
         class="relative mt-1 flex flex-col gap-1 rounded-input pt-1 focus-within:ring-2 focus-within:ring-ring"
@@ -191,12 +217,12 @@ const metrics = computed(() => {
             v-for="(day, i) in days"
             :key="day.iso"
             class="flex h-full min-w-0 flex-1 items-end justify-center rounded-sm"
-            :class="i === index && 'bg-primary/10'"
+            :class="highlighted(day.iso, i) && 'bg-primary/10'"
           >
             <span
               class="block min-h-1 w-full max-w-8 rounded-sm transition-colors"
               :class="
-                i === index
+                highlighted(day.iso, i)
                   ? 'bg-primary'
                   : day.distance !== null
                     ? 'bg-primary/55'
@@ -225,6 +251,11 @@ const metrics = computed(() => {
           :aria-label="t('summary.dash.periodStats.daily')"
           :aria-valuetext="readout"
           @pointermove="inspectDay"
+          @pointerleave="$event.pointerType === 'mouse' && (selected = null)"
+          @pointerup="$event.button === 0 && pickDay()"
+          @click="$event.detail === 0 && pickDay()"
+          @keydown.enter.prevent="pickDay"
+          @keydown.space.prevent="pickDay"
           @input="selected = ($event.target as HTMLInputElement).valueAsNumber"
         />
       </div>

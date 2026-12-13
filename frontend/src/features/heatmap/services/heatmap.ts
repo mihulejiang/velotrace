@@ -6,7 +6,7 @@ import type { HeatmapData, HeatmapFilters } from '../types'
 type HeatmapResponseDto = Schemas['HeatmapResponse']
 
 /**
- * Fetches simplified GPS tracks and summary totals for the authenticated user's
+ * Fetches all recorded GPS positions and summary totals for the authenticated user's
  * heatmap view.
  *
  * @param filters - Optional date range, sport group, or single activity type.

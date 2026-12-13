@@ -28,6 +28,31 @@ export function parseIsoDate(iso: string): Date {
   return new Date(Date.UTC(year, month - 1, day))
 }
 
+/**
+ * Compact local date range for a selection or a map filter. A single day
+ * appears once, without shifting to the viewer's time zone.
+ * @param start - First day, YYYY-MM-DD.
+ * @param end - Last day, YYYY-MM-DD.
+ * @param locale - Display locale.
+ * @param month - Use numeric months in compact controls.
+ * @returns A formatted date or span.
+ */
+export function formatDateSpan(
+  start: string,
+  end: string,
+  locale: string,
+  month: 'numeric' | 'short' = 'short',
+) {
+  const formatter = new Intl.DateTimeFormat(locale, { month, day: 'numeric', timeZone: 'UTC' })
+  const from = parseIsoDate(start)
+  if (start === end) return formatter.format(from)
+  const to = parseIsoDate(end)
+  if ('formatRange' in formatter && typeof formatter.formatRange === 'function') {
+    return String(formatter.formatRange(from, to))
+  }
+  return formatter.format(from) + ' – ' + formatter.format(to)
+}
+
 /** Formats a `Date` as a `YYYY-MM-DD` string using its UTC fields. */
 export function toIsoDate(date: Date): string {
   const year = date.getUTCFullYear()
@@ -114,7 +139,23 @@ export function todayIsoDate(): string {
 }
 
 /**
- * Formats a UTC instant for display in an explicit IANA timezone.
+ * Reads a fixed UTC offset such as the sub-hour zones recorded by FIT imports.
+ * @param timezone - Offset with an optional UTC or GMT prefix.
+ * @returns Signed minutes, or null for an IANA zone, unknown or missing input.
+ */
+export function parseFixedUtcOffsetMinutes(timezone: string | null | undefined): number | null {
+  if (!timezone) return null
+  const match = /^(?:UTC|GMT)?([+-])(\d{2}):?(\d{2})$/i.exec(timezone.trim())
+  if (!match) return null
+  const sign = match[1] === '-' ? -1 : 1
+  const hours = Number.parseInt(match[2]!, 10)
+  const mins = Number.parseInt(match[3]!, 10)
+  if (hours > 14 || mins >= 60) return null
+  return sign * (hours * 60 + mins)
+}
+
+/**
+ * Formats a UTC instant for display in an IANA timezone or at a fixed UTC offset.
  *
  * Activities are shown in the timezone they were *recorded* in, so a ride at
  * 07:00 in Tokyo reads "07:00" to every viewer regardless of where they are.
@@ -126,7 +167,7 @@ export function todayIsoDate(): string {
  * 02:30) and yields a `Date` holding the wrong instant for any arithmetic.
  *
  * @param iso - The instant to format, as an ISO 8601 string carrying an offset.
- * @param timeZone - IANA timezone to render in. When `null`/omitted or invalid,
+ * @param timeZone - Recorded zone or UTC offset. When `null`/omitted or invalid,
  *   falls back to the viewer's local timezone.
  * @param locale - BCP-47 locale tag controlling the output language.
  * @param options - `Intl.DateTimeFormat` options (e.g. `dateStyle`/`timeStyle`).
@@ -140,6 +181,15 @@ export function formatZonedDateTime(
 ): string {
   if (!iso) {
     return ''
+  }
+  const offset = parseFixedUtcOffsetMinutes(timeZone)
+  if (offset !== null) {
+    const ms = rideStartMs(iso)
+    if (ms === null) return ''
+    // Intl does not consistently accept the UTC±HH:MM identifiers used by FIT.
+    return new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }).format(
+      ms + offset * 60_000,
+    )
   }
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) {
@@ -278,6 +328,8 @@ export function rideStartMs(startTime: string | null): number | null {
 export function rideLocalDay(startTime: string | null, timezone: string | null): string {
   const ms = rideStartMs(startTime)
   if (ms === null) return 'ride'
+  const offset = parseFixedUtcOffsetMinutes(timezone)
+  if (offset !== null) return toIsoDate(new Date(ms + offset * 60_000))
   try {
     return new Intl.DateTimeFormat('en-CA', {
       timeZone: timezone ?? undefined,

@@ -1,7 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { overlayTemplate } from '../overlayTiles'
 
 describe('XYZ tile address', () => {
+  it('opens configured layers in WebViews without URL.parse', () => {
+    class WebViewURL extends URL {}
+    Object.defineProperty(WebViewURL, 'parse', { value: undefined })
+    vi.stubGlobal('URL', WebViewURL)
+    try {
+      const path = '/tiles/{z}/{x}/{y}.png'
+      expect(overlayTemplate(path)).toBe(location.origin + path)
+      expect(overlayTemplate('https://[invalid]' + path)).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('preserves placeholders and resolves a same-origin path', () => {
     const path = '/rides/{z}/{x}/{y}.png'
     expect(overlayTemplate('  ' + path + ' ')).toBe(location.origin + path)

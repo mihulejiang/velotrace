@@ -60,7 +60,7 @@ function barWidth(value: number): string {
           aria-valuemax="100"
         >
           <div
-            class="h-full rounded-full transition-all"
+            class="h-full rounded-full motion-safe:transition-[width]"
             :style="{ width: barWidth(zone.percent), backgroundColor: zone.color }"
           />
         </div>

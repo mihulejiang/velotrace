@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { heatGrid, packCoordinates } from '../heatGrid'
 
 import {
   buildHeatTraces,
@@ -35,23 +36,27 @@ describe('heatGridLevel', () => {
 })
 
 describe('buildHeatTraces', () => {
-  it('thins distant drawing samples only after counting and keeps full resolution up close', () => {
-    const shared = ride(116.3, 116.42, 40, 0.00001)
-    const longer = ride(116.3, 116.64, 40, 0.00001)
-    const tracks = [shared, longer]
-    const original = buildHeatTraces(tracks, 9)
-    const far = buildHeatTraces(tracks, 9, true)
-    const signature = (r: HeatTraces) =>
-      r.lines.features.map(({ properties, geometry }) => [
-        properties,
-        geometry.coordinates[0],
-        geometry.coordinates[geometry.coordinates.length - 1],
-      ])
-    expect(signature(far)).toEqual(signature(original))
-    expect(far.lines.features[0]!.geometry.coordinates.length).toBeLessThan(shared.length / 10)
-    expect(
-      buildHeatTraces([shared], 13, true).lines.features[0]!.geometry.coordinates,
-    ).toHaveLength(shared.length)
+  it.each([3, 9, 13])('keeps every bend in the worker drawing at level %i', (level) => {
+    const turns: [number, number][] = [
+      [116.123456789, 40.012345678],
+      [116.123466789, 40.012335678],
+      [116.123456789, 40.012325678],
+      [116.123466789, 40.012315678],
+    ]
+    const { runs } = heatGrid([packCoordinates(turns)], level)
+    expect(runs[0]?.coordinates).toEqual(packCoordinates(turns))
+  })
+
+  it('keeps the same recorded path across heat grid levels and run boundaries', () => {
+    const shared = ride(116.3, 116.42, 40, 0.0001)
+    const longer = ride(116.3, 116.64, 40, 0.0001)
+    for (const level of [9, 13]) {
+      const result = buildHeatTraces([shared, longer], level)
+      expect(result.maxCount).toBe(2)
+      const runs = result.lines.features.filter((f) => f.properties.trackIndex === 1)
+      const points = runs.flatMap((f, i) => f.geometry.coordinates.slice(i ? 1 : 0))
+      expect(points).toEqual(longer)
+    }
   })
   it('retains a short loop within a single pixel and does not join separate pieces', () => {
     const loop: [number, number][] = [
@@ -59,7 +64,7 @@ describe('buildHeatTraces', () => {
       [116.00001, 40],
       [116, 40],
     ]
-    const { lines } = buildHeatTraces([[...loop, [119, 40], [119.0001, 40]]], 9, true)
+    const { lines } = buildHeatTraces([[...loop, [119, 40], [119.0001, 40]]], 9)
     expect(lines.features).toHaveLength(2)
     expect(lines.features[0]!.geometry.coordinates).toEqual(loop)
   })
@@ -68,15 +73,13 @@ describe('buildHeatTraces', () => {
     const a: [number, number] = [116, 40],
       b: [number, number] = [116.00001, 40]
     const repeated = [a, b, a, b, a]
-    const regular = buildHeatTraces([repeated], 9, true)
-    const packed = buildHeatTraces([new Float64Array(repeated.flat())], 9, true)
+    const regular = buildHeatTraces([repeated], 9)
+    const packed = buildHeatTraces([new Float64Array(repeated.flat())], 9)
     expect(regular.lines.features[0]?.geometry.coordinates).toContainEqual(b)
     expect(packed).toEqual(regular)
     const loops = Array.from({ length: 100 }, () => [a, b]).flat()
     loops.push(a)
-    expect(
-      buildHeatTraces([loops], 9, true).lines.features[0]?.geometry.coordinates,
-    ).toContainEqual(b)
+    expect(buildHeatTraces([loops], 9).lines.features[0]?.geometry.coordinates).toContainEqual(b)
   })
   it('is empty without tracks', () => {
     const empty = buildHeatTraces([], 12)

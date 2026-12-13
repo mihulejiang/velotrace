@@ -1,13 +1,23 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChartNoAxesColumn, ChevronDown } from '@lucide/vue'
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from 'reka-ui'
 import { SafeHtml } from '@/components/federation'
+import { openNotesKey } from '@/features/home/composables/useFeedReturn'
 
-const props = defineProps<{ source: string }>()
+const props = defineProps<{ source: string; activityId: string }>()
 const { t } = useI18n()
-const expanded = ref(false)
+const openNotes = inject(openNotesKey, () => reactive(new Set<string>()), true)
+const interacted = ref(false)
+const expanded = computed({
+  get: () => openNotes.has(props.activityId),
+  set(open: boolean) {
+    interacted.value = true
+    if (open) openNotes.add(props.activityId)
+    else openNotes.delete(props.activityId)
+  },
+})
 const id = useId()
 // Only a complete, standalone report can be folded under its own heading.
 const report = computed(
@@ -33,7 +43,7 @@ onBeforeUnmount(() => observer?.disconnect())
       {{ report }}
       <ChevronDown class="chevron" aria-hidden="true" />
     </CollapsibleTrigger>
-    <CollapsibleContent class="report overflow-hidden">
+    <CollapsibleContent class="overflow-hidden" :class="{ report: interacted }">
       <SafeHtml :source="source" markdown class="pt-2 text-body" />
     </CollapsibleContent>
   </CollapsibleRoot>
@@ -42,7 +52,7 @@ onBeforeUnmount(() => observer?.disconnect())
       :id="id"
       :inert="fullHeight > 40 && !expanded"
       class="min-w-0 flex-1 overflow-hidden text-meta leading-5 motion-safe:transition-[max-height] motion-safe:duration-200"
-      :style="{ maxHeight: expanded ? fullHeight + 'px' : '40px' }"
+      :style="{ maxHeight: expanded ? (fullHeight ? fullHeight + 'px' : undefined) : '40px' }"
     >
       <div ref="note" class="flow-root">
         <SafeHtml :source="source" markdown />

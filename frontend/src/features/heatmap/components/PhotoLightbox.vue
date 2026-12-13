@@ -44,8 +44,10 @@ function close(): void {
 
 function onKey(event: KeyboardEvent): void {
   if (props.index === null) return
-  if (event.key === 'Escape') close()
-  else if (event.key === 'ArrowLeft') step(-1)
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    close()
+  } else if (event.key === 'ArrowLeft') step(-1)
   else if (event.key === 'ArrowRight') step(1)
 }
 

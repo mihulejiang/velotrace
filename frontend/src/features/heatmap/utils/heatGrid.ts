@@ -16,9 +16,9 @@ export function packCoordinates(points: readonly (readonly number[])[]) {
   return packed
 }
 
-/** Count at full resolution, then send only drawable runs to the renderer. */
+/** Grid resolution affects the heat counts, never the recorded route geometry. */
 export function heatGrid(tracks: Float64Array[], level: number) {
-  const { lines, maxCount } = buildHeatTraces(tracks, level, true)
+  const { lines, maxCount } = buildHeatTraces(tracks, level)
   return {
     maxCount,
     runs: lines.features.map(({ geometry, properties }) => ({

@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { Units } from '@/features/activities/utils/format'
 import type { GradeSummary } from '@/features/activities/utils/trackTelemetry'
 
 import { Card } from '@/components/ui/card'
+import { useUnitFormat } from '@/composables/useUnitFormat'
+import { formatFixed } from '@/utils/formatNumber'
+import { kmToMiles } from '@/utils/units'
 
 const props = defineProps<{
   summary: GradeSummary
@@ -13,10 +17,33 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
+const { withUnit, percent } = useUnitFormat()
+const segments = computed(() => [
+  {
+    label: t('activities.gradeAnalysis.climb'),
+    color: 'bg-hr',
+    share: props.summary.climbSharePct,
+    meters: props.summary.climbDistanceM,
+  },
+  {
+    label: t('activities.gradeAnalysis.flat'),
+    color: 'bg-goal',
+    share: props.summary.flatSharePct,
+    meters: props.summary.flatDistanceM,
+  },
+  {
+    label: t('activities.gradeAnalysis.descent'),
+    color: 'bg-info',
+    share: props.summary.descentSharePct,
+    meters: props.summary.descentDistanceM,
+  },
+])
+
 function formatDist(meters: number): string {
+  const km = meters / 1000
   return props.units === 'imperial'
-    ? `${(meters / 1609.34).toFixed(1)} mi`
-    : `${(meters / 1000).toFixed(1)} km`
+    ? withUnit(formatFixed(kmToMiles(km), 1), 'mi')
+    : withUnit(formatFixed(km, 1), 'km')
 }
 </script>
 
@@ -43,60 +70,32 @@ function formatDist(meters: number): string {
     </div>
 
     <!-- Climb / Flat / Descent stacked distribution bar -->
-    <div class="flex flex-col gap-2">
+    <div class="@container flex flex-col gap-2">
       <div class="flex h-3 w-full overflow-hidden rounded-full bg-muted">
         <div
-          class="h-full bg-hr"
-          :style="{ width: `${summary.climbSharePct}%` }"
-          :title="`${t('activities.gradeAnalysis.climb')} ${summary.climbSharePct}%`"
-        />
-        <div
-          class="h-full bg-goal"
-          :style="{ width: `${summary.flatSharePct}%` }"
-          :title="`${t('activities.gradeAnalysis.flat')} ${summary.flatSharePct}%`"
-        />
-        <div
-          class="h-full bg-info"
-          :style="{ width: `${summary.descentSharePct}%` }"
-          :title="`${t('activities.gradeAnalysis.descent')} ${summary.descentSharePct}%`"
+          v-for="segment in segments"
+          :key="segment.label"
+          class="h-full"
+          :class="segment.color"
+          :style="{ width: `${segment.share}%` }"
+          :title="`${segment.label} ${percent(segment.share)}`"
         />
       </div>
 
-      <div class="grid grid-cols-3 gap-2 text-xs">
-        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-          <span class="size-2 shrink-0 rounded-full bg-hr" />
-          <span class="whitespace-nowrap text-muted-foreground">{{
-            t('activities.gradeAnalysis.climb')
-          }}</span>
-          <span
-            class="font-medium whitespace-nowrap tabular-nums text-foreground max-sm:basis-full sm:ms-auto"
-          >
-            {{ summary.climbSharePct }}% ({{ formatDist(summary.climbDistanceM) }})
-          </span>
+      <dl class="grid grid-cols-3 gap-2 text-xs tabular-nums">
+        <div
+          v-for="segment in segments"
+          :key="segment.label"
+          class="grid min-w-0 grid-cols-1 items-center gap-x-1.5 gap-y-0.5 @sm:grid-cols-[auto_1fr] @xl:grid-cols-[1fr_auto_auto]"
+        >
+          <dt class="col-span-full flex items-center gap-1.5 text-muted-foreground @xl:col-span-1">
+            <span class="size-2 shrink-0 rounded-full" :class="segment.color" />
+            {{ segment.label }}
+          </dt>
+          <dd class="font-medium text-foreground">{{ percent(segment.share) }}</dd>
+          <dd class="text-muted-foreground">{{ formatDist(segment.meters) }}</dd>
         </div>
-        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-          <span class="size-2 shrink-0 rounded-full bg-goal" />
-          <span class="whitespace-nowrap text-muted-foreground">{{
-            t('activities.gradeAnalysis.flat')
-          }}</span>
-          <span
-            class="font-medium whitespace-nowrap tabular-nums text-foreground max-sm:basis-full sm:ms-auto"
-          >
-            {{ summary.flatSharePct }}% ({{ formatDist(summary.flatDistanceM) }})
-          </span>
-        </div>
-        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-          <span class="size-2 shrink-0 rounded-full bg-info" />
-          <span class="whitespace-nowrap text-muted-foreground">{{
-            t('activities.gradeAnalysis.descent')
-          }}</span>
-          <span
-            class="font-medium whitespace-nowrap tabular-nums text-foreground max-sm:basis-full sm:ms-auto"
-          >
-            {{ summary.descentSharePct }}% ({{ formatDist(summary.descentDistanceM) }})
-          </span>
-        </div>
-      </div>
+      </dl>
     </div>
   </Card>
 </template>

@@ -16,10 +16,11 @@ const props = defineProps<{
   rows: SummaryBreakdownRow[]
   viewType: SummaryViewType
   units: Units
+  focus: number
 }>()
 
-/** Index of the highlighted bucket; clicking a bar moves it. */
-const focus = defineModel<number>('focus', { required: true })
+// A tap on the default highlighted bar is still an explicit drill-down.
+const emit = defineEmits<{ 'update:focus': [index: number] }>()
 
 const { t, locale } = useI18n()
 const { unitLabel } = useUnitFormat()
@@ -39,7 +40,7 @@ const label = (i: number, width: 'long' | 'short' = 'short') =>
 
 const insights = computed(() => trendInsights(props.rows))
 /** The ridden stretch of buckets (at least six), so empty months do not fill the chart. */
-const visible = computed(() => visibleBuckets(props.rows))
+const visible = computed(() => visibleBuckets(props.rows, props.viewType === 'week' ? 7 : 6))
 const max = computed(() => {
   const top = Math.max(0, ...props.rows.map((r) => r.totalDistance))
   // Headroom for the value labels above the tallest bar.
@@ -91,10 +92,10 @@ const highlights = computed(() => {
           :key="rows[i]!.bucket"
           type="button"
           class="group flex min-w-8 flex-1 flex-col items-center justify-end gap-1.5 self-stretch rounded-input focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
-          :class="viewType === 'month' && 'min-w-12'"
+          :class="viewType === 'month' && 'min-w-10 sm:min-w-12'"
           :aria-label="`${label(i, 'long')} ${fmt(rows[i]!.totalDistance)} ${unit}`"
           :aria-pressed="focus === i"
-          @click="focus = i"
+          @click="emit('update:focus', i)"
         >
           <span
             class="h-4 text-micro leading-4 font-medium text-muted-foreground tabular-nums transition-colors group-hover:text-foreground group-aria-pressed:text-primary"
@@ -124,7 +125,7 @@ const highlights = computed(() => {
         type="button"
         class="flex flex-wrap items-baseline gap-x-2 rounded-input p-1 text-start text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
         :aria-pressed="focus === item.index"
-        @click="focus = item.index"
+        @click="emit('update:focus', item.index)"
       >
         <span class="font-medium tabular-nums" :class="focus === item.index && 'text-primary'">
           {{ label(item.index) }} {{ fmt(rows[item.index]!.totalDistance) }} {{ unit }}

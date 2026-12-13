@@ -24,7 +24,7 @@ const model = defineModel<T>({ required: true })
 // The active pill is one shared-layout element: when the selection changes it
 // springs from the old segment to the new one instead of jumping.
 const pillId = `segmented-${useId()}`
-const SPRING = { type: 'spring', bounce: 0.28, duration: 0.5 } as const
+const SPRING = { type: 'spring', bounce: 0, duration: 0.24 } as const
 </script>
 
 <template>
@@ -64,7 +64,7 @@ const SPRING = { type: 'spring', bounce: 0.28, duration: 0.5 } as const
         v-if="model === option.value"
         :layout-id="pillId"
         :transition="SPRING"
-        class="absolute inset-0 -z-10 rounded-full bg-primary shadow-[inset_0_1px_0_0_rgb(255_255_255/0.25),0_4px_14px_-4px_var(--primary)]"
+        class="absolute inset-0 -z-10 rounded-full bg-primary shadow-[var(--card-highlight)]"
         aria-hidden="true"
       />
       <component :is="option.icon" v-if="option.icon" class="size-3.5" aria-hidden="true" />

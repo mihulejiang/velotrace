@@ -13,6 +13,9 @@
     "allTypes": "All types"
   },
   "period": {
+    "map": "Map",
+    "clear": "All dates in this period",
+    "rides": "{n} ride | {n} rides",
     "previous": "Previous period",
     "next": "Next period",
     "picker": "Select period",
@@ -65,6 +68,7 @@
     "viewWeek": "View week"
   },
   "kpi": {
+    "trend": "{metric} over time · solid for this period, dashed for the previous period",
     "elevationGain": "Elevation gain",
     "rides": "Rides",
     "avgSpeed": "Avg speed",
@@ -101,7 +105,7 @@
       "rides": "A ride every {days} days",
       "duration": "{minutes} min per ride",
       "elevation": "{avg} {unit} per ride",
-      "speed": "Fastest ride averaged {speed} {unit}"
+      "speed": "Best avg {speed} {unit}"
     },
     "timesUnit": "ride | rides",
     "periodStats": {

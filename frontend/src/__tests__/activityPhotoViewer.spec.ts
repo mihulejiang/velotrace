@@ -38,6 +38,11 @@ describe('activity photo viewer', () => {
       '/photo-3.jpg',
       '/photo-4.jpg',
     ])
+    expect(dialog.findAll('img').map((node) => node.attributes('fetchpriority'))).toEqual([
+      'low',
+      'high',
+      'low',
+    ])
     const remove = `[aria-label="${i18n.global.t('activities.media.deleteTitle')}"]`
     expect(dialog.find(remove).exists()).toBe(false)
     await wrapper.setProps({ canDelete: true })
@@ -72,7 +77,43 @@ describe('activity photo viewer', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  it('turns pages on horizontal swipes, ignoring vertical movement and pinches', async () => {
+  it('uses the release position and locks a horizontal drag even if the finger drifts', async () => {
+    const { wrapper, dialog } = await open(2)
+    const image = dialog.get('[src="/photo-2.jpg"]')
+    const start = { clientX: 120, clientY: 80 }
+    await image.trigger('touchstart', { touches: [start] })
+    await image.trigger('touchmove', { touches: [{ clientX: 52, clientY: 80 }] })
+    await image.trigger('touchend', { changedTouches: [start] })
+    expect(wrapper.emitted('update:index')).toBeUndefined()
+    await image.trigger('touchstart', { touches: [start] })
+    await image.trigger('touchmove', { touches: [{ clientX: 100, clientY: 80 }] })
+    await image.trigger('touchmove', { touches: [{ clientX: 89, clientY: 112 }] })
+    await image.trigger('touchend', { changedTouches: [{ clientX: 54, clientY: 96 }] })
+    expect(wrapper.emitted('update:index')).toEqual([[3]])
+  })
+
+  it('dismisses on a deliberate downward drag, ignoring cancelled and short drags', async () => {
+    const { wrapper, dialog } = await open(2)
+    const image = dialog.get('[src="/photo-2.jpg"]')
+    const start = { clientX: 120, clientY: 80 }
+    const pull = async (dy: number, event = 'touchend') => {
+      const end = { clientX: 112, clientY: start.clientY + dy }
+      await image.trigger('touchstart', { touches: [start] })
+      await image.trigger('touchmove', { touches: [end] })
+      await image.trigger(event, { changedTouches: [end] })
+      await flushPromises()
+    }
+    await pull(140, 'touchcancel')
+    await pull(35)
+    await pull(-145)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    await pull(120)
+    expect(wrapper.emitted('update:index')).toBeUndefined()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('turns pages on horizontal swipes, ignoring diagonal movement and pinches', async () => {
     const { wrapper, dialog } = await open(2)
     const image = dialog.get('[src="/photo-2.jpg"]')
     const start = { clientX: 120, clientY: 80 }
@@ -82,7 +123,7 @@ describe('activity photo viewer', () => {
       await image.trigger('touchend', { changedTouches: [{ clientX, clientY }] })
     }
     await swipe(90, 80)
-    await swipe(60, 240)
+    await swipe(60, 135)
     await swipe(200, 80, [start, start])
     await image.trigger('touchstart', { touches: [start] })
     await image.trigger('touchmove', { touches: [{ clientX: 119, clientY: 83 }] })

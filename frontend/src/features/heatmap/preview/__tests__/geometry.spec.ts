@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { MercatorCoordinate } from 'maplibre-gl'
 import { fitZoom, makeScene, localMatrix, project } from '@/utils/rideRibbon/geometry'
 import { heatRgb } from '@/utils/rideRibbon/heatColor'
 import { loadSample, type SampleData } from '../samples'
@@ -72,6 +73,82 @@ describe('trace geometry', () => {
     // Closer in, the same stretch has room to reach the full plateau.
     const close = makeScene({ ...data, heatGridLevel: 13 }, 'heat')
     expect(close.paths[0]![18]!.level).toBeGreaterThan(0.97)
+  })
+  it('spreads tightly spaced heat changes across nearby runs without moving the GPS points', () => {
+    const edges = [0, 600, 605, 610, 615, 1215]
+    const runs = [1, 5, 20, 5, 20].map((value, i) => {
+      const start = edges[i]!
+      return Array.from({ length: 1 + (edges[i + 1]! - start) / 5 }, (_, j) => {
+        const distanceM = start + 5 * j
+        return { distanceM, value, lng: distanceM / 111195, lat: 0, trackId: 'ride' }
+      })
+    })
+    const data = { paths: runs, min: 1, max: 20, distanceM: 1215, heatGridLevel: 12 }
+    const path = makeScene(data, 'heat').paths[0]!
+    expect(path).toHaveLength(244)
+    expect(path.slice(120, 124).map((p) => p.value)).toEqual([5, 20, 5, 20])
+    expect(path.every((p, i) => p.distanceM === 5 * i && p.lng === (5 * i) / 111195)).toBe(true)
+    expect(path[0]!.level).toBeCloseTo(Math.sqrt(1 / 20))
+    expect(path[path.length - 1]!.level).toBeCloseTo(1)
+    // The entire cluster is narrower than one pixel at z12. No individual sample
+    // should carry more of the ramp than the equivalent 25 m step in the test above.
+    const steps = path.slice(1).map((p, i) => p.level - path[i]!.level)
+    expect(Math.max(...steps)).toBeLessThan(0.012)
+    expect(Math.min(...steps)).toBeGreaterThanOrEqual(-1e-9)
+  })
+  it('wraps tight transitions at the seam of a loop without sampling a neighbouring ride', () => {
+    const runs = [1, 5, 20, 20].map((value, i) =>
+      Array.from({ length: 9 }, (_, j) => {
+        const k = i * 8 + j
+        const angle = (2 * Math.PI * (k % 32)) / 32
+        return {
+          distanceM: 5 * k,
+          lng: Math.cos(angle) / 4000,
+          lat: Math.sin(angle) / 4000,
+          value,
+          trackId: 'loop',
+        }
+      }),
+    )
+    const next = runs[0]!.map((p) => ({ ...p, trackId: 'next', distanceM: p.distanceM + 160 }))
+    const data = { paths: [...runs, next], min: 1, max: 20, distanceM: 200, heatGridLevel: 13 }
+    const { paths } = makeScene(data, 'heat')
+    expect(paths).toHaveLength(2)
+    const loop = paths[0]!
+    expect(loop[0]!.top).toBe(loop[loop.length - 1]!.top)
+    expect(
+      Math.max(...loop.slice(1).map((p, i) => Math.abs(p.level - loop[i]!.level))),
+    ).toBeLessThan(0.04)
+    expect(paths[1]!.every((p) => p.level === Math.sqrt(1 / 20))).toBe(true)
+    const elevation = makeScene(data, 'elevation')
+    expect(elevation.paths).toHaveLength(data.paths.length)
+    expect(elevation.paths[2]![0]!.top - elevation.paths[0]![0]!.top).toBeCloseTo(19)
+  })
+  it('keeps the heat profile stable when a run measures a rounding error below the grid width', () => {
+    const scale = MercatorCoordinate.fromLngLat([0, 0]).meterInMercatorCoordinateUnits()
+    const width = 18 / (512 * 2 ** 12 * scale)
+    const paths = [1, 20].map((value, i) =>
+      [0, 0.5, 1].map((j) => {
+        const d = (i + j) * (width - 1e-10)
+        return { value, lng: d / 111195, lat: 0, distanceM: 1_000_000 + d }
+      }),
+    )
+    const data = { paths, min: 1, max: 20, distanceM: paths[1]![2]!.distanceM, heatGridLevel: 12 }
+    const path = makeScene(data, 'heat').paths[0]!
+    expect(path[0]!.level).toBeCloseTo(Math.sqrt(1 / 20), 8)
+    expect(path[path.length - 1]!.level).toBeCloseTo(1, 8)
+  })
+  it('leaves distant long gradients unchanged on the same ride', () => {
+    const run = (start: number, end: number, value: number) =>
+      Array.from({ length: 1 + (end - start) / 5 }, (_, i) => {
+        const distanceM = start + i * 5
+        return { value, distanceM, lng: distanceM / 111195, lat: 0 }
+      })
+    const paths = [run(5, 1505, 1), run(1505, 3005, 20)]
+    const data = { paths, min: 1, max: 20, distanceM: 3005, heatGridLevel: 12 }
+    const base = makeScene(data, 'heat').paths[0]!
+    const extended = makeScene({ ...data, paths: [run(0, 5, 20), ...paths] }, 'heat').paths[0]!
+    expect(extended.slice(201).map((p) => p.level)).toEqual(base.slice(200).map((p) => p.level))
   })
   it('keeps heat paths separated across real breaks', () => {
     const separate = fixture.paths[0]!.map((p) => ({ ...p, lat: 41 }))

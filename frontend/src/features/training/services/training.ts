@@ -4,6 +4,7 @@
  */
 
 import { apiFetch } from '@/services/http'
+import { fetchAllPages } from '@/services/pagination'
 import type { Schemas } from '@/types'
 
 import type {
@@ -31,6 +32,22 @@ function windowQuery(window: DateWindow): string {
 function mapRecord(dto: Schemas['PersonalRecord'] | null | undefined): PersonalRecord | null {
   if (!dto) return null
   return { activityId: dto.activity_id, name: dto.name ?? null, date: dto.date, value: dto.value }
+}
+
+/**
+ * Lists the day's rides including those for which a load could not be calculated.
+ *
+ * @param date - The selected local calendar day.
+ * @param signal - Optional abort signal.
+ * @returns Ride identifiers and titles, matching the training list's naming.
+ * @throws {HttpError} When the activity list cannot be loaded.
+ */
+export async function fetchTrainingDayRides(date: string, signal?: AbortSignal) {
+  const params = new URLSearchParams({ start_date: date, end_date: date })
+  const rides = await fetchAllPages<Schemas['ActivitySummaryRead']>('/activities', params, {
+    signal,
+  })
+  return rides.map((ride) => ({ activityId: ride.id, name: ride.name ?? null }))
 }
 
 /**

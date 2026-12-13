@@ -13,6 +13,7 @@
 
 import type { ActivityType } from '@/features/activities/types'
 import { isActivityType } from '@/features/activities/utils/activityType'
+import { parseFixedUtcOffsetMinutes } from '@/utils/datetime'
 
 export const ELEVATION_MEDIAN_WINDOW = 9
 export const ELEVATION_AVG_WINDOW = 21
@@ -189,18 +190,6 @@ export function parseTimestampMs(raw: string | number | Date | null | undefined)
     return Number.isFinite(parsed) ? parsed : null
   }
   return null
-}
-
-const FIXED_UTC_OFFSET_RE = /^(?:UTC|GMT)?([+-])(\d{2}):?(\d{2})$/i
-
-function parseFixedUtcOffsetMinutes(timezone: string): number | null {
-  const match = FIXED_UTC_OFFSET_RE.exec(timezone.trim())
-  if (!match) return null
-  const sign = match[1] === '-' ? -1 : 1
-  const hours = Number.parseInt(match[2]!, 10)
-  const mins = Number.parseInt(match[3]!, 10)
-  if (hours > 14 || mins >= 60) return null
-  return sign * (hours * 60 + mins)
 }
 
 /**
@@ -1011,6 +1000,24 @@ export function analyzeExplorerTiles(tiles: ReadonlyArray<[number, number]>): {
     (a, b) => a[0] - b[0] || a[1] - b[1],
   )
   return { tiles: uniqueTiles, clusterTiles, square }
+}
+
+/** Keep recorded positions in order at their original precision, including revisits. */
+export function gpsCoordinates(
+  samples: readonly { lon: number; lat: number }[],
+): [number, number][] {
+  const points: [number, number][] = []
+  for (const { lon, lat } of samples) {
+    if (
+      Number.isFinite(lon) &&
+      Number.isFinite(lat) &&
+      Math.abs(lon) <= 180 &&
+      Math.abs(lat) <= 90
+    ) {
+      points.push([lon, lat])
+    }
+  }
+  return points
 }
 
 /** Resamples a `(lon, lat)` track evenly by distance, matching `heatmap_service._resample_by_distance`. */

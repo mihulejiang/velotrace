@@ -63,6 +63,7 @@ const deltaM = computed(() =>
 
 const sentence = computed(() => {
   if (!row.value) return ''
+  if (!row.value.activityCount) return t('summary.calendar.noActivity')
   const share =
     props.totalDistance > 0
       ? Math.round((row.value.totalDistance / props.totalDistance) * 1000) / 10
@@ -108,7 +109,7 @@ const cells = computed(() => {
     { key: 'elevation', value: elev, digits: 0, unit: (imperial.value ? 'ft' : 'm') as UnitKey },
     {
       key: 'speed',
-      value: speed === null ? 0 : imperial.value ? kmToMiles(speed) : speed,
+      value: speed === null ? null : imperial.value ? kmToMiles(speed) : speed,
       digits: 1,
       unit: (imperial.value ? 'mph' : 'kmh') as UnitKey,
     },
@@ -165,8 +166,10 @@ const cells = computed(() => {
       <div v-for="cell in cells" :key="cell.key" class="flex flex-col">
         <dt class="text-hint">{{ t(`summary.dash.focus.cell.${cell.key}`) }}</dt>
         <dd class="flex flex-wrap items-baseline gap-x-1">
-          <span class="text-metric font-medium">{{ formatFixed(cell.value, cell.digits) }}</span>
-          <span class="text-unit">{{
+          <span class="text-metric font-medium">{{
+            cell.value === null ? '—' : formatFixed(cell.value, cell.digits)
+          }}</span>
+          <span v-if="cell.value !== null" class="text-unit">{{
             cell.unit ? unitLabel(cell.unit) : t('summary.dash.timesUnit', cell.value)
           }}</span>
         </dd>
