@@ -192,6 +192,17 @@ class TestRoutes:
 
         assert response.text == 'window.env = {"DESKTOP": "1"};\n'
 
+    def test_env_js_carries_the_community_heatmap_preset(self, client):
+        url = "http://127.0.0.1:4269/rides/{z}/{x}/{y}.png"
+        with (
+            patch.object(core_desktop.core_instance_registry, "read_instance", return_value=None),
+            patch.object(core_desktop.core_config.settings, "VELOCUT_URL", None),
+            patch.object(core_desktop.core_config.settings, "COMMUNITY_HEATMAP_PATH", url),
+        ):
+            response = client.get("/env.js")
+
+        assert response.text == 'window.env = {"DESKTOP": "1", "COMMUNITY_HEATMAP_PATH": "' + url + '"};\n'
+
 
 class TestHostCheck:
     @pytest.fixture

@@ -56,7 +56,8 @@ def runtime_env() -> dict[str, str]:
 
     ``DESKTOP`` tells the SPA it runs in the desktop app, which has no accounts to manage. ``VELOTRACE_HOST`` is
     left out so the SPA calls the API on the origin it was opened from (``127.0.0.1`` or ``localhost``). An explicit
-    ``VELOCUT_URL`` setting wins; otherwise the running VeloCut is taken from the registry.
+    ``VELOCUT_URL`` setting wins; otherwise the running VeloCut is taken from the registry. ``COMMUNITY_HEATMAP_PATH``
+    passes through as the community heatmap preset; the SPA checks it before use.
 
     Returns:
         The variables.
@@ -65,6 +66,9 @@ def runtime_env() -> dict[str, str]:
     velocut_url = discover_velocut_url()
     if velocut_url:
         env["VELOCUT_URL"] = velocut_url
+    community_heatmap = (core_config.settings.COMMUNITY_HEATMAP_PATH or "").strip()
+    if community_heatmap:
+        env["COMMUNITY_HEATMAP_PATH"] = community_heatmap
     return env
 
 
