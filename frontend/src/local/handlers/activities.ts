@@ -527,6 +527,12 @@ async function persistParsedActivity(
 
   const a = payload.activity
   const hasGps = (payload.streams.lat_lon?.length ?? 0) >= 2 ? 1 : 0
+  // Same rule as the server: a different file with the start time of a stored activity is the same ride
+  // from another source, so it is kept but hidden, and totals count the ride once.
+  const sameStart = await ctx.db.queryOne<{ id: string }>(
+    'SELECT id FROM activities WHERE start_time = ? LIMIT 1',
+    [a.start_time],
+  )
   const statements: SqlStatement[] = [
     {
       sql: `INSERT INTO activities (
@@ -553,7 +559,7 @@ async function persistParsedActivity(
         null,
         a.activity_type,
         visibility,
-        0,
+        sameStart ? 1 : 0,
         defaultGearId,
         a.start_time,
         a.end_time,

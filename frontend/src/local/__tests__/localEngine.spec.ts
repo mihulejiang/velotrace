@@ -320,6 +320,61 @@ describe('LocalApiEngine full SQLite DAO & API lifecycle', () => {
     driver2.close()
   })
 
+  it('hides a second import of the same ride and leaves it out of every total', async () => {
+    const driver = new NodeSqliteDriver()
+    drivers.push(driver)
+    const db = new LocalDatabase(driver)
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    const upload = async (file: File) => {
+      const form = new FormData()
+      form.append('file', file, file.name)
+      const res = await apiJson<{ activity_ids: string[] }>(engine, '/activities/upload', {
+        method: 'POST',
+        body: form,
+      })
+      return res.data.activity_ids[0]!
+    }
+    // An FTP gives each ride a training load, so the load list names the rides it counts.
+    await apiJson(engine, '/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'If-Match': '"1"' },
+      body: JSON.stringify({ ftp: 260 }),
+    })
+    // Same start time, different bytes: the same ride exported twice (e.g. from Garmin and Strava).
+    const originalId = await upload(sampleGpxFile('Morning Ride', '2026-12-05T01:00:00Z', 240))
+    const duplicateId = await upload(
+      sampleGpxFile('Morning Ride copy', '2026-12-05T01:00:00Z', 250),
+    )
+
+    const original = await apiJson<{ is_hidden: boolean }>(engine, `/activities/${originalId}`)
+    const duplicate = await apiJson<{ is_hidden: boolean }>(engine, `/activities/${duplicateId}`)
+    expect(original.data.is_hidden).toBe(false)
+    expect(duplicate.data.is_hidden).toBe(true)
+
+    const summary = await apiJson<{ activity_count: number }>(
+      engine,
+      '/activities/summaries?period=year&year=2026',
+    )
+    expect(summary.data.activity_count).toBe(1)
+    const eddington = await apiJson<{ ride_days: number }>(
+      engine,
+      '/activities/summaries/eddington',
+    )
+    expect(eddington.data.ride_days).toBe(1)
+    const load = await apiJson<{ rides: Array<{ activity_id: string }> }>(
+      engine,
+      '/activities/summaries/training-load?start_date=2026-12-01&end_date=2026-12-06',
+    )
+    expect(load.data.rides.map((r) => r.activity_id)).toEqual([originalId])
+    const curve = await apiJson<{ rides_with_power: number }>(engine, '/activities/power-curve')
+    expect(curve.data.rides_with_power).toBe(1)
+    const heatmap = await apiJson<{ total_activities: number }>(engine, '/activities/heatmap')
+    expect(heatmap.data.total_activities).toBe(1)
+    const explorer = await apiJson<{ rides: number }>(engine, '/activities/heatmap/explorer')
+    expect(explorer.data.rides).toBe(1)
+  })
+
   it('works cleanly with the browser MemoryLocalSqlDriver fallback', async () => {
     const driver = new MemoryLocalSqlDriver({ persistKey: null })
     const db = new LocalDatabase(driver)

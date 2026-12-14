@@ -39,7 +39,7 @@ def list_heatmap_activities(
     sport: str | None = None,
     limit: int = 500,
 ) -> list[HeatmapActivityRow]:
-    """Fetch owner-scoped activities matching heatmap filters.
+    """Fetch the owner's visible activities matching heatmap filters.
 
     Args:
         user_id: Authenticated owner ID.
@@ -65,7 +65,11 @@ def list_heatmap_activities(
         activity_models.Activity.average_speed,
         activity_models.Activity.average_hr,
         activity_models.Activity.average_power,
-    ).where(activity_models.Activity.user_id == user_id)
+    ).where(
+        activity_models.Activity.user_id == user_id,
+        # A hidden activity is a duplicate import waiting for review; drawing it would trace the ride twice.
+        activity_models.Activity.is_hidden.is_(False),
+    )
 
     date_conditions = activity_query.local_date_range_conditions(
         start_date,

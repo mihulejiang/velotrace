@@ -111,6 +111,15 @@ async function bootstrap(): Promise<void> {
           }),
         ),
       onError: () => useToasts().error(i18n.global.t('home.upload.error')),
+      onRejected: (filename, reason) =>
+        useToasts().error(
+          i18n.global.t(
+            reason === 'tooLarge'
+              ? 'settings.import.incomingTooLarge'
+              : 'settings.import.incomingUnsupported',
+            { filename },
+          ),
+        ),
     })
   }
 }

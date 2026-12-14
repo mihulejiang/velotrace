@@ -10,6 +10,7 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date, datetime
 
+import jasil.providers as platform_providers
 from jasil.providers import StateProvider
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,7 @@ import modules.activities.activity.contracts as activity_contracts
 import modules.activities.activity.crud as activity_crud
 import modules.activities.activity.footprint_photo_constants as footprint_photo_constants
 import modules.activities.activity.footprint_photo_profile_service as footprint_photo_profile_service
+import modules.activities.activity.footprint_photo_service as footprint_photo_service
 import modules.activities.activity.ingestion_service as activity_ingestion_service
 import modules.activities.activity.schema as activity_schema
 import modules.activities.activity.service as activity_service
@@ -540,6 +542,16 @@ def delete_all_strava_activities(user_id: uuid.UUID, db: Session, *, limit: int)
     return activity_service.delete_all_strava_activities(
         user_id, db, source="api:delete_all_strava_activities", limit=limit
     )
+
+
+def delete_footprint_photos(user_id: uuid.UUID, storage: platform_providers.StorageProvider) -> None:
+    """Delete a user's footprint photo blobs once their account is erased.
+
+    Args:
+        user_id: The erased user.
+        storage: The platform storage provider.
+    """
+    footprint_photo_service.delete_user_photos(user_id, storage)
 
 
 def delete_activities_batch_for_user(user_id: uuid.UUID, limit: int, db: Session) -> int:

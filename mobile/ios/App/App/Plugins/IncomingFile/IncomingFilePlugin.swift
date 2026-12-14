@@ -17,6 +17,8 @@ final class IncomingFileStore {
     private static let allowedExtensions: Set<String> = ["fit", "gpx", "tcx", "gz", "zip"]
     private let queue = DispatchQueue(label: "io.velotrace.incomingfile.serial")
     private var cleanedStaleParts = false
+    /// Files refused since the last `getPending`, reported once so the user learns why nothing was imported.
+    private var rejected: [[String: Any]] = []
 
     private init() {}
 
@@ -125,6 +127,9 @@ final class IncomingFileStore {
                 do {
                     let values = try coordinatedURL.resourceValues(forKeys: [.fileSizeKey])
                     if let fileSize = values.fileSize, fileSize == 0 || Int64(fileSize) > Self.maxFileBytes {
+                        if fileSize > 0 {
+                            self.rejectOnQueue(url, reason: "tooLarge")
+                        }
                         return
                     }
 
@@ -137,6 +142,7 @@ final class IncomingFileStore {
 
                     let rawExt = coordinatedURL.pathExtension.lowercased()
                     guard let detectedExt = self.detectFormatExtension(header: headerData, originalExt: rawExt) else {
+                        self.rejectOnQueue(url, reason: "unsupported")
                         return
                     }
 
@@ -161,6 +167,7 @@ final class IncomingFileStore {
                             if totalBytes > Self.maxFileBytes {
                                 try? writer.close()
                                 try? FileManager.default.removeItem(at: part)
+                                self.rejectOnQueue(url, reason: "tooLarge")
                                 return
                             }
                             try writer.write(contentsOf: chunk)
@@ -192,6 +199,24 @@ final class IncomingFileStore {
                     // Unreadable external file URLs are ignored without crashing launch.
                 }
             }
+        }
+    }
+
+    /// Records a refused file, drops its `Documents/Inbox` copy and wakes the JS drain, which reads the refusal.
+    private func rejectOnQueue(_ url: URL, reason: String) {
+        rejected.append(["name": url.lastPathComponent, "reason": reason])
+        removeInboxCopyIfNeeded(url)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .velotraceIncomingFilesAvailable, object: nil, userInfo: ["count": 1])
+        }
+    }
+
+    /// The refusals since the last call, each returned once.
+    func takeRejected() -> [[String: Any]] {
+        queue.sync {
+            let taken = rejected
+            rejected = []
+            return taken
         }
     }
 
@@ -306,7 +331,7 @@ public final class IncomingFilePlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let files = try IncomingFileStore.shared.listPending()
-                call.resolve(["files": files])
+                call.resolve(["files": files, "rejected": IncomingFileStore.shared.takeRejected()])
             } catch {
                 call.reject(error.localizedDescription)
             }

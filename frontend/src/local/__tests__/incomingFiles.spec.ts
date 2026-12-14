@@ -131,6 +131,28 @@ describe('installIncomingFileListener', () => {
     vi.restoreAllMocks()
   })
 
+  it('reports files the device refused to stage instead of staying silent', async () => {
+    const db = new LocalDatabase(new MemoryLocalSqlDriver({ persistKey: null }))
+    await db.init()
+    const mock = makeMockIncomingPlugin()
+    const rejected = [{ name: 'export_123.zip', reason: 'tooLarge' as const }]
+    mock.plugin.getPending = async () => ({ files: [], rejected: rejected.splice(0) })
+    const onRejected = vi.fn<(filename: string, reason: 'tooLarge' | 'unsupported') => void>()
+
+    const handle = installIncomingFileListener({
+      engine: new LocalApiEngine(db),
+      plugin: mock.plugin,
+      router: { async push() {} },
+      onRejected,
+    })
+    await handle!.drainNow()
+    await handle!.drainNow()
+
+    expect(onRejected).toHaveBeenCalledTimes(1)
+    expect(onRejected).toHaveBeenCalledWith('export_123.zip', 'tooLarge')
+    handle!.dispose()
+  })
+
   it('imports cold-start and warm-resume files into SQLite, deletes staged copy, toasts, and navigates', async () => {
     const db = new LocalDatabase(new MemoryLocalSqlDriver({ persistKey: null }))
     await db.init()

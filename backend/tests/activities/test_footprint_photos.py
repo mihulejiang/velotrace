@@ -4,7 +4,9 @@ import io
 import json
 import uuid
 from datetime import UTC, datetime
+from unittest.mock import MagicMock
 
+import jasil.providers as platform_providers
 import pytest
 from PIL import Image
 
@@ -436,3 +438,67 @@ class TestFootprintPhotoProfileTransfer:
         assert rebuilt_thumb is not None
         with Image.open(io.BytesIO(rebuilt_thumb)) as thumb_img:
             assert max(thumb_img.size) == 320
+
+
+class TestDeleteUserPhotos:
+    def test_deletes_only_that_users_prefix(self):
+        storage = MagicMock()
+        user_id = uuid.uuid4()
+
+        service.delete_user_photos(user_id, storage)
+
+        storage.delete_prefix.assert_called_once_with("footprint_photos", f"{user_id}/")
+
+    def test_a_storage_failure_is_logged_not_raised(self):
+        storage = MagicMock()
+        storage.delete_prefix.side_effect = platform_providers.StorageBackendUnavailableError("down")
+
+        service.delete_user_photos(uuid.uuid4(), storage)
+
+        storage.delete_prefix.assert_called_once()
+
+
+class TestSweepUnreferencedPhotos:
+    def test_sweeps_the_photo_area_keeping_what_a_row_names(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            service.core_blob_sweep,
+            "sweep_unreferenced_blobs",
+            lambda storage, area, referenced: calls.append((storage, area, referenced)) or 2,
+        )
+        storage = MagicMock()
+
+        assert service.sweep_unreferenced_photos(storage) == 2
+        assert calls == [(storage, "footprint_photos", service.footprint_photo_crud.referenced_keys)]
+
+    def test_referenced_keys_are_the_photo_and_thumbnail_keys_rows_name(self):
+        from sqlalchemy import insert
+        from tests._helpers.db import create_sqlite_session
+
+        import modules.activities.activity.models as activity_models
+
+        session = create_sqlite_session()
+        owner = uuid.uuid4()
+        session.execute(
+            insert(activity_models.FootprintPhoto),
+            [
+                {
+                    "id": uuid.uuid4(),
+                    "user_id": owner,
+                    "latitude": 40.0,
+                    "longitude": 116.0,
+                    "photo_path": f"{owner}/a.jpg",
+                    "thumb_path": f"{owner}/a_thumb.jpg",
+                    "source_hash": "a" * 64,
+                    "created_at": datetime(2026, 1, 1, tzinfo=UTC),
+                }
+            ],
+        )
+        session.commit()
+        keys = [f"{owner}/a.jpg", f"{owner}/a_thumb.jpg", f"{owner}/orphan.jpg"]
+
+        kept = service.footprint_photo_crud.referenced_keys(keys, session)
+
+        assert kept == {f"{owner}/a.jpg", f"{owner}/a_thumb.jpg"}
+        session.close()
+        session.bind.dispose()

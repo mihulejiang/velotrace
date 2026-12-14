@@ -166,18 +166,22 @@ function pluralRuleFor(locale: string): PluralizationRule {
   }
 }
 
+/**
+ * Region/script-aware fallback chain so regional and script variants degrade
+ * gracefully (e.g. `pt-PT` → `pt` → `en`, Traditional → Simplified → `en`)
+ * instead of jumping straight to English.
+ */
+const FALLBACK_LOCALES: Record<string, string[]> = {
+  'pt-PT': ['pt', DEFAULT_LOCALE],
+  'zh-Hant': ['zh-Hans', DEFAULT_LOCALE],
+  'zh-Hans': [DEFAULT_LOCALE],
+  default: [DEFAULT_LOCALE],
+}
+
 const i18n = createI18n<false>({
   legacy: false,
   locale: DEFAULT_LOCALE,
-  // Region/script-aware fallback chain so regional and script variants degrade
-  // gracefully (e.g. `pt-BR` → `pt` → `en`, Traditional → Simplified → `en`)
-  // instead of jumping straight to English.
-  fallbackLocale: {
-    'pt-PT': ['pt', DEFAULT_LOCALE],
-    'zh-Hant': ['zh-Hans', DEFAULT_LOCALE],
-    'zh-Hans': [DEFAULT_LOCALE],
-    default: [DEFAULT_LOCALE],
-  },
+  fallbackLocale: FALLBACK_LOCALES,
   messages: { en },
   pluralRules: Object.fromEntries(SUPPORTED_LOCALES.map(({ code }) => [code, pluralRuleFor(code)])),
 })
@@ -221,13 +225,25 @@ export function getLocaleForBackendLanguage(value: string | null | undefined): L
 }
 
 /**
- * Lazily loads and registers a locale's messages if not already present,
- * merging every namespace file in the locale's folder. Each file's name
- * (without extension) becomes its top-level namespace key.
+ * Lazily loads and registers a locale's messages, and those of the locales it
+ * falls back to, so a key missing from `zh-Hant` resolves in `zh-Hans` rather
+ * than in English.
  *
  * @param locale - The locale to load.
  */
 export async function loadLocaleMessages(locale: LocaleCode): Promise<void> {
+  const chain = [locale, ...(FALLBACK_LOCALES[locale] ?? []).filter(isSupportedLocale)]
+  await Promise.all(chain.map(loadOneLocale))
+}
+
+/**
+ * Loads one locale's messages if not already present, merging every namespace
+ * file in the locale's folder. Each file's name (without extension) becomes
+ * its top-level namespace key.
+ *
+ * @param locale - The locale to load.
+ */
+async function loadOneLocale(locale: LocaleCode): Promise<void> {
   if (loadedLocales.has(locale)) {
     return
   }

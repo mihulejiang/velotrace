@@ -63,12 +63,14 @@ class UserErasers:
         delete_notifications: Stages the deletion of the notifications, owned by anyone, that name the user.
         delete_staged_files: Removes the archives staged for the user's profile export and imports.
         delete_bulk_import_errors: Removes the failed bulk-import files kept for the user.
+        delete_footprint_photos: Removes the footprint photos the user stored.
     """
 
     delete_activities: ActivitiesEraser
     delete_notifications: NotificationsEraser
     delete_staged_files: StagedFilesEraser
     delete_bulk_import_errors: StagedFilesEraser
+    delete_footprint_photos: StagedFilesEraser
 
 
 @dataclass(frozen=True, kw_only=True)

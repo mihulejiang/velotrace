@@ -259,5 +259,6 @@ class TestPrune:
         assert [row.record_id for row in db.query(activity_models.ActivityDeletion).all()] == [recent_record]
 
     def test_the_job_is_scheduled_daily(self):
-        (job,) = activity_scheduled_jobs.recurring_jobs()
+        job, photo_sweep = activity_scheduled_jobs.recurring_jobs()
         assert job.func is activity_scheduled_jobs.prune_activity_deletions
+        assert photo_sweep.func is activity_scheduled_jobs.sweep_unreferenced_footprint_photos

@@ -1129,6 +1129,8 @@
       "activitiesFolder": "匯入活動（伺服器資料夾）"
     },
     "incomingArchiveSummary": "壓縮包匯入完成：新增 {created} 筆活動、{gears} 件裝備，略過 {duplicates} 筆重複，{failed} 個失敗。",
+    "incomingTooLarge": "「{filename}」超過 500 MB，未匯入。請只把匯出包裡的 activities 資料夾重新壓縮後再分享。",
+    "incomingUnsupported": "「{filename}」不是活動檔案（FIT、GPX、TCX）或 ZIP 壓縮檔，未匯入。",
     "job": {
       "preparing": "正在準備匯入…",
       "progress": "已匯入 {done}/{total} 個檔案（{failed} 個失敗）…",

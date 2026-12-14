@@ -2,6 +2,8 @@
  * Local API handlers for summaries (week/month/year/lifetime + daily), Eddington,
  * training load (CTL/ATL/TSB), personal records, power curve, heatmap, route previews,
  * explorer tiles, and footprint photos.
+ *
+ * Totals read only visible activities (`is_hidden = 0`): a hidden one is a duplicate import of a stored ride.
  */
 
 import type { ActivityType } from '@/features/activities/types'
@@ -141,7 +143,9 @@ export async function handleAnalyticsRoutes(
     const typeParam = search.get('type')
     const anchor = search.get('date') || todayLocalDate(profile.timezone)
     const allRows = filterByActivityType(
-      await ctx.db.query<ActivityRow>('SELECT * FROM activities ORDER BY start_time DESC'),
+      await ctx.db.query<ActivityRow>(
+        'SELECT * FROM activities WHERE is_hidden = 0 ORDER BY start_time DESC',
+      ),
       typeParam,
     )
 
@@ -275,7 +279,7 @@ export async function handleAnalyticsRoutes(
   if (method === 'GET' && path === '/activities/summaries/eddington') {
     const typeParam = search.get('type')
     const rows = filterByActivityType(
-      await ctx.db.query<ActivityRow>('SELECT * FROM activities'),
+      await ctx.db.query<ActivityRow>('SELECT * FROM activities WHERE is_hidden = 0'),
       typeParam,
     )
     const dailyTotals = new Map<string, number>()
@@ -311,7 +315,9 @@ export async function handleAnalyticsRoutes(
 
     const rows = filterByLocalDateWindow(
       filterByActivityType(
-        await ctx.db.query<ActivityRow>('SELECT * FROM activities ORDER BY start_time ASC'),
+        await ctx.db.query<ActivityRow>(
+          'SELECT * FROM activities WHERE is_hidden = 0 ORDER BY start_time ASC',
+        ),
         null,
       ),
       warmupStart,
@@ -372,7 +378,7 @@ export async function handleAnalyticsRoutes(
   // Personal records
   if (method === 'GET' && path === '/activities/summaries/personal-records') {
     const rows = filterByActivityType(
-      await ctx.db.query<ActivityRow>('SELECT * FROM activities'),
+      await ctx.db.query<ActivityRow>('SELECT * FROM activities WHERE is_hidden = 0'),
       null,
     )
     const pickBest = (
@@ -407,7 +413,10 @@ export async function handleAnalyticsRoutes(
     const startDate = search.get('start_date')
     const endDate = search.get('end_date')
     const rows = filterByLocalDateWindow(
-      filterByActivityType(await ctx.db.query<ActivityRow>('SELECT * FROM activities'), null),
+      filterByActivityType(
+        await ctx.db.query<ActivityRow>('SELECT * FROM activities WHERE is_hidden = 0'),
+        null,
+      ),
       startDate,
       endDate,
     )
@@ -475,7 +484,10 @@ export async function handleAnalyticsRoutes(
     const endDate = search.get('end_date')
     const typeParam = search.get('type')
     const rows = filterByLocalDateWindow(
-      filterByActivityType(await ctx.db.query<ActivityRow>('SELECT * FROM activities'), typeParam),
+      filterByActivityType(
+        await ctx.db.query<ActivityRow>('SELECT * FROM activities WHERE is_hidden = 0'),
+        typeParam,
+      ),
       startDate,
       endDate,
     )
@@ -674,7 +686,7 @@ export async function handleAnalyticsRoutes(
     }
 
     let rows = await ctx.db.query<ActivityRow>(
-      'SELECT * FROM activities WHERE has_gps = 1 ORDER BY start_time DESC',
+      'SELECT * FROM activities WHERE has_gps = 1 AND is_hidden = 0 ORDER BY start_time DESC',
     )
     if (typeParam) {
       rows = rows.filter((r) => r.activity_type === typeParam)

@@ -146,14 +146,27 @@ export function parseIsoDateQuery(value: unknown, fallback = ''): string {
 export function useRouteQueryReplacement(queryState: ComputedRef<LocationQueryRaw>): void {
   const router = useRouter()
   const current = useRoute()
+  const page = current.name
 
+  // Also watches the URL: a link back to the same page without the query (the nav entry of the page
+  // already open) leaves the component and its state in place, so the state is written back.
   watch(
-    queryState,
-    (query) => {
+    [queryState, () => current.query],
+    ([query]) => {
+      if (current.name !== page) return
       // Restoring the underlying page on Back must keep its search overlay open.
       const next = current.query.quickSearch === '1' ? { ...query, quickSearch: '1' } : query
+      if (sameQuery(next, current.query)) return
       void router.replace({ query: next }).catch(() => {})
     },
     { immediate: true },
+  )
+}
+
+/** Whether two queries carry the same keys and the same string values. */
+function sameQuery(a: LocationQueryRaw, b: LocationQueryRaw): boolean {
+  const keys = Object.keys(a)
+  return (
+    keys.length === Object.keys(b).length && keys.every((key) => String(a[key]) === String(b[key]))
   )
 }

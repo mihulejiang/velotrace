@@ -171,7 +171,18 @@ if [ -n "$VELOTRACE_HOST" ]; then
         esac
     fi
 
-    echo "window.env = { VELOTRACE_HOST: \"$VELOTRACE_HOST\"$VELOCUT_ENV_JS };" > "$FRONTEND_FOLDER/env.js"
+    # Optional same-origin XYZ template of an authorized community heatmap (for example served by the reverse
+    # proxy); the heatmap's layers panel offers it as a switch. Only a root-relative path is passed on.
+    COMMUNITY_HEATMAP_ENV_JS=""
+    if [ -n "${COMMUNITY_HEATMAP_PATH:-}" ]; then
+        case "$COMMUNITY_HEATMAP_PATH" in
+            //*|*[!A-Za-z0-9/._{}-]*) echo_error_log "COMMUNITY_HEATMAP_PATH must be a root-relative path such as /tiles/{z}/{x}/{y}.png; ignored" ;;
+            /*) COMMUNITY_HEATMAP_ENV_JS=", COMMUNITY_HEATMAP_PATH: \"$COMMUNITY_HEATMAP_PATH\"" ;;
+            *) echo_error_log "COMMUNITY_HEATMAP_PATH must be a root-relative path such as /tiles/{z}/{x}/{y}.png; ignored" ;;
+        esac
+    fi
+
+    echo "window.env = { VELOTRACE_HOST: \"$VELOTRACE_HOST\"$VELOCUT_ENV_JS$COMMUNITY_HEATMAP_ENV_JS };" > "$FRONTEND_FOLDER/env.js"
     echo_info_log "Runtime env.js written with VELOTRACE_HOST=$VELOTRACE_HOST${VELOCUT_ENV_JS:+ and VELOCUT_URL}"
 
     # Pin the SPA's fallback Content-Security-Policy connect-src to the exact

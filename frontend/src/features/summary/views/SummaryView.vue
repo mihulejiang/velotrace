@@ -413,16 +413,21 @@ const rangeActions = computed(() => {
           },
         ]
       : []),
-    {
-      label: fullYear ? t('film.recap.open') : t('film.recap.openRange'),
-      icon: Clapperboard,
-      to: {
-        name: 'recap-film',
-        query: fullYear
-          ? { year: String(year.value), ...type }
-          : { mode: 'range', ...dates, ...type },
-      },
-    },
+    // The lifetime view has no dates; a range recap without them would open the last 30 days.
+    ...(fullYear || dates
+      ? [
+          {
+            label: fullYear ? t('film.recap.open') : t('film.recap.openRange'),
+            icon: Clapperboard,
+            to: {
+              name: 'recap-film',
+              query: fullYear
+                ? { year: String(year.value), ...type }
+                : { mode: 'range', ...dates, ...type },
+            },
+          },
+        ]
+      : []),
   ]
 })
 

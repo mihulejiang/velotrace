@@ -1133,6 +1133,8 @@
       "activitiesFolder": "导入活动（服务器文件夹）"
     },
     "incomingArchiveSummary": "压缩包导入完成：新增 {created} 条活动、{gears} 件装备，跳过 {duplicates} 条重复，{failed} 个失败。",
+    "incomingTooLarge": "“{filename}”超过 500 MB，未导入。请只把导出包里的 activities 文件夹重新压缩后再分享。",
+    "incomingUnsupported": "“{filename}”不是活动文件（FIT、GPX、TCX）或 ZIP 压缩包，未导入。",
     "job": {
       "preparing": "正在准备导入…",
       "progress": "已导入 {done}/{total} 个文件（{failed} 个失败）…",

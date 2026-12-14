@@ -39,6 +39,7 @@ def test_installed_erasers_are_returned():
         delete_notifications=MagicMock(),
         delete_staged_files=MagicMock(),
         delete_bulk_import_errors=MagicMock(),
+        delete_footprint_photos=MagicMock(),
     )
 
     users_contributor_registry.register(erasers)

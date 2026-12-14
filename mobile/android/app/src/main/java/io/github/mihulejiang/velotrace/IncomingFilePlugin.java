@@ -51,6 +51,8 @@ public class IncomingFilePlugin extends Plugin {
     private static final Object STORE_LOCK = new Object();
     private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor();
     private static volatile WeakReference<IncomingFilePlugin> activeInstance = new WeakReference<>(null);
+    /** Files refused since the last `getPending`, reported once so the user learns why nothing was imported. */
+    private static final List<JSObject> REJECTED = new ArrayList<>();
 
     @Override
     public void load() {
@@ -122,7 +124,11 @@ public class IncomingFilePlugin extends Plugin {
                 }
             }
 
-            if (stagedCount > 0) {
+            boolean hasRejected;
+            synchronized (STORE_LOCK) {
+                hasRejected = !REJECTED.isEmpty();
+            }
+            if (stagedCount > 0 || hasRejected) {
                 IncomingFilePlugin plugin = activeInstance.get();
                 if (plugin != null) {
                     JSObject payload = new JSObject();
@@ -278,6 +284,15 @@ public class IncomingFilePlugin extends Plugin {
         }
     }
 
+    private static void recordRejection(String name, String reason) {
+        JSObject item = new JSObject();
+        item.put("name", name);
+        item.put("reason", reason);
+        synchronized (STORE_LOCK) {
+            REJECTED.add(item);
+        }
+    }
+
     private static boolean stageUri(Context context, Uri uri) {
         ContentResolver resolver = context.getContentResolver();
         File partFile = null;
@@ -299,6 +314,7 @@ public class IncomingFilePlugin extends Plugin {
             String displayName = resolveDisplayName(resolver, uri);
             String detectedExt = detectFormatExtension(headerBuf, headerLen, extractExtension(displayName));
             if (detectedExt == null) {
+                recordRejection(displayName, "unsupported");
                 return false;
             }
             String safeName = sanitizeFilename(displayName, detectedExt);
@@ -322,6 +338,7 @@ public class IncomingFilePlugin extends Plugin {
                     if (total > MAX_FILE_BYTES) {
                         out.close();
                         partFile.delete();
+                        recordRejection(displayName, "tooLarge");
                         return false;
                     }
                     out.write(chunk, 0, read);
@@ -383,8 +400,14 @@ public class IncomingFilePlugin extends Plugin {
                         }
                     }
                 }
+                JSArray rejected = new JSArray();
+                synchronized (STORE_LOCK) {
+                    for (JSObject item : REJECTED) rejected.put(item);
+                    REJECTED.clear();
+                }
                 JSObject result = new JSObject();
                 result.put("files", files);
+                result.put("rejected", rejected);
                 call.resolve(result);
             } catch (Exception e) {
                 call.reject(e.getMessage(), e);
