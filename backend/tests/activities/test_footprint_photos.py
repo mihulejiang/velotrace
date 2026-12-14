@@ -456,3 +456,49 @@ class TestDeleteUserPhotos:
         service.delete_user_photos(uuid.uuid4(), storage)
 
         storage.delete_prefix.assert_called_once()
+
+
+class TestSweepUnreferencedPhotos:
+    def test_sweeps_the_photo_area_keeping_what_a_row_names(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            service.core_blob_sweep,
+            "sweep_unreferenced_blobs",
+            lambda storage, area, referenced: calls.append((storage, area, referenced)) or 2,
+        )
+        storage = MagicMock()
+
+        assert service.sweep_unreferenced_photos(storage) == 2
+        assert calls == [(storage, "footprint_photos", service.footprint_photo_crud.referenced_keys)]
+
+    def test_referenced_keys_are_the_photo_and_thumbnail_keys_rows_name(self):
+        from sqlalchemy import insert
+        from tests._helpers.db import create_sqlite_session
+
+        import modules.activities.activity.models as activity_models
+
+        session = create_sqlite_session()
+        owner = uuid.uuid4()
+        session.execute(
+            insert(activity_models.FootprintPhoto),
+            [
+                {
+                    "id": uuid.uuid4(),
+                    "user_id": owner,
+                    "latitude": 40.0,
+                    "longitude": 116.0,
+                    "photo_path": f"{owner}/a.jpg",
+                    "thumb_path": f"{owner}/a_thumb.jpg",
+                    "source_hash": "a" * 64,
+                    "created_at": datetime(2026, 1, 1, tzinfo=UTC),
+                }
+            ],
+        )
+        session.commit()
+        keys = [f"{owner}/a.jpg", f"{owner}/a_thumb.jpg", f"{owner}/orphan.jpg"]
+
+        kept = service.footprint_photo_crud.referenced_keys(keys, session)
+
+        assert kept == {f"{owner}/a.jpg", f"{owner}/a_thumb.jpg"}
+        session.close()
+        session.bind.dispose()

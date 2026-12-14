@@ -20,6 +20,7 @@ import jasil.providers as platform_providers
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
+import core.blob_sweep as core_blob_sweep
 import core.exceptions as core_exceptions
 import core.file_uploads as core_file_uploads
 import core.logger as core_logger
@@ -322,3 +323,22 @@ def delete_user_photos(user_id: uuid.UUID, storage: platform_providers.StoragePr
         logger.warning(
             "Could not delete a user's footprint photos", exc_info=err, extra=core_logger.context(user_id=user_id)
         )
+
+
+def sweep_unreferenced_photos(storage: platform_providers.StorageProvider) -> int:
+    """Delete photo and thumbnail blobs no row names.
+
+    The reconciliation net of the photo area: an import stores the blobs before it commits the row, so a crash in
+    between, or a failed best-effort delete, leaves a blob nothing names. Blobs younger than an hour are kept, so an
+    import in progress is not swept.
+
+    Args:
+        storage: The platform storage provider.
+
+    Returns:
+        The number of blobs deleted.
+    """
+    removed = core_blob_sweep.sweep_unreferenced_blobs(storage, _AREA, footprint_photo_crud.referenced_keys)
+    if removed:
+        logger.info("Removed footprint photo blobs no row names", extra=core_logger.context(removed=removed))
+    return removed

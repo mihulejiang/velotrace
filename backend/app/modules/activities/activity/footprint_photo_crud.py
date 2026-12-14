@@ -76,18 +76,38 @@ def get_by_id(photo_id: uuid.UUID, db: Session) -> Photo | None:
 
 
 def create(db: Session, **fields: object) -> Photo:
-    """Insert a photo row from its column values.
+    """Insert a photo row from its column values, in a savepoint.
+
+    A conflict rolls back only this row, so the caller's transaction stays usable and a profile restore can skip
+    the photo and go on.
 
     Raises:
         ConflictError: When the same original was imported concurrently.
     """
     photo = Photo(**fields)
-    db.add(photo)
     try:
-        db.flush()
+        with db.begin_nested():
+            db.add(photo)
     except IntegrityError as err:
         raise core_exceptions.ConflictError("Photo already imported") from err
     return photo
+
+
+def referenced_keys(keys: list[str], db: Session) -> set[str]:
+    """Tell which of the given storage keys a photo row names, as its photo or its thumbnail.
+
+    Args:
+        keys: Keys found in the photo area.
+        db: Database session.
+
+    Returns:
+        The keys to keep.
+    """
+    rows = db.execute(
+        select(Photo.photo_path, Photo.thumb_path).where(Photo.photo_path.in_(keys) | Photo.thumb_path.in_(keys))
+    ).all()
+    named = {key for row in rows for key in row}
+    return named.intersection(keys)
 
 
 def delete_owned(photo_id: uuid.UUID, user_id: uuid.UUID, db: Session) -> None:
