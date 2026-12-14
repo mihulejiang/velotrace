@@ -86,7 +86,10 @@ def _run_start_script(tmp_path: Path, **env: str) -> tuple[int, str, str]:
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
     stub = stub_dir / "uvicorn"
-    stub.write_text('#!/bin/sh\necho "UVICORN $*"\necho "FORWARDED_ALLOW_IPS=$FORWARDED_ALLOW_IPS"\n')
+    stub.write_text(
+        '#!/bin/sh\necho "UVICORN $*"\necho "FORWARDED_ALLOW_IPS=$FORWARDED_ALLOW_IPS"\n'
+        'cat "$FRONTEND_DIR/env.js" 2>/dev/null || true\n'
+    )
     stub.chmod(0o755)
     environment = {
         "PATH": f"{stub_dir}:/usr/bin:/bin",
@@ -129,3 +132,28 @@ def test_start_honours_forwarded_headers_from_a_trusted_proxy(tmp_path: Path) ->
     assert status == 0
     assert "--proxy-headers" in out
     assert "FORWARDED_ALLOW_IPS=10.0.0.1" in out
+
+
+def _start_with_frontend(tmp_path: Path, **env: str) -> str:
+    """Start the script with a built frontend and return what it printed, the runtime ``env.js`` included."""
+    frontend = tmp_path / "dist"
+    frontend.mkdir()
+    (frontend / "index.html").write_text("<html></html>")
+    status, out, _ = _run_start_script(
+        tmp_path, VELOTRACE_HOST="https://velotrace.example.com", FRONTEND_DIR=str(frontend), **env
+    )
+    assert status == 0
+    return out
+
+
+def test_start_passes_the_community_heatmap_path_to_the_frontend(tmp_path: Path) -> None:
+    out = _start_with_frontend(tmp_path, COMMUNITY_HEATMAP_PATH="/heatmap-tiles/{z}/{x}/{y}.png")
+
+    assert 'COMMUNITY_HEATMAP_PATH: "/heatmap-tiles/{z}/{x}/{y}.png"' in out
+
+
+@pytest.mark.parametrize("path", ["https://tiles.example.com/{z}/{x}/{y}.png", "//evil.example/{z}", '/a"};alert(1)//'])
+def test_start_drops_a_community_heatmap_path_that_is_not_a_clean_local_path(tmp_path: Path, path: str) -> None:
+    out = _start_with_frontend(tmp_path, COMMUNITY_HEATMAP_PATH=path)
+
+    assert "COMMUNITY_HEATMAP_PATH" not in out
