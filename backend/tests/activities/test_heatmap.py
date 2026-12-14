@@ -108,3 +108,41 @@ def test_build_heatmap_returns_every_recorded_point_by_default(monkeypatch) -> N
 
     resampled = heatmap_service.build_heatmap(uuid.uuid4(), db=None, max_points_per_track=50)  # type: ignore[arg-type]
     assert len(resampled.tracks[0].points) <= 50
+
+
+def test_build_heatmap_reports_truncation_only_when_more_rides_match_than_the_limit(monkeypatch) -> None:
+    import uuid
+    from types import SimpleNamespace
+
+    def ride():
+        return SimpleNamespace(
+            id=uuid.uuid4(),
+            name="Ride",
+            activity_type="ride",
+            start_time=None,
+            timezone=None,
+            distance=100.0,
+            elevation_gain=None,
+            total_timer_time=None,
+            average_speed=None,
+            average_hr=None,
+            average_power=None,
+        )
+
+    matching = [ride() for _ in range(3)]
+    monkeypatch.setattr(
+        heatmap_service.activity_heatmap_crud,
+        "list_heatmap_activities",
+        lambda *_a, limit, **_k: matching[:limit],
+    )
+    monkeypatch.setattr(
+        heatmap_service.activities_contributor_registry,
+        "read_gps_waypoints",
+        lambda ids, _db: {i: [{"lat": 40.0, "lon": 116.0}, {"lat": 40.001, "lon": 116.0}] for i in ids},
+    )
+
+    exact = heatmap_service.build_heatmap(uuid.uuid4(), db=None, limit=3)  # type: ignore[arg-type]
+    over = heatmap_service.build_heatmap(uuid.uuid4(), db=None, limit=2)  # type: ignore[arg-type]
+
+    assert (exact.total_activities, exact.truncated) == (3, False)
+    assert (over.total_activities, over.truncated) == (2, True)

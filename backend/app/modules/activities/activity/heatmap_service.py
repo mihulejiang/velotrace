@@ -3,6 +3,7 @@
 import itertools
 import math
 import uuid
+from collections.abc import Iterator
 from datetime import date
 from typing import Any
 
@@ -18,6 +19,8 @@ import modules.activities.contributor_registry as activities_contributor_registr
 MIN_POINT_SPACING_M = 25.0
 #: Default maximum number of activities returned in one heatmap query.
 DEFAULT_HEATMAP_LIMIT = 500
+#: Rides whose GPS streams are read in one query, so a full heatmap never holds every stream row at once.
+_GPS_CHUNK = 100
 
 
 def _haversine_m(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -106,6 +109,17 @@ def _extract_simplified_points(
     return _resample_by_distance(valid, max_points)
 
 
+def _waypoints_in_chunks(
+    rows: list[activity_heatmap_crud.HeatmapActivityRow], db: Session
+) -> Iterator[tuple[activity_heatmap_crud.HeatmapActivityRow, list[dict[str, Any]] | None]]:
+    """Each ride with its GPS waypoints, read ``_GPS_CHUNK`` rides at a time."""
+    for offset in range(0, len(rows), _GPS_CHUNK):
+        chunk = rows[offset : offset + _GPS_CHUNK]
+        gps = activities_contributor_registry.read_gps_waypoints([row.id for row in chunk], db)
+        for row in chunk:
+            yield row, gps.get(row.id)
+
+
 def build_heatmap(
     user_id: uuid.UUID,
     db: Session,
@@ -140,15 +154,13 @@ def build_heatmap(
         end_date=end_date,
         activity_type=activity_type,
         sport=sport,
-        limit=limit,
+        # One more than the limit tells whether rides were left out.
+        limit=limit + 1,
     )
+    truncated = len(rows) > limit
+    rows = rows[:limit]
     if not rows:
         return activity_heatmap_schema.HeatmapResponse()
-
-    gps_by_activity = activities_contributor_registry.read_gps_waypoints(
-        [row.id for row in rows],
-        db,
-    )
 
     tracks: list[activity_heatmap_schema.HeatmapActivityTrack] = []
     total_distance = 0.0
@@ -156,8 +168,7 @@ def build_heatmap(
     total_duration = 0.0
     total_points = 0
 
-    for row in rows:
-        raw_waypoints = gps_by_activity.get(row.id)
+    for row, raw_waypoints in _waypoints_in_chunks(rows, db):
         if not raw_waypoints:
             continue
         points = (
@@ -196,7 +207,7 @@ def build_heatmap(
         total_elevation_gain=total_elevation_gain,
         total_duration=total_duration,
         total_points=total_points,
-        truncated=len(rows) >= limit,
+        truncated=truncated,
     )
 
 
