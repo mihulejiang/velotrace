@@ -43,6 +43,22 @@ def list_activity_streams(
 
 
 @router.get(
+    "/effort-preview",
+    response_model=activity_streams_schema.EffortPreviewResponse,
+    dependencies=[Security(auth_dependencies.check_scopes, scopes=["activities:read"])],
+)
+@core_rate_limit.limiter.limit(core_rate_limit.DEFAULT)
+def read_activity_effort_preview(
+    request: Request,
+    activity_id: activity_dependencies.ActivityId,
+    token_user_id: auth_dependencies.CurrentUserId,
+    db: core_dependencies.DbSession,
+) -> activity_streams_schema.EffortPreviewResponse:
+    """Return a downsampled power and heart-rate outline for the owner's activity card."""
+    return activity_streams_service.build_effort_preview(activity_id, token_user_id, db)
+
+
+@router.get(
     "/streams/{stream_type}",
     response_model=activity_streams_schema.ActivityStreamResponse,
     dependencies=[

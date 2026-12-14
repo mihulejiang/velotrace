@@ -369,6 +369,15 @@ describe('LocalApiEngine full SQLite DAO & API lifecycle', () => {
     expect(load.data.rides.map((r) => r.activity_id)).toEqual([originalId])
     const curve = await apiJson<{ rides_with_power: number }>(engine, '/activities/power-curve')
     expect(curve.data.rides_with_power).toBe(1)
+    const effort = await apiJson<{ power: number[]; heart_rate: number[] }>(
+      engine,
+      `/activities/${originalId}/effort-preview`,
+    )
+    expect(effort.data.power.length).toBeGreaterThan(1)
+    expect(effort.data.power.length).toBeLessThanOrEqual(96)
+    expect(new Set(effort.data.power)).toEqual(new Set([240]))
+    expect(new Set(effort.data.heart_rate)).toEqual(new Set([152]))
+    expect((await apiJson(engine, '/activities/missing/effort-preview')).status).toBe(404)
     const heatmap = await apiJson<{ total_activities: number }>(engine, '/activities/heatmap')
     expect(heatmap.data.total_activities).toBe(1)
     const explorer = await apiJson<{ rides: number }>(engine, '/activities/heatmap/explorer')

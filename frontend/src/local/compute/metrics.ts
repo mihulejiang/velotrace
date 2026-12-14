@@ -8,6 +8,7 @@
  * - `backend/app/modules/activities/activity/eddington_service.py`
  * - `backend/app/modules/activities/activity/heatmap_service.py`
  * - `backend/app/modules/activities/activity_streams/hr_zones.py`
+ * - `backend/app/modules/activities/activity_streams/service.py` (effort preview)
  * - `backend/app/modules/activities/activity_file_import/parser_utils.py`
  */
 
@@ -27,6 +28,8 @@ export const PAUSE_DETECTION_MIN_GAPS_FOR_MEDIAN = 3
 export const DEFAULT_LAP_DISTANCE_KM = 1.0
 export const EXPLORER_ZOOM = 14
 export const ROUTE_PREVIEW_MAX_POINTS = 200
+/** Points per series in an activity card's effort preview. */
+export const EFFORT_PREVIEW_POINTS = 96
 export const MIN_POINT_SPACING_M = 25.0
 export const TRAINING_FITNESS_DAYS = 42
 export const TRAINING_FATIGUE_DAYS = 7
@@ -1126,4 +1129,43 @@ export function computeHrZoneBreakdown(
     },
     zone_5: { percent: pcts[4]!, hr: `>= ${Math.trunc(z4)}`, time_seconds: times[4]! },
   }
+}
+
+/**
+ * Averages a series into at most `points` equal shares of its samples, as the backend's
+ * `downsample_series` does: shares follow sample positions, a share without a number is `null`,
+ * and fewer than two numbers give an empty outline.
+ *
+ * @param values - One reading per sample; `null` where the sample has none.
+ * @param points - The most entries to return.
+ * @returns The rounded mean of each share, oldest first.
+ */
+export function downsampleSeries(
+  values: ReadonlyArray<number | null>,
+  points: number,
+): Array<number | null> {
+  if (values.filter((value) => value !== null).length < 2) return []
+  const count = Math.min(points, values.length)
+  const shares: Array<number | null> = []
+  for (let index = 0; index < count; index += 1) {
+    const share = values
+      .slice(
+        Math.floor((index * values.length) / count),
+        Math.floor(((index + 1) * values.length) / count),
+      )
+      .filter((value): value is number => value !== null)
+    shares.push(
+      share.length ? roundHalfEven(share.reduce((a, b) => a + b, 0) / share.length) : null,
+    )
+  }
+  return shares
+}
+
+/** Python's `round`: halves go to the even neighbour, so both engines agree on every mean. */
+function roundHalfEven(value: number): number {
+  const floor = Math.floor(value)
+  const diff = value - floor
+  if (diff > 0.5) return floor + 1
+  if (diff < 0.5) return floor
+  return floor % 2 === 0 ? floor : floor + 1
 }

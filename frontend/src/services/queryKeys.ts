@@ -216,6 +216,8 @@ export const queryKeys = {
       ['activities', 'heatmap', 'photos', filters] as const,
     /** One activity's simplified route for its card map preview. */
     routePreview: (activityId: string) => ['activities', 'route-preview', activityId] as const,
+    /** One activity's power and heart-rate outline for a card without a route. */
+    effortPreview: (activityId: string) => ['activities', 'effort-preview', activityId] as const,
     /**
      * The home dashboard's infinite feed of a user's own activities. Under the
      * `list` prefix so an `all()` invalidation (e.g. after upload/delete)

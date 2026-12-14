@@ -107,3 +107,24 @@ class TestMalformedActivityId:
 
         assert client.get("/activities/1/streams", headers={"Authorization": "Bearer x"}).status_code == 422
         assert client.get("/activities/1/streams/heart_rate", headers={"Authorization": "Bearer x"}).status_code == 422
+
+
+class TestReadEffortPreview:
+    @patch("modules.activities.activity_streams.router.activity_streams_service.build_effort_preview")
+    def test_returns_the_outline(self, mock_build, mock_db):
+        from modules.activities.activity_streams.schema import EffortPreviewResponse
+
+        client = TestClient(_build_app(mock_db))
+        mock_build.return_value = EffortPreviewResponse(id=ACTIVITY_ID, power=[120, None, 180], heart_rate=[])
+
+        response = client.get(f"/activities/{ACTIVITY_ID}/effort-preview", headers={"Authorization": "Bearer x"})
+        assert response.status_code == 200
+        assert response.json() == {"id": str(ACTIVITY_ID), "power": [120, None, 180], "heart_rate": []}
+
+    @patch("modules.activities.activity_streams.router.activity_streams_service.build_effort_preview")
+    def test_someone_elses_activity_is_404(self, mock_build, mock_db):
+        client = TestClient(_build_app(mock_db))
+        mock_build.side_effect = core_exceptions.NotFoundError("Activity not found")
+
+        response = client.get(f"/activities/{ACTIVITY_ID}/effort-preview", headers={"Authorization": "Bearer x"})
+        assert response.status_code == 404

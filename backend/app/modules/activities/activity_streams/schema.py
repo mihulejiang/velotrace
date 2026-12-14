@@ -282,3 +282,17 @@ ActivityStreamsPage = core_pagination.Page[ActivityStreamsRead]
 
 #: The page a client reads: each stream typed by its ``stream_type``.
 ActivityStreamResponsePage = core_pagination.Page[ActivityStreamResponse]
+
+
+class EffortPreviewResponse(BaseModel):
+    """A light power and heart-rate outline for an activity card without a route to draw.
+
+    Attributes:
+        id: Activity identifier.
+        power: Mean watts of each equal share of the samples, oldest first; empty without a power stream.
+        heart_rate: Mean beats per minute of each equal share of the samples; empty without a heart-rate stream.
+    """
+
+    id: uuid.UUID = Field(..., description="Activity identifier")
+    power: list[int | None] = Field(default_factory=list, description="Downsampled power in watts")
+    heart_rate: list[int | None] = Field(default_factory=list, description="Downsampled heart rate in bpm")

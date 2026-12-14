@@ -1,12 +1,15 @@
 /**
  * Local API handlers for activity ingestion (`POST /activities/upload`), jobs (`GET /jobs/{id}`),
- * feed/list/search/detail/streams/laps/power-curve/download/edit/delete/bulk-edit, and media.
+ * feed/list/search/detail/streams/effort-preview/laps/power-curve/download/edit/delete/bulk-edit,
+ * and media.
  */
 
 import type { ActivityType } from '@/features/activities/types'
 
 import {
   computeHrZoneBreakdown,
+  downsampleSeries,
+  EFFORT_PREVIEW_POINTS,
   PRODUCT_ACTIVITY_TYPES,
   RUNNING_CADENCE_TYPES,
   toLocalDateString,
@@ -1060,6 +1063,22 @@ export async function handleActivityRoutes(
       }
     }
     return jsonResponse(buildPage(items, 1, 200))
+  }
+
+  // Power and heart-rate outline for an owner's card without a route to draw.
+  const effortMatch = /^\/activities\/([^/]+)\/effort-preview$/.exec(path)
+  if (method === 'GET' && effortMatch) {
+    const id = decodeURIComponent(effortMatch[1]!)
+    const row = await ctx.db.queryOne<ActivityRow>('SELECT id FROM activities WHERE id = ?', [id])
+    if (!row) return problemResponse(404, 'not-found', 'Activity not found')
+    const bundle = await ctx.db.readActivityStreams(id)
+    const readings = (wps: ReadonlyArray<Record<string, unknown>> | undefined, key: string) =>
+      (wps ?? []).map((wp) => (typeof wp[key] === 'number' ? (wp[key] as number) : null))
+    return jsonResponse({
+      id,
+      power: downsampleSeries(readings(bundle?.power, 'power'), EFFORT_PREVIEW_POINTS),
+      heart_rate: downsampleSeries(readings(bundle?.heart_rate, 'hr'), EFFORT_PREVIEW_POINTS),
+    })
   }
 
   const lapsMatch = /^(?:\/public)?\/activities\/([^/]+)\/laps$/.exec(path)
