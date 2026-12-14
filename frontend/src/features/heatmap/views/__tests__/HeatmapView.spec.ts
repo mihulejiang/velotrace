@@ -803,6 +803,14 @@ describe('map gestures', () => {
     }
   })
 
+  it('offers a community preset served on this machine', async () => {
+    const url = 'http://127.0.0.1:4269/rides/{z}/{x}/{y}.png'
+    vi.stubGlobal('env', { COMMUNITY_HEATMAP_PATH: url })
+    data.value = rides
+    await open('')
+    expect(wrapper!.getComponent({ name: 'HeatmapLayers' }).props('presetUrl')).toBe(url)
+  })
+
   it.each([
     '//tiles.example.org/{z}/{x}/{y}',
     'https://tiles.example.org/{z}/{x}/{y}',

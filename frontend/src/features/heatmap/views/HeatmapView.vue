@@ -207,9 +207,13 @@ let terrainActive = false
 // The tile address stays out of shared route state and ride history.
 const overlayId = 'community-heatmap'
 const presetPath = window.env?.COMMUNITY_HEATMAP_PATH
+// Same origin, or a tile server on this machine (desktop app): a preset never sends ride areas to a remote host.
+const presetTemplate = typeof presetPath === 'string' ? overlayTemplate(presetPath) : null
 const presetUrl =
-  typeof presetPath === 'string' && presetPath.startsWith('/')
-    ? (overlayTemplate(presetPath) ?? '')
+  presetTemplate &&
+  (presetTemplate.startsWith(location.origin + '/') ||
+    ['localhost', '127.0.0.1', '[::1]'].includes(new URL(presetTemplate).hostname))
+    ? presetTemplate
     : ''
 const overlayUrl = ref(presetUrl && getStorageItem(overlayId) === true ? presetUrl : '')
 const overlayOpacity = ref(0.6)

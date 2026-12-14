@@ -12,6 +12,10 @@ Source run (after a frontend build with ``VELOTRACE_DESKTOP=1``; PostgreSQL and 
 Data directory, in order: ``VELOTRACE_DATA_DIR``; ``data_dir`` in ``<app data>/VeloTrace/launcher.json``;
 ``<app data>/VeloTrace`` (``~/Library/Application Support`` on macOS, ``%LOCALAPPDATA%`` on Windows). It holds
 ``pgdata/`` (the database), ``data/`` (activity files and media), ``logs/``, ``backups/`` and ``secrets.json``.
+
+``community_heatmap_url`` in the same ``launcher.json`` (an XYZ template on loopback, such as
+``http://127.0.0.1:4269/rides/{z}/{x}/{y}.png``) becomes the community heatmap preset; ``COMMUNITY_HEATMAP_PATH`` in
+the environment wins.
 """
 
 from __future__ import annotations
@@ -66,16 +70,21 @@ def platform_data_root() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
 
 
+def launcher_setting(key: str) -> str | None:
+    """Read one string from ``<app data>/VeloTrace/launcher.json``, or ``None`` when absent or unreadable."""
+    try:
+        value = json.loads((platform_data_root() / "VeloTrace" / "launcher.json").read_text(encoding="utf-8")).get(key)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return (str(value).strip() or None) if value else None
+
+
 def resolve_data_dir() -> Path:
     env = (os.environ.get("VELOTRACE_DATA_DIR") or "").strip()
     if env:
         return Path(env).expanduser().resolve()
-    settings_dir = platform_data_root() / "VeloTrace"
-    try:
-        configured = json.loads((settings_dir / "launcher.json").read_text(encoding="utf-8")).get("data_dir")
-    except (OSError, ValueError, AttributeError):
-        configured = None
-    return Path(str(configured)).expanduser().resolve() if configured else settings_dir.resolve()
+    configured = launcher_setting("data_dir")
+    return Path(configured).expanduser().resolve() if configured else (platform_data_root() / "VeloTrace").resolve()
 
 
 def app_version() -> str:
@@ -751,6 +760,9 @@ def main(argv: list[str] | None = None) -> int:
                 "LOGS_DIR": str(log_dir),
             }
         )
+        community_heatmap = launcher_setting("community_heatmap_url")
+        if community_heatmap:
+            os.environ.setdefault("COMMUNITY_HEATMAP_PATH", community_heatmap)
         configure_libmagic()
         os.chdir(BACKEND_APP)  # alembic.ini and migrations resolve relative to the backend folder
 

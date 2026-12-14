@@ -361,6 +361,9 @@ _TIERED_ENDPOINTS = [
         activity_streams_router.read_activity_stream, core_rate_limit.EXPENSIVE_READ, id="activity-stream-read"
     ),
     pytest.param(
+        activity_streams_router.read_activity_effort_preview, core_rate_limit.DEFAULT, id="activity-effort-preview"
+    ),
+    pytest.param(
         activity_streams_public_router.list_public_activity_streams,
         core_rate_limit.EXPENSIVE_PUBLIC_READ,
         id="public-activity-streams-list",

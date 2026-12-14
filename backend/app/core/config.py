@@ -172,6 +172,10 @@ class Settings(BaseSettings):
     # bridge API from the browser, so the origin is added to the HTML ``connect-src``. Reduced to scheme://host[:port];
     # a value that is not an http(s) URL is ignored at startup with a warning.
     VELOCUT_URL: str | None = None
+    # Desktop build only: the community heatmap preset served in ``/env.js`` (Docker writes its own from start.sh). A
+    # root-relative path or a loopback XYZ template such as ``http://127.0.0.1:4269/rides/{z}/{x}/{y}.png``; the SPA
+    # ignores anything else, so no ride area is sent to a remote host without the user typing its address.
+    COMMUNITY_HEATMAP_PATH: str | None = None
     # Desktop build (set by the desktop launcher, never in Docker): the server listens on loopback only for one local
     # user. It finds VeloCut through the shared instance registry instead of VELOCUT_URL, lets the SPA reach any
     # loopback port in ``connect-src``, signs the only active account in without a password when
