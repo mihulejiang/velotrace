@@ -24,11 +24,14 @@ import modules.activities.activity.query as activity_query
 import modules.activities.activity.summary_schema as activity_summary_schema
 
 
-def _apply_activity_type_filter[*Ts](
+def _apply_summary_filters[*Ts](
     stmt: Select[*Ts],
     activity_type: activity_constants.ActivityType | None,
 ) -> Select[*Ts]:
-    """Apply the activity type filter to a statement.
+    """Keep the activities a summary counts: visible ones of the asked type.
+
+    A hidden activity is a duplicate import waiting for review (or one the owner hid), so it is left out of
+    every total rather than counted twice.
 
     Args:
         stmt: SQLAlchemy select statement.
@@ -38,9 +41,12 @@ def _apply_activity_type_filter[*Ts](
     Returns:
         The filtered statement.
     """
+    visible = activity_models.Activity.is_hidden.is_(False)
     if activity_type is None:
-        return stmt.where(activity_models.Activity.activity_type.in_(activity_constants.PRODUCT_ACTIVITY_TYPE_IDS))
-    return stmt.where(activity_models.Activity.activity_type == activity_type.stored)
+        return stmt.where(
+            visible, activity_models.Activity.activity_type.in_(activity_constants.PRODUCT_ACTIVITY_TYPE_IDS)
+        )
+    return stmt.where(visible, activity_models.Activity.activity_type == activity_type.stored)
 
 
 def _get_type_breakdown(
@@ -79,7 +85,7 @@ def _get_type_breakdown(
     if not is_unbounded:
         stmt = stmt.where(*activity_query.local_date_range_conditions(start_date, end_date, end_exclusive=True))
 
-    stmt = _apply_activity_type_filter(stmt, activity_type)
+    stmt = _apply_summary_filters(stmt, activity_type)
 
     stmt = stmt.group_by(activity_models.Activity.activity_type).order_by(
         func.count(activity_models.Activity.id).desc(),
@@ -149,7 +155,7 @@ def get_weekly_summary(
         *activity_query.local_date_range_conditions(start_of_week, end_of_week, end_exclusive=True),
     )
 
-    stmt = _apply_activity_type_filter(stmt, activity_type)
+    stmt = _apply_summary_filters(stmt, activity_type)
 
     stmt = stmt.group_by(iso_dow).order_by(iso_dow)
 
@@ -242,7 +248,7 @@ def get_monthly_summary(
         *activity_query.local_date_range_conditions(start_of_month, end_of_month, end_exclusive=True),
     )
 
-    stmt = _apply_activity_type_filter(stmt, activity_type)
+    stmt = _apply_summary_filters(stmt, activity_type)
 
     stmt = stmt.group_by(week_expr).order_by(week_expr)
 
@@ -294,7 +300,7 @@ def get_daily_distances(
     stmt = select(func.coalesce(func.sum(activity_models.Activity.distance), 0).label("distance")).where(
         activity_models.Activity.user_id == user_id
     )
-    stmt = _apply_activity_type_filter(stmt, activity_type).group_by(day_expr)
+    stmt = _apply_summary_filters(stmt, activity_type).group_by(day_expr)
     return [float(row.distance) for row in db.execute(stmt).all()]
 
 
@@ -334,7 +340,7 @@ def _get_daily_breakdown(
         *activity_query.local_date_range_conditions(start_date, end_date, end_exclusive=True),
     )
 
-    stmt = _apply_activity_type_filter(stmt, activity_type)
+    stmt = _apply_summary_filters(stmt, activity_type)
     stmt = stmt.group_by(day_expr).order_by(day_expr.asc())
 
     rows = db.execute(stmt).all()
@@ -393,7 +399,7 @@ def get_yearly_summary(
         *activity_query.local_date_range_conditions(start_of_year, end_of_year, end_exclusive=True),
     )
 
-    stmt = _apply_activity_type_filter(stmt, activity_type)
+    stmt = _apply_summary_filters(stmt, activity_type)
 
     stmt = stmt.group_by(month_expr).order_by(month_expr)
 
@@ -479,7 +485,7 @@ def get_lifetime_summary(
         func.count(activity_models.Activity.id).label("activity_count"),
     ).where(activity_models.Activity.user_id == user_id)
 
-    metrics_stmt = _apply_activity_type_filter(metrics_stmt, activity_type)
+    metrics_stmt = _apply_summary_filters(metrics_stmt, activity_type)
 
     totals = db.execute(metrics_stmt).one_or_none()
 
@@ -500,7 +506,7 @@ def get_lifetime_summary(
         func.count(activity_models.Activity.id).label("activity_count"),
     ).where(activity_models.Activity.user_id == user_id)
 
-    yearly_stmt = _apply_activity_type_filter(yearly_stmt, activity_type)
+    yearly_stmt = _apply_summary_filters(yearly_stmt, activity_type)
 
     yearly_stmt = yearly_stmt.group_by(year_expr).order_by(year_expr.desc())
 

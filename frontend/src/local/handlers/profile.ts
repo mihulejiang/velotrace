@@ -190,7 +190,7 @@ export async function computeActivityStatsForRange(
     calories: number | null
     local_date: string
   }>(
-    'SELECT activity_type, distance, total_timer_time, calories, local_date FROM activities WHERE local_date >= ? AND local_date < ?',
+    'SELECT activity_type, distance, total_timer_time, calories, local_date FROM activities WHERE is_hidden = 0 AND local_date >= ? AND local_date < ?',
     [startDate, endDateExclusive],
   )
   const stats = emptyActivityStats()

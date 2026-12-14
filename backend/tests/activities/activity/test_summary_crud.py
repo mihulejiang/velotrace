@@ -412,7 +412,7 @@ class TestApplyActivityTypeFilter:
         import modules.activities.activity.summary_crud as crud
 
         stmt = MagicMock()
-        assert crud._apply_activity_type_filter(stmt, None) is stmt.where.return_value
+        assert crud._apply_summary_filters(stmt, None) is stmt.where.return_value
         stmt.where.assert_called_once()
 
     def test_yearly_summary_counts_only_rides_unless_a_type_is_asked(self, sqlite_session):
@@ -463,7 +463,7 @@ class TestApplyActivityTypeFilter:
         import modules.activities.activity.summary_crud as crud
 
         stmt = MagicMock()
-        assert crud._apply_activity_type_filter(stmt, ActivityType.RUN) is stmt.where.return_value
+        assert crud._apply_summary_filters(stmt, ActivityType.RUN) is stmt.where.return_value
         stmt.where.assert_called_once()
 
 

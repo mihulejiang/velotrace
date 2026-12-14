@@ -22,7 +22,10 @@ _TrainingRow = Row[uuid.UUID, str | None, date, Decimal, int, int | None, int | 
 
 
 def _training_select(user_id: uuid.UUID) -> _TrainingSelect:
-    """The training columns of a user's rides, with each ride's local start date."""
+    """The training columns of a user's visible rides, with each ride's local start date.
+
+    A hidden ride is a duplicate import waiting for review, so it would count the same ride's load twice.
+    """
     local_date: ColumnElement[date] = func.date(activity_query.local_start_time_expression())
     return select(
         _Activity.id,
@@ -35,6 +38,7 @@ def _training_select(user_id: uuid.UUID) -> _TrainingSelect:
         _Activity.average_hr,
     ).where(
         _Activity.user_id == user_id,
+        _Activity.is_hidden.is_(False),
         _Activity.activity_type.in_(activity_constants.PRODUCT_ACTIVITY_TYPE_IDS),
     )
 
