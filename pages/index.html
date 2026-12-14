@@ -1,13 +1,23 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VeloTrace · 自托管的个人骑行平台</title>
-  <meta name="description" content="VeloTrace：同步 Strava / Garmin，上传 GPX / FIT / TCX，用热力图、3D 回放和训练负荷看自己的每一次骑行。提供网页版（Docker 自托管）与桌面版（macOS / Windows）。">
+  <title>VeloTrace · Turn your rides into cinematic stories</title>
+  <meta name="description" content="VeloTrace turns your GPX, FIT and Strava rides into heatmaps, 3D replays, same-route races and year-in-review films. Desktop app for macOS and Windows, or self-host with Docker. Your data stays on your own machine.">
+  <script>
+    // A Chinese browser starts on the Chinese page unless the visitor has picked a language.
+    try {
+      const picked = localStorage.getItem('site-lang')
+      if (picked === 'zh' || (!picked && navigator.language.startsWith('zh'))) location.replace('zh/')
+    } catch { /* Without storage, stay on this page. */ }
+  </script>
+  <link rel="alternate" hreflang="en" href="https://mihulejiang.github.io/velotrace/">
+  <link rel="alternate" hreflang="zh" href="https://mihulejiang.github.io/velotrace/zh/">
   <link rel="icon" href="assets/favicon.ico" sizes="any">
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
   <script defer src="assets/downloads.js"></script>
+  <script defer src="assets/lang.js"></script>
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
@@ -15,97 +25,100 @@
     <div class="wrap top-row">
       <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="28" height="28">VeloTrace</a>
       <nav>
-        <a href="demo/">在线演示</a>
-        <a href="#download">下载</a>
-        <a href="#docker">Docker 部署</a>
-        <a href="https://github.com/mihulejiang/velotrace">源代码</a>
+        <a href="demo/">Live demo</a>
+        <a href="#download">Download</a>
+        <a href="#docker">Docker</a>
+        <a href="https://github.com/mihulejiang/velotrace">Source</a>
+        <a href="zh/" data-lang="zh" lang="zh-CN">中文</a>
       </nav>
     </div>
   </header>
 
   <main>
     <section class="hero wrap">
-      <h1>自托管的个人骑行平台</h1>
-      <p class="lead">同步 Strava / Garmin Connect，上传 GPX / FIT / TCX，用热力图、3D 回放和训练负荷看自己的每一次骑行，再把骑行做成海报和影片。数据只在你自己的电脑或服务器上。</p>
+      <h1>Turn your rides into cinematic stories</h1>
+      <p class="lead">Bring in GPX, FIT or TCX files, your Strava export archive, or sync Strava and Garmin Connect. See every ride as a heatmap, a 3D replay and a training load curve, then make posters, same-route races and year-in-review films. Your data stays on your own computer or server.</p>
       <div class="actions">
-        <a class="btn primary" href="demo/">进入在线演示</a>
-        <a class="btn" href="#download">下载桌面版</a>
+        <a class="btn primary" href="demo/#/film/recap?year=2026">Watch a sample ride</a>
+        <a class="btn" href="demo/">Explore the live demo</a>
+        <a class="btn" href="#download">Download the desktop app</a>
       </div>
-      <p class="hint">在线演示是网页版的真实界面，数据为合成示例，只读。</p>
+      <p class="hint">The live demo is the real web interface with synthetic, read-only sample data. Also try a <a href="demo/#/activity/1fc4c1eb-cacf-4edc-8fe9-196cb1b69e6a/compare?with=6fcae4c8-0232-4fd0-b5a9-ad36e572df21">same-route race</a>.</p>
     </section>
 
     <section class="wrap">
-      <h2>两种用法</h2>
+      <h2>Two ways to run it</h2>
       <div class="cards two">
         <article class="card">
-          <h3>网页版</h3>
-          <p>用 Docker 部署在服务器或 NAS 上，手机、平板和电脑的浏览器都能访问，可多人使用。</p>
+          <h3>Web app</h3>
+          <p>Deploy with Docker on a server or NAS and open it from any browser on your phone, tablet or computer. Supports several users.</p>
           <ul>
-            <li>镜像 <code>ghcr.io/mihulejiang/velotrace</code></li>
-            <li>支持 Strava / Garmin 自动同步</li>
+            <li>Image <code>ghcr.io/mihulejiang/velotrace</code></li>
+            <li>Automatic Strava and Garmin sync</li>
           </ul>
-          <a class="more" href="#docker">部署步骤 →</a>
+          <a class="more" href="#docker">Deployment steps →</a>
         </article>
         <article class="card">
-          <h3>桌面版</h3>
-          <p>macOS / Windows 安装包，自带数据库和后端，装好即用，不需要 Docker；只在本机监听，数据全部留在这台电脑。</p>
+          <h3>Desktop app</h3>
+          <p>Installers for macOS and Windows with the database and backend built in. No Docker needed; it only listens on this computer and keeps all data there.</p>
           <ul>
-            <li>macOS 14 及以上（Apple 芯片）</li>
-            <li>Windows 10 / 11 x64（尚未实测）</li>
+            <li>macOS 14 or later (Apple silicon)</li>
+            <li>Windows 10 / 11 x64 (not yet tested)</li>
           </ul>
-          <a class="more" href="#download">下载安装包 →</a>
+          <a class="more" href="#download">Download installers →</a>
         </article>
       </div>
     </section>
 
     <section class="wrap">
-      <h2>界面一览</h2>
+      <h2>A look inside</h2>
       <div class="shots">
-        <figure class="shot"><img src="assets/home.jpg" alt="首页：按月分组的轨迹墙、本周与本月对比、年度概览与目标" loading="lazy"><figcaption>首页：轨迹墙、本周 / 本月对比、年度概览与目标</figcaption></figure>
-        <figure class="shot"><img src="assets/training.jpg" alt="训练：训练负荷曲线（体能、疲劳、状态）与每次骑行的强度" loading="lazy"><figcaption>训练：体能 / 疲劳 / 状态曲线与每次骑行的强度</figcaption></figure>
+        <figure class="shot"><img src="assets/home.jpg" alt="Home: a wall of ride tracks grouped by month, this week and month compared, the year at a glance and goals" loading="lazy"><figcaption>Home: ride wall, this week / month compared, year overview and goals</figcaption></figure>
+        <figure class="shot"><img src="assets/training.jpg" alt="Training: fitness, fatigue and form curves and the intensity of each ride" loading="lazy"><figcaption>Training: fitness / fatigue / form curves and the intensity of each ride</figcaption></figure>
       </div>
-      <p class="center"><a class="btn primary" href="demo/">在线体验全部页面</a></p>
+      <p class="hint">Screenshots show the Chinese interface; the app also runs in English and many other languages.</p>
+      <p class="center"><a class="btn primary" href="demo/">Try every page in the live demo</a></p>
     </section>
 
     <section class="wrap">
-      <h2>主要功能</h2>
+      <h2>Features</h2>
       <div class="cards three">
-        <article class="card"><h3>热力图</h3><p>足迹点、发光轨迹、3D 轨迹三种模式；时间轴回放；探索格与最大正方形。</p></article>
-        <article class="card"><h3>活动详情</h3><p>地图、海拔剖面与速度 / 心率 / 功率 / 踏频 / 坡度三向联动；2D / 3D 地形与路线回放。</p></article>
-        <article class="card"><h3>统计</h3><p>周 / 月 / 年 / 累计视图，里程走势、年度日历、Eddington 数。</p></article>
-        <article class="card"><h3>训练</h3><p>训练负荷（CTL / ATL / TSB）、功率曲线与个人纪录。</p></article>
-        <article class="card"><h3>海报与影片</h3><p>骑行海报与组图；骑行实况、同路线对比、年度回顾影片，在浏览器内导出 MP4。</p></article>
-        <article class="card"><h3>与 VeloCut 互通</h3><p>一键把骑行数据交给 <a href="https://mihulejiang.github.io/velocut/">VeloCut</a> 剪 vlog，VeloCut 的高光片段直接进骑行实况。</p></article>
+        <article class="card"><h3>Heatmap</h3><p>Footprint dots, glowing lines and 3D tracks; timeline playback; explorer tiles and max square.</p></article>
+        <article class="card"><h3>Ride details</h3><p>Map, elevation profile and speed / heart rate / power / cadence / grade linked together; 2D / 3D terrain and route replay.</p></article>
+        <article class="card"><h3>Stats</h3><p>Week / month / year / all-time views, distance trends, a yearly calendar and your Eddington number.</p></article>
+        <article class="card"><h3>Training</h3><p>Training load (CTL / ATL / TSB), power curve and personal records.</p></article>
+        <article class="card"><h3>Posters and films</h3><p>Ride posters and share sets; ride replay, same-route race and year-in-review films, exported to MP4 right in the browser.</p></article>
+        <article class="card"><h3>Works with VeloCut</h3><p>Hand a ride's data to <a href="https://mihulejiang.github.io/velocut/">VeloCut</a> to edit a vlog, and drop VeloCut's highlight clips straight into the ride replay.</p></article>
       </div>
     </section>
 
     <section class="wrap" id="download">
-      <h2>下载桌面版</h2>
+      <h2>Download the desktop app</h2>
       <div class="cards two">
         <article class="card">
           <h3>macOS</h3>
-          <p>macOS 14 及以上，Apple 芯片。</p>
-          <a class="btn primary" data-installer="-macos-arm64.dmg" data-label="下载 .dmg" href="https://github.com/mihulejiang/velotrace/releases/latest">在发布页选择 .dmg</a>
-          <p class="note">安装包采用本地签名，尚未经过 Apple 公证。拖进「应用程序」后打开，被拦截时到「系统设置 → 隐私与安全性」点「仍要打开」。</p>
+          <p>macOS 14 or later, Apple silicon.</p>
+          <a class="btn primary" data-installer="-macos-arm64.dmg" data-label="Download .dmg" href="https://github.com/mihulejiang/velotrace/releases/latest">Get the .dmg from Releases</a>
+          <p class="note">The app is signed locally and not yet notarized by Apple. Drag it into Applications and open it; if macOS blocks it, go to System Settings → Privacy &amp; Security and click “Open Anyway”.</p>
         </article>
         <article class="card">
-          <h3>Windows <span class="tag">未实测</span></h3>
-          <p>Windows 10 / 11，x64。</p>
-          <a class="btn" data-installer="-windows-x64-setup.exe" data-label="下载 .exe" href="https://github.com/mihulejiang/velotrace/releases/latest">在发布页选择 .exe</a>
-          <p class="note">SmartScreen 提示时点「更多信息 → 仍要运行」。安装不需要管理员权限。</p>
+          <h3>Windows <span class="tag">Untested</span></h3>
+          <p>Windows 10 / 11, x64.</p>
+          <a class="btn" data-installer="-windows-x64-setup.exe" data-label="Download .exe" href="https://github.com/mihulejiang/velotrace/releases/latest">Get the .exe from Releases</a>
+          <p class="note">If SmartScreen warns you, click “More info → Run anyway”. No administrator rights are needed.</p>
         </article>
       </div>
-      <p class="hint">首次启动会创建本机账号并自动登录；如需手动设置，窗口会打开初始化向导。数据目录：macOS <code>~/Library/Application Support/VeloTrace</code>，Windows <code>%LOCALAPPDATA%\VeloTrace</code>。全部版本见 <a href="https://github.com/mihulejiang/velotrace/releases">Releases</a>。</p>
+      <p class="hint">The first launch creates a local account and signs you in; if you prefer to set it up yourself, a setup wizard opens. Data folder: macOS <code>~/Library/Application Support/VeloTrace</code>, Windows <code>%LOCALAPPDATA%\VeloTrace</code>. All versions are on <a href="https://github.com/mihulejiang/velotrace/releases">Releases</a>.</p>
     </section>
 
     <section class="wrap" id="docker">
-      <h2>Docker 部署（网页版）</h2>
+      <h2>Deploy with Docker (web app)</h2>
       <ol class="steps">
-        <li>下载仓库里的 <code>docker-compose.yml.example</code> 和 <code>.env.example</code>，分别存为 <code>docker-compose.yml</code> 和 <code>.env</code>，按需修改数据库密码、密钥与访问地址。</li>
-        <li>启动：<pre><code>docker compose up -d</code></pre></li>
-        <li>打开 <code>http://localhost:8080</code>，按初始化向导创建管理员账号。</li>
+        <li>Download <code>docker-compose.yml.example</code> and <code>.env.example</code> from the repository, save them as <code>docker-compose.yml</code> and <code>.env</code>, and set the database password, secrets and public address.</li>
+        <li>Start it: <pre><code>docker compose up -d</code></pre></li>
+        <li>Open <code>http://localhost:8080</code> and create the admin account in the setup wizard.</li>
       </ol>
-      <p class="hint">接入 Strava：在 Strava API 设置里创建应用，再到 VeloTrace「设置 → 集成 → Strava」填入 Client ID 与 Client Secret。</p>
+      <p class="hint">To connect Strava, create an app in your Strava API settings, then enter its Client ID and Client Secret under Settings → Integrations → Strava in VeloTrace. Importing a Strava export archive needs no API setup.</p>
     </section>
   </main>
 
