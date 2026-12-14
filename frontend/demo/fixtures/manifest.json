@@ -521,6 +521,11 @@
 "f": "ce64757063470b04",
 "s": 200
 },
+"GET /api/v1/activities/power-curve?start_date=2025-12-05": {
+"ct": "application/json",
+"f": "742243bb7e3747a8",
+"s": 200
+},
 "GET /api/v1/activities/power-curve?start_date=2026-09-06": {
 "ct": "application/json",
 "f": "4c5bff1a418bc485",
@@ -529,6 +534,16 @@
 "GET /api/v1/activities/summaries/personal-records": {
 "ct": "application/json",
 "f": "f749e52b97b873eb",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2025-12-05&end_date=2026-12-04": {
+"ct": "application/json",
+"f": "4cfa1ca62c755ce6",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-06-08&end_date=2026-12-04": {
+"ct": "application/json",
+"f": "d15dbed021229b46",
 "s": 200
 },
 "GET /api/v1/activities/summaries/training-load?start_date=2026-08-08&end_date=2026-08-10": {
@@ -549,6 +564,11 @@
 "GET /api/v1/activities/summaries/training-load?start_date=2026-09-06": {
 "ct": "application/json",
 "f": "c4d7f3ba2f4232e1",
+"s": 200
+},
+"GET /api/v1/activities/summaries/training-load?start_date=2026-09-06&end_date=2026-12-04": {
+"ct": "application/json",
+"f": "ee2bb748c8b33e73",
 "s": 200
 },
 "GET /api/v1/activities/summaries/training-load?start_date=2026-09-08&end_date=2026-09-10": {
