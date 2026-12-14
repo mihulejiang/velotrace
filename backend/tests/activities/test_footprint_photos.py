@@ -4,7 +4,9 @@ import io
 import json
 import uuid
 from datetime import UTC, datetime
+from unittest.mock import MagicMock
 
+import jasil.providers as platform_providers
 import pytest
 from PIL import Image
 
@@ -436,3 +438,21 @@ class TestFootprintPhotoProfileTransfer:
         assert rebuilt_thumb is not None
         with Image.open(io.BytesIO(rebuilt_thumb)) as thumb_img:
             assert max(thumb_img.size) == 320
+
+
+class TestDeleteUserPhotos:
+    def test_deletes_only_that_users_prefix(self):
+        storage = MagicMock()
+        user_id = uuid.uuid4()
+
+        service.delete_user_photos(user_id, storage)
+
+        storage.delete_prefix.assert_called_once_with("footprint_photos", f"{user_id}/")
+
+    def test_a_storage_failure_is_logged_not_raised(self):
+        storage = MagicMock()
+        storage.delete_prefix.side_effect = platform_providers.StorageBackendUnavailableError("down")
+
+        service.delete_user_photos(uuid.uuid4(), storage)
+
+        storage.delete_prefix.assert_called_once()

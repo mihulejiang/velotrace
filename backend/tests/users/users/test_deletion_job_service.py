@@ -300,6 +300,7 @@ class TestRunDeletion:
         users_crud.delete_user.assert_called_once()
         erasers.delete_staged_files.assert_called_once_with(_U1, storage)
         erasers.delete_bulk_import_errors.assert_called_once_with(_U1, storage)
+        erasers.delete_footprint_photos.assert_called_once_with(_U1, storage)
         erasers.delete_notifications.assert_called_once_with(_U1, session_local.return_value.__enter__.return_value)
         assert states.get(_U1, _Kind).status == _Status.SUCCEEDED
         # Every batch, the cleared photo reference and the row commit in a transaction of their own.
@@ -454,6 +455,7 @@ class TestRunDeletionInPasses:
         photos.delete_photo_files.assert_not_called()
         erasers.delete_staged_files.assert_not_called()
         erasers.delete_bulk_import_errors.assert_not_called()
+        erasers.delete_footprint_photos.assert_not_called()
         # Still the same deletion: running, with its claim held.
         assert states.get(_U1, _Kind).status == _Status.RUNNING
         with pytest.raises(core_exceptions.JobAlreadyRunningError):

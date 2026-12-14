@@ -331,6 +331,7 @@ def run_deletion(
 
     users_contributor_registry.erasers().delete_staged_files(user_id, storage)
     users_contributor_registry.erasers().delete_bulk_import_errors(user_id, storage)
+    users_contributor_registry.erasers().delete_footprint_photos(user_id, storage)
     states.set_status(user_id, _Kind.ACCOUNT, _Status.SUCCEEDED, job_id=job_id)
     logger.info("User deleted", extra=core_logger.context(user_id=user_id, activities=activities))
     return False

@@ -304,3 +304,21 @@ def delete_photo(
     db.commit()
     logger.info("Deleted a footprint photo", extra=core_logger.context(user_id=user_id, photo_id=photo_id))
     _delete_quietly(storage, *keys)
+
+
+def delete_user_photos(user_id: uuid.UUID, storage: platform_providers.StorageProvider) -> None:
+    """Delete every photo and thumbnail blob a user stored.
+
+    Runs after the account deletion is committed (the rows go with the user), so an unavailable storage
+    backend is logged rather than raised.
+
+    Args:
+        user_id: The user whose photo blobs to remove.
+        storage: The platform storage provider.
+    """
+    try:
+        storage.delete_prefix(_AREA, f"{user_id}/")
+    except platform_providers.StorageBackendUnavailableError as err:
+        logger.warning(
+            "Could not delete a user's footprint photos", exc_info=err, extra=core_logger.context(user_id=user_id)
+        )
