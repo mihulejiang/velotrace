@@ -241,7 +241,7 @@ export async function handleProfileAndAuthRoutes(
     return jsonResponse({ ticket: 'local-mobile-idle' })
   }
   if (method === 'GET' && (path === '/about/version' || path === '/version')) {
-    return jsonResponse({ version: '1.0.1' })
+    return jsonResponse({ version: '1.0.0' })
   }
 
   // Profile read & update
