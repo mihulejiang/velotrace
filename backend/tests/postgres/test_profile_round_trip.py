@@ -628,6 +628,9 @@ def test_an_archive_written_by_a_uuid_era_release_still_imports(pg_factory, stor
     imported = _import(pg_factory, storage, user_id, _archive_of(document))
 
     exported = document["counts.json"]["json"][0]
+    # Sections added after that release (footprint photos) are absent from the archive and restore nothing.
+    newer = {key: imported.pop(key) for key in [key for key in imported if key not in exported]}
+    assert newer and set(newer.values()) == {0}
     assert imported == {key: exported[key] for key in imported}
     assert imported["gears"] == 2
     assert imported["gear_components"] == 2
