@@ -90,6 +90,27 @@ export function distinctElapsedTime(activity: ActivitySummary): number | null {
 }
 
 /**
+ * The average heart-rate tile, for views that show it beside a type's usual figures.
+ *
+ * @param activity - The activity.
+ * @param visibility - Which privacy-gated metrics the viewer may see.
+ * @returns The tile, or `null` when hidden or not recorded.
+ */
+export function avgHrTile(
+  activity: ActivitySummary,
+  visibility: MetricVisibility,
+): MetricTile | null {
+  if (!visibility.hr || !has(activity.averageHr)) return null
+  return {
+    key: 'avgHr',
+    labelKey: 'activities.metrics.avgHr',
+    value: formatNumber(activity.averageHr),
+    unit: 'bpm',
+    accent: 'hr',
+  }
+}
+
+/**
  * Builds the curated summary metric tiles for an activity, mirroring v1: at most
  * six type-specific stats for distance-based activities, and just calories/time/
  * avg-HR for non-distance sessions (gym/strength/racquet). Privacy-hidden stats
@@ -193,15 +214,8 @@ export function buildActivityMetrics(
     }
   }
   const pushAvgHr = (): void => {
-    if (visibility.hr && has(activity.averageHr)) {
-      tiles.push({
-        key: 'avgHr',
-        labelKey: 'activities.metrics.avgHr',
-        value: formatNumber(activity.averageHr),
-        unit: 'bpm',
-        accent: 'hr',
-      })
-    }
+    const tile = avgHrTile(activity, visibility)
+    if (tile) tiles.push(tile)
   }
   const pushMaxHr = (): void => {
     if (visibility.hr && has(activity.maxHr)) {

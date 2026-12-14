@@ -568,6 +568,28 @@ export async function fetchActivityStreams(
   return dtos.map(mapActivityStream)
 }
 
+/** A card's downsampled power and heart-rate outline; a series is empty when the ride did not record it. */
+export interface EffortPreview {
+  power: (number | null)[]
+  heartRate: (number | null)[]
+}
+
+/**
+ * Fetches the owner's power and heart-rate outline for an activity card.
+ *
+ * @param id - Activity identifier.
+ * @param signal - Optional abort signal.
+ * @returns The outline, oldest sample first.
+ * @throws {HttpError} When the request fails.
+ */
+export async function fetchEffortPreview(id: string, signal?: AbortSignal): Promise<EffortPreview> {
+  const dto = await apiFetch<Schemas['EffortPreviewResponse']>(
+    `/activities/${encodeURIComponent(id)}/effort-preview`,
+    { signal },
+  )
+  return { power: dto.power ?? [], heartRate: dto.heart_rate ?? [] }
+}
+
 /**
  * Fetches all laps for an activity (auth or public endpoint).
  *

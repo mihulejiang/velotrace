@@ -17,6 +17,7 @@ import { Badge } from '@/components/ui/badge'
 import HomeActivityNote from './HomeActivityNote.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import ActivityActionsMenu from '@/features/activities/components/ActivityActionsMenu.vue'
+import ActivityEffortPreview from '@/features/activities/components/ActivityEffortPreview.vue'
 import ActivityGallery from '@/features/activities/components/ActivityGallery.vue'
 import ActivityRoutePreview from '@/features/activities/components/ActivityRoutePreview.vue'
 import { INTEGRATION_LOGOS } from '@/constants/integrationLogos'
@@ -24,9 +25,10 @@ import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useActivityOwnerQuery } from '@/features/activities/composables/useActivityDetail'
 import { useRoutePreviewQuery } from '@/features/heatmap/composables/useHeatmapQuery'
+import { useEffortPreviewQuery } from '@/features/activities/composables/useEffortPreview'
 import { formatZonedDateTime } from '@/utils/datetime'
 import { useUnitFormat } from '@/composables/useUnitFormat'
-import { buildActivityMetrics } from '@/features/activities/utils/metrics'
+import { avgHrTile, buildActivityMetrics } from '@/features/activities/utils/metrics'
 import {
   activityTypeIsVirtual,
   presentActivityType,
@@ -71,6 +73,8 @@ const owner = computed<ActivityOwner | null>(() => {
 
 const presentation = computed(() => presentActivityType(props.activity.activityType))
 const isVirtual = computed(() => activityTypeIsVirtual(props.activity.activityType))
+/** A trainer ride: no route to draw and no climbing, so the card leads with effort instead. */
+const isIndoor = computed(() => props.activity.activityType === 'indoor_ride')
 
 const VISIBILITY_LABEL_KEYS: Record<ActivityVisibility, string> = {
   public: 'activities.visibility.public',
@@ -123,18 +127,23 @@ const metricVisibility = computed(() => buildMetricVisibility(props.activity, pr
 
 /** Distance leads, followed by the three most relevant visible metrics. */
 const CARD_STATS = ['time', 'avgSpeed', 'elevationGain'] as const
+/** Indoors, speed is the trainer's estimate and there is no climb: power and heart rate tell the ride. */
+const INDOOR_CARD_STATS = ['time', 'avgPower', 'avgHr'] as const
 const metrics = computed(() => {
   const tiles = buildActivityMetrics(props.activity, props.units, metricVisibility.value)
+  const heartRate = isIndoor.value ? avgHrTile(props.activity, metricVisibility.value) : null
+  if (heartRate) tiles.push(heartRate)
   const distance = tiles.find((tile) => tile.key === 'distance') ?? null
   const rest = tiles.filter((tile) => tile.key !== 'distance')
-  const picked = CARD_STATS.flatMap((key) => rest.filter((tile) => tile.key === key))
+  const wanted = isIndoor.value ? INDOOR_CARD_STATS : CARD_STATS
+  const picked = wanted.flatMap((key) => rest.filter((tile) => tile.key === key))
   // A ride without one of the three (no elevation, say) fills the row from the remaining figures.
   const stats = [...picked, ...rest.filter((tile) => !picked.includes(tile))].slice(0, 3)
   return { distance, stats }
 })
 
-/** Every ride is a ride: only another kind of activity needs its type spelled out. */
-const showTypeBadge = computed(() => presentation.value.badge !== 'cycling')
+/** Every ride is a ride: only another kind of activity, or a ride indoors, needs its type spelled out. */
+const showTypeBadge = computed(() => presentation.value.badge !== 'cycling' || isIndoor.value)
 
 /** Whether the viewer may see this activity's map (owners always can). */
 const canSeeMap = computed(
@@ -158,6 +167,23 @@ const routePreviewQuery = useRoutePreviewQuery(
 const hasRoutePreview = computed(
   () => canSeeMap.value && (routePreviewQuery.data.value?.length ?? 0) >= 2,
 )
+// Without a route (an indoor ride, a file without GPS), the power and heart-rate outline takes the map's place.
+const wantsEffortPreview = computed(
+  () =>
+    routePreviewQuery.isSuccess.value &&
+    !hasRoutePreview.value &&
+    ((metricVisibility.value.power && !!props.activity.averagePower) ||
+      (metricVisibility.value.hr && !!props.activity.averageHr)),
+)
+const effortPreviewQuery = useEffortPreviewQuery(() => props.activity.id, wantsEffortPreview)
+const effortPreview = computed(() => {
+  const data = wantsEffortPreview.value ? effortPreviewQuery.data.value : undefined
+  if (!data) return null
+  const power = metricVisibility.value.power ? data.power : []
+  const heartRate = metricVisibility.value.hr ? data.heartRate : []
+  return power.length >= 2 || heartRate.length >= 2 ? { power, heartRate } : null
+})
+const hasSidePreview = computed(() => hasRoutePreview.value || !!effortPreview.value)
 
 const emit = defineEmits<{ openRide: [event: MouseEvent] }>()
 const router = useRouter()
@@ -224,7 +250,7 @@ const ownerRoute = computed(() =>
     <div
       ref="overview"
       class="ride-overview relative isolate grid min-w-0 grid-cols-1"
-      :class="{ mapped: hasRoutePreview }"
+      :class="{ mapped: hasSidePreview }"
     >
       <ActivityRoutePreview
         v-if="hasRoutePreview"
@@ -232,6 +258,12 @@ const ownerRoute = computed(() =>
         :opening="opening"
         :style="opening ? { viewTransitionName: 'ride-map' } : undefined"
         class="ride-map absolute inset-y-0 end-0 -z-10 w-3/5"
+      />
+      <ActivityEffortPreview
+        v-else-if="effortPreview"
+        :power="effortPreview.power"
+        :heart-rate="effortPreview.heartRate"
+        class="ride-effort absolute inset-y-0 end-0 -z-10 w-2/5"
       />
       <div class="row-start-1 flex min-w-0 items-start gap-2 px-3 pt-3 @lg:px-4 @lg:pt-4">
         <UserAvatar
@@ -241,7 +273,7 @@ const ownerRoute = computed(() =>
           size-class="size-9"
           icon-class="size-5"
         />
-        <div class="min-w-0 flex-1" :class="hasRoutePreview && 'max-w-3/5'">
+        <div class="min-w-0 flex-1" :class="hasSidePreview && 'max-w-3/5'">
           <p v-if="!isOwner" class="mb-1 truncate text-hint">
             <RouterLink
               v-if="owner && ownerRoute"
@@ -297,7 +329,7 @@ const ownerRoute = computed(() =>
         <div
           v-if="isOwner"
           class="relative z-10 -mt-1 ms-auto flex shrink-0 items-center gap-1"
-          :class="hasRoutePreview && 'rounded-input bg-card/85 backdrop-blur-sm'"
+          :class="hasSidePreview && 'rounded-input bg-card/85 backdrop-blur-sm'"
         >
           <a
             v-if="stravaUrl"
@@ -403,6 +435,10 @@ const ownerRoute = computed(() =>
 @container (width < 46rem) {
   .ride-map {
     bottom: 3.5rem;
+  }
+  /* Unlike the faded map, the outline must clear the metric labels below it. */
+  .ride-effort {
+    bottom: 4.5rem;
   }
   .ride-metrics {
     grid-template-columns: 1fr 1.4fr 0.9fr;

@@ -351,3 +351,79 @@ def get_public_activity_stream(
         raise core_exceptions.NotFoundError("Activity stream not found")
 
     return _with_zones(_without_sample_times([stream], activity), activity, db)[0]
+
+
+def downsample_series(values: list[float | None], points: int) -> list[int | None]:
+    """Average a series into at most ``points`` equal shares of its samples.
+
+    Samples are shared out by position rather than time, so the outline keeps its shape whatever the recording
+    interval. A share without a single number stays ``None`` (a sensor dropout), and fewer than two numbers in the
+    whole series give an empty outline.
+
+    Args:
+        values: One reading per sample; ``None`` where the sample has none.
+        points: The most entries to return.
+
+    Returns:
+        The rounded mean of each share, oldest first.
+    """
+    if sum(value is not None for value in values) < 2:
+        return []
+    count = min(points, len(values))
+    shares: list[int | None] = []
+    for index in range(count):
+        share = [
+            value
+            for value in values[index * len(values) // count : (index + 1) * len(values) // count]
+            if value is not None
+        ]
+        shares.append(round(sum(share) / len(share)) if share else None)
+    return shares
+
+
+def _series(
+    stream: activity_streams_schema.ActivityStreamsRead | None,
+    key: str,
+) -> list[float | None]:
+    """The readings of one waypoint field, ``None`` where a sample lacks a number."""
+    if stream is None:
+        return []
+    readings: list[float | None] = []
+    for waypoint in stream.stream_waypoints:
+        value = waypoint.get(key)
+        readings.append(float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None)
+    return readings
+
+
+def build_effort_preview(
+    activity_id: uuid.UUID,
+    user_id: uuid.UUID,
+    db: Session,
+) -> activity_streams_schema.EffortPreviewResponse:
+    """Return the owner's power and heart-rate outline for one activity's card.
+
+    Args:
+        activity_id: Activity identifier.
+        user_id: Authenticated user; only their own activities are readable, as for the route preview.
+        db: Database session.
+
+    Returns:
+        The outline; a series is empty when the activity has no such stream.
+
+    Raises:
+        NotFoundError: When the activity does not exist or belongs to someone else.
+    """
+    if not activity_integration.owns_activity(activity_id, user_id, db):
+        raise core_exceptions.NotFoundError("Activity not found")
+    points = activity_streams_constants.EFFORT_PREVIEW_POINTS
+    power = activity_streams_crud.get_activity_stream_by_type(
+        activity_id, activity_streams_constants.STREAM_TYPE_POWER, db
+    )
+    heart_rate = activity_streams_crud.get_activity_stream_by_type(
+        activity_id, activity_streams_constants.STREAM_TYPE_HR, db
+    )
+    return activity_streams_schema.EffortPreviewResponse(
+        id=activity_id,
+        power=downsample_series(_series(power, "power"), points),
+        heart_rate=downsample_series(_series(heart_rate, "hr"), points),
+    )

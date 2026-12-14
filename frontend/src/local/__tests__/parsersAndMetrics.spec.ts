@@ -7,6 +7,7 @@ import {
   computeDailyTrainingLoads,
   computeEddingtonScore,
   computePowerBests,
+  downsampleSeries,
   computeRideLoad,
   tilesOfTrack,
 } from '@/local/compute/metrics'
@@ -505,5 +506,26 @@ describe('FIT, GPX, and TCX parsers + metrics consistency', () => {
     expect(parsed!.streams.speed).toHaveLength(3)
     expect(parsed!.streams.pace).toHaveLength(1)
     expect(parsed!.streams.pace![0]!.pace).toBeCloseTo(0.1, 5)
+  })
+})
+
+// Same cases as the backend's TestDownsampleSeries, so the two engines draw the same card.
+describe('downsampleSeries', () => {
+  it('averages equal shares of the samples', () => {
+    expect(downsampleSeries([100, 200, 300, 400, 500, 600], 3)).toEqual([150, 350, 550])
+  })
+
+  it('keeps a short series whole and rounds halves to even like Python', () => {
+    expect(downsampleSeries([100.4, 199.6], 96)).toEqual([100, 200])
+    expect(downsampleSeries([100, 101, 102, 103], 2)).toEqual([100, 102])
+  })
+
+  it('leaves a gap for a share without readings', () => {
+    expect(downsampleSeries([100, 120, null, null, 200, 220], 3)).toEqual([110, null, 210])
+  })
+
+  it('gives no outline for too few readings', () => {
+    expect(downsampleSeries([], 96)).toEqual([])
+    expect(downsampleSeries([null, 150, null], 96)).toEqual([])
   })
 })

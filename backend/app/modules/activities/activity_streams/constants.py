@@ -37,3 +37,6 @@ STREAM_TYPE_SPEED: int = ActivityStreamType.SPEED.stored
 STREAM_TYPE_PACE: int = ActivityStreamType.PACE.stored
 STREAM_TYPE_MAP: int = ActivityStreamType.MAP.stored
 STREAM_TYPE_TEMPERATURE: int = ActivityStreamType.TEMPERATURE.stored
+
+#: Points per series in an activity card's effort preview: enough for the curve's shape, small enough for a feed.
+EFFORT_PREVIEW_POINTS: int = 96

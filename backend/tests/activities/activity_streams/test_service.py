@@ -430,3 +430,61 @@ class TestZonesAreComputedWhenServed:
         mock_crud.get_activity_stream_by_type.return_value = _hr_stream()
 
         assert service.get_public_activity_stream(ACTIVITY_ID, 1, MagicMock()).zone_percentages is not None
+
+
+class TestDownsampleSeries:
+    def test_averages_equal_shares_of_the_samples(self):
+        from modules.activities.activity_streams import service
+
+        assert service.downsample_series([100, 200, 300, 400, 500, 600], 3) == [150, 350, 550]
+
+    def test_keeps_a_short_series_whole(self):
+        from modules.activities.activity_streams import service
+
+        assert service.downsample_series([100.4, 199.6], 96) == [100, 200]
+        assert service.downsample_series([100, 101, 102, 103], 2) == [100, 102]
+
+    def test_a_share_without_readings_is_a_gap(self):
+        from modules.activities.activity_streams import service
+
+        assert service.downsample_series([100, 120, None, None, 200, 220], 3) == [110, None, 210]
+
+    def test_too_few_readings_give_no_outline(self):
+        from modules.activities.activity_streams import service
+
+        assert service.downsample_series([], 96) == []
+        assert service.downsample_series([None, 150, None], 96) == []
+
+
+class TestBuildEffortPreview:
+    @patch("modules.activities.activity_streams.service.activity_streams_crud")
+    @patch("modules.activities.activity_streams.service.activity_integration")
+    def test_owner_gets_power_and_heart_rate(self, mock_gate, mock_crud):
+        from modules.activities.activity_streams import service
+
+        mock_gate.owns_activity.return_value = True
+        streams = {
+            2: activity_streams_schema.ActivityStreamsRead(
+                id=STREAM_ID,
+                activity_id=ACTIVITY_ID,
+                stream_type=2,
+                stream_waypoints=[{"time": "t", "power": 100}, {"power": None}, {"power": 140}],
+            ),
+            1: None,
+        }
+        mock_crud.get_activity_stream_by_type.side_effect = lambda _id, stream_type, _db: streams[stream_type]
+
+        preview = service.build_effort_preview(ACTIVITY_ID, OWNER_ID, MagicMock())
+
+        assert (preview.id, preview.power, preview.heart_rate) == (ACTIVITY_ID, [100, None, 140], [])
+
+    @patch("modules.activities.activity_streams.service.activity_streams_crud")
+    @patch("modules.activities.activity_streams.service.activity_integration")
+    def test_someone_elses_activity_is_not_found_and_never_read(self, mock_gate, mock_crud):
+        from modules.activities.activity_streams import service
+
+        mock_gate.owns_activity.return_value = False
+
+        with pytest.raises(core_exceptions.NotFoundError):
+            service.build_effort_preview(ACTIVITY_ID, STRANGER_ID, MagicMock())
+        mock_crud.get_activity_stream_by_type.assert_not_called()
