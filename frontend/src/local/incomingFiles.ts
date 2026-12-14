@@ -29,8 +29,15 @@ interface PluginListenerHandle {
   remove(): Promise<void>
 }
 
+/** A file the device refused to stage: over the 500 MiB limit, or not an activity file or archive. */
+export interface NativeRejectedFile {
+  name: string
+  reason: 'tooLarge' | 'unsupported'
+}
+
 export interface NativeIncomingFilePlugin {
-  getPending(): Promise<{ files: NativeIncomingFilePayload[] }>
+  /** `rejected` lists each refused file once; the native side clears it when it answers. */
+  getPending(): Promise<{ files: NativeIncomingFilePayload[]; rejected?: NativeRejectedFile[] }>
   deletePending(options: { id: string }): Promise<{ deleted: boolean }>
   addListener(
     eventName: 'incomingFilesAvailable',
@@ -58,6 +65,7 @@ export interface InstallIncomingFileOptions {
   onSuccess?: (activityId: string, duplicate: boolean) => void
   onArchiveSuccess?: (result: BulkImportArchiveResult, filename: string) => void
   onError?: (error: unknown, filename: string) => void
+  onRejected?: (filename: string, reason: NativeRejectedFile['reason']) => void
 }
 
 const IN_FLIGHT_STORAGE_KEY = 'velotrace_incoming_in_flight_id'
@@ -167,7 +175,8 @@ export function installIncomingFileListener(
     const engine = options.engine ?? getLocalEngine()
     if (!engine) return
 
-    const { files } = await plugin!.getPending()
+    const { files, rejected } = await plugin!.getPending()
+    for (const item of rejected ?? []) options.onRejected?.(item.name, item.reason)
     if (!files || files.length === 0) {
       if (!checkedCrashMarker) {
         checkedCrashMarker = true

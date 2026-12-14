@@ -1131,6 +1131,8 @@
       "activitiesFolder": "Import activities (server folder)"
     },
     "incomingArchiveSummary": "Archive imported: {created} new, {duplicates} skipped, {gears} gear added, {failed} failed.",
+    "incomingTooLarge": "\"{filename}\" is larger than 500 MB and was not imported. Re-zip only the activities folder of the export and share it again.",
+    "incomingUnsupported": "\"{filename}\" is not an activity file (FIT, GPX, TCX) or ZIP archive and was not imported.",
     "job": {
       "preparing": "Preparing the import…",
       "progress": "Imported {done} of {total} file ({failed} failed)… | Imported {done} of {total} files ({failed} failed)…",
