@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VeloTrace · Turn your rides into cinematic stories</title>
+  <meta name="description" content="VeloTrace turns your GPX, FIT and Strava rides into heatmaps, 3D replays, same-route races and year-in-review films. Desktop app for macOS and Windows, or self-host with Docker. Your data stays on your own machine.">
+  <script>
+    // A Chinese browser starts on the Chinese page unless the visitor has picked a language.
+    try {
+      const picked = localStorage.getItem('site-lang')
+      if (picked === 'zh' || (!picked && navigator.language.startsWith('zh'))) location.replace('zh/')
+    } catch { /* Without storage, stay on this page. */ }
+  </script>
+  <link rel="alternate" hreflang="en" href="https://mihulejiang.github.io/velotrace/">
+  <link rel="alternate" hreflang="zh" href="https://mihulejiang.github.io/velotrace/zh/">
+  <link rel="icon" href="assets/favicon.ico" sizes="any">
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+  <script defer src="assets/downloads.js"></script>
+  <script defer src="assets/lang.js"></script>
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="28" height="28">VeloTrace</a>
+      <nav>
+        <a href="demo/">Live demo</a>
+        <a href="#download">Download</a>
+        <a href="#docker">Docker</a>
+        <a href="https://github.com/mihulejiang/velotrace">Source</a>
+        <a href="zh/" data-lang="zh" lang="zh-CN">中文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <h1>Turn your rides into cinematic stories</h1>
+      <p class="lead">Bring in GPX, FIT or TCX files, your Strava export archive, or sync Strava and Garmin Connect. See every ride as a heatmap, a 3D replay and a training load curve, then make posters, same-route races and year-in-review films. Your data stays on your own computer or server.</p>
+      <div class="actions">
+        <a class="btn primary" href="demo/#/film/recap?year=2026">Watch a sample ride</a>
+        <a class="btn" href="demo/">Explore the live demo</a>
+        <a class="btn" href="#download">Download the desktop app</a>
+      </div>
+      <p class="hint">The live demo is the real web interface with synthetic, read-only sample data. Also try a <a href="demo/#/activity/1fc4c1eb-cacf-4edc-8fe9-196cb1b69e6a/compare?with=6fcae4c8-0232-4fd0-b5a9-ad36e572df21">same-route race</a>.</p>
+    </section>
+
+    <section class="wrap">
+      <h2>Two ways to run it</h2>
+      <div class="cards two">
+        <article class="card">
+          <h3>Web app</h3>
+          <p>Deploy with Docker on a server or NAS and open it from any browser on your phone, tablet or computer. Supports several users.</p>
+          <ul>
+            <li>Image <code>ghcr.io/mihulejiang/velotrace</code></li>
+            <li>Automatic Strava and Garmin sync</li>
+          </ul>
+          <a class="more" href="#docker">Deployment steps →</a>
+        </article>
+        <article class="card">
+          <h3>Desktop app</h3>
+          <p>Installers for macOS and Windows with the database and backend built in. No Docker needed; it only listens on this computer and keeps all data there.</p>
+          <ul>
+            <li>macOS 14 or later (Apple silicon)</li>
+            <li>Windows 10 / 11 x64 (not yet tested)</li>
+          </ul>
+          <a class="more" href="#download">Download installers →</a>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap">
+      <h2>A look inside</h2>
+      <div class="shots">
+        <figure class="shot"><img src="assets/home.jpg" alt="Home: a wall of ride tracks grouped by month, this week and month compared, the year at a glance and goals" loading="lazy"><figcaption>Home: ride wall, this week / month compared, year overview and goals</figcaption></figure>
+        <figure class="shot"><img src="assets/training.jpg" alt="Training: fitness, fatigue and form curves and the intensity of each ride" loading="lazy"><figcaption>Training: fitness / fatigue / form curves and the intensity of each ride</figcaption></figure>
+      </div>
+      <p class="hint">Screenshots show the Chinese interface; the app also runs in English and many other languages.</p>
+      <p class="center"><a class="btn primary" href="demo/">Try every page in the live demo</a></p>
+    </section>
+
+    <section class="wrap">
+      <h2>Features</h2>
+      <div class="cards three">
+        <article class="card"><h3>Heatmap</h3><p>Footprint dots, glowing lines and 3D tracks; timeline playback; explorer tiles and max square.</p></article>
+        <article class="card"><h3>Ride details</h3><p>Map, elevation profile and speed / heart rate / power / cadence / grade linked together; 2D / 3D terrain and route replay.</p></article>
+        <article class="card"><h3>Stats</h3><p>Week / month / year / all-time views, distance trends, a yearly calendar and your Eddington number.</p></article>
+        <article class="card"><h3>Training</h3><p>Training load (CTL / ATL / TSB), power curve and personal records.</p></article>
+        <article class="card"><h3>Posters and films</h3><p>Ride posters and share sets; ride replay, same-route race and year-in-review films, exported to MP4 right in the browser.</p></article>
+        <article class="card"><h3>Works with VeloCut</h3><p>Hand a ride's data to <a href="https://mihulejiang.github.io/velocut/">VeloCut</a> to edit a vlog, and drop VeloCut's highlight clips straight into the ride replay.</p></article>
+      </div>
+    </section>
+
+    <section class="wrap" id="download">
+      <h2>Download the desktop app</h2>
+      <div class="cards two">
+        <article class="card">
+          <h3>macOS</h3>
+          <p>macOS 14 or later, Apple silicon.</p>
+          <a class="btn primary" data-installer="-macos-arm64.dmg" data-label="Download .dmg" href="https://github.com/mihulejiang/velotrace/releases/latest">Get the .dmg from Releases</a>
+          <p class="note">The app is signed locally and not yet notarized by Apple. Drag it into Applications and open it; if macOS blocks it, go to System Settings → Privacy &amp; Security and click “Open Anyway”.</p>
+        </article>
+        <article class="card">
+          <h3>Windows <span class="tag">Untested</span></h3>
+          <p>Windows 10 / 11, x64.</p>
+          <a class="btn" data-installer="-windows-x64-setup.exe" data-label="Download .exe" href="https://github.com/mihulejiang/velotrace/releases/latest">Get the .exe from Releases</a>
+          <p class="note">If SmartScreen warns you, click “More info → Run anyway”. No administrator rights are needed.</p>
+        </article>
+      </div>
+      <p class="hint">The first launch creates a local account and signs you in; if you prefer to set it up yourself, a setup wizard opens. Data folder: macOS <code>~/Library/Application Support/VeloTrace</code>, Windows <code>%LOCALAPPDATA%\VeloTrace</code>. All versions are on <a href="https://github.com/mihulejiang/velotrace/releases">Releases</a>.</p>
+    </section>
+
+    <section class="wrap" id="docker">
+      <h2>Deploy with Docker (web app)</h2>
+      <ol class="steps">
+        <li>Download <code>docker-compose.yml.example</code> and <code>.env.example</code> from the repository, save them as <code>docker-compose.yml</code> and <code>.env</code>, and set the database password, secrets and public address.</li>
+        <li>Start it: <pre><code>docker compose up -d</code></pre></li>
+        <li>Open <code>http://localhost:8080</code> and create the admin account in the setup wizard.</li>
+      </ol>
+      <p class="hint">To connect Strava, create an app in your Strava API settings, then enter its Client ID and Client Secret under Settings → Integrations → Strava in VeloTrace. Importing a Strava export archive needs no API setup.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">© 2026 VeloTrace · AGPL-3.0 · <a href="https://github.com/mihulejiang/velotrace">github.com/mihulejiang/velotrace</a></div>
+  </footer>
+</body>
+</html>

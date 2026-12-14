@@ -4,21 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VeloTrace · 自托管的个人骑行平台</title>
-  <meta name="description" content="VeloTrace：同步 Strava / Garmin，上传 GPX / FIT / TCX，用热力图、3D 回放和训练负荷看自己的每一次骑行。提供网页版（Docker 自托管）与桌面版（macOS / Windows）。">
-  <link rel="icon" href="assets/favicon.ico" sizes="any">
-  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
-  <script defer src="assets/downloads.js"></script>
-  <link rel="stylesheet" href="assets/site.css">
+  <meta name="description" content="VeloTrace：同步 Strava / Garmin，上传 GPX / FIT / TCX 或一键导入 Strava 导出包，用热力图、3D 回放和训练负荷看自己的每一次骑行。提供网页版（Docker 自托管）与桌面版（macOS / Windows）。">
+  <link rel="icon" href="../assets/favicon.ico" sizes="any">
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+  <script defer src="../assets/downloads.js"></script>
+  <script defer src="../assets/lang.js"></script>
+  <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body>
   <header class="top">
     <div class="wrap top-row">
-      <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="28" height="28">VeloTrace</a>
+      <a class="brand" href="./"><img src="../assets/logo.svg" alt="" width="28" height="28">VeloTrace</a>
       <nav>
-        <a href="demo/">在线演示</a>
+        <a href="../demo/">在线演示</a>
         <a href="#download">下载</a>
         <a href="#docker">Docker 部署</a>
         <a href="https://github.com/mihulejiang/velotrace">源代码</a>
+        <a href="../" data-lang="en" lang="en">English</a>
       </nav>
     </div>
   </header>
@@ -26,12 +28,13 @@
   <main>
     <section class="hero wrap">
       <h1>自托管的个人骑行平台</h1>
-      <p class="lead">同步 Strava / Garmin Connect，上传 GPX / FIT / TCX，用热力图、3D 回放和训练负荷看自己的每一次骑行，再把骑行做成海报和影片。数据只在你自己的电脑或服务器上。</p>
+      <p class="lead">同步 Strava / Garmin Connect，上传 GPX / FIT / TCX 或一键导入 Strava 导出包，用热力图、3D 回放和训练负荷看自己的每一次骑行，再把骑行做成海报和影片。数据只在你自己的电脑或服务器上。</p>
       <div class="actions">
-        <a class="btn primary" href="demo/">进入在线演示</a>
+        <a class="btn primary" href="../demo/#/film/recap?year=2026">看一段年度回顾影片</a>
+        <a class="btn" href="../demo/">进入在线演示</a>
         <a class="btn" href="#download">下载桌面版</a>
       </div>
-      <p class="hint">在线演示是网页版的真实界面，数据为合成示例，只读。</p>
+      <p class="hint">在线演示是网页版的真实界面，数据为合成示例，只读。也可以看<a href="../demo/#/activity/1fc4c1eb-cacf-4edc-8fe9-196cb1b69e6a/compare?with=6fcae4c8-0232-4fd0-b5a9-ad36e572df21">同路线对决</a>。</p>
     </section>
 
     <section class="wrap">
@@ -61,10 +64,10 @@
     <section class="wrap">
       <h2>界面一览</h2>
       <div class="shots">
-        <figure class="shot"><img src="assets/home.jpg" alt="首页：按月分组的轨迹墙、本周与本月对比、年度概览与目标" loading="lazy"><figcaption>首页：轨迹墙、本周 / 本月对比、年度概览与目标</figcaption></figure>
-        <figure class="shot"><img src="assets/training.jpg" alt="训练：训练负荷曲线（体能、疲劳、状态）与每次骑行的强度" loading="lazy"><figcaption>训练：体能 / 疲劳 / 状态曲线与每次骑行的强度</figcaption></figure>
+        <figure class="shot"><img src="../assets/home.jpg" alt="首页：按月分组的轨迹墙、本周与本月对比、年度概览与目标" loading="lazy"><figcaption>首页：轨迹墙、本周 / 本月对比、年度概览与目标</figcaption></figure>
+        <figure class="shot"><img src="../assets/training.jpg" alt="训练：训练负荷曲线（体能、疲劳、状态）与每次骑行的强度" loading="lazy"><figcaption>训练：体能 / 疲劳 / 状态曲线与每次骑行的强度</figcaption></figure>
       </div>
-      <p class="center"><a class="btn primary" href="demo/">在线体验全部页面</a></p>
+      <p class="center"><a class="btn primary" href="../demo/">在线体验全部页面</a></p>
     </section>
 
     <section class="wrap">
