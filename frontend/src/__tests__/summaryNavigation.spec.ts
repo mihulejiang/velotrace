@@ -112,6 +112,22 @@ describe('summary drill-down', () => {
     wrapper.unmount()
   })
 
+  it('offers no range recap for the lifetime view, which has no dates to pass', async () => {
+    vi.setSystemTime(new Date(2026, 11, 12))
+    const saved = { ...query }
+    Object.assign(query, { viewType: 'lifetime' })
+    vi.mocked(fetchUserActivitiesPage).mockResolvedValueOnce({ records: [], total: 3 })
+    const wrapper = load()
+    await flushPromises()
+    const routes = wrapper
+      .findAll('a[data-to]')
+      .map((link) => JSON.parse(link.attributes('data-to')!).name)
+    expect(routes).toContain('heatmap')
+    expect(routes).not.toContain('recap-film')
+    wrapper.unmount()
+    Object.assign(query, saved)
+  })
+
   it('formats the selected month in the active app language', async () => {
     vi.setSystemTime(new Date(2026, 11, 12))
     const wrapper = load()
