@@ -36,7 +36,7 @@ import { formatZonedDateTime, rideLocalDay } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
 import VelocutSendDialog from '../components/VelocutSendDialog.vue'
-import { useFilmMusic } from '../composables/useFilmMusic'
+import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import { buildCompareFrames, buildCompareScript, type CompareFrame } from '../utils/compareFilm'
 import { drawCompareHud, type CompareHudContent, type CompareHudState } from '../utils/compareHud'
 import { buildRace, gapAt, riderAt, routeOverlap, type RaceClockMode } from '../utils/compareRace'
@@ -425,12 +425,12 @@ async function onMusicFile(event: Event): Promise<void> {
   if (!file) return
   pause()
   await music.load(file)
-  if (music.error.value) toasts.error(t('film.music.error'))
   ;(event.target as HTMLInputElement).value = ''
 }
 
 // --- Export ---
 const exporting = ref(false)
+const prepareMusic = useFilmMusicExport(music, exporting)
 const exportProgress = ref(0)
 /** The last exported compare film, kept so it can also be sent to VeloCut. */
 const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
@@ -505,10 +505,11 @@ async function startExport(): Promise<void> {
   exporting.value = true
   exportProgress.value = 0
   exportAbort = new AbortController()
-  await document.fonts.ready
   const map = compareMap
   const { width, height } = size.value
   try {
+    await document.fonts.ready
+    if (!(await prepareMusic()) || exportAbort.signal.aborted) return
     const result = await exportFilm({
       width,
       height,
@@ -614,7 +615,7 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
           <X class="size-4" />
           {{ t('film.export.cancel') }}
         </Button>
-        <Button :disabled="!mapReady || exporting" @click="startExport">
+        <Button :disabled="!mapReady || exporting || music.decoding.value" @click="startExport">
           <Download class="size-4" />
           {{
             exporting
@@ -849,6 +850,9 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
               music.fileName.value
             }}</span>
           </div>
+          <p v-if="music.error.value" class="text-field-error" aria-live="polite">
+            {{ t('film.music.decodeFailed') }}
+          </p>
           <input
             ref="musicInput"
             type="file"

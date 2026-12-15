@@ -13,6 +13,7 @@ import { HttpError } from '@/services/http'
 const importStatus = ref<ProfileImportStatus | null>(null)
 const exportStatus = ref<ProfileExportStatus | null>(null)
 const exportMutate = vi.fn<(...args: unknown[]) => void>()
+const importMutate = vi.fn<(...args: unknown[]) => void>()
 const downloadMutate =
   vi.fn<(input: void, callbacks: { onSuccess: (blob: Blob) => void }) => void>()
 const toastError = vi.fn<(message: string) => void>()
@@ -39,7 +40,7 @@ vi.mock('@/features/profile/composables/useDataTransfer', async (importOriginal)
   ...(await importOriginal<typeof import('@/features/profile/composables/useDataTransfer')>()),
   useExportProfileMutation: () => ({ mutate: exportMutate, isPending: ref(false) }),
   useDownloadProfileExportMutation: () => ({ mutate: downloadMutate, isPending: ref(false) }),
-  useImportProfileMutation: () => ({ mutate: vi.fn<() => void>(), isPending: ref(false) }),
+  useImportProfileMutation: () => ({ mutate: importMutate, isPending: ref(false) }),
   useProfileExportQuery: () => computed(() => exportStatus.value),
   useProfileImportQuery: () => computed(() => importStatus.value),
 }))
@@ -76,6 +77,7 @@ function mountCard(
 
 afterEach(() => {
   exportMutate.mockReset()
+  importMutate.mockReset()
   downloadMutate.mockReset()
   vi.mocked(downloadBlob).mockReset()
   exportStatus.value = null
@@ -101,6 +103,16 @@ async function startDownload() {
 }
 
 describe('DataTransferCard', () => {
+  it('imports a ZIP directly in server mode', async () => {
+    const wrapper = mountCard()
+    expect(wrapper.text()).toContain(i18n.global.t('settings.profile.dataTransfer.note'))
+    const input = wrapper.get('input[type="file"]')
+    const archive = new File([], 'server.zip')
+    Object.defineProperty(input.element, 'files', { value: [archive] })
+    await input.trigger('change')
+    expect(importMutate).toHaveBeenCalledExactlyOnceWith(archive, expect.any(Object))
+  })
+
   it('waits for the file share before reporting download success', async () => {
     let finish!: () => void
     const share = new Promise<void>((resolve) => {

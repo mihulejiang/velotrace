@@ -75,7 +75,7 @@ import FilmTimeline from '../components/FilmTimeline.vue'
 import VelocutImportDialog from '../components/VelocutImportDialog.vue'
 import VelocutSendDialog from '../components/VelocutSendDialog.vue'
 import { useFilmClips } from '../composables/useFilmClips'
-import { useFilmMusic } from '../composables/useFilmMusic'
+import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import { useRoutePlaces } from '@/features/activities/composables/useRoutePlaces'
 import { buildFilmFrames, frameAtTime, type FilmCamera, type FilmFrame } from '../utils/filmCamera'
 import { hookSuggestions, titleSuggestions, type CopySuggestion } from '../utils/filmCopy'
@@ -385,7 +385,6 @@ async function onMusicFile(event: Event): Promise<void> {
   if (!file) return
   pause()
   await music.load(file)
-  if (music.error.value) toasts.error(t('film.music.error'))
   ;(event.target as HTMLInputElement).value = ''
 }
 
@@ -802,6 +801,7 @@ watch(script, () => {
 
 // --- Export ---
 const exporting = ref(false)
+const prepareMusic = useFilmMusicExport(music, exporting)
 const exportProgress = ref(0)
 /** The last exported film, kept so it can also be sent to VeloCut. */
 const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
@@ -865,10 +865,11 @@ async function startExport(): Promise<void> {
   exporting.value = true
   exportProgress.value = 0
   exportAbort = new AbortController()
-  await document.fonts.ready
   const map = filmMap
   const { width, height } = size.value
   try {
+    await document.fonts.ready
+    if (!(await prepareMusic()) || exportAbort.signal.aborted) return
     const result = await exportFilm({
       width,
       height,
@@ -989,7 +990,7 @@ const chip = (active: boolean) =>
           <X class="size-4" />
           {{ t('film.export.cancel') }}
         </Button>
-        <Button :disabled="!mapReady || exporting" @click="startExport">
+        <Button :disabled="!mapReady || exporting || music.decoding.value" @click="startExport">
           <Download class="size-4" />
           {{
             exporting
@@ -1526,6 +1527,9 @@ const chip = (active: boolean) =>
             </label>
           </template>
           <p class="text-hint">{{ t('film.music.hint') }}</p>
+          <p v-if="music.error.value" class="text-field-error" aria-live="polite">
+            {{ t('film.music.decodeFailed') }}
+          </p>
           <input
             ref="musicInput"
             type="file"

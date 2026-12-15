@@ -30,6 +30,7 @@ import {
   versionedJsonResponse,
 } from './httpHelpers'
 import { getLocalProfileRow } from './profile'
+import { weightComposition } from './profileRecords'
 import { sleepExtras, sleepFields } from './sleep'
 
 const GEAR_COMPONENT_TYPES = {
@@ -184,6 +185,9 @@ interface HealthWeightRow extends SqlRow {
   body_water_percent: number | null
   bone_mass_kg: number | null
   muscle_mass_kg: number | null
+  physique_rating: number | null
+  visceral_fat: number | null
+  metabolic_age: number | null
   source: string | null
   field_clocks_json: string
 }
@@ -357,7 +361,21 @@ function validNotes(value: unknown): value is string | null {
   return value === null || (typeof value === 'string' && value.length <= 500)
 }
 
-function poopFields(body: Record<string, unknown>, row: HealthPoopRow | null): PoopFields | null {
+function futureDateResponse(what: string) {
+  return problemResponse(400, 'invalid-input', `${what} cannot be dated in the future`)
+}
+
+function dailyHealthDate(value: unknown, timezone: string, what: string, previous?: string) {
+  const today = todayLocalDate(timezone)
+  const date = typeof value === 'string' ? value : (previous ?? today)
+  return date > today ? futureDateResponse(what) : date
+}
+
+function poopFields(
+  body: Record<string, unknown>,
+  row: HealthPoopRow | null,
+  timezone: string,
+): PoopFields | Response | null {
   const {
     date_time = row?.date_time ?? new Date().toISOString(),
     bristol_type = row?.bristol_type ?? null,
@@ -374,6 +392,8 @@ function poopFields(body: Record<string, unknown>, row: HealthPoopRow | null): P
       (typeof bristol !== 'number' || !Number.isInteger(bristol) || bristol < 1 || bristol > 7))
   )
     return null
+  if (toLocalDateString(time, timezone) > todayLocalDate(timezone))
+    return futureDateResponse('A bowel movement')
   return { date_time: time, bristol_type: bristol, color, notes }
 }
 
@@ -381,6 +401,7 @@ function fastingFields(
   body: Record<string, unknown>,
   row: HealthFastingRow | null,
   complete: boolean,
+  timezone: string,
 ): FastingFields | Response | null {
   const {
     fast_start_time = row?.fast_start_time,
@@ -406,6 +427,12 @@ function fastingFields(
       (typeof target !== 'number' || !Number.isInteger(target) || target < 0 || target > 259200))
   )
     return null
+  const today = todayLocalDate(timezone)
+  if (
+    toLocalDateString(start, timezone) > today ||
+    (end && toLocalDateString(end, timezone) > today)
+  )
+    return futureDateResponse('A fasting session')
   const interval = { fast_start_time: start, fast_end_time: end, status: state }
   const duration = fastingDuration(interval)
   if (typeof duration === 'string') return problemResponse(400, 'invalid-input', duration)
@@ -1297,7 +1324,10 @@ export async function handleResourceRoutes(
     }
     if (method === 'POST') {
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
-      const date = String(body.date ?? todayLocalDate(profile.timezone))
+      const date = dailyHealthDate(body.date, profile.timezone, 'A weight')
+      if (date instanceof Response) return date
+      const composition = weightComposition(body)
+      if (!composition) return problemResponse(422, 'validation-failed', 'Invalid weight metrics')
       const existing = await ctx.db.queryOne<{ id: string }>(
         'SELECT id FROM health_weight WHERE date = ?',
         [date],
@@ -1312,9 +1342,10 @@ export async function handleResourceRoutes(
       await ctx.db.execute(
         `INSERT INTO health_weight (
           id, user_id, version, date, weight_kg, bmi, body_fat_percent,
-          body_water_percent, bone_mass_kg, muscle_mass_kg, source,
+          body_water_percent, bone_mass_kg, muscle_mass_kg,
+          physique_rating, visceral_fat, metabolic_age, source,
           updated_at, sync_seq, field_clocks_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           LOCAL_USER_ID,
@@ -1326,6 +1357,9 @@ export async function handleResourceRoutes(
           body.body_water_percent != null ? Number(body.body_water_percent) : null,
           body.bone_mass_kg != null ? Number(body.bone_mass_kg) : null,
           body.muscle_mass_kg != null ? Number(body.muscle_mass_kg) : null,
+          composition.physique_rating,
+          composition.visceral_fat,
+          composition.metabolic_age,
           'manual',
           nowIso,
           seq,
@@ -1347,11 +1381,16 @@ export async function handleResourceRoutes(
       id,
     ])
     if (!row) return problemResponse(404, 'not-found', 'Weight entry not found')
+    if (method === 'GET') return versionedJsonResponse(row, row.version)
     if (method === 'PATCH') {
       const stale = checkIfMatch(request.headers, row.version)
       if (stale) return stale
       const profile = await getLocalProfileRow(ctx)
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
+      const date = dailyHealthDate(body.date, profile.timezone, 'A weight', row.date)
+      if (date instanceof Response) return date
+      const composition = weightComposition(body, row)
+      if (!composition) return problemResponse(422, 'validation-failed', 'Invalid weight metrics')
       const weightKg = 'weight_kg' in body ? Number(body.weight_kg) : row.weight_kg
       const seq = await ctx.db.nextSyncSeq()
       const stamp = await ctx.db.tickHlc()
@@ -1364,11 +1403,12 @@ export async function handleResourceRoutes(
         `UPDATE health_weight SET
           version = ?, date = ?, weight_kg = ?, bmi = ?, body_fat_percent = ?,
           body_water_percent = ?, bone_mass_kg = ?, muscle_mass_kg = ?,
+          physique_rating = ?, visceral_fat = ?, metabolic_age = ?,
           updated_at = ?, sync_seq = ?, field_clocks_json = ?
          WHERE id = ? AND version = ?`,
         [
           row.version + 1,
-          typeof body.date === 'string' ? body.date : row.date,
+          date,
           weightKg,
           computeBmi(weightKg, profile.height),
           'body_fat_percent' in body
@@ -1383,6 +1423,9 @@ export async function handleResourceRoutes(
           'muscle_mass_kg' in body
             ? ((body.muscle_mass_kg as number | null) ?? null)
             : row.muscle_mass_kg,
+          composition.physique_rating,
+          composition.visceral_fat,
+          composition.metabolic_age,
           new Date().toISOString(),
           seq,
           serializeFieldClocks(clocks),
@@ -1432,7 +1475,8 @@ export async function handleResourceRoutes(
     }
     if (method === 'POST') {
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
-      const date = String(body.date ?? todayLocalDate(profile.timezone))
+      const date = dailyHealthDate(body.date, profile.timezone, 'A sleep record')
+      if (date instanceof Response) return date
       const existing = await ctx.db.queryOne<{ id: string }>(
         'SELECT id FROM health_sleep WHERE date = ?',
         [date],
@@ -1484,6 +1528,9 @@ export async function handleResourceRoutes(
       const stale = checkIfMatch(request.headers, row.version)
       if (stale) return stale
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
+      const { timezone } = await getLocalProfileRow(ctx)
+      const date = dailyHealthDate(body.date, timezone, 'A sleep record', row.date)
+      if (date instanceof Response) return date
       delete body.garminconnect_sleep_id
       const fields = sleepFields(body, row)
       if (!fields) return problemResponse(422, 'validation-failed', 'Invalid sleep metrics')
@@ -1503,7 +1550,7 @@ export async function handleResourceRoutes(
          WHERE id = ? AND version = ?`,
         [
           row.version + 1,
-          typeof body.date === 'string' ? body.date : row.date,
+          date,
           ...Object.values(fields),
           new Date().toISOString(),
           seq,
@@ -1549,7 +1596,8 @@ export async function handleResourceRoutes(
     }
     if (method === 'POST') {
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
-      const date = String(body.date ?? todayLocalDate(profile.timezone))
+      const date = dailyHealthDate(body.date, profile.timezone, 'A steps record')
+      if (date instanceof Response) return date
       const steps = Math.round(Number(body.steps ?? 0))
       const existing = await ctx.db.queryOne<HealthStepsRow>(
         'SELECT * FROM health_steps WHERE date = ?',
@@ -1613,13 +1661,16 @@ export async function handleResourceRoutes(
       const stale = checkIfMatch(request.headers, row.version)
       if (stale) return stale
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
+      const { timezone } = await getLocalProfileRow(ctx)
+      const date = dailyHealthDate(body.date, timezone, 'A steps record', row.date)
+      if (date instanceof Response) return date
       const seq = await ctx.db.nextSyncSeq()
       const stamp = await ctx.db.tickHlc()
       const res = await ctx.db.execute(
         'UPDATE health_steps SET version = ?, date = ?, steps = ?, updated_at = ?, sync_seq = ?, field_clocks_json = ? WHERE id = ? AND version = ?',
         [
           row.version + 1,
-          typeof body.date === 'string' ? body.date : row.date,
+          date,
           'steps' in body ? Math.round(Number(body.steps)) : row.steps,
           new Date().toISOString(),
           seq,
@@ -1667,7 +1718,8 @@ export async function handleResourceRoutes(
     }
     if (method === 'POST') {
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
-      const date = String(body.date ?? todayLocalDate(profile.timezone))
+      const date = dailyHealthDate(body.date, profile.timezone, 'A water intake')
+      if (date instanceof Response) return date
       const existing = await ctx.db.queryOne<{ id: string }>(
         'SELECT id FROM health_water WHERE date = ?',
         [date],
@@ -1712,13 +1764,16 @@ export async function handleResourceRoutes(
       const stale = checkIfMatch(request.headers, row.version)
       if (stale) return stale
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
+      const { timezone } = await getLocalProfileRow(ctx)
+      const date = dailyHealthDate(body.date, timezone, 'A water intake', row.date)
+      if (date instanceof Response) return date
       const seq = await ctx.db.nextSyncSeq()
       const stamp = await ctx.db.tickHlc()
       const res = await ctx.db.execute(
         'UPDATE health_water SET version = ?, date = ?, amount_ml = ?, updated_at = ?, sync_seq = ?, field_clocks_json = ? WHERE id = ? AND version = ?',
         [
           row.version + 1,
-          typeof body.date === 'string' ? body.date : row.date,
+          date,
           'amount_ml' in body ? Math.round(Number(body.amount_ml)) : row.amount_ml,
           new Date().toISOString(),
           seq,
@@ -1799,8 +1854,11 @@ export async function handleResourceRoutes(
 
   if (method === 'POST' && (path === '/health/poop' || path === '/health/fasting')) {
     const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
+    const { timezone } = await getLocalProfileRow(ctx)
     const fields =
-      path === '/health/poop' ? poopFields(body, null) : fastingFields(body, null, false)
+      path === '/health/poop'
+        ? poopFields(body, null, timezone)
+        : fastingFields(body, null, false, timezone)
     return saveHealthEvent(ctx, null, fields)
   }
 
@@ -1829,7 +1887,11 @@ export async function handleResourceRoutes(
       return problemResponse(409, 'conflict', 'Fasting session is not in progress')
     }
     const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
-    const fields = 'date_time' in row ? poopFields(body, row) : fastingFields(body, row, complete)
+    const { timezone } = await getLocalProfileRow(ctx)
+    const fields =
+      'date_time' in row
+        ? poopFields(body, row, timezone)
+        : fastingFields(body, row, complete, timezone)
     return saveHealthEvent(ctx, row, fields)
   }
 

@@ -7,14 +7,20 @@
  * so M3 bidirectional LAN sync needs no destructive schema migration.
  */
 
-export const LOCAL_SCHEMA_VERSION = 3
+export const LOCAL_SCHEMA_VERSION = 4
 
 export interface SqlMigration {
   version: number
   statements: readonly string[]
 }
 
-export const LOCAL_MIGRATIONS: readonly SqlMigration[] = [
+const weightCompositionColumns = [
+  'physique_rating INTEGER',
+  'visceral_fat REAL',
+  'metabolic_age INTEGER',
+]
+
+const migrations = (fresh: boolean): readonly SqlMigration[] => [
   {
     version: 1,
     statements: [
@@ -256,6 +262,7 @@ export const LOCAL_MIGRATIONS: readonly SqlMigration[] = [
         body_water_percent REAL,
         bone_mass_kg REAL,
         muscle_mass_kg REAL,
+        ${fresh ? weightCompositionColumns.join(', ') + ',' : ''}
         source TEXT,
         updated_at TEXT NOT NULL,
         sync_seq INTEGER NOT NULL DEFAULT 0,
@@ -388,4 +395,15 @@ export const LOCAL_MIGRATIONS: readonly SqlMigration[] = [
     version: 3,
     statements: ['ALTER TABLE health_sleep ADD COLUMN sleep_extra_json TEXT'],
   },
+  {
+    version: 4,
+    statements: fresh
+      ? []
+      : weightCompositionColumns.map((column) => `ALTER TABLE health_weight ADD COLUMN ${column}`),
+  },
 ]
+
+/** Historical migrations for upgrades, including the original v1 weight table. */
+export const LOCAL_MIGRATIONS = migrations(false)
+/** Fresh installations create all weight columns directly. */
+export const INITIAL_MIGRATIONS = migrations(true)

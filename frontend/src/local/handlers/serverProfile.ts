@@ -1,4 +1,9 @@
-import { formatUtcIso, parseTimestampMs, toLocalDateString } from '../compute/metrics'
+import {
+  formatUtcIso,
+  isValidGpsPoint,
+  parseTimestampMs,
+  toLocalDateString,
+} from '../compute/metrics'
 import {
   type ActivityStreamsBundle,
   LOCAL_HEALTH_TARGETS_ID,
@@ -15,20 +20,22 @@ import { validWindowDate } from './dateWindows'
 import { fastingDuration } from './fasting'
 import { sleepFields } from './sleep'
 import {
+  type ActivityIndex,
   columns,
-  type indexActivities,
   invalidBackup,
   isObject,
   jsonObject,
   parseJson,
+  preserveStreams,
   type Records,
   sqlValue,
+  streamRecords,
   stringField,
   type Table,
+  weightComposition,
 } from './profileRecords'
 
 type Input = Record<string, unknown>
-type ActivityIndex = ReturnType<typeof indexActivities>
 const sections = {
   gears: 'gears',
   gear_components: 'gear_components',
@@ -182,6 +189,8 @@ function simpleRecord(
         health_steps: 'steps',
       }[table]
       if (typeof row[field] !== 'number') invalidBackup('Missing daily health value')
+      if (table === 'health_weight' && !weightComposition(input))
+        invalidBackup('Invalid weight metrics')
     }
   }
   return row
@@ -236,12 +245,17 @@ const sampleKeys = {
   temperature: 'temp',
 }
 
-function appendStream(bundle: ActivityStreamsBundle, input: Input, start: string) {
+function mergeStream(bundle: ActivityStreamsBundle, input: Input, start: string) {
   const code = String(input.stream_type)
   const key = /^[1-8]$/.test(code)
     ? streamTypes[Number(code) - 1]
     : streamTypes.find((name) => name === (code === 'map' ? 'lat_lon' : code))
   if (!key || !Array.isArray(input.stream_waypoints)) invalidBackup('Invalid activity stream')
+  const previous =
+    key === 'lat_lon'
+      ? (bundle.lat_lon ?? []).filter(({ lat, lon }) => isValidGpsPoint(lat, lon))
+      : (bundle[key] ?? [])
+  const times = new Set(previous.map((point) => parseTimestampMs(point.time)))
   const samples = []
   const startMs = parseTimestampMs(start)!
   for (const point of input.stream_waypoints) {
@@ -249,24 +263,33 @@ function appendStream(bundle: ActivityStreamsBundle, input: Input, start: string
     const value = point[sampleKeys[key]]
     // Null readings are gaps in the server stream. Local bundles contain measured values only.
     if (value === null || (key === 'lat_lon' && point.lon === null)) continue
-    if (typeof value !== 'number' || (key === 'lat_lon' && typeof point.lon !== 'number'))
-      invalidBackup('Invalid waypoint')
-    const time = point.time
+    if (typeof value !== 'number') invalidBackup('Invalid waypoint')
+    if (key === 'lat_lon') {
+      if (typeof point.lon !== 'number') invalidBackup('Invalid waypoint')
+      if (!isValidGpsPoint(value, point.lon)) continue
+    }
+    let time = point.time
     if (typeof time === 'number') {
       const ms = startMs + time * 1000
       if (!Number.isFinite(new Date(ms).getTime())) invalidBackup('Invalid waypoint time')
-      samples.push({ ...point, time: formatUtcIso(ms) })
-    } else {
-      if (typeof time !== 'string' || parseTimestampMs(time) === null)
-        invalidBackup('Invalid waypoint time')
-      samples.push(point)
+      time = formatUtcIso(ms)
     }
+    if (typeof time !== 'string') invalidBackup('Invalid waypoint time')
+    const ms = parseTimestampMs(time)
+    if (ms === null) invalidBackup('Invalid waypoint time')
+    if (times.has(ms)) continue
+    times.add(ms)
+    samples.push({ ...point, time })
   }
-  // The discriminant above fixes the sample shape for this entry.
-  Object.assign(bundle, { [key]: [...(bundle[key] ?? []), ...samples] })
+  if (!samples.length) return null
+  // A repaired shard can fill a gap before samples already on the device.
+  const merged = [...previous, ...samples]
+  merged.sort((a, b) => parseTimestampMs(a.time)! - parseTimestampMs(b.time)!)
+  Object.assign(bundle, { [key]: merged })
+  return key
 }
 
-/** Reads server sections one shard at a time, staging only new sandbox files until the SQL batch commits. */
+/** Reads server sections one shard at a time and stages file changes for the SQL batch. */
 export async function readServerRecords(
   db: LocalDatabase,
   archive: ZipArchive,
@@ -457,20 +480,8 @@ export async function readServerRecords(
     activities.set(id, row)
   })
 
-  // Resolve aliases before checking the local stream file. Only reopen bundles written by this import.
-  const needsStreams = new Map<string, SqlRow | null>()
-  const rebuilt = new Map<string, SqlRow>()
-  async function streamTarget(id: string) {
-    const localId = index.aliases.get(id) ?? id
-    if (added.has(localId)) return added.get(localId)
-    if (!needsStreams.has(localId)) {
-      const existing = index.byId.get(localId)
-      const missing =
-        existing &&
-        (!existing.stream_hash || !(await db.driver.existsFile(`streams/${localId}.json.gz`)))
-      needsStreams.set(localId, missing ? { id: localId, start_time: existing.start_time! } : null)
-    }
-    return needsStreams.get(localId)
+  function streamTarget(id: string): SqlRow {
+    return added.get(id) ?? index.fileUpdates.get(id) ?? { ...index.byId.get(id) }
   }
 
   async function storeStreams(
@@ -479,27 +490,14 @@ export async function readServerRecords(
     bundle: ActivityStreamsBundle,
     metrics = deriveStreamMetrics(bundle),
   ) {
-    // A missing hash or bundle can leave an old bundle or GPS cache on disk.
-    for (const path of [`streams/${id}.json.gz`, `streams/${id}.gps.json.gz`]) {
-      if (!originalFiles.has(path))
-        originalFiles.set(path, added.has(id) ? null : await db.driver.readFile(path))
-    }
+    await preserveStreams(db, id, originalFiles)
     row.stream_hash = (await db.writeActivityStreams(id, bundle)).hash
-    if (!added.has(id)) rebuilt.set(id, row)
-    row.has_gps = Number(metrics.routePreview.length >= 2)
-    row.route_preview_json = row.has_gps ? JSON.stringify(metrics.routePreview) : null
-    tiles.set(
-      id,
-      metrics.explorerTiles.map(([tile_x, tile_y]) => ({ activity_id: id, tile_x, tile_y })),
-    )
-    bests.set(
-      id,
-      Object.entries(metrics.powerBests).map(([duration, watts]) => ({
-        activity_id: id,
-        duration_seconds: Number(duration),
-        watts,
-      })),
-    )
+    if (!added.has(id)) index.fileUpdates.set(id, row)
+    const derived = streamRecords(id, metrics)
+    row.has_gps = Number(derived.preview !== null)
+    row.route_preview_json = derived.preview
+    tiles.set(id, derived.tiles)
+    bests.set(id, derived.bests)
   }
 
   for (const [id, entry] of tracks) {
@@ -531,15 +529,20 @@ export async function readServerRecords(
         }
         activities.set(key, activity)
         if (index.add(activity)) added.set(key, activity)
-        const target = await streamTarget(key)
-        if (!target || target.raw_file_hash) continue
-        const localId = stringField(target.id)
+        const localId = index.aliases.get(key) ?? key
+        const target = streamTarget(localId)
+        if (target.stream_hash && (await db.driver.existsFile(`streams/${localId}.json.gz`)))
+          continue
         const raw = await db.writeRawFile(parsed.decompressedBytes, parsed.fileExt)
         if (raw.created) originalFiles.set(raw.path, null)
         target.raw_file_hash = raw.hash
         target.raw_file_ext = parsed.fileExt
         target.raw_file_name = filename
         await storeStreams(localId, target, payload.streams, payload)
+        if (index.byId.has(localId)) {
+          index.rebuilt.activity_power_bests.add(localId)
+          index.rebuilt.explorer_tiles.add(localId)
+        }
         laps.set(
           localId,
           payload.laps.map((lap, lap_index) => ({
@@ -563,26 +566,40 @@ export async function readServerRecords(
   const known = (id: string) =>
     !invalidActivities.has(id) && (index.ids.has(id) || index.aliases.has(id))
 
-  // A server shard can end mid-activity. Only reopen streams written by this restore.
-  const bundles = new Map<string, { row: SqlRow; bundle: ActivityStreamsBundle }>()
+  // Keep just one shard in memory. Earlier shards and partial imports share the same bundle.
+  const bundles = new Map<
+    string,
+    { row: SqlRow; bundle: ActivityStreamsBundle; changed: boolean }
+  >()
+  let validStreams = 0
   await each(
     'activity_streams',
     async (input) => {
       const id = stringField(input.activity_id)
       if (!known(id)) invalidBackup('Unknown activity')
-      const row = await streamTarget(id)
-      if (!row || row.raw_file_hash) return
-      const localId = stringField(row.id)
-      const bundle =
-        bundles.get(localId)?.bundle ??
-        (row.stream_hash ? await db.readActivityStreams(localId) : null) ??
-        {}
-      appendStream(bundle, input, stringField(row.start_time))
-      bundles.set(localId, { row, bundle })
+      const localId = index.aliases.get(id) ?? id
+      let entry = bundles.get(localId)
+      if (!entry) {
+        const row = streamTarget(localId)
+        const bundle =
+          index.byId.has(localId) || row.stream_hash ? await db.readActivityStreams(localId) : null
+        entry = { row, bundle: bundle ?? {}, changed: false }
+        bundles.set(localId, entry)
+      }
+      const channel = mergeStream(entry.bundle, input, stringField(entry.row.start_time))
+      validStreams++
+      if (!channel) return
+      entry.changed = true
+      if (!added.has(localId)) {
+        if (channel === 'power') index.rebuilt.activity_power_bests.add(localId)
+        if (channel === 'lat_lon') index.rebuilt.explorer_tiles.add(localId)
+      }
     },
     {
       afterShard: async () => {
-        for (const [id, { row, bundle }] of bundles) await storeStreams(id, row, bundle)
+        for (const [id, { row, bundle, changed }] of bundles) {
+          if (changed) await storeStreams(id, row, bundle)
+        }
         bundles.clear()
       },
     },
@@ -675,12 +692,12 @@ export async function readServerRecords(
   // A valid, already-imported activity is still a readable entity on repeat restores.
   const restoredEntities =
     activities.size +
-    rebuilt.size +
+    validStreams +
     Object.entries(records).reduce(
       (count, [table, rows]) => count + (table === 'activities' ? 0 : rows.length),
       0,
     )
   if (restoredEntities === 0)
     throw new BulkImportError(400, 'invalid-input', 'Archive contains no valid profile data')
-  return { records, incomplete, rebuilt }
+  return { records, incomplete }
 }

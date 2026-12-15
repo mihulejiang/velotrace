@@ -9,6 +9,7 @@ import {
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToasts } from '@/composables/useToasts'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import {
@@ -220,7 +221,7 @@ describe('mobile pages with the local HTTP dispatcher', () => {
     )
   })
 
-  it('confirms an export without a server password and hands the ZIP to the share bridge', async () => {
+  it('shares a local ZIP without a server password and requires confirmation to restore it', async () => {
     const driver = getLocalEngine()!.db.driver
     const path = 'exports/profile-export.zip'
     const existsFile = vi.fn<NativeLocalStoragePlugin['existsFile']>(async ({ path }) => ({
@@ -274,7 +275,30 @@ describe('mobile pages with the local HTTP dispatcher', () => {
       value: [new File([new Uint8Array(data)], 'backup.zip', { type: 'application/zip' })],
     })
     await input.trigger('change')
+    await flushPromises()
+    const dialog = () => wrapper.getComponent(ConfirmDialog)
+    expect(dialog().props('open')).toBe(true)
+    expect(dialog().text()).toContain('backup.zip')
+    expect(wrapper.text()).toContain(i18n.global.t('settings.profile.dataTransfer.localNote'))
+    expect(wrapper.text()).not.toContain(i18n.global.t('settings.profile.dataTransfer.note'))
+    expect(getLocalEngine()!.context.jobs.size).toBe(1)
+    await dialog()
+      .findAll('button')
+      .find((button) => button.text() === 'Cancel')!
+      .trigger('click')
+    expect(wrapper.findComponent(ConfirmDialog).exists()).toBe(false)
+    expect(getLocalEngine()!.context.jobs.size).toBe(1)
+    await input.trigger('change')
+    await dialog()
+      .findAll('button')
+      .find((button) => button.text() === 'Restore backup')!
+      .trigger('click')
     await vi.waitFor(() => expect(wrapper.text()).toContain('Import finished'))
+    expect(getLocalEngine()!.context.jobs.size).toBe(2)
+    expect(useToasts().toasts.value.at(-1)).toMatchObject({
+      kind: 'success',
+      message: wrapper.findAll('[role="status"]').at(-1)!.text(),
+    })
     expect(useToasts().toasts.value.map((toast) => toast.message)).not.toContain(
       i18n.global.t('settings.profile.dataTransfer.importQueued'),
     )

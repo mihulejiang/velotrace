@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { gzipDecompress } from '@/local/db/crypto'
 import { LocalDatabase } from '@/local/db/database'
+import { MemoryLocalSqlDriver, PROFILE_EXPORT_PATH } from '@/local/db/driver'
 import { compareHlc, parseFieldClocks } from '@/local/db/hlc'
 import { buildLocalRequest, todayLocalDate } from '@/local/handlers/httpHelpers'
 import { getLocalProfileRow } from '@/local/handlers/profile'
@@ -16,6 +17,95 @@ const ride = new TextEncoder().encode(
     '<trkpt lat="30.1" lon="120.1"><time>2026-01-01T00:01:00Z</time></trkpt>' +
     '</trkseg></trk></gpx>',
 )
+
+describe('browser preview persistence', () => {
+  const persistKey = 'preview-test'
+  const path = 'raw/ride.gpx'
+  const bytes = new Uint8Array([1, 2, 3, 4])
+
+  async function openDriver() {
+    const driver = new MemoryLocalSqlDriver({ persistKey })
+    await driver.open()
+    return driver
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    localStorage.removeItem(persistKey)
+  })
+
+  it('keeps streamed and regular exports in memory across durable writes without persisting them', async () => {
+    const driver = await openDriver()
+    const write = vi.spyOn(Storage.prototype, 'setItem')
+    await driver.writeFile('/exports/other.zip', bytes)
+    await driver.writeFileStream(PROFILE_EXPORT_PATH, async (chunk) => {
+      await chunk(bytes.subarray(0, 2), false)
+      await chunk(bytes.subarray(2), true)
+    })
+    expect(write).not.toHaveBeenCalled()
+    await driver.writeFile(path, bytes)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(Object.keys(JSON.parse(localStorage.getItem(persistKey)!).files)).toEqual([path])
+    const reopened = await openDriver()
+    expect(await reopened.readFile(path)).toEqual(bytes)
+    for (const name of [PROFILE_EXPORT_PATH, 'exports/other.zip']) {
+      expect(await reopened.existsFile(name)).toBe(false)
+      expect(await driver.readFile(name)).toEqual(bytes)
+      expect(await driver.deleteFile(name)).toBe(true)
+    }
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores exports left in older snapshots and removes them on the next durable write', async () => {
+    localStorage.setItem(
+      persistKey,
+      JSON.stringify({ files: { [PROFILE_EXPORT_PATH]: 'AQ==', [path]: 'Ag==' } }),
+    )
+    const driver = await openDriver()
+    expect(await driver.existsFile(PROFILE_EXPORT_PATH)).toBe(false)
+    expect(await driver.readFile(path)).toEqual(new Uint8Array([2]))
+    await driver.setSecret('key', 'saved')
+    expect(JSON.parse(localStorage.getItem(persistKey)!).files).toEqual({ [path]: 'Ag==' })
+  })
+
+  it('propagates quota errors and rolls back tables, files and secrets before further saves', async () => {
+    const driver = await openDriver()
+    await driver.execute('CREATE TABLE rides (id INTEGER PRIMARY KEY)')
+    await driver.execute('INSERT INTO rides (id) VALUES (?)', [1])
+    await driver.writeFile(path, bytes)
+    await driver.setSecret('key', 'saved')
+    await driver.writeFile(PROFILE_EXPORT_PATH, bytes)
+    const quota = new DOMException('Storage is full', 'QuotaExceededError')
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw quota
+    })
+    await expect(driver.execute('UPDATE rides SET id = ?', [2])).rejects.toBe(quota)
+    await expect(driver.execute('ALTER TABLE rides ADD COLUMN name TEXT')).rejects.toBe(quota)
+    await expect(
+      driver.executeBatch([
+        { sql: 'DELETE FROM rides' },
+        { sql: 'INSERT INTO rides (id) VALUES (?)', params: [3] },
+      ]),
+    ).rejects.toBe(quota)
+    await expect(driver.writeFile(path, new Uint8Array([1]))).rejects.toBe(quota)
+    await expect(
+      driver.writeFileStream('raw/new.gpx', (chunk) => chunk(bytes, false)),
+    ).rejects.toBe(quota)
+    await expect(driver.deleteFile(path)).rejects.toBe(quota)
+    await expect(driver.setSecret('key', 'lost')).rejects.toBe(quota)
+    await expect(driver.deleteSecret('key')).rejects.toBe(quota)
+    expect(await driver.readFile(PROFILE_EXPORT_PATH)).toEqual(bytes)
+    write.mockRestore()
+    await driver.setSecret('other', 'next')
+    for (const current of [driver, await openDriver()]) {
+      expect(await current.query('SELECT * FROM rides')).toEqual([{ id: 1 }])
+      expect(await current.readFile(path)).toEqual(bytes)
+      expect(await current.existsFile('raw/new.gpx')).toBe(false)
+      expect(await current.getSecret('key')).toBe('saved')
+      expect(await current.getSecret('other')).toBe('next')
+    }
+  })
+})
 
 describe('local persistence and versioned writes', () => {
   let driver: NodeSqliteDriver

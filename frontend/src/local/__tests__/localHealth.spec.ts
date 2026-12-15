@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Schemas } from '@/types'
 import { LOCAL_USER_ID, LocalDatabase } from '@/local/db/database'
-import { MemoryLocalSqlDriver } from '@/local/db/driver'
+import { type LocalSqlDriver, MemoryLocalSqlDriver } from '@/local/db/driver'
 import { parseFieldClocks } from '@/local/db/hlc'
 import { LOCAL_MIGRATIONS, LOCAL_SCHEMA_VERSION } from '@/local/db/schema'
 import { LocalApiEngine } from '@/local/router'
@@ -42,15 +42,21 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+async function openLegacyDatabase(driver: LocalSqlDriver, schemaVersion: number) {
+  await driver.open()
+  for (const { version, statements } of LOCAL_MIGRATIONS.slice(0, schemaVersion)) {
+    await driver.executeBatch(statements.map((sql) => ({ sql })))
+    await driver.execute('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [
+      version,
+      now,
+    ])
+  }
+}
+
 it('migrates an existing v1 database without losing its records and persists both new tables', async () => {
   const driver = new NodeSqliteDriver()
   try {
-    await driver.open()
-    await driver.executeBatch(LOCAL_MIGRATIONS[0]!.statements.map((sql) => ({ sql })))
-    await driver.execute('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [
-      1,
-      now,
-    ])
+    await openLegacyDatabase(driver, 1)
     await driver.execute(
       'INSERT INTO health_steps (id, user_id, date, steps, updated_at, field_clocks_json) VALUES (?, ?, ?, ?, ?, ?)',
       ['old', LOCAL_USER_ID, '2026-12-14', 5432, now, '{}'],
@@ -64,11 +70,12 @@ it('migrates an existing v1 database without losing its records and persists bot
 
     const reopened = new LocalDatabase(driver)
     await reopened.init()
-    expect(LOCAL_SCHEMA_VERSION).toBe(3)
+    expect(LOCAL_SCHEMA_VERSION).toBe(4)
     expect(await reopened.query('SELECT version FROM schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
       { version: 3 },
+      { version: 4 },
     ])
     expect(await reopened.queryOne('SELECT steps FROM health_steps')).toEqual({ steps: 5432 })
     expect(await reopened.queryOne('SELECT bristol_type FROM health_poop')).toEqual({
@@ -87,14 +94,7 @@ it.each(['sqlite', 'memory'])(
   async (type) => {
     const driver = type === 'sqlite' ? new NodeSqliteDriver() : new MemoryLocalSqlDriver()
     try {
-      await driver.open()
-      for (const { version, statements } of LOCAL_MIGRATIONS.slice(0, 2)) {
-        await driver.executeBatch(statements.map((sql) => ({ sql })))
-        await driver.execute('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [
-          version,
-          now,
-        ])
-      }
+      await openLegacyDatabase(driver, 2)
       const stages = JSON.stringify([{ stage_type: 'rem', duration_seconds: 150 }])
       await driver.execute(
         'INSERT INTO health_sleep (id, user_id, date, sleep_stages_json, updated_at, field_clocks_json) VALUES (?, ?, ?, ?, ?, ?)',
@@ -106,6 +106,31 @@ it.each(['sqlite', 'memory'])(
         id: 'old',
         sleep_stages_json: stages,
         sleep_extra_json: null,
+      })
+    } finally {
+      if (driver instanceof NodeSqliteDriver) driver.cleanup()
+    }
+  },
+)
+
+it.each(['sqlite', 'memory'])(
+  'migrates populated v3 weight records with nullable body composition (%s)',
+  async (type) => {
+    const driver = type === 'sqlite' ? new NodeSqliteDriver() : new MemoryLocalSqlDriver()
+    try {
+      await openLegacyDatabase(driver, 3)
+      await driver.execute(
+        'INSERT INTO health_weight (id, user_id, date, weight_kg, updated_at, field_clocks_json) VALUES (?, ?, ?, ?, ?, ?)',
+        ['old', LOCAL_USER_ID, '2026-12-14', 68.5, now, '{}'],
+      )
+      const db = new LocalDatabase(driver)
+      await db.init()
+      expect(await db.queryOne('SELECT * FROM health_weight')).toMatchObject({
+        id: 'old',
+        weight_kg: 68.5,
+        physique_rating: null,
+        visceral_fat: null,
+        metabolic_age: null,
       })
     } finally {
       if (driver instanceof NodeSqliteDriver) driver.cleanup()
@@ -129,6 +154,123 @@ describe.each(['sqlite', 'memory'])('local health events (%s)', (driverType) => 
 
   afterEach(() => {
     if (driver instanceof NodeSqliteDriver) driver.cleanup()
+  })
+
+  it.each([
+    ['weight', 'A weight', { weight_kg: 72 }],
+    ['sleep', 'A sleep record', { total_sleep_seconds: 28800 }],
+    ['steps', 'A steps record', { steps: 1234 }],
+    ['water', 'A water intake', { amount_ml: 250 }],
+  ] as const)(
+    'checks %s against the profile day on create and edit',
+    async (path, label, fields) => {
+      const created = await read<{ id: string }>(request(path, 'POST', fields), 201, 1)
+      expect(created).toMatchObject({ date: '2026-12-14' })
+      const currentPage = await read(request(path))
+      const before = engine.db.getCurrentSyncSeq()
+      const future = { ...fields, date: '2026-12-15' }
+      const expected = {
+        type: 'urn:velotrace:error:invalid-input',
+        detail: label + ' cannot be dated in the future',
+      }
+      expect(await read(request(path, 'POST', future), 400)).toMatchObject(expected)
+      expect(await read(request(path + '/' + created.id, 'PATCH', future, 1), 400)).toMatchObject(
+        expected,
+      )
+      expect(engine.db.getCurrentSyncSeq()).toBe(before)
+      expect(await read(request(path))).toEqual(currentPage)
+    },
+  )
+
+  it.each([
+    ['poop', 'A bowel movement', 'date_time'],
+    ['fasting', 'A fasting session', 'fast_start_time'],
+  ] as const)(
+    'allows %s later today but rejects local midnight on create and edit',
+    async (path, label, field) => {
+      const today = { [field]: '2026-12-15T07:59:59Z' }
+      const future = { [field]: '2026-12-15T08:00:00Z' }
+      const expected = {
+        type: 'urn:velotrace:error:invalid-input',
+        detail: label + ' cannot be dated in the future',
+      }
+      expect(await read(request(path, 'POST', future), 400)).toMatchObject(expected)
+      const created = await read<{ id: string }>(request(path, 'POST', today), 201, 1)
+      const before = engine.db.getCurrentSyncSeq()
+      const url = path + '/' + created.id
+      expect(await read(request(url, 'PATCH', future, 1), 400)).toMatchObject(expected)
+      expect(engine.db.getCurrentSyncSeq()).toBe(before)
+      expect(await read(request(url), 200, 1)).toEqual(created)
+    },
+  )
+
+  it('checks the fast end day on creation, patch and completion', async () => {
+    const end = { status: 'completed', fast_end_time: '2026-12-15T08:00:00Z' }
+    const start = { fast_start_time: now }
+    const expected = {
+      type: 'urn:velotrace:error:invalid-input',
+      detail: 'A fasting session cannot be dated in the future',
+    }
+    expect(await read(request('fasting', 'POST', { ...start, ...end }), 400)).toMatchObject(
+      expected,
+    )
+    const fast = await read<Fast>(request('fasting', 'POST', start), 201, 1)
+    const before = engine.db.getCurrentSyncSeq()
+    const path = 'fasting/' + fast.id
+    expect(await read(request(path, 'PATCH', end, 1), 400)).toMatchObject(expected)
+    expect(await read(request(path + '/complete', 'POST', end, 1), 400)).toMatchObject(expected)
+    expect(engine.db.getCurrentSyncSeq()).toBe(before)
+    expect(await read(request('fasting/active'), 200, 1)).toEqual(fast)
+  })
+
+  it('round-trips weight composition, retaining omitted fields and clearing explicit nulls', async () => {
+    const input: Schemas['HealthWeightCreate'] = {
+      weight_kg: 61.5,
+      physique_rating: 0,
+      visceral_fat: 12.5,
+      metabolic_age: 120,
+    }
+    const created = await read<Schemas['HealthWeightRead']>(
+      request('weight', 'POST', input),
+      201,
+      1,
+    )
+    expect(created).toMatchObject(input)
+    const path = 'weight/' + created.id
+    const patch = { physique_rating: 7, metabolic_age: null }
+    const edited = await read(request(path, 'PATCH', patch, 1), 200, 2)
+    expect(edited).toMatchObject({ ...input, ...patch })
+    expect(await read(request(path), 200, 2)).toEqual(edited)
+    expect(await read(request('weight'))).toMatchObject({ total: 1, items: [edited] })
+    const limits = { physique_rating: null, visceral_fat: 100, metabolic_age: 0 }
+    expect(await read(request(path, 'PATCH', limits, 2), 200, 3)).toMatchObject(limits)
+    expect((await request(path, 'DELETE', undefined, 3)).status).toBe(204)
+    expect(await read(request('weight'))).toEqual({ total: 0, items: [] })
+  })
+
+  it('rejects invalid weight composition before creating or updating records', async () => {
+    const created = await read<Schemas['HealthWeightRead']>(
+      request('weight', 'POST', { weight_kg: 61.5, visceral_fat: 0 }),
+      201,
+      1,
+    )
+    const before = engine.db.getCurrentSyncSeq()
+    for (const invalid of [
+      { physique_rating: -1 },
+      { physique_rating: 1.5 },
+      { visceral_fat: -0.1 },
+      { visceral_fat: 100.1 },
+      { visceral_fat: '5' },
+      { metabolic_age: -1 },
+      { metabolic_age: 121 },
+      { metabolic_age: 35.5 },
+    ]) {
+      const input = { weight_kg: 61.5, date: '2026-12-13', ...invalid }
+      expect((await request('weight', 'POST', input)).status).toBe(422)
+      expect((await request('weight/' + created.id, 'PATCH', invalid, 1)).status).toBe(422)
+    }
+    expect(engine.db.getCurrentSyncSeq()).toBe(before)
+    expect(await read(request('weight'))).toMatchObject({ total: 1, items: [created] })
   })
 
   it('groups multiple movements by local day, then filters and pages newest first', async () => {

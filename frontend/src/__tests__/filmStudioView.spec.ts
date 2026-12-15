@@ -3,14 +3,18 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 
+import { useToasts } from '@/composables/useToasts'
 import * as filmClips from '@/features/film/composables/useFilmClips'
+import * as filmAudio from '@/features/film/utils/filmAudio'
 import { startFromFileName } from '@/features/film/utils/filmClips'
 import * as filmExport from '@/features/film/utils/filmExport'
 import * as filmHud from '@/features/film/utils/filmHud'
+import CompareFilmView from '@/features/film/views/CompareFilmView.vue'
 import FilmStudioView from '@/features/film/views/FilmStudioView.vue'
+import RecapFilmView from '@/features/film/views/RecapFilmView.vue'
 import i18n from '@/i18n'
 import * as download from '@/lib/download'
-import { makeActivity } from './fixtures/activity'
+import { activityUuid, makeActivity } from './fixtures/activity'
 
 const ride = ref(makeActivity({ startTime: '2026-11-30T19:00:00Z', timezone: 'UTC+05:30' }))
 const clipName = 'VID_20261201_003005.mp4'
@@ -36,6 +40,19 @@ vi.mock('@/features/activities/composables/useActivityDetail', () => ({
 }))
 vi.mock('@/features/heatmap/composables/useHeatmapQuery', () => ({
   useFootprintPhotosQuery: () => ({ data: ref(null) }),
+  useHeatmapQuery: () => ({
+    data: ref({
+      tracks: [
+        {
+          ...ride.value,
+          points: [
+            [121, 31],
+            [121.01, 31.01],
+          ],
+        },
+      ],
+    }),
+  }),
 }))
 vi.mock('@/features/activities/composables/useRoutePlaces', () => ({
   useRoutePlaces: () => ({ places: ref([]) }),
@@ -58,6 +75,19 @@ vi.mock('@/features/film/utils/filmRenderer', () => ({
     destroy() {}
   },
 }))
+vi.mock('@/features/film/utils/compareRenderer', async () => ({
+  CompareMap: (await import('@/features/film/utils/filmRenderer')).FilmMap,
+  RIDER_COLORS: ['red', 'blue'],
+}))
+vi.mock('@/features/film/utils/recapRenderer', () => ({
+  RecapMap: class {
+    async init() {}
+    cameraFor() {
+      return {}
+    }
+    destroy() {}
+  },
+}))
 vi.mock('@/features/film/services/clipStore', () => ({
   loadClips: async () => [{ file: new File([], clipName), highlight: null }],
 }))
@@ -77,6 +107,8 @@ const previousFonts = Object.getOwnPropertyDescriptor(document, 'fonts')
 enableAutoUnmount(afterEach)
 afterEach(() => {
   vi.restoreAllMocks()
+  const { toasts, dismiss } = useToasts()
+  toasts.value.forEach(({ id }) => dismiss(id))
   ride.value.privacy.hideStartTime = false
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -84,7 +116,7 @@ afterEach(() => {
   else Reflect.deleteProperty(document, 'fonts')
 })
 
-async function mountStudio() {
+async function mountStudio(name = 'activity-film') {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   vi.stubGlobal(
     'ResizeObserver',
@@ -97,18 +129,27 @@ async function mountStudio() {
     configurable: true,
     value: { ready: Promise.resolve() },
   })
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+  const context = {
     clearRect: vi.fn<CanvasRenderingContext2D['clearRect']>(),
-  } as unknown as CanvasRenderingContext2D)
+  } as unknown as CanvasRenderingContext2D
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    name === 'activity-film' ? context : null,
+  )
   const draw = vi.spyOn(filmHud, 'drawFilmHud').mockImplementation(() => {})
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/activity/:id', name: 'activity', component: { template: '<div />' } },
-      { path: '/film/:id', name: 'film', component: FilmStudioView },
+      { path: '/film/:id', name: 'activity-film', component: FilmStudioView },
+      { path: '/compare/:id', name: 'compare', component: CompareFilmView },
+      { path: '/recap', name: 'recap', component: RecapFilmView },
     ],
   })
-  await router.push({ name: 'film', params: { id: ride.value.id } })
+  await router.push({
+    name,
+    params: name === 'recap' ? {} : { id: ride.value.id },
+    query: name === 'compare' ? { with: activityUuid(2) } : {},
+  })
   const view = mount(RouterView, {
     global: {
       plugins: [router, i18n],
@@ -118,6 +159,77 @@ async function mountStudio() {
   await flushPromises()
   return { view, draw }
 }
+
+describe.each(['activity-film', 'compare', 'recap'])('%s soundtrack', (name) => {
+  it('reports a late remix failure, blocks muted exports and waits for a successful remix', async () => {
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        async decodeAudioData() {
+          return { duration: 20, sampleRate: 48000, numberOfChannels: 0, length: 0 }
+        }
+        close() {}
+      },
+    )
+    const output = vi
+      .spyOn(filmExport, 'exportFilm')
+      .mockResolvedValue({ blob: new Blob(), incompleteFrames: 0 })
+    vi.spyOn(download, 'downloadBlob').mockResolvedValue(undefined)
+    const { view } = await mountStudio(name)
+    const mix = vi
+      .spyOn(filmAudio, 'mixSoundtrack')
+      .mockResolvedValue({ duration: 30 } as AudioBuffer)
+    const input = view.get('input[accept="audio/*"]')
+    Object.defineProperty(input.element, 'files', { value: [new File([], 'music.wav')] })
+    await input.trigger('change')
+    await flushPromises()
+    expect(view.text()).toContain('music.wav')
+    const button = (label: string) => view.findAll('button').find((b) => b.text() === label)!
+    const start = button(i18n.global.t('film.export.start'))
+    const message = i18n.global.t('film.music.decodeFailed')
+    const errors = () =>
+      useToasts()
+        .toasts.value.filter((toast) => toast.kind === 'error')
+        .map((toast) => toast.message)
+    expect(errors()).toEqual([])
+
+    mix.mockRejectedValueOnce(new Error('mix failed'))
+    await button(i18n.global.t('film.seconds', { n: 60 })).trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain(message)
+    expect(errors()).toEqual([message])
+    await start.trigger('click')
+    await flushPromises()
+    expect(output).not.toHaveBeenCalled()
+    expect(errors()).toEqual([message, message])
+    expect(start.element.disabled).toBe(false)
+
+    let finish!: (audio: AudioBuffer) => void
+    mix.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    await button(i18n.global.t('film.seconds', { n: 30 })).trigger('click')
+    await start.trigger('click')
+    await flushPromises()
+    expect(output).not.toHaveBeenCalled()
+    expect(start.element.disabled).toBe(true)
+    const soundtrack = { duration: 30 } as AudioBuffer
+    finish(soundtrack)
+    await flushPromises()
+    expect(view.text()).not.toContain(message)
+    expect(output).toHaveBeenCalledOnce()
+    expect(output.mock.calls[0]![0].audio).toBe(soundtrack)
+
+    let fail!: (error: Error) => void
+    mix.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+    await button(i18n.global.t('film.seconds', { n: 60 })).trigger('click')
+    await start.trigger('click')
+    await flushPromises()
+    fail(new Error('mix failed while exporting'))
+    await flushPromises()
+    expect(output).toHaveBeenCalledOnce()
+    expect(start.element.disabled).toBe(false)
+    expect(errors()).toEqual([message, message, message])
+  })
+})
 
 describe('FilmStudioView ride timezone', () => {
   it('maps the camera wall clock to a UTC instant across a month boundary', () => {

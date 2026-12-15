@@ -127,6 +127,24 @@ describe('useFilmMusic', () => {
     await flushPromises()
     expect(music.mixed.value).toBeNull()
     expect(music.error.value).toBe(true)
+    let finish!: (audio: AudioBuffer) => void
+    render.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    duration.value = 20
+    const ready = vi.fn<() => void>()
+    const exporting = music.ensureMixed().then(ready)
+    await flushPromises()
+    expect(ready).not.toHaveBeenCalled()
+    const audio = buffer(20)
+    finish(audio)
+    await exporting
+    expect(music.mixed.value).toBe(audio)
+    expect(music.error.value).toBe(false)
+    render.mockRejectedValueOnce(new Error('rendering failed'))
+    duration.value = 30
+    await music.ensureMixed()
+    expect(music.error.value).toBe(true)
+    music.clear()
+    expect(music.error.value).toBe(false)
     expect(onError).not.toHaveBeenCalled()
   })
 })

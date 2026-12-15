@@ -22,6 +22,7 @@ import {
 import { isTerminalJobState } from '@/services/jobStatus'
 import { profileImportMessage } from '@/features/profile/utils/importMessage'
 import {
+  stageIncomingProfileBackup,
   takePendingProfileBackup,
   useDownloadProfileExportMutation,
   useExportProfileMutation,
@@ -166,7 +167,7 @@ function pickArchive(): void {
 }
 
 /**
- * Validates the chosen file is a ZIP archive and imports it. The input is
+ * Validates the ZIP and stages local restores for confirmation. The input is
  * always reset so re-selecting the same file fires `change` again.
  *
  * @param event - The file input change event.
@@ -186,7 +187,8 @@ function onArchiveChange(event: Event): void {
     toasts.error(t('settings.profile.dataTransfer.invalidType'))
     return
   }
-  importArchive(file, 'picker')
+  if (isLocalMobileMode()) stageIncomingProfileBackup(file)
+  else importArchive(file, 'picker')
 }
 
 function confirmIncomingBackup(): void {
@@ -275,7 +277,13 @@ function importArchive(file: File, source: 'picker' | 'incoming'): void {
       {{ importMessage }}
     </p>
 
-    <p class="text-hint">{{ t('settings.profile.dataTransfer.note') }}</p>
+    <p class="text-hint">
+      {{
+        isLocalMobileMode()
+          ? t('settings.profile.dataTransfer.localNote')
+          : t('settings.profile.dataTransfer.note')
+      }}
+    </p>
 
     <ConfirmDialog
       v-if="pendingBackup"

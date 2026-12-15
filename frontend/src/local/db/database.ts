@@ -14,7 +14,7 @@ import {
   serializeFieldClocks,
   stampFieldClocks,
 } from './hlc'
-import { LOCAL_MIGRATIONS, LOCAL_SCHEMA_VERSION } from './schema'
+import { INITIAL_MIGRATIONS, LOCAL_MIGRATIONS, LOCAL_SCHEMA_VERSION } from './schema'
 
 export const LOCAL_USER_ID = '00000000-0000-4000-8000-000000000001'
 export const LOCAL_HEALTH_TARGETS_ID = '00000000-0000-4000-8000-000000000002'
@@ -267,9 +267,13 @@ export class LocalDatabase {
   }
 
   /** Restores the original bytes and rebuilds the derived GPS file even for older archives. */
-  async restoreActivityStreams(activityId: string, compressed: Uint8Array): Promise<void> {
+  async restoreActivityStreams(
+    activityId: string,
+    compressed: Uint8Array,
+  ): Promise<ActivityStreamsBundle> {
     const bundle = await this.decodeStreams(compressed)
     await this.runStreamWrite(() => this.storeStreams(activityId, compressed, bundle))
+    return bundle
   }
 
   private async decodeStreams(raw: Uint8Array): Promise<ActivityStreamsBundle> {
@@ -347,17 +351,16 @@ export class LocalDatabase {
     const applied = new Set(appliedRows.map((r) => Number(r.version)))
     const nowIso = new Date().toISOString()
 
-    for (const migration of LOCAL_MIGRATIONS) {
+    // Commit fresh DDL and all its version markers together so a restart cannot add columns twice.
+    const batch: SqlStatement[] = []
+    for (const migration of applied.size ? LOCAL_MIGRATIONS : INITIAL_MIGRATIONS) {
       if (applied.has(migration.version)) continue
-      const batch: SqlStatement[] = [
-        ...migration.statements.map((sql) => ({ sql })),
-        {
-          sql: 'INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
-          params: [migration.version, nowIso],
-        },
-      ]
-      await this.driver.executeBatch(batch)
+      batch.push(...migration.statements.map((sql) => ({ sql })), {
+        sql: 'INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        params: [migration.version, nowIso],
+      })
     }
+    if (batch.length) await this.driver.executeBatch(batch)
   }
 
   private async initSyncMeta(): Promise<void> {

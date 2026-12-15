@@ -1,4 +1,7 @@
-import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import { useToasts } from '@/composables/useToasts'
 
 import {
   detectBeats,
@@ -34,6 +37,7 @@ export function useFilmMusic(
   let ctx: AudioContext | null = null
   let node: AudioBufferSourceNode | null = null
   let mixToken = 0
+  let pendingMix: Promise<void>
 
   const trackDurationS = computed(() => source.value?.duration ?? 0)
   const beats = computed(() =>
@@ -63,34 +67,52 @@ export function useFilmMusic(
 
   function clear(): void {
     stop()
+    error.value = false
     source.value = null
     grid.value = null
     fileName.value = null
   }
 
+  async function remix(): Promise<void> {
+    const token = ++mixToken
+    const buffer = source.value
+    try {
+      const result = await mixSoundtrack(
+        buffer
+          ? { buffer, offsetS: offsetS.value, durationS: durationS.value, volume: volume.value }
+          : null,
+        clipSounds.value,
+        durationS.value,
+      )
+      if (token === mixToken) {
+        mixed.value = result
+        error.value = false
+      }
+    } catch {
+      if (token === mixToken) {
+        mixed.value = null
+        error.value = true
+      }
+    }
+  }
+
   watch(
     [source, durationS, offsetS, volume, clipSounds],
-    async () => {
-      const token = ++mixToken
-      const buffer = source.value
-      try {
-        const result = await mixSoundtrack(
-          buffer
-            ? { buffer, offsetS: offsetS.value, durationS: durationS.value, volume: volume.value }
-            : null,
-          clipSounds.value,
-          durationS.value,
-        )
-        if (token === mixToken) mixed.value = result
-      } catch {
-        if (token === mixToken) {
-          mixed.value = null
-          error.value = true
-        }
-      }
+    () => {
+      pendingMix = remix()
     },
     { immediate: true },
   )
+
+  /** Waits for queued edits and any newer mix started while rendering. */
+  async function ensureMixed(): Promise<void> {
+    await nextTick()
+    let current: Promise<void>
+    do {
+      current = pendingMix
+      await current
+    } while (current !== pendingMix)
+  }
 
   /** Plays the soundtrack from film time `t`. */
   function playFrom(t: number): void {
@@ -130,8 +152,33 @@ export function useFilmMusic(
     mixed,
     trackDurationS,
     load,
+    ensureMixed,
     clear,
     playFrom,
     stop,
+  }
+}
+
+/**
+ * Reports late audio failures in the editor and once per blocked export.
+ *
+ * @param music - The editor's soundtrack.
+ * @param exporting - Whether an export is in progress.
+ * @returns A check that waits for the soundtrack before encoding.
+ */
+export function useFilmMusicExport(
+  music: ReturnType<typeof useFilmMusic>,
+  exporting: Ref<boolean>,
+) {
+  const { t } = useI18n()
+  const toasts = useToasts()
+  const reportFailure = () => toasts.error(t('film.music.decodeFailed'))
+  watch(music.error, (failed) => {
+    if (failed && !exporting.value) reportFailure()
+  })
+  return async (): Promise<boolean> => {
+    await music.ensureMixed()
+    if (music.error.value) reportFailure()
+    return !music.error.value
   }
 }

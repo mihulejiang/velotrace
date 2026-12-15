@@ -260,13 +260,17 @@ interface TableSchema {
   primaryKeys: string[]
   uniqueCols: string[]
   partialUnique?: { column: string; value: string }[]
-  rows: SqlRow[]
+  rows: Readonly<SqlRow>[]
 }
 
 interface PersistedMemoryState {
   tables: Record<string, TableSchema>
   files: Record<string, string>
   secrets: Record<string, string>
+}
+
+function isTemporaryExport(path: string): boolean {
+  return path.startsWith('exports/')
 }
 
 function splitTopLevelCommas(input: string): string[] {
@@ -311,10 +315,12 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
           const parsed = JSON.parse(raw) as PersistedMemoryState
           this.tables = new Map(Object.entries(parsed.tables ?? {}))
           this.files = new Map(
-            Object.entries(parsed.files ?? {}).map(([k, v]) => {
-              const bytes = base64ToUint8(v)
-              return [k, { chunks: [bytes], size: bytes.byteLength }]
-            }),
+            Object.entries(parsed.files ?? {})
+              .filter(([path]) => !isTemporaryExport(path))
+              .map(([path, data]) => {
+                const bytes = base64ToUint8(data)
+                return [path, { chunks: [bytes], size: bytes.byteLength }]
+              }),
           )
           this.secrets = new Map(Object.entries(parsed.secrets ?? {}))
         }
@@ -327,21 +333,34 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
 
   private persist(): void {
     if (!this.persistKey || typeof globalThis.localStorage === 'undefined') return
-    try {
-      const state: PersistedMemoryState = {
-        tables: Object.fromEntries(this.tables.entries()),
-        files: Object.fromEntries(
-          Array.from(this.files, ([key, { chunks, size }]) => [
+    const state: PersistedMemoryState = {
+      tables: Object.fromEntries(this.tables.entries()),
+      files: Object.fromEntries(
+        Array.from(this.files)
+          .filter(([path]) => !isTemporaryExport(path))
+          .map(([key, { chunks, size }]) => [
             key,
             uint8ToBase64(chunks.length === 1 ? chunks[0]! : joinChunks(chunks, size)),
           ]),
-        ),
-        secrets: Object.fromEntries(this.secrets.entries()),
-      }
-      globalThis.localStorage.setItem(this.persistKey, JSON.stringify(state))
-    } catch {
-      // Ignore quota exceeded in browser preview fallback.
+      ),
+      secrets: Object.fromEntries(this.secrets.entries()),
     }
+    globalThis.localStorage.setItem(this.persistKey, JSON.stringify(state))
+  }
+
+  private updateEntry<T>(entries: Map<string, T>, key: string, value?: T): boolean {
+    const previous = entries.get(key)
+    if (value !== undefined) entries.set(key, value)
+    else if (!entries.delete(key)) return false
+    if (entries === this.files && isTemporaryExport(key)) return true
+    try {
+      this.persist()
+    } catch (error) {
+      if (previous === undefined) entries.delete(key)
+      else entries.set(key, previous)
+      throw error
+    }
+    return true
   }
 
   private getTable(name: string): TableSchema {
@@ -466,7 +485,7 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     if (addColumn) {
       const table = this.getTable(addColumn[1]!)
       const column = addColumn[2]!
-      for (const row of table.rows) row[column] = null
+      table.rows = table.rows.map((row) => ({ ...row, [column]: null }))
       return { changes: 0, lastInsertRowid: 0 }
     }
 
@@ -554,30 +573,36 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     sql: string,
     params: readonly SqlValue[] = [],
   ): Promise<{ changes: number; lastInsertRowid: number }> {
-    const res = this.execSync(sql, params)
-    this.persist()
-    return res
+    const write = () => this.execSync(sql, params)
+    return this.persistKey ? this.commitTables(write) : write()
   }
 
   async executeBatch(statements: readonly SqlStatement[]): Promise<{ totalChanges: number }> {
-    // Snapshot for atomic rollback on error.
+    return this.commitTables(() => {
+      let totalChanges = 0
+      for (const stmt of statements) {
+        const res = this.execSync(stmt.sql, stmt.params ?? [])
+        totalChanges += res.changes
+      }
+      return { totalChanges }
+    })
+  }
+
+  private commitTables<T>(write: () => T): T {
+    // Writes replace rows, so a rollback snapshot can share the row objects.
     const backup = new Map<string, TableSchema>()
     for (const [k, v] of this.tables.entries()) {
       backup.set(k, {
         primaryKeys: [...v.primaryKeys],
         uniqueCols: [...v.uniqueCols],
         partialUnique: v.partialUnique?.slice(),
-        rows: v.rows.map((r) => ({ ...r })),
+        rows: v.rows.slice(),
       })
     }
-    let totalChanges = 0
     try {
-      for (const stmt of statements) {
-        const res = this.execSync(stmt.sql, stmt.params ?? [])
-        totalChanges += res.changes
-      }
+      const result = write()
       this.persist()
-      return { totalChanges }
+      return result
     } catch (error) {
       this.tables = backup
       throw error
@@ -650,16 +675,14 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     const safePath = normalizeSandboxPath(relPath)
     const copy = new Uint8Array(data.byteLength)
     copy.set(data)
-    this.files.set(safePath, { chunks: [copy], size: copy.byteLength })
-    this.persist()
+    this.updateEntry(this.files, safePath, { chunks: [copy], size: copy.byteLength })
     return { size: copy.byteLength }
   }
 
   async writeFileStream(relPath: string, produce: FileStreamSource): Promise<{ size: number }> {
     const safePath = normalizeSandboxPath(relPath)
     const file = await collectChunks(produce)
-    this.files.set(safePath, file)
-    this.persist()
+    this.updateEntry(this.files, safePath, file)
     return { size: file.size }
   }
 
@@ -672,10 +695,7 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
   }
 
   async deleteFile(relPath: string): Promise<boolean> {
-    const safePath = normalizeSandboxPath(relPath)
-    const deleted = this.files.delete(safePath)
-    if (deleted) this.persist()
-    return deleted
+    return this.updateEntry(this.files, normalizeSandboxPath(relPath))
   }
 
   async existsFile(relPath: string): Promise<boolean> {
@@ -683,8 +703,7 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
   }
 
   async setSecret(key: string, value: string): Promise<void> {
-    this.secrets.set(key, value)
-    this.persist()
+    this.updateEntry(this.secrets, key, value)
   }
 
   async getSecret(key: string): Promise<string | null> {
@@ -692,8 +711,7 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
   }
 
   async deleteSecret(key: string): Promise<void> {
-    this.secrets.delete(key)
-    this.persist()
+    this.updateEntry(this.secrets, key)
   }
 }
 

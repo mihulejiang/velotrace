@@ -1,4 +1,6 @@
+import type { LocalDatabase } from '../db/database'
 import type { SqlRow, SqlValue } from '../db/driver'
+import type { deriveStreamMetrics } from '../parsers/activityParsers'
 import { ZipFormatError } from '../parsers/zipReader'
 
 // Only these tables and columns cross the backup boundary. Device and sync credentials stay local.
@@ -20,7 +22,8 @@ export const columns = {
     `id user_id version sleep_seconds steps weight_kg fasting_seconds water_ml poop_count
     updated_at sync_seq field_clocks_json`.split(/\s+/),
   health_weight: `id user_id version date weight_kg bmi body_fat_percent body_water_percent
-    bone_mass_kg muscle_mass_kg source updated_at sync_seq field_clocks_json`.split(/\s+/),
+    bone_mass_kg muscle_mass_kg physique_rating visceral_fat metabolic_age source updated_at
+    sync_seq field_clocks_json`.split(/\s+/),
   health_sleep: `id user_id version date total_sleep_seconds deep_sleep_seconds light_sleep_seconds
     rem_sleep_seconds awake_seconds resting_heart_rate avg_spo2 avg_respiration hrv_status
     avg_skin_temp_deviation sleep_score sleep_stages_json sleep_extra_json source updated_at sync_seq
@@ -120,6 +123,33 @@ export function requiredColumn(table: Table, field: string): boolean {
   return metadata.has(field) || required[table].includes(field)
 }
 
+/** Validate the optional weight metrics shared by manual writes and both backup formats. */
+export function weightComposition(input: Record<string, unknown>, previous?: SqlRow) {
+  const {
+    physique_rating = previous?.physique_rating ?? null,
+    visceral_fat = previous?.visceral_fat ?? null,
+    metabolic_age = previous?.metabolic_age ?? null,
+  } = input
+  if (
+    (physique_rating !== null &&
+      (typeof physique_rating !== 'number' ||
+        !Number.isInteger(physique_rating) ||
+        physique_rating < 0)) ||
+    (visceral_fat !== null &&
+      (typeof visceral_fat !== 'number' ||
+        !Number.isFinite(visceral_fat) ||
+        visceral_fat < 0 ||
+        visceral_fat > 100)) ||
+    (metabolic_age !== null &&
+      (typeof metabolic_age !== 'number' ||
+        !Number.isInteger(metabolic_age) ||
+        metabolic_age < 0 ||
+        metabolic_age > 120))
+  )
+    return null
+  return { physique_rating, visceral_fat, metabolic_age }
+}
+
 export function invalidBackup(reason: string): never {
   throw new ZipFormatError('invalid_zip', reason)
 }
@@ -175,5 +205,36 @@ export function indexActivities(existing: SqlRow[]) {
     if (row.dedup_key != null) keys.set(row.dedup_key, id)
     return true
   }
-  return { byId, ids, aliases, add }
+  const fileUpdates = new Map<string, SqlRow>()
+  const rebuilt = { activity_power_bests: new Set<string>(), explorer_tiles: new Set<string>() }
+  return { byId, ids, aliases, add, fileUpdates, rebuilt }
+}
+
+export type ActivityIndex = ReturnType<typeof indexActivities>
+
+/** Capture both files once for rollback, even when an activity spans multiple shards. */
+export async function preserveStreams(
+  db: LocalDatabase,
+  id: string,
+  originals: Map<string, Uint8Array | null>,
+) {
+  for (const path of [`streams/${id}.json.gz`, `streams/${id}.gps.json.gz`]) {
+    if (!originals.has(path)) originals.set(path, await db.driver.readFile(path))
+  }
+}
+
+/** Build the cached preview and index rows from one complete stream bundle. */
+export function streamRecords(id: string, metrics: ReturnType<typeof deriveStreamMetrics>) {
+  const preview = metrics.routePreview.length >= 2 ? JSON.stringify(metrics.routePreview) : null
+  const tiles = metrics.explorerTiles.map(([tile_x, tile_y]) => ({
+    activity_id: id,
+    tile_x,
+    tile_y,
+  }))
+  const bests = Object.entries(metrics.powerBests).map(([duration, watts]) => ({
+    activity_id: id,
+    duration_seconds: Number(duration),
+    watts,
+  }))
+  return { preview, tiles, bests }
 }
