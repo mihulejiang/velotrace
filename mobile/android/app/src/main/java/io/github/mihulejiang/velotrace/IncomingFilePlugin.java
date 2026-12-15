@@ -3,6 +3,7 @@ package io.github.mihulejiang.velotrace;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -22,12 +23,17 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -51,6 +57,8 @@ public class IncomingFilePlugin extends Plugin {
     private static final Set<String> ALLOWED_EXTENSIONS = new HashSet<>(Arrays.asList("fit", "gpx", "tcx", "gz", "zip"));
     private static final Object STORE_LOCK = new Object();
     private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final FileBatches IN_FLIGHT_BATCHES = new FileBatches();
+    private static final String BATCH_PROGRESS = "velotrace_incoming_progress";
     private static volatile WeakReference<IncomingFilePlugin> activeInstance = new WeakReference<>(null);
     /** Files refused since the last `getPending`, reported once so the user learns why nothing was imported. */
     private static final List<JSObject> REJECTED = new ArrayList<>();
@@ -62,7 +70,10 @@ public class IncomingFilePlugin extends Plugin {
         super.load();
         activeInstance = new WeakReference<>(this);
         final Context appContext = getContext().getApplicationContext();
-        IO_EXECUTOR.execute(() -> cleanupStaleParts(appContext, true));
+        // Check before queuing: restoration may register work behind this cleanup before it runs.
+        if (!IN_FLIGHT_BATCHES.hasActive()) {
+            IO_EXECUTOR.execute(() -> cleanupStaleParts(appContext, true));
+        }
     }
 
     @Override
@@ -74,15 +85,82 @@ public class IncomingFilePlugin extends Plugin {
         super.handleOnDestroy();
     }
 
-    /** Extracts and stages incoming activity files and ZIP archives from an Android launch or `onNewIntent` Intent. */
-    public static void enqueueFromIntent(Context context, Intent intent) {
-        if (context == null || intent == null) {
-            return;
+    static final class FileBatches {
+        private final Map<String, LinkedHashSet<String>> pending = new LinkedHashMap<>();
+        private final Set<String> saved = new HashSet<>();
+
+        synchronized List<String> register(String id, List<String> uris) {
+            if (id == null || uris == null || uris.isEmpty() || pending.containsKey(id)) {
+                return Collections.emptyList();
+            }
+            LinkedHashSet<String> files = new LinkedHashSet<>(uris);
+            pending.put(id, files);
+            return new ArrayList<>(files);
         }
+
+        synchronized List<String> restore(String id, List<String> uris) {
+            List<String> files = register(id, uris);
+            if (!files.isEmpty()) saved.add(id);
+            return files;
+        }
+
+        synchronized boolean hasActive() {
+            return pending.values().stream().anyMatch(files -> !files.isEmpty());
+        }
+
+        synchronized ArrayList<String> snapshot(String id) {
+            LinkedHashSet<String> files = pending.get(id);
+            if (!files.isEmpty()) saved.add(id);
+            return new ArrayList<>(files);
+        }
+
+        synchronized Map<String, ArrayList<String>> snapshots() {
+            Map<String, ArrayList<String>> batches = new LinkedHashMap<>();
+            for (String id : pending.keySet()) {
+                if (!pending.get(id).isEmpty()) batches.put(id, snapshot(id));
+            }
+            return batches;
+        }
+
+        synchronized int finish(String id, String uri) {
+            LinkedHashSet<String> files = pending.get(id);
+            files.remove(uri);
+            return saved.contains(id) ? files.size() : -1;
+        }
+
+        // Keep completed IDs through recreation in case a saved snapshot predates completion.
+        synchronized void discardCompleted() {
+            pending.values().removeIf(Set::isEmpty);
+            saved.retainAll(pending.keySet());
+        }
+    }
+
+    static Map<String, ArrayList<String>> snapshotBatches(Context context) {
+        Map<String, ArrayList<String>> batches = IN_FLIGHT_BATCHES.snapshots();
+        Context appContext = context.getApplicationContext();
+        IO_EXECUTOR.execute(() -> {
+            SharedPreferences progress = appContext.getSharedPreferences(BATCH_PROGRESS, Context.MODE_PRIVATE);
+            SharedPreferences.Editor editor = progress.edit();
+            for (String id : progress.getAll().keySet()) {
+                if (!batches.containsKey(id)) editor.remove(id);
+            }
+            editor.apply();
+        });
+        return batches;
+    }
+
+    static void enqueueFromIntent(Context context, Intent intent, String batchId) {
+        IN_FLIGHT_BATCHES.discardCompleted();
+        enqueue(context, intent, batchId, IN_FLIGHT_BATCHES.register(batchId, extractIncomingUris(intent)), false);
+    }
+
+    static void resumeIfProcessRecreated(Context context, Intent intent, String batchId, List<String> unfinishedUris) {
+        enqueue(context, intent, batchId, IN_FLIGHT_BATCHES.restore(batchId, unfinishedUris), true);
+    }
+
+    private static List<String> extractIncomingUris(Intent intent) {
+        if (intent == null) return Collections.emptyList();
         String action = intent.getAction();
-        if (action == null) {
-            return;
-        }
 
         List<Uri> uris = new ArrayList<>();
         if (Intent.ACTION_VIEW.equals(action)) {
@@ -103,16 +181,21 @@ public class IncomingFilePlugin extends Plugin {
         uris.removeIf(uri -> uri == null ||
             (!ContentResolver.SCHEME_CONTENT.equalsIgnoreCase(uri.getScheme()) &&
              !ContentResolver.SCHEME_FILE.equalsIgnoreCase(uri.getScheme())));
-        if (uris.isEmpty()) {
-            return;
-        }
-        uris.replaceAll(Uri::normalizeScheme);
+        List<String> files = new ArrayList<>();
+        for (Uri uri : uris) files.add(uri.normalizeScheme().toString());
+        return files;
+    }
+
+    private static void enqueue(Context context, Intent intent, String batchId, List<String> uris, boolean restored) {
+        if (uris.isEmpty()) return;
 
         final Context appContext = context.getApplicationContext();
-        final boolean persistableGrant = (intent.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0;
+        final boolean persistableGrant = intent != null &&
+            (intent.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0;
         if (persistableGrant) {
             ContentResolver resolver = appContext.getContentResolver();
-            for (Uri uri : uris) {
+            for (String value : uris) {
+                Uri uri = Uri.parse(value);
                 if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) continue;
                 try {
                     resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -125,12 +208,25 @@ public class IncomingFilePlugin extends Plugin {
         // Offload ContentResolver streaming copy onto a single background worker to avoid ANR on large ZIPs.
         IO_EXECUTOR.execute(() -> {
             cleanupStaleParts(appContext, false);
+            SharedPreferences progress = appContext.getSharedPreferences(BATCH_PROGRESS, Context.MODE_PRIVATE);
+            int remaining = restored ? progress.getInt(batchId, uris.size()) : uris.size();
+            int completed = restored ? completedPrefix(incomingDir(appContext), batchId, uris, remaining) : 0;
             int stagedCount = 0;
-            for (Uri uri : uris) {
-                if (stageUri(appContext, uri)) {
-                    stagedCount += 1;
+            for (int i = 0; i < uris.size(); i++) {
+                String uri = uris.get(i);
+                try {
+                    if (i >= completed && stageUri(appContext, Uri.parse(uri), stagingId(batchId, uri))) {
+                        stagedCount += 1;
+                    }
+                } finally {
+                    int left = IN_FLIGHT_BATCHES.finish(batchId, uri);
+                    // The Activity can be saved before the worker finishes, then killed after JS drains the file.
+                    if (left >= 0 && left < remaining && !progress.edit().putInt(batchId, left).commit()) {
+                        Log.w("IncomingFile", "Could not save incoming file progress");
+                    }
                 }
             }
+            if (completed == uris.size()) return;
 
             // A batch with only refusals or I/O failures still needs a JS drain.
             IncomingFilePlugin plugin = activeInstance.get();
@@ -140,6 +236,19 @@ public class IncomingFilePlugin extends Plugin {
                 plugin.notifyListeners("incomingFilesAvailable", payload, true);
             }
         });
+    }
+
+    static String stagingId(String batchId, String uri) {
+        return UUID.nameUUIDFromBytes((batchId + ":" + uri).getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    static int completedPrefix(File dir, String batchId, List<String> uris, int remaining) {
+        int completed = Math.max(0, uris.size() - remaining);
+        if (completed == uris.size()) return completed;
+        // A kill between publishing a file and saving its count leaves just this one file to reconcile.
+        String prefix = stagingId(batchId, uris.get(completed)) + "__";
+        File[] published = dir.listFiles(file -> file.isFile() && file.getName().startsWith(prefix));
+        return published != null && published.length > 0 ? completed + 1 : completed;
     }
 
     private static void cleanupStaleParts(Context context, boolean removeAll) {
@@ -487,10 +596,10 @@ public class IncomingFilePlugin extends Plugin {
         return new FileInputStream(target);
     }
 
-    private static boolean stageUri(Context context, Uri uri) {
+    private static boolean stageUri(Context context, Uri uri, String id) {
         String displayName = resolveDisplayName(context.getContentResolver(), uri);
         try {
-            String refusal = copyIncomingFile(openIncomingStream(context, uri), incomingDir(context), displayName);
+            String refusal = copyIncomingFile(openIncomingStream(context, uri), incomingDir(context), displayName, id);
             if (refusal == null) return true;
             recordRejection(displayName, refusal);
         } catch (IOException | RuntimeException e) {
@@ -500,7 +609,7 @@ public class IncomingFilePlugin extends Plugin {
     }
 
     /** Return a refusal reason or null on success, and propagate stream errors before reporting the result. */
-    static String copyIncomingFile(InputStream in, File dir, String displayName) throws IOException {
+    static String copyIncomingFile(InputStream in, File dir, String displayName, String id) throws IOException {
         File partFile = null;
         try {
             File dest;
@@ -520,7 +629,6 @@ public class IncomingFilePlugin extends Plugin {
                 if (!dir.isDirectory() && !dir.mkdirs()) {
                     throw new IOException("Unable to create incoming staging folder");
                 }
-                String id = UUID.randomUUID().toString();
                 partFile = new File(dir, id + ".part");
                 try (FileOutputStream out = new FileOutputStream(partFile)) {
                     out.write(headerBuf, 0, headerLen);

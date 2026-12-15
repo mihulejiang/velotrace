@@ -11,9 +11,12 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import org.junit.Rule;
 import org.junit.Test;
@@ -57,11 +60,76 @@ public class MobilePluginsTest {
         Path staging = exporter.prepareStagingDirectory(folder.getRoot());
         var session = new VideoExportPlugin.Session(staging, output, soundtrack, 2, 2, 30);
         assertThrows(IOException.class, () -> session.start(500_000));
-        session.abort();
         assertArrayEquals(invalid, Files.readAllBytes(soundtrack.toPath()));
         assertFalse(output.exists());
         assertEquals(Set.of(soundtrack, staging.toFile()), Set.of(folder.getRoot().listFiles()));
         assertEquals(0, staging.toFile().list().length);
+    }
+
+    private static byte[] stereoWave() {
+        // One stereo PCM16 sample.
+        return ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(40)
+            .put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16)
+            .putShort((short) 1).putShort((short) 2).putInt(48000).putInt(192000).putShort((short) 4).putShort((short) 16)
+            .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(4).putInt(0).array();
+    }
+
+    @Test
+    public void codecFailureRestoresOnlyAnUnoccupiedSoundtrackPath() throws IOException {
+        byte[] wav = stereoWave();
+        Path source = folder.newFile("soundtrack.wav").toPath();
+        File output = new File(folder.getRoot(), "video.mp4");
+        Path staging = exporter.prepareStagingDirectory(folder.getRoot());
+        for (boolean replaced : new boolean[] {false, true}) {
+            Files.write(source, wav);
+            var session = new VideoExportPlugin.Session(staging, output, source.toFile(), 2, 2, 30) {
+                @Override
+                void startCodecs(int bitrate) throws IOException {
+                    assertFalse(Files.exists(source));
+                    if (replaced) Files.writeString(source, "next export");
+                    throw new IOException("codec failed");
+                }
+            };
+            assertEquals("codec failed", assertThrows(IOException.class, () -> session.start(500_000)).getMessage());
+            if (replaced) assertEquals("next export", Files.readString(source));
+            else assertArrayEquals(wav, Files.readAllBytes(source));
+            assertEquals(0, staging.toFile().list().length);
+        }
+    }
+
+    @Test
+    public void startedSessionOwnsOnlyItsStagedSoundtrack() throws Exception {
+        byte[] wav = stereoWave();
+        File soundtrack = folder.newFile("temporary.WAV");
+        File output = new File(folder.getRoot(), "video.mp4");
+        Path staging = exporter.prepareStagingDirectory(folder.getRoot());
+        for (boolean finish : new boolean[] {false, true}) {
+            Files.write(soundtrack.toPath(), wav);
+            var session = new VideoExportPlugin.Session(staging, output, soundtrack, 2, 2, 30) {
+                // Run the actual staging and WAV reader without Android's codecs or muxer on the local JVM.
+                @Override
+                void startCodecs(int bitrate) {}
+            };
+            session.start(500_000);
+            assertFalse(soundtrack.exists());
+            assertFalse(session.uses(soundtrack));
+            File[] staged = staging.toFile().listFiles((dir, name) -> name.endsWith(".soundtrack.WAV"));
+            assertEquals(1, staged.length);
+            assertTrue(session.uses(staged[0]));
+            assertArrayEquals(wav, Files.readAllBytes(staged[0].toPath()));
+            Files.writeString(soundtrack.toPath(), "next export");
+            if (finish) {
+                simulateFinalDrain(session, staging);
+                session.close();
+                assertEquals("replacement", Files.readString(output.toPath()));
+            } else {
+                session.abort();
+                assertFalse(output.exists());
+            }
+            assertEquals("next export", Files.readString(soundtrack.toPath()));
+            assertEquals(0, staging.toFile().list().length);
+        }
     }
 
     @Test
@@ -95,11 +163,13 @@ public class MobilePluginsTest {
         File other = folder.newFile("user.part.mp4");
         Path staging = folder.newFolder(".video-export-staging").toPath();
         Path orphan = Files.writeString(staging.resolve("crashed.part.mp4"), "abandoned");
+        Path orphanAudio = Files.writeString(staging.resolve("crashed.soundtrack.wav"), "abandoned audio");
         Path nested = Files.createDirectories(staging.resolve("nested"));
         Files.createSymbolicLink(nested.resolve("link"), output.toPath());
         assertEquals(staging, exporter.prepareStagingDirectory(folder.getRoot()));
         try (var session = new VideoExportPlugin.Session(staging, output, null, 2, 2, 30)) {
             assertFalse(Files.exists(orphan));
+            assertFalse(Files.exists(orphanAudio));
             assertFalse(Files.exists(nested));
             assertTrue(other.isFile());
             assertEquals("previous video", Files.readString(output.toPath()));
@@ -124,6 +194,10 @@ public class MobilePluginsTest {
         File reserved = staging.resolve("nested/video.mp4").toFile();
         assertThrows(IOException.class, () -> new VideoExportPlugin.Session(staging, reserved, null, 2, 2, 30));
         assertThrows(IOException.class, () -> new VideoExportPlugin.Session(staging, output, reserved, 2, 2, 30));
+        assertThrows(IOException.class, () -> new VideoExportPlugin.Session(staging, output, output, 2, 2, 30));
+        assertThrows(IOException.class, () -> new VideoExportPlugin.Session(staging, userDir, output, 2, 2, 30));
+        assertThrows(IOException.class, () -> new VideoExportPlugin.Session(staging, output, userDir, 2, 2, 30));
+        assertEquals("previous video", Files.readString(output.toPath()));
         assertEquals(0, staging.toFile().list().length);
     }
 
@@ -191,6 +265,93 @@ public class MobilePluginsTest {
             1080, 1920, 1088, 1920, 1088, 1088, 3, 0));
     }
 
+    @Test
+    public void recreationDoesNotRequeueAnActiveOrJustCompletedBatch() {
+        var batches = new IncomingFilePlugin.FileBatches();
+        var files = List.of("content://rides/large.zip", "file:///rides/next.gpx");
+        assertEquals(files, batches.register("batch", files));
+        var saved = batches.snapshot("batch");
+        assertTrue(batches.hasActive());
+        assertTrue(batches.restore("batch", saved).isEmpty());
+        batches.finish("batch", files.get(0));
+        batches.finish("batch", files.get(1));
+        assertFalse(batches.hasActive());
+        // The worker can finish after onSaveInstanceState but before the new Activity loads.
+        assertTrue(batches.restore("batch", saved).isEmpty());
+        assertTrue(batches.snapshot("batch").isEmpty());
+        assertEquals(files, batches.register("new-intent", files));
+    }
+
+    @Test
+    public void laterIntentsKeepEarlierUnfinishedFilesInTheSavedState() {
+        var batches = new IncomingFilePlugin.FileBatches();
+        String first = "content://rides/first.zip";
+        String second = "file:///rides/next.gpx";
+        batches.register("first", List.of(first));
+        batches.discardCompleted();
+        batches.register("second", List.of(second));
+        var saved = batches.snapshots();
+        assertEquals(List.of("first", "second"), List.copyOf(saved.keySet()));
+        assertEquals(0, batches.finish("first", first));
+        batches.discardCompleted();
+        assertEquals(List.of(first), saved.get("first"));
+        assertEquals(Set.of("second"), batches.snapshots().keySet());
+        assertTrue(batches.hasActive());
+    }
+
+    @Test
+    public void completedBatchHasNothingToRestoreInANewProcess() {
+        var batches = new IncomingFilePlugin.FileBatches();
+        String file = "content://rides/ride.fit";
+        batches.register("batch", List.of(file));
+        batches.finish("batch", file);
+        var saved = batches.snapshot("batch");
+        assertTrue(saved.isEmpty());
+        var restarted = new IncomingFilePlugin.FileBatches();
+        assertTrue(restarted.restore("batch", saved).isEmpty());
+        assertFalse(restarted.hasActive());
+    }
+
+    @Test
+    public void processRestartResumesOnlyUnfinishedUrisInOrder() {
+        var batches = new IncomingFilePlugin.FileBatches();
+        String first = "content://rides/first.fit";
+        String second = "content://rides/large.zip";
+        String third = "file:///rides/third.gpx";
+        assertEquals(List.of(first, second, third), batches.register("batch", List.of(first, second, second, third)));
+        batches.finish("batch", first);
+        var saved = batches.snapshot("batch");
+        assertEquals(List.of(second, third), saved);
+        var restarted = new IncomingFilePlugin.FileBatches();
+        assertEquals(List.of(second, third), restarted.restore("batch", saved));
+        // A second process death can occur before Android rewrites the saved Bundle.
+        assertEquals(1, restarted.finish("batch", second));
+        assertEquals(List.of(third), restarted.snapshot("batch"));
+        assertEquals(List.of(second, third), saved);
+        assertTrue(restarted.restore("batch", saved).isEmpty());
+    }
+
+    @Test
+    public void staleSnapshotSkipsConsumedAndJustPublishedFilesButNotPartialCopies() throws IOException {
+        var files = List.of("content://rides/first.fit", "file:///rides/second.gpx", "content://rides/third.zip");
+        var batches = new IncomingFilePlugin.FileBatches();
+        batches.register("batch", files);
+        var saved = batches.snapshot("batch");
+        int remaining = batches.finish("batch", files.get(0));
+        assertEquals(2, remaining);
+        File dir = folder.newFolder();
+        // The first file was already consumed, the second published just before process death.
+        assertEquals(1, IncomingFilePlugin.completedPrefix(dir, "batch", saved, remaining));
+        String id = IncomingFilePlugin.stagingId("batch", files.get(1));
+        Files.writeString(dir.toPath().resolve(id + ".part"), "partial");
+        assertEquals(1, IncomingFilePlugin.completedPrefix(dir, "batch", saved, remaining));
+        assertNull(IncomingFilePlugin.copyIncomingFile(new ByteArrayInputStream("<gpx/>".getBytes(StandardCharsets.UTF_8)),
+            dir, "second.gpx", id));
+        assertEquals(2, IncomingFilePlugin.completedPrefix(dir, "batch", saved, remaining));
+        assertEquals(0, IncomingFilePlugin.completedPrefix(dir, "new-intent", saved, saved.size()));
+        assertEquals(3, IncomingFilePlugin.completedPrefix(dir, "batch", saved, 0));
+    }
+
     private static String format(String xml) {
         byte[] header = xml.getBytes(StandardCharsets.UTF_8);
         return IncomingFilePlugin.detectFormatExtension(header, header.length);
@@ -199,7 +360,7 @@ public class MobilePluginsTest {
     private void checkStagedXml(String xml, String extension) throws IOException {
         File dir = folder.newFolder();
         byte[] data = xml.getBytes(StandardCharsets.UTF_8);
-        String refusal = IncomingFilePlugin.copyIncomingFile(new ByteArrayInputStream(data), dir, "ride");
+        String refusal = IncomingFilePlugin.copyIncomingFile(new ByteArrayInputStream(data), dir, "ride", "test-id");
         File[] entries = dir.listFiles();
         if (extension == null) {
             assertEquals("unsupported", refusal);

@@ -392,6 +392,31 @@ def migrations_fingerprint(
     return digest.hexdigest()
 
 
+def _read_pending_upgrade(marker: Path) -> dict[str, Any] | None:
+    """Read a pending upgrade whose backup name stays inside the backups directory."""
+    try:
+        pending = json.loads(marker.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+    name = pending.get("backup") if isinstance(pending, dict) else None
+    if not isinstance(name, str) or not name.startswith("pgdata-") or Path(name).name != name:
+        return None
+    if pending.get("served") is True:
+        version = pending.get("to_version")
+        if not isinstance(version, str) or not version or Path(version).name != version:
+            return None
+    return pending
+
+
+def mark_pending_upgrade_served(data_dir: Path, version: str, *, migrations_digest: str | None = None) -> None:
+    """Remember which build can accept new rides while data migrations remain pending."""
+    marker = data_dir / "backups" / ".pending-upgrade.json"
+    pending = _read_pending_upgrade(marker)
+    if pending is not None:
+        pending.update(served=True, to_version=version, to_migrations=migrations_digest)
+        _write_private_json(marker, pending)
+
+
 def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str, *, migrations_digest: str | None = None) -> None:
     """Copy the closed cluster before a version or migration change."""
     state_file = data_dir / "launcher-state.json"
@@ -402,43 +427,54 @@ def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str, *, migrati
     except (OSError, ValueError, AttributeError):
         return
     changed = last_version != version or (migrations_digest is not None and last_migrations != migrations_digest)
-    if not last_version or not changed or not (pgdata / "PG_VERSION").is_file():
+    if not last_version or not (pgdata / "PG_VERSION").is_file():
         return
 
     backups = data_dir / "backups"
-    backups.mkdir(parents=True, exist_ok=True)
     marker = backups / ".pending-upgrade.json"
-    upgrade = {
-        "from_version": last_version,
-        "from_migrations": last_migrations,
-        "to_version": version,
-        "to_migrations": migrations_digest,
-    }
-    # On a retry the live cluster may already contain partially applied migrations.
-    protected = None
-    with suppress(FileNotFoundError, ValueError):
-        pending = json.loads(marker.read_text(encoding="utf-8"))
-        name = pending.get("backup") if isinstance(pending, dict) else None
-        if isinstance(name, str) and name.startswith("pgdata-") and Path(name).name == name:
-            protected = backups / name
-            if (
-                pending.get("from_version") == last_version
-                and pending.get("from_migrations") == last_migrations
-                and (protected / "PG_VERSION").is_file()
-            ):
-                return
+    pending = _read_pending_upgrade(marker)
+    protected = backups / pending["backup"] if pending else None
+    original_backup = None
+    snapshot_version = last_version
+    if (
+        pending
+        and protected is not None
+        and pending.get("from_version") == last_version
+        and pending.get("from_migrations") == last_migrations
+        and (protected / "PG_VERSION").is_file()
+    ):
+        # Interrupted starts can leave a dirty cluster. Only a served build can have new user data.
+        if pending.get("served") is not True or (
+            pending.get("to_version") == version and pending.get("to_migrations") == migrations_digest
+        ):
+            return
+        snapshot_version = pending["to_version"]
+        original_backup = protected.name
+    elif not changed:
+        return
 
+    backups.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    backup = backups / f"pgdata-{last_version}-{stamp}"
+    backup = backups / f"pgdata-{snapshot_version}-{stamp}"
     shutil.copytree(pgdata, backup)
     # copytree preserves the source directory's mtime, which can predate every other backup.
     now = time.time()
     os.utime(backup, (now, now))
     existing = [p for p in backups.iterdir() if p.name.startswith("pgdata-")]
-    existing.sort(key=lambda p: (p in (backup, protected), p.stat().st_mtime))
+    existing.sort(key=lambda p: (p == backup, p == protected, p.stat().st_mtime))
     for old in existing[:-BACKUPS_KEPT]:
         shutil.rmtree(old, ignore_errors=True)
-    _write_private_json(marker, {**upgrade, "backup": backup.name})
+    _write_private_json(
+        marker,
+        {
+            "from_version": last_version,
+            "from_migrations": last_migrations,
+            "to_version": version,
+            "to_migrations": migrations_digest,
+            "backup": original_backup or backup.name,
+            "served": False,
+        },
+    )
 
 
 def _write_private_json(path: Path, data: dict[str, Any]) -> None:
@@ -1046,17 +1082,18 @@ def _run(shell_ready: ShellReady | None) -> int:
         worker.start()
         version_checked = False
 
-        def record_version_if_migrated() -> None:
+        def record_version_if_migrated() -> bool:
             # A migration may return normally after a partial failure and retry at the next startup.
             try:
                 complete = data_migrations_complete()
             except Exception as err:
                 _log(f"Could not verify data migrations ({err}). Keeping the pre-upgrade backup protected.")
-                return
+                return False
             if not complete:
                 _log("Data migrations remain pending. Keeping the pre-upgrade backup protected.")
-                return
+                return False
             record_started_version(data_dir, version, migrations_digest=migrations_digest)
+            return True
 
         @cleanup.callback
         def stop_api() -> None:
@@ -1077,7 +1114,7 @@ def _run(shell_ready: ShellReady | None) -> int:
         if stop.is_set():
             return 0
 
-        record_version_if_migrated()
+        version_recorded = record_version_if_migrated()
         version_checked = True
         _log(f"VeloTrace {version} listening on {url} (data: {data_dir})")
         import modules.auth.onboarding.scheduled_jobs as onboarding_scheduled_jobs
@@ -1099,6 +1136,8 @@ def _run(shell_ready: ShellReady | None) -> int:
 
         if stop.is_set():
             return 0
+        if not version_recorded:
+            mark_pending_upgrade_served(data_dir, version, migrations_digest=migrations_digest)
         reg_path = core_instance_registry.write_instance(
             "velotrace",
             url=url,

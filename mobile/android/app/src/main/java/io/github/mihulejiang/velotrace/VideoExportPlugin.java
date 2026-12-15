@@ -165,7 +165,6 @@ public class VideoExportPlugin extends Plugin {
     @PluginMethod
     public void beginSession(PluginCall call) {
         submit(call, () -> {
-            Path staging = prepareStagingDirectory(LocalStoragePlugin.getSandboxRoot(getContext()));
             int width = call.getInt("width", 0);
             int height = call.getInt("height", 0);
             int fps = call.getInt("fps", 0);
@@ -175,13 +174,8 @@ public class VideoExportPlugin extends Plugin {
             }
             File output = LocalStoragePlugin.resolveSandboxFile(getContext(), call.getString("outputPath"));
             String audioPath = call.getString("soundtrackPath");
-            File soundtrack = null;
-            if (audioPath != null && !audioPath.isEmpty()) {
-                soundtrack = LocalStoragePlugin.resolveSandboxFile(getContext(), audioPath);
-                if (!soundtrack.isFile() || soundtrack.equals(output)) {
-                    throw new IOException("Expected a separate soundtrack file");
-                }
-            }
+            File soundtrack = audioPath == null || audioPath.isEmpty() ? null
+                : LocalStoragePlugin.resolveSandboxFile(getContext(), audioPath);
             synchronized (sessionLock) {
                 for (Session active : sessions.values()) {
                     if (active.uses(output) || (soundtrack != null && active.uses(soundtrack))) {
@@ -189,13 +183,9 @@ public class VideoExportPlugin extends Plugin {
                     }
                 }
             }
+            Path staging = prepareStagingDirectory(LocalStoragePlugin.getSandboxRoot(getContext()));
             Session session = new Session(staging, output, soundtrack, width, height, fps);
-            try {
-                session.start(bitrate);
-            } catch (IOException | RuntimeException e) {
-                session.abort();
-                throw e;
-            }
+            session.start(bitrate);
             String id = UUID.randomUUID().toString();
             synchronized (sessionLock) {
                 sessions.put(id, session);
@@ -344,13 +334,14 @@ public class VideoExportPlugin extends Plugin {
         return (int) size;
     }
 
-    static final class Session implements AutoCloseable {
+    static class Session implements AutoCloseable {
         private static final long WAIT_US = 10_000;
         private static final long STALL_MS = 15_000;
         final File output;
         private final Path temporary;
         final String path;
-        final File soundtrack;
+        private File soundtrackSource;
+        private File soundtrack;
         final int width;
         final int height;
         final int fps;
@@ -367,7 +358,6 @@ public class VideoExportPlugin extends Plugin {
         private Track video;
         private Track audio;
         private MediaMuxer muxer;
-        private boolean soundtrackOwned;
         private boolean muxerStarted;
         private boolean finishing;
         private boolean finished;
@@ -377,9 +367,13 @@ public class VideoExportPlugin extends Plugin {
             if (output.toPath().startsWith(staging) || (soundtrack != null && soundtrack.toPath().startsWith(staging))) {
                 throw new IOException("Video staging directory is reserved");
             }
+            if (soundtrack != null && (soundtrack.equals(output)
+                || !Files.isRegularFile(soundtrack.toPath(), LinkOption.NOFOLLOW_LINKS))) {
+                throw new IOException("Expected a separate soundtrack file");
+            }
             this.output = output;
             this.path = staging.getParent().relativize(output.toPath()).toString();
-            this.soundtrack = soundtrack;
+            soundtrackSource = soundtrack;
             this.width = width;
             this.height = height;
             this.fps = fps;
@@ -409,14 +403,32 @@ public class VideoExportPlugin extends Plugin {
         }
 
         void start(int bitrate) throws IOException {
-            if (soundtrack != null) {
-                input = new RandomAccessFile(soundtrack, "r");
-                wave = new Wave(input);
-                audio = Track.audio(wave);
+            try {
+                if (soundtrackSource != null) {
+                    String name = soundtrackSource.getName();
+                    int dot = name.lastIndexOf('.');
+                    String suffix = dot < 0 ? "" : name.substring(dot);
+                    Path staged = temporary.resolveSibling(UUID.randomUUID() + ".soundtrack" + suffix);
+                    soundtrack = Files.move(soundtrackSource.toPath(), staged).toFile();
+                    input = new RandomAccessFile(soundtrack, "r");
+                    wave = new Wave(input);
+                }
+                startCodecs(bitrate);
+                soundtrackSource = null; // The caller can now reuse the original path.
+            } catch (IOException | RuntimeException failure) {
+                try {
+                    close();
+                } catch (IOException | RuntimeException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
             }
+        }
+
+        void startCodecs(int bitrate) throws IOException {
+            if (wave != null) audio = Track.audio(wave);
             video = Track.video(width, height, fps, bitrate);
             muxer = new MediaMuxer(temporary.toString(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-            soundtrackOwned = true;
         }
 
         void append(int index, String base64) throws IOException {
@@ -598,6 +610,15 @@ public class VideoExportPlugin extends Plugin {
             }
         }
 
+        private void releaseSoundtrack() throws IOException {
+            if (soundtrack == null) return;
+            if (soundtrackSource != null && !Files.exists(soundtrackSource.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                Files.move(soundtrack.toPath(), soundtrackSource.toPath());
+            } else {
+                Files.deleteIfExists(soundtrack.toPath());
+            }
+        }
+
         @Override
         public void close() throws IOException {
             boolean published = false;
@@ -611,7 +632,7 @@ public class VideoExportPlugin extends Plugin {
                         }
                     }
                 } finally {
-                    if (soundtrackOwned && soundtrack != null) Files.deleteIfExists(soundtrack.toPath());
+                    releaseSoundtrack();
                 }
                 if (!finished) return;
                 if (!Files.isRegularFile(temporary, LinkOption.NOFOLLOW_LINKS) || Files.size(temporary) == 0) {

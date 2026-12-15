@@ -208,13 +208,64 @@ class TestDesktop(TestCase):
                 "to_version": "2.0",
                 "to_migrations": "new",
                 "backup": original.name,
+                "served": False,
             },
         )
         state = self.root / "launcher-state.json"
         self.assertEqual(json.loads(state.read_text()), {"version": "1.0", "migrations": "old"})
+        launcher.mark_pending_upgrade_served(self.root, "2.2", migrations_digest="latest")
+        served = json.loads(marker.read_text())
+        self.assertIs(served["served"], True)
+        self.assertEqual((served["to_version"], served["to_migrations"]), ("2.2", "latest"))
+        self.assertEqual(served["backup"], original.name)
         launcher.record_started_version(self.root, "2.2", migrations_digest="latest")
         self.assertEqual(json.loads(state.read_text()), {"version": "2.2", "migrations": "latest"})
         self.assertFalse(marker.exists())
+
+    def test_served_pending_upgrade_backs_up_new_rides_only_before_a_different_build(self):
+        """A pending data migration can outlive multiple builds that accepted new rides."""
+        pgdata = self.root / "pgdata"
+        pgdata.mkdir()
+        (pgdata / "PG_VERSION").write_text("18")
+        (pgdata / "rides").write_text("original")
+        launcher.record_started_version(self.root, "A", migrations_digest="mA")
+        state = self.root / "launcher-state.json"
+        backups = self.root / "backups"
+        marker = backups / ".pending-upgrade.json"
+        launcher.backup_before_upgrade(self.root, pgdata, "B", migrations_digest="mB")
+        original = backups / json.loads(marker.read_text())["backup"]
+        os.utime(original, (1, 1))
+        for i in range(launcher.BACKUPS_KEPT - 1):
+            (backups / f"pgdata-old-{i}").mkdir()
+
+        for current, digest, target, new_digest in (("B", "mB", "C", "mB"), ("C", "mB", "C", "mC")):
+            launcher.mark_pending_upgrade_served(self.root, current, migrations_digest=digest)
+            (pgdata / "rides").write_text(f"imported during {current}")
+            before = set(backups.glob("pgdata-*"))
+            launcher.backup_before_upgrade(self.root, pgdata, current, migrations_digest=digest)
+            self.assertEqual(set(backups.glob("pgdata-*")), before)
+            self.assertIs(json.loads(marker.read_text())["served"], True)
+
+            with patch.object(launcher.time, "time", return_value=2):
+                launcher.backup_before_upgrade(self.root, pgdata, target, migrations_digest=new_digest)
+            after = set(backups.glob("pgdata-*"))
+            self.assertEqual(len(after), launcher.BACKUPS_KEPT)
+            (snapshot,) = after - before
+            self.assertTrue(snapshot.name.startswith(f"pgdata-{current}-"))
+            self.assertEqual((snapshot / "rides").read_text(), f"imported during {current}")
+            self.assertEqual((original / "rides").read_text(), "original")
+            self.assertEqual(
+                json.loads(marker.read_text()),
+                {
+                    "from_version": "A",
+                    "from_migrations": "mA",
+                    "to_version": target,
+                    "to_migrations": new_digest,
+                    "backup": original.name,
+                    "served": False,
+                },
+            )
+            self.assertEqual(json.loads(state.read_text()), {"version": "A", "migrations": "mA"})
 
     def test_pending_backup_requires_matching_source_and_existing_cluster(self):
         """A different source or an incomplete backup requires a new snapshot."""
@@ -242,7 +293,13 @@ class TestDesktop(TestCase):
         self.assertNotEqual(first, second)
         self.assertTrue((first / "PG_VERSION").is_file())
         (second / "PG_VERSION").unlink()
-        self.assertNotEqual(snapshot("second"), second)
+        third = snapshot("second")
+        self.assertNotEqual(third, second)
+        invalid = json.loads(marker.read_text())
+        invalid["served"] = True
+        del invalid["to_version"]
+        marker.write_text(json.dumps(invalid))
+        self.assertNotEqual(snapshot("third"), third)
 
     def test_logs_remain_private_and_redacted_across_rotation(self):
         """Redact tokens even when no ticket appears in the same message."""
@@ -667,15 +724,30 @@ class TestStartup(TestCase):
 
     def test_pending_data_migrations_preserve_upgrade_protection(self):
         """A running API can still have migrations awaiting a retry."""
+        marker = self.root / "backups" / ".pending-upgrade.json"
+        marker.parent.mkdir()
+        marker.write_text('{"backup": "pgdata-A-original", "served": false}')
         launcher.data_migrations_complete.return_value = False
-        launcher.announce_ready.side_effect = lambda *_args, **_kwargs: self.stop.set()
-        self.assertEqual(launcher.main(["--shell"]), 0)
+
+        def ready(*_args, **_kwargs):
+            self.assertEqual(
+                json.loads(marker.read_text()),
+                {"backup": "pgdata-A-original", "served": True, "to_version": "1.0.0", "to_migrations": "digest"},
+            )
+            self.stop.set()
+
+        launcher.announce_ready.side_effect = ready
+        with patch.object(launcher, "migrations_fingerprint", return_value="digest"):
+            self.assertEqual(launcher.main(["--shell"]), 0)
         launcher.announce_ready.assert_called_once()
         launcher.data_migrations_complete.assert_called_once_with()
         launcher.record_started_version.assert_not_called()
 
     def test_pending_data_migrations_during_interrupted_startup(self):
         """Check migrations even when the worker finishes starting during shutdown."""
+        marker = self.root / "backups" / ".pending-upgrade.json"
+        marker.parent.mkdir()
+        marker.write_text('{"backup": "pgdata-A-original", "served": false}')
         self.server.started = False
         self.worker.start.side_effect = self.stop.set
         self.worker.join.side_effect = lambda timeout: setattr(self.server, "started", True)
@@ -684,6 +756,7 @@ class TestStartup(TestCase):
         launcher.data_migrations_complete.assert_called_once_with()
         launcher.record_started_version.assert_not_called()
         launcher.announce_ready.assert_not_called()
+        self.assertIs(json.loads(marker.read_text())["served"], False)
         self.pg.stop.assert_called_once_with()
 
     def test_unreadable_migration_status_preserves_upgrade_protection(self):

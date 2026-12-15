@@ -2,6 +2,7 @@ package io.github.mihulejiang.velotrace;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.webkit.RenderProcessGoneDetail;
@@ -15,11 +16,16 @@ import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Locale;
+import java.util.UUID;
 
 public class MainActivity extends BridgeActivity {
     private static final URI APP_BASE = URI.create("http://127.0.0.1");
     private static final String PENDING_APP_LINK = "velotrace_pending_app_link";
+    private static final String PENDING_FILE_BATCHES = "velotrace_pending_file_batches";
+    private static final String PENDING_FILE_BATCH_ID = "velotrace_pending_file_batch_id";
+    private static final String PENDING_FILE_URIS = "velotrace_pending_file_uris";
     private static final String INSTALL_LINK_LISTENER = """
         (() => {
             if (window.__veloTraceLinkListener) return true;
@@ -105,14 +111,39 @@ public class MainActivity extends BridgeActivity {
             });
         }
         created = true;
-        if (savedInstanceState == null) handleIntent(getIntent());
-        else pendingPath = normalizeRestoredAppPath(savedInstanceState.getString(PENDING_APP_LINK));
+        if (savedInstanceState == null) {
+            handleIntent(getIntent());
+        } else {
+            pendingPath = normalizeRestoredAppPath(savedInstanceState.getString(PENDING_APP_LINK));
+            restoreFileBatches(savedInstanceState);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void restoreFileBatches(Bundle state) {
+        ArrayList<Bundle> batches = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ? state.getParcelableArrayList(PENDING_FILE_BATCHES, Bundle.class)
+            : state.getParcelableArrayList(PENDING_FILE_BATCHES);
+        if (batches == null) return;
+        for (Bundle batch : batches) {
+            IncomingFilePlugin.resumeIfProcessRecreated(this, getIntent(),
+                batch.getString(PENDING_FILE_BATCH_ID), batch.getStringArrayList(PENDING_FILE_URIS));
+        }
     }
 
     @Override
     public void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         if (pendingPath != null) outState.putString(PENDING_APP_LINK, pendingPath);
+        // More than one onNewIntent can arrive while the worker is still copying the first ZIP.
+        ArrayList<Bundle> batches = new ArrayList<>();
+        IncomingFilePlugin.snapshotBatches(this).forEach((id, uris) -> {
+            Bundle batch = new Bundle();
+            batch.putString(PENDING_FILE_BATCH_ID, id);
+            batch.putStringArrayList(PENDING_FILE_URIS, uris);
+            batches.add(batch);
+        });
+        if (!batches.isEmpty()) outState.putParcelableArrayList(PENDING_FILE_BATCHES, batches);
     }
 
     @Override
@@ -141,7 +172,8 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void handleIntent(Intent intent) {
-        IncomingFilePlugin.enqueueFromIntent(this, intent);
+        String fileBatchId = UUID.randomUUID().toString();
+        IncomingFilePlugin.enqueueFromIntent(this, intent, fileBatchId);
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
         String path = appLinkPath(intent.getDataString());
         if (path == null) return;
