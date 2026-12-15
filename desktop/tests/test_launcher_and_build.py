@@ -267,6 +267,48 @@ class TestDesktop(TestCase):
             )
             self.assertEqual(json.loads(state.read_text()), {"version": "A", "migrations": "mA"})
 
+    def test_first_served_build_backs_up_rides_once_before_version_or_digest_changes(self):
+        """Protect rides imported before the first fully migrated startup, including across a failed upgrade."""
+        for target, digest in (("2.0.0", "original"), ("1.0.0", "changed")):
+            root = self.root / target
+            pgdata = root / "pgdata"
+            pgdata.mkdir(parents=True)
+            (pgdata / "PG_VERSION").write_text("18")
+            backups = root / "backups"
+            marker = backups / ".pending-upgrade.json"
+            launcher.mark_pending_upgrade_served(root, "1.0.0", migrations_digest="original")
+            (pgdata / "rides").write_text("first import")
+
+            launcher.backup_before_upgrade(root, pgdata, "1.0.0", migrations_digest="original")
+            self.assertEqual(list(backups.glob("pgdata-*")), [])
+            launcher.backup_before_upgrade(root, pgdata, target, migrations_digest=digest)
+            (snapshot,) = backups.glob("pgdata-1.0.0-*")
+            self.assertEqual(
+                json.loads(marker.read_text()),
+                {
+                    "from_version": None,
+                    "from_migrations": None,
+                    "to_version": target,
+                    "to_migrations": digest,
+                    "backup": snapshot.name,
+                    "served": False,
+                },
+            )
+            (pgdata / "rides").write_text("partial migration")
+            launcher.backup_before_upgrade(root, pgdata, target, migrations_digest=digest)
+            self.assertEqual(list(backups.glob("pgdata-*")), [snapshot])
+            self.assertEqual((snapshot / "rides").read_text(), "first import")
+            self.assertFalse((root / "launcher-state.json").exists())
+
+    def test_backup_free_marker_requires_a_valid_served_version(self):
+        """Only an explicitly served build with a safe version can stand in for the first snapshot."""
+        marker = self.root / ".pending-upgrade.json"
+        for served, version in ((False, "1.0"), (1, "1.0"), (True, ""), (True, ".."), (True, "../1.0")):
+            marker.write_text(json.dumps({"backup": None, "served": served, "to_version": version}))
+            self.assertIsNone(launcher._read_pending_upgrade(marker))
+        marker.write_text('{"backup": null, "served": true, "to_version": "1.0"}')
+        self.assertEqual(launcher._read_pending_upgrade(marker), json.loads(marker.read_text()))
+
     def test_pending_backup_requires_matching_source_and_existing_cluster(self):
         """A different source or an incomplete backup requires a new snapshot."""
         pgdata = self.root / "pgdata"
@@ -722,6 +764,36 @@ class TestStartup(TestCase):
         self.registry.write_instance.assert_not_called()
         launcher.announce_ready.assert_not_called()
 
+    def test_first_launch_records_served_build_before_announcing_ready_with_pending_migrations(self):
+        """Make the first served version recoverable even without a previous launcher state or backup."""
+        marker = self.root / "backups" / ".pending-upgrade.json"
+        launcher.data_migrations_complete.return_value = False
+
+        def ready(*_args, **_kwargs):
+            self.assertEqual(
+                json.loads(marker.read_text()),
+                {
+                    "from_version": None,
+                    "from_migrations": None,
+                    "to_version": "1.0.0",
+                    "to_migrations": "digest",
+                    "backup": None,
+                    "served": True,
+                },
+            )
+            self.stop.set()
+
+        launcher.announce_ready.side_effect = ready
+        with (
+            patch.object(launcher, "migrations_fingerprint", return_value="digest"),
+            patch.object(launcher, "mark_pending_upgrade_served", wraps=launcher.mark_pending_upgrade_served) as served,
+        ):
+            self.assertEqual(launcher.main(["--shell"]), 0)
+        served.assert_called_once_with(self.root, "1.0.0", migrations_digest="digest")
+        launcher.announce_ready.assert_called_once()
+        launcher.record_started_version.assert_not_called()
+        self.assertFalse((self.root / "launcher-state.json").exists())
+
     def test_pending_data_migrations_preserve_upgrade_protection(self):
         """A running API can still have migrations awaiting a retry."""
         marker = self.root / "backups" / ".pending-upgrade.json"
@@ -763,11 +835,14 @@ class TestStartup(TestCase):
         """A failed status query leaves the snapshot protected without stopping the API."""
         launcher.data_migrations_complete.side_effect = RuntimeError("status unavailable")
         launcher.announce_ready.side_effect = lambda *_args, **_kwargs: self.stop.set()
-        with patch.object(launcher, "_log") as log:
+        with patch.object(launcher, "_log") as log, patch.object(launcher, "migrations_fingerprint", return_value="m1"):
             self.assertEqual(launcher.main(["--shell"]), 0)
         self.assertIn("status unavailable", str(log.call_args_list))
         launcher.announce_ready.assert_called_once()
         launcher.record_started_version.assert_not_called()
+        pending = launcher._read_pending_upgrade(self.root / "backups" / ".pending-upgrade.json")
+        self.assertIs(pending["served"], True)
+        self.assertEqual((pending["to_version"], pending["to_migrations"]), ("1.0.0", "m1"))
 
     def test_hung_worker_still_stops_database_and_reports_failure(self):
         """Report an error when the API worker survives either shutdown timeout."""

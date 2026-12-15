@@ -7,16 +7,21 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import android.content.SharedPreferences;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.Rule;
 import org.junit.Test;
@@ -265,20 +270,66 @@ public class MobilePluginsTest {
             1080, 1920, 1088, 1920, 1088, 1088, 3, 0));
     }
 
+    // Android's local JVM stubs have no SharedPreferences implementation. Keep the preference
+    // values across FileBatches instances, including the progress written after the Activity saved.
+    private final Map<String, Object> stored = new HashMap<>();
+    private final SharedPreferences progress = (SharedPreferences) Proxy.newProxyInstance(
+        getClass().getClassLoader(), new Class<?>[] {SharedPreferences.class, SharedPreferences.Editor.class},
+        (proxy, method, args) -> {
+            switch (method.getName()) {
+                case "getInt", "getString": return stored.getOrDefault(args[0], args[1]);
+                case "contains": return stored.containsKey(args[0]);
+                case "edit": return proxy;
+                case "clear": stored.clear(); return proxy;
+                case "putInt", "putString": stored.put((String) args[0], args[1]); return proxy;
+                case "remove": stored.remove(args[0]); return proxy;
+                case "apply": return null;
+                case "commit": return true;
+                default: throw new AssertionError(method);
+            }
+        });
+
+    @Test
+    public void savedActivityStateContainsOnlyBoundedBatchIds() {
+        var batches = new IncomingFilePlugin.FileBatches();
+        var ids = new ArrayList<String>();
+        String large = "content://rides/" + "a".repeat(32_768);
+        stored.put("stale", 1);
+        for (int i = 0; i < 33; i++) {
+            String id = MainActivity.newFileBatchId();
+            ids.add(id);
+            batches.register(id, List.of(large + i + ".zip"));
+        }
+        // This is the entire file payload passed to Bundle.putStringArrayList.
+        ArrayList<String> saved = batches.save(progress);
+        assertEquals(ids.subList(0, 32), saved);
+        assertTrue(saved.stream().allMatch(id -> id.matches("[a-zA-Z0-9_-]{22}")));
+        assertFalse(stored.containsKey("stale"));
+        var restarted = new IncomingFilePlugin.FileBatches();
+        assertTrue(restarted.restore(ids.get(32), progress).isEmpty());
+        for (int i = 0; i < saved.size(); i++) {
+            assertEquals(List.of(large + i + ".zip"), restarted.restore(saved.get(i), progress));
+        }
+        // The saved-state limit does not discard the next queued share in this process.
+        batches.finish(ids.get(0), large + "0.zip", progress);
+        assertEquals(ids.subList(1, 33), batches.save(progress));
+        assertEquals(List.of(large + "32.zip"), restarted.restore(ids.get(32), progress));
+    }
+
     @Test
     public void recreationDoesNotRequeueAnActiveOrJustCompletedBatch() {
         var batches = new IncomingFilePlugin.FileBatches();
         var files = List.of("content://rides/large.zip", "file:///rides/next.gpx");
         assertEquals(files, batches.register("batch", files));
-        var saved = batches.snapshot("batch");
+        var saved = batches.save(progress);
         assertTrue(batches.hasActive());
-        assertTrue(batches.restore("batch", saved).isEmpty());
-        batches.finish("batch", files.get(0));
-        batches.finish("batch", files.get(1));
+        assertTrue(batches.restore(saved.get(0), progress).isEmpty());
+        batches.finish("batch", files.get(0), progress);
+        batches.finish("batch", files.get(1), progress);
         assertFalse(batches.hasActive());
         // The worker can finish after onSaveInstanceState but before the new Activity loads.
-        assertTrue(batches.restore("batch", saved).isEmpty());
-        assertTrue(batches.snapshot("batch").isEmpty());
+        assertTrue(batches.restore(saved.get(0), progress).isEmpty());
+        assertTrue(batches.save(progress).isEmpty());
         assertEquals(files, batches.register("new-intent", files));
     }
 
@@ -288,14 +339,14 @@ public class MobilePluginsTest {
         String first = "content://rides/first.zip";
         String second = "file:///rides/next.gpx";
         batches.register("first", List.of(first));
-        batches.discardCompleted();
         batches.register("second", List.of(second));
-        var saved = batches.snapshots();
-        assertEquals(List.of("first", "second"), List.copyOf(saved.keySet()));
-        assertEquals(0, batches.finish("first", first));
-        batches.discardCompleted();
-        assertEquals(List.of(first), saved.get("first"));
-        assertEquals(Set.of("second"), batches.snapshots().keySet());
+        var saved = batches.save(progress);
+        assertEquals(List.of("first", "second"), saved);
+        batches.finish("first", first, progress);
+        var restarted = new IncomingFilePlugin.FileBatches();
+        assertTrue(restarted.restore(saved.get(0), progress).isEmpty());
+        assertEquals(List.of(second), restarted.restore(saved.get(1), progress));
+        assertEquals(List.of("second"), batches.save(progress));
         assertTrue(batches.hasActive());
     }
 
@@ -304,11 +355,11 @@ public class MobilePluginsTest {
         var batches = new IncomingFilePlugin.FileBatches();
         String file = "content://rides/ride.fit";
         batches.register("batch", List.of(file));
-        batches.finish("batch", file);
-        var saved = batches.snapshot("batch");
-        assertTrue(saved.isEmpty());
+        var saved = batches.save(progress);
+        batches.finish("batch", file, progress);
+        assertTrue(stored.isEmpty());
         var restarted = new IncomingFilePlugin.FileBatches();
-        assertTrue(restarted.restore("batch", saved).isEmpty());
+        assertTrue(restarted.restore(saved.get(0), progress).isEmpty());
         assertFalse(restarted.hasActive());
     }
 
@@ -319,16 +370,18 @@ public class MobilePluginsTest {
         String second = "content://rides/large.zip";
         String third = "file:///rides/third.gpx";
         assertEquals(List.of(first, second, third), batches.register("batch", List.of(first, second, second, third)));
-        batches.finish("batch", first);
-        var saved = batches.snapshot("batch");
-        assertEquals(List.of(second, third), saved);
+        batches.finish("batch", first, progress);
+        var saved = batches.save(progress);
+        assertFalse(stored.containsValue(first));
         var restarted = new IncomingFilePlugin.FileBatches();
-        assertEquals(List.of(second, third), restarted.restore("batch", saved));
+        assertEquals(List.of(second, third), restarted.restore(saved.get(0), progress));
         // A second process death can occur before Android rewrites the saved Bundle.
-        assertEquals(1, restarted.finish("batch", second));
-        assertEquals(List.of(third), restarted.snapshot("batch"));
-        assertEquals(List.of(second, third), saved);
-        assertTrue(restarted.restore("batch", saved).isEmpty());
+        restarted.finish("batch", second, progress);
+        assertFalse(stored.containsValue(second));
+        assertTrue(restarted.restore(saved.get(0), progress).isEmpty());
+        var again = new IncomingFilePlugin.FileBatches();
+        assertEquals(List.of(third), again.restore(saved.get(0), progress));
+        assertEquals(saved, again.save(progress));
     }
 
     @Test
@@ -336,20 +389,20 @@ public class MobilePluginsTest {
         var files = List.of("content://rides/first.fit", "file:///rides/second.gpx", "content://rides/third.zip");
         var batches = new IncomingFilePlugin.FileBatches();
         batches.register("batch", files);
-        var saved = batches.snapshot("batch");
-        int remaining = batches.finish("batch", files.get(0));
-        assertEquals(2, remaining);
+        var saved = batches.save(progress);
+        batches.finish("batch", files.get(0), progress);
         File dir = folder.newFolder();
         // The first file was already consumed, the second published just before process death.
-        assertEquals(1, IncomingFilePlugin.completedPrefix(dir, "batch", saved, remaining));
+        var restarted = new IncomingFilePlugin.FileBatches();
+        var remaining = restarted.restore(saved.get(0), progress);
+        assertEquals(files.subList(1, 3), remaining);
         String id = IncomingFilePlugin.stagingId("batch", files.get(1));
         Files.writeString(dir.toPath().resolve(id + ".part"), "partial");
-        assertEquals(1, IncomingFilePlugin.completedPrefix(dir, "batch", saved, remaining));
+        assertFalse(IncomingFilePlugin.isPublished(dir, "batch", remaining.get(0)));
         assertNull(IncomingFilePlugin.copyIncomingFile(new ByteArrayInputStream("<gpx/>".getBytes(StandardCharsets.UTF_8)),
             dir, "second.gpx", id));
-        assertEquals(2, IncomingFilePlugin.completedPrefix(dir, "batch", saved, remaining));
-        assertEquals(0, IncomingFilePlugin.completedPrefix(dir, "new-intent", saved, saved.size()));
-        assertEquals(3, IncomingFilePlugin.completedPrefix(dir, "batch", saved, 0));
+        assertTrue(IncomingFilePlugin.isPublished(dir, "batch", remaining.get(0)));
+        assertFalse(IncomingFilePlugin.isPublished(dir, "new-intent", remaining.get(0)));
     }
 
     private static String format(String xml) {

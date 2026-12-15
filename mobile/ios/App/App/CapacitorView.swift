@@ -32,8 +32,9 @@ final class AppLinkRouter {
                 try {
                     await router.isReady();
                     if (window.__veloTraceCancelLink !== cancel) return;
-                    const failure = await router.push(targetPath);
-                    resolve(failure == null || failure.type === 16 ? 'delivered' : 'failed');
+                    // A resolved navigation includes a leave guard declining the link.
+                    await router.push(targetPath);
+                    resolve('delivered');
                 } catch {
                     resolve('failed');
                 } finally {

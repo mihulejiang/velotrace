@@ -393,17 +393,29 @@ def migrations_fingerprint(
 
 
 def _read_pending_upgrade(marker: Path) -> dict[str, Any] | None:
-    """Read a pending upgrade whose backup name stays inside the backups directory."""
+    """Read an upgrade snapshot or a served build that predates the first snapshot."""
     try:
         pending = json.loads(marker.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         return None
-    name = pending.get("backup") if isinstance(pending, dict) else None
-    if not isinstance(name, str) or not name.startswith("pgdata-") or Path(name).name != name:
+    if not isinstance(pending, dict) or "backup" not in pending:
+        return None
+    name = pending["backup"]
+    if name is None:
+        if pending.get("served") is not True:
+            return None
+    elif not isinstance(name, str) or not name.startswith("pgdata-") or Path(name).name != name:
         return None
     if pending.get("served") is True:
         version = pending.get("to_version")
-        if not isinstance(version, str) or not version or Path(version).name != version:
+        if (
+            not isinstance(version, str)
+            or not version.strip()
+            or version == ".."
+            or "\\" in version
+            or "\0" in version
+            or Path(version).name != version
+        ):
             return None
     return pending
 
@@ -412,36 +424,39 @@ def mark_pending_upgrade_served(data_dir: Path, version: str, *, migrations_dige
     """Remember which build can accept new rides while data migrations remain pending."""
     marker = data_dir / "backups" / ".pending-upgrade.json"
     pending = _read_pending_upgrade(marker)
-    if pending is not None:
-        pending.update(served=True, to_version=version, to_migrations=migrations_digest)
-        _write_private_json(marker, pending)
+    if pending is None:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        pending = {"from_version": None, "from_migrations": None, "backup": None}
+    pending.update(served=True, to_version=version, to_migrations=migrations_digest)
+    _write_private_json(marker, pending)
 
 
 def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str, *, migrations_digest: str | None = None) -> None:
     """Copy the closed cluster before a version or migration change."""
+    if not (pgdata / "PG_VERSION").is_file():
+        return
     state_file = data_dir / "launcher-state.json"
     try:
         state = json.loads(state_file.read_text(encoding="utf-8"))
         last_version = state.get("version")
         last_migrations = state.get("migrations")
     except (OSError, ValueError, AttributeError):
-        return
+        last_version = last_migrations = None
     changed = last_version != version or (migrations_digest is not None and last_migrations != migrations_digest)
-    if not last_version or not (pgdata / "PG_VERSION").is_file():
-        return
 
     backups = data_dir / "backups"
     marker = backups / ".pending-upgrade.json"
     pending = _read_pending_upgrade(marker)
-    protected = backups / pending["backup"] if pending else None
+    protected = backups / pending["backup"] if pending and pending["backup"] is not None else None
     original_backup = None
     snapshot_version = last_version
-    if (
-        pending
-        and protected is not None
-        and pending.get("from_version") == last_version
-        and pending.get("from_migrations") == last_migrations
-        and (protected / "PG_VERSION").is_file()
+    if pending and (
+        protected is None
+        or (
+            pending.get("from_version") == last_version
+            and pending.get("from_migrations") == last_migrations
+            and (protected / "PG_VERSION").is_file()
+        )
     ):
         # Interrupted starts can leave a dirty cluster. Only a served build can have new user data.
         if pending.get("served") is not True or (
@@ -449,8 +464,8 @@ def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str, *, migrati
         ):
             return
         snapshot_version = pending["to_version"]
-        original_backup = protected.name
-    elif not changed:
+        original_backup = pending["backup"]
+    elif not last_version or not changed:
         return
 
     backups.mkdir(parents=True, exist_ok=True)
