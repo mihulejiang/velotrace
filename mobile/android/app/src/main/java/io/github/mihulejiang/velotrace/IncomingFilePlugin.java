@@ -22,7 +22,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -33,8 +32,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Receives `.fit`/`.gpx`/`.tcx`/`.gz`/`.zip` files via Android `ACTION_VIEW` / `ACTION_SEND` intents
@@ -51,9 +48,6 @@ public class IncomingFilePlugin extends Plugin {
     private static final long STALE_PART_MAX_AGE_MS = 10L * 60L * 1000L;
     private static final int STREAM_CHUNK_BYTES = 64 * 1024;
     private static final int MAX_PENDING_NOTICES = 32;
-    private static final Pattern XML_START_TAG = Pattern.compile(
-        "<(?:[\\p{L}_][\\p{L}\\p{M}\\p{N}_.·-]*:)?([a-zA-Z]+)(?=[\\s/>])"
-    );
     private static final Set<String> ALLOWED_EXTENSIONS = new HashSet<>(Arrays.asList("fit", "gpx", "tcx", "gz", "zip"));
     private static final Object STORE_LOCK = new Object();
     private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor();
@@ -222,14 +216,26 @@ public class IncomingFilePlugin extends Plugin {
         return dot >= 0 ? filename.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
     }
 
+    private enum Format {
+        ZIP, FIT, GZ, GPX, TCX, UNSUPPORTED, NEED_MORE;
+
+        String extension() {
+            return this == UNSUPPORTED || this == NEED_MORE ? null : name().toLowerCase(Locale.ROOT);
+        }
+    }
+
     static String detectFormatExtension(byte[] header, int headerLen) {
+        return detectFormat(header, headerLen, new XmlRootScanner()).extension();
+    }
+
+    private static Format detectFormat(byte[] header, int headerLen, XmlRootScanner xml) {
         if (headerLen >= 4
             && (header[0] & 0xFF) == 0x50
             && (header[1] & 0xFF) == 0x4B
             && (((header[2] & 0xFF) == 0x03 && (header[3] & 0xFF) == 0x04)
                 || ((header[2] & 0xFF) == 0x05 && (header[3] & 0xFF) == 0x06)
                 || ((header[2] & 0xFF) == 0x07 && (header[3] & 0xFF) == 0x08))) {
-            return "zip";
+            return Format.ZIP;
         }
         if (headerLen >= 14) {
             int hdrSize = header[0] & 0xFF;
@@ -238,55 +244,173 @@ public class IncomingFilePlugin extends Plugin {
                 && header[9] == 'F'
                 && header[10] == 'I'
                 && header[11] == 'T') {
-                return "fit";
+                return Format.FIT;
             }
         }
         if (headerLen >= 2 && (header[0] & 0xFF) == 0x1F && (header[1] & 0xFF) == 0x8B) {
-            return "gz";
+            return Format.GZ;
         }
-        String root = xmlRootLocalName(new String(header, 0, headerLen, StandardCharsets.UTF_8));
-        if ("gpx".equals(root)) return "gpx";
-        if ("trainingcenterdatabase".equals(root)) return "tcx";
-        return null;
+        return xml.feed(header, headerLen);
     }
 
-    /** Scan the bounded header without expanding entities or loading external DTDs. */
-    private static String xmlRootLocalName(String text) {
-        int cursor = text.startsWith("\uFEFF") ? 1 : 0;
-        boolean inDoctype = false;
-        int subsetDepth = 0;
-        while (cursor < text.length()) {
-            char ch = text.charAt(cursor);
-            if (Character.isWhitespace(ch)) {
-                cursor++;
-            } else if (text.startsWith("<!--", cursor) || text.startsWith("<?", cursor)) {
-                boolean comment = text.startsWith("<!--", cursor);
-                String terminator = comment ? "-->" : "?>";
-                int end = text.indexOf(terminator, cursor + (comment ? 4 : 2));
-                if (end < 0) return null;
-                cursor = end + terminator.length();
-            } else if (inDoctype) {
-                if (ch == '"' || ch == '\'') {
-                    cursor = text.indexOf(ch, cursor + 1);
-                    if (cursor < 0) return null;
-                } else if (ch == '[') {
-                    subsetDepth++;
-                } else if (ch == ']' && subsetDepth > 0) {
-                    subsetDepth--;
-                } else if (ch == '>' && subsetDepth == 0) {
-                    inDoctype = false;
-                }
-                cursor++;
-            } else if (text.startsWith("<!DOCTYPE", cursor)) {
-                cursor += "<!DOCTYPE".length();
-                if (cursor == text.length() || !Character.isWhitespace(text.charAt(cursor))) return null;
-                inDoctype = true;
-            } else {
-                Matcher root = XML_START_TAG.matcher(text).region(cursor, text.length());
-                return root.lookingAt() ? root.group(1).toLowerCase(Locale.ROOT) : null;
-            }
+    /** Scan only the prolog and root name. Never load a DTD or buffer comments, PIs or a namespace prefix. */
+    private static final class XmlRootScanner {
+        private enum State {
+            START, PROLOG, OPEN, DECLARATION, COMMENT_OPEN, COMMENT, COMMENT_DASH, END,
+            PI_START, PI_TARGET, PI, PI_END,
+            DOCTYPE, DOCTYPE_SPACE, DOCTYPE_NAME, DTD, QUOTED, NAME, SELF_CLOSE
         }
-        return null;
+
+        private State state = State.START;
+        private int scalar;
+        private int remaining;
+        private int minimum;
+        private int doctypeIndex;
+        private int subsetDepth;
+        private int quote;
+        private boolean prefixed;
+        private final StringBuilder name = new StringBuilder();
+
+        private static boolean nameStart(int c) {
+            return c == '_' || Character.isLetter(c);
+        }
+
+        private static boolean nameChar(int c) {
+            return nameStart(c) || c == '-' || c == '.' || c == '·' || switch (Character.getType(c)) {
+                case Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK,
+                    Character.DECIMAL_DIGIT_NUMBER, Character.LETTER_NUMBER, Character.OTHER_NUMBER -> true;
+                default -> false;
+            };
+        }
+
+        private Format root() {
+            return switch (name.toString()) {
+                case "gpx" -> Format.GPX;
+                case "trainingcenterdatabase" -> Format.TCX;
+                default -> Format.UNSUPPORTED;
+            };
+        }
+
+        Format feed(byte[] bytes, int length) {
+            for (int i = 0; i < length; i++) {
+                // Keep at most one incomplete UTF-8 scalar when a namespace straddles chunks.
+                int c = bytes[i] & 0xff;
+                if (remaining > 0) {
+                    if ((c & 0xc0) != 0x80) return Format.UNSUPPORTED;
+                    scalar = (scalar << 6) | (c & 0x3f);
+                    if (--remaining > 0) continue;
+                    if (scalar < minimum || scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) {
+                        return Format.UNSUPPORTED;
+                    }
+                    c = scalar;
+                } else if (c >= 0x80) {
+                    if (c < 0xc2 || c > 0xf4) return Format.UNSUPPORTED;
+                    remaining = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
+                    minimum = remaining == 1 ? 0x80 : remaining == 2 ? 0x800 : 0x10000;
+                    scalar = c & (0x3f >> remaining);
+                    continue;
+                }
+                boolean space = c == ' ' || c == '\t' || c == '\n' || c == '\r';
+                if (c < ' ' && !space) return Format.UNSUPPORTED;
+                switch (state) {
+                    case START, PROLOG -> {
+                        if (space || (state == State.START && c == 0xfeff)) state = State.PROLOG;
+                        else if (c == '<') state = State.OPEN;
+                        else return Format.UNSUPPORTED;
+                    }
+                    case OPEN -> {
+                        if (c == '?') state = State.PI_START;
+                        else if (c == '!') state = State.DECLARATION;
+                        else if (subsetDepth == 0 && nameStart(c)) {
+                            name.appendCodePoint(Character.toLowerCase(c));
+                            state = State.NAME;
+                        } else return Format.UNSUPPORTED;
+                    }
+                    case DECLARATION -> {
+                        if (c == '-') state = State.COMMENT_OPEN;
+                        else if (subsetDepth > 0 && nameStart(c)) state = State.DTD;
+                        else if (c == 'D' && doctypeIndex == 0) {
+                            doctypeIndex = 1;
+                            state = State.DOCTYPE;
+                        } else return Format.UNSUPPORTED;
+                    }
+                    case COMMENT_OPEN -> {
+                        if (c != '-') return Format.UNSUPPORTED;
+                        state = State.COMMENT;
+                    }
+                    case COMMENT -> {
+                        if (c == '-') state = State.COMMENT_DASH;
+                    }
+                    case COMMENT_DASH -> state = c == '-' ? State.END : State.COMMENT;
+                    case END -> {
+                        if (c != '>') return Format.UNSUPPORTED;
+                        state = subsetDepth > 0 ? State.DTD : State.PROLOG;
+                    }
+                    case PI_START -> {
+                        if (!nameStart(c)) return Format.UNSUPPORTED;
+                        state = State.PI_TARGET;
+                    }
+                    case PI_TARGET -> {
+                        if (c == '?') state = State.END;
+                        else if (space) state = State.PI;
+                        else if (c != ':' && !nameChar(c)) return Format.UNSUPPORTED;
+                    }
+                    case PI -> {
+                        if (c == '?') state = State.PI_END;
+                    }
+                    case PI_END -> {
+                        if (c == '>') state = subsetDepth > 0 ? State.DTD : State.PROLOG;
+                        else if (c != '?') state = State.PI;
+                    }
+                    case DOCTYPE -> {
+                        if (c != "DOCTYPE".charAt(doctypeIndex++)) return Format.UNSUPPORTED;
+                        if (doctypeIndex == "DOCTYPE".length()) state = State.DOCTYPE_SPACE;
+                    }
+                    case DOCTYPE_SPACE -> {
+                        if (!space) return Format.UNSUPPORTED;
+                        state = State.DOCTYPE_NAME;
+                    }
+                    case DOCTYPE_NAME -> {
+                        if (space) continue;
+                        if (!nameStart(c)) return Format.UNSUPPORTED;
+                        state = State.DTD;
+                    }
+                    case DTD -> {
+                        if (c == '"' || c == '\'') {
+                            quote = c;
+                            state = State.QUOTED;
+                        } else if (c == '[') subsetDepth++;
+                        else if (c == ']') {
+                            if (subsetDepth == 0) return Format.UNSUPPORTED;
+                            subsetDepth--;
+                        } else if (c == '<') {
+                            if (subsetDepth == 0) return Format.UNSUPPORTED;
+                            state = State.OPEN;
+                        } else if (c == '>' && subsetDepth == 0) state = State.PROLOG;
+                    }
+                    case QUOTED -> {
+                        if (c == quote) state = State.DTD;
+                    }
+                    case NAME -> {
+                        if (space || c == '>') return root();
+                        if (c == '/') state = State.SELF_CLOSE;
+                        else if (c == ':' && !prefixed) {
+                            prefixed = true;
+                            name.setLength(0);
+                        } else if (name.length() == 0 ? nameStart(c) : nameChar(c)) {
+                            // One extra character distinguishes an overlong name from an exact match.
+                            if (name.length() <= "trainingcenterdatabase".length()) {
+                                name.appendCodePoint(Character.toLowerCase(c));
+                            }
+                        } else return Format.UNSUPPORTED;
+                    }
+                    case SELF_CLOSE -> {
+                        return c == '>' ? root() : Format.UNSUPPORTED;
+                    }
+                }
+            }
+            return Format.NEED_MORE;
+        }
     }
 
     private static String sanitizeFilename(String raw, String fallbackExt) {
@@ -366,7 +490,7 @@ public class IncomingFilePlugin extends Plugin {
     private static boolean stageUri(Context context, Uri uri) {
         String displayName = resolveDisplayName(context.getContentResolver(), uri);
         try {
-            String refusal = copyIncomingFile(context, uri, displayName);
+            String refusal = copyIncomingFile(openIncomingStream(context, uri), incomingDir(context), displayName);
             if (refusal == null) return true;
             recordRejection(displayName, refusal);
         } catch (IOException | RuntimeException e) {
@@ -376,11 +500,11 @@ public class IncomingFilePlugin extends Plugin {
     }
 
     /** Return a refusal reason or null on success, and propagate stream errors before reporting the result. */
-    private static String copyIncomingFile(Context context, Uri uri, String displayName) throws IOException {
+    static String copyIncomingFile(InputStream in, File dir, String displayName) throws IOException {
         File partFile = null;
         try {
             File dest;
-            try (InputStream in = openIncomingStream(context, uri)) {
+            try (in) {
                 if (in == null) return "unsupported";
                 byte[] headerBuf = new byte[4096];
                 int headerLen = 0;
@@ -390,16 +514,14 @@ public class IncomingFilePlugin extends Plugin {
                     if (n == 0) throw new IOException("Incoming file stream stalled");
                     headerLen += n;
                 }
-                String detectedExt = detectFormatExtension(headerBuf, headerLen);
-                if (detectedExt == null) return "unsupported";
-                String safeName = sanitizeFilename(displayName, detectedExt);
-                File dir = incomingDir(context);
+                XmlRootScanner xml = new XmlRootScanner();
+                Format format = detectFormat(headerBuf, headerLen, xml);
+                if (format == Format.UNSUPPORTED) return "unsupported";
                 if (!dir.isDirectory() && !dir.mkdirs()) {
                     throw new IOException("Unable to create incoming staging folder");
                 }
-                String filename = UUID.randomUUID() + "__" + safeName;
-                dest = new File(dir, filename);
-                partFile = new File(dir, filename + ".part");
+                String id = UUID.randomUUID().toString();
+                partFile = new File(dir, id + ".part");
                 try (FileOutputStream out = new FileOutputStream(partFile)) {
                     out.write(headerBuf, 0, headerLen);
                     long total = headerLen;
@@ -409,9 +531,15 @@ public class IncomingFilePlugin extends Plugin {
                         if (read == 0) throw new IOException("Incoming file stream stalled");
                         total += read;
                         if (total > MAX_FILE_BYTES) return "tooLarge";
+                        if (format == Format.NEED_MORE) {
+                            format = xml.feed(chunk, read);
+                            if (format == Format.UNSUPPORTED) return "unsupported";
+                        }
                         out.write(chunk, 0, read);
                     }
                 }
+                if (format == Format.NEED_MORE) return "unsupported";
+                dest = new File(dir, id + "__" + sanitizeFilename(displayName, format.extension()));
             }
             // Publish only after both streams close successfully.
             if (!partFile.renameTo(dest)) {

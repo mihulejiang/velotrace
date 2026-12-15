@@ -153,6 +153,92 @@ class TestDesktop(TestCase):
                 self.assertEqual(copy.read_text(), "18")
                 shutil.rmtree(copy.parent)
 
+    def test_interrupted_upgrade_retries_preserve_the_pristine_cluster(self):
+        """Keep the original snapshot even after more retries than the retention limit."""
+        pgdata = self.root / "pgdata"
+        pgdata.mkdir()
+        (pgdata / "PG_VERSION").write_text("18")
+        (pgdata / "rows").write_text("original")
+        launcher.record_started_version(self.root, "1.0", migrations_digest="old")
+        backups = self.root / "backups"
+        marker = backups / ".pending-upgrade.json"
+        with patch.object(launcher, "datetime") as clock:
+            clock.now.return_value.strftime.side_effect = [str(i) for i in range(launcher.BACKUPS_KEPT + 2)]
+            for attempt in range(launcher.BACKUPS_KEPT + 2):
+                launcher.backup_before_upgrade(self.root, pgdata, "2.0", migrations_digest="new")
+                (pgdata / "rows").write_text(f"partial migration {attempt}")
+        original = backups / "pgdata-1.0-0"
+        self.assertEqual(list(backups.glob("pgdata-*")), [original])
+        self.assertEqual((original / "rows").read_text(), "original")
+        self.assertEqual(
+            json.loads(marker.read_text()),
+            {
+                "from_version": "1.0",
+                "from_migrations": "old",
+                "to_version": "2.0",
+                "to_migrations": "new",
+                "backup": original.name,
+            },
+        )
+        state = self.root / "launcher-state.json"
+        self.assertEqual(json.loads(state.read_text()), {"version": "1.0", "migrations": "old"})
+        launcher.record_started_version(self.root, "2.0", migrations_digest="new")
+        self.assertEqual(json.loads(state.read_text()), {"version": "2.0", "migrations": "new"})
+        self.assertFalse(marker.exists())
+
+    def test_pending_backup_requires_matching_migrations_and_existing_cluster(self):
+        """Take a new snapshot if the target changes or the recorded backup is incomplete."""
+        pgdata = self.root / "pgdata"
+        pgdata.mkdir()
+        (pgdata / "PG_VERSION").write_text("18")
+        launcher.record_started_version(self.root, "1.0")
+        backups = self.root / "backups"
+        marker = backups / ".pending-upgrade.json"
+        os.utime(pgdata, (1, 1))
+        for i in range(launcher.BACKUPS_KEPT):
+            (backups / f"pgdata-old-{i}").mkdir(parents=True)
+
+        def snapshot(digest):
+            launcher.backup_before_upgrade(self.root, pgdata, "1.0", migrations_digest=digest)
+            current = backups / json.loads(marker.read_text())["backup"]
+            self.assertEqual(len(list(backups.glob("pgdata-*"))), launcher.BACKUPS_KEPT)
+            self.assertTrue((current / "PG_VERSION").is_file())
+            return current
+
+        first = snapshot("first")
+        second = snapshot("second")
+        self.assertNotEqual(first, second)
+        (second / "PG_VERSION").unlink()
+        self.assertNotEqual(snapshot("second"), second)
+
+    def test_publish_instance_atomically_replaces_a_foreign_record_without_reading_it(self):
+        """Replace a peer launcher's record in one private write without reading it."""
+        path = self.root / "velotrace.json"
+        path.write_text('{"pid": 1, "url": "http://localhost:8099"}')
+        registry = SimpleNamespace(registry_dir=lambda: self.root)
+        with (
+            patch.object(Path, "open", side_effect=AssertionError("read existing registry entry")),
+            patch.object(os, "replace", wraps=os.replace) as replace,
+        ):
+            published = launcher._publish_instance(
+                registry,
+                url="http://localhost:8081/",
+                health_url="http://localhost:8081/api/v1/desktop/status",
+                version="1.0",
+                started_at="2026-12-14T10:00:00+00:00",
+                data_dir=self.root / "data",
+                pg_port=54321,
+            )
+        self.assertEqual(published, path)
+        replace.assert_called_once_with(ANY, path)
+        self.assertEqual(Path(replace.call_args.args[0]).parent, path.parent)
+        record = json.loads(path.read_text())
+        self.assertEqual(record["url"], "http://localhost:8081")
+        self.assertEqual(record["pid"], os.getpid())
+        self.assertEqual(record["started_at"], "2026-12-14T10:00:00+00:00")
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
     def test_logs_remain_private_and_redacted_across_rotation(self):
         """Redact tokens even when no ticket appears in the same message."""
         path = self.root / "launcher.log"
@@ -277,6 +363,7 @@ class TestStartup(TestCase):
         self.stop = threading.Event()
         self.registry = Mock()
         self.registry.read_instance.return_value = None
+        self.registry.registry_dir.return_value = tmp_path
         self.pg = Mock(pgdata=tmp_path / "pgdata", port=54321, bin=tmp_path / "bin")
         self.server = Mock(started=True, should_exit=False)
         self.worker = Mock()
@@ -409,7 +496,7 @@ class TestStartup(TestCase):
         self.assertEqual(launcher.main([]), 0)
         launcher.webbrowser.open.assert_not_called()
         self.pg.stop.assert_called_once_with()
-        self.registry.write_instance.assert_not_called()
+        self.registry.registry_dir.assert_not_called()
 
     def test_shell_eof_during_migrations(self):
         """Shut down the worker and PostgreSQL before recording migrations or sending ready."""
@@ -420,7 +507,7 @@ class TestStartup(TestCase):
         self.assertTrue(self.server.should_exit)
         self.worker.join.assert_called_once()
         self.pg.stop.assert_called_once_with()
-        self.registry.write_instance.assert_not_called()
+        self.registry.registry_dir.assert_not_called()
         launcher.record_started_version.assert_not_called()
         launcher.announce_ready.assert_not_called()
 
@@ -433,14 +520,22 @@ class TestStartup(TestCase):
         def join(timeout):
             self.assertTrue(self.server.should_exit)
             self.pg.stop.assert_not_called()
+            launcher.record_started_version.assert_not_called()
             if timeout >= 45:
+                self.server.started = True
                 self.worker.is_alive.return_value = False
 
         self.worker.join.side_effect = join
-        self.assertEqual(launcher.main(["--shell"]), 0)
+        self.pg.stop.side_effect = lambda: launcher.record_started_version.assert_called_once_with(
+            self.root, "1.0.0", migrations_digest="digest"
+        )
+        with patch.object(launcher, "migrations_fingerprint", return_value="digest"):
+            self.assertEqual(launcher.main(["--shell"]), 0)
         self.worker.join.assert_called_once_with(timeout=300.0)
         self.assertFalse(self.worker.is_alive())
         self.pg.stop.assert_called_once_with()
+        self.registry.registry_dir.assert_not_called()
+        launcher.announce_ready.assert_not_called()
 
     def test_hung_worker_still_stops_database_and_reports_failure(self):
         """Report an error when the API worker survives either shutdown timeout."""
@@ -461,7 +556,8 @@ class TestStartup(TestCase):
         self.worker.start.side_effect = self.stop.set
         self.assertEqual(launcher.main([]), 0)
         launcher.webbrowser.open.assert_not_called()
-        self.registry.write_instance.assert_not_called()
+        self.registry.registry_dir.assert_not_called()
+        launcher.record_started_version.assert_called_once_with(self.root, "1.0.0", migrations_digest=ANY)
         self.assertTrue(self.server.should_exit)
         self.pg.stop.assert_called_once_with()
 
@@ -469,7 +565,6 @@ class TestStartup(TestCase):
         """Clean up every acquired resource when writing the extended registry fails."""
         path = self.root / "velotrace.json"
         path.write_text("{}")
-        self.registry.write_instance.return_value = path
         launcher.os.replace.side_effect = OSError("read-only registry")
         with pytest.raises(OSError, match="read-only registry"):
             launcher.main(["--shell"])
@@ -482,24 +577,29 @@ class TestStartup(TestCase):
         self.pg.stop.assert_called_once_with()
 
     def test_ready_writes_private_metadata_and_tracks_migrations(self):
-        """Ignore unsafe handovers and extend the registry without changing its API."""
+        """Ignore unsafe handovers and publish this launcher's complete record."""
         self.registry.read_instance.return_value = {"url": "http://localhost:8081@example.org:8081"}
-        path = self.root / "velotrace.json"
-        path.write_text(json.dumps({"app": "velotrace", "pid": os.getpid()}))
-        self.registry.write_instance.return_value = path
+        self.registry.registry_dir.return_value = self.root / "instances"
+        path = self.registry.registry_dir.return_value / "velotrace.json"
         launcher.announce_ready.side_effect = lambda *_args, **_kwargs: self.stop.set()
         with patch.object(launcher, "migrations_fingerprint", return_value="digest"):
             self.assertEqual(launcher.main(["--shell"]), 0)
-        self.registry.write_instance.assert_called_once_with(
-            "velotrace",
-            url="http://127.0.0.1:8081",
-            health_url="http://127.0.0.1:8081/api/v1/desktop/status",
-            version="1.0.0",
-            started_at=ANY,
-        )
+        self.registry.write_instance.assert_not_called()
+        launcher.os.replace.assert_called_once_with(ANY, path)
         self.assertEqual(
             json.loads(path.read_text()),
-            {"app": "velotrace", "pid": os.getpid(), "data_dir": str(self.root), "pg_port": self.pg.port},
+            {
+                "format": "velo.instance",
+                "format_version": 1,
+                "app": "velotrace",
+                "version": "1.0.0",
+                "url": "http://127.0.0.1:8081",
+                "health_url": "http://127.0.0.1:8081/api/v1/desktop/status",
+                "pid": os.getpid(),
+                "started_at": ANY,
+                "data_dir": str(self.root),
+                "pg_port": self.pg.port,
+            },
         )
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)

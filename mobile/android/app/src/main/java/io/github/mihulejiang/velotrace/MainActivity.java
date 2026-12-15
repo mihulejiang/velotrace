@@ -67,11 +67,14 @@ public class MainActivity extends BridgeActivity {
             pendingPath = null;
             return;
         }
-        String script = "((targetHash) => {"
-            + "if (location.protocol !== 'about:' && document.readyState !== 'loading' && "
-            + "Boolean(history.state && typeof history.state.current === 'string')) {"
-            + "if (location.hash !== targetHash) { location.hash = targetHash; } return '1';"
-            + "} return '0'; })(" + JSONObject.quote("#" + pendingPath) + ")";
+        String script = "((targetPath) => {"
+            + "if (location.protocol === 'about:' || document.readyState === 'loading') return '0';"
+            + "const root = document.getElementById('app');"
+            + "const router = root && root.__vue_app__ && root.__vue_app__.config && "
+            + "root.__vue_app__.config.globalProperties && root.__vue_app__.config.globalProperties.$router;"
+            + "if (!router || typeof router.push !== 'function' || typeof router.isReady !== 'function') return '0';"
+            + "router.isReady().then(() => router.push(targetPath)).catch(() => {});"
+            + "return '1'; })(" + JSONObject.quote(pendingPath) + ")";
         bridge.getWebView().evaluateJavascript(script, result -> {
             if (generation != linkGeneration) return;
             if ("\"1\"".equals(result)) pendingPath = null;

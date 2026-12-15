@@ -311,6 +311,38 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         return result
     }
 
+    private static func copyContents(of source: URL, to output: FileHandle) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        while let chunk = try input.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            try output.write(contentsOf: chunk)
+        }
+    }
+
+    private static func appendChunk(_ data: Data, to url: URL) throws -> UInt64 {
+        let fm = FileManager.default
+        let links = try fm.attributesOfItem(atPath: url.path)[.referenceCount] as? Int ?? 1
+        if links == 1 {
+            return try withWriteHandle(at: url) { handle in
+                try handle.seekToEnd()
+                try handle.write(contentsOf: data)
+                return try handle.offset()
+            }
+        }
+
+        // A staged share still references this inode. Publish a new one only after the full append succeeds.
+        let tmp = url.deletingLastPathComponent().appendingPathComponent("write-\(UUID().uuidString).tmp")
+        try Data().write(to: tmp, options: .withoutOverwriting)
+        defer { try? fm.removeItem(at: tmp) }
+        let size = try withWriteHandle(at: tmp) { handle in
+            try copyContents(of: url, to: handle)
+            try handle.write(contentsOf: data)
+            return try handle.offset()
+        }
+        _ = try fm.replaceItemAt(url, withItemAt: tmp)
+        return size
+    }
+
     private func writeFile(_ call: CAPPluginCall, append: Bool) {
         guard let relPath = call.getString("path"), let b64 = call.getString("dataBase64") else {
             call.reject("Missing path or dataBase64")
@@ -325,11 +357,7 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if append && FileManager.default.fileExists(atPath: url.path) {
-                    let size = try Self.withWriteHandle(at: url) { handle in
-                        try handle.seekToEnd()
-                        try handle.write(contentsOf: data)
-                        return try handle.offset()
-                    }
+                    let size = try Self.appendChunk(data, to: url)
                     call.resolve(["size": size])
                 } else {
                     try data.write(to: url, options: .atomic)
@@ -429,13 +457,9 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
             try fm.linkItem(at: target, to: staged)
         } catch {
             do {
-                let input = try FileHandle(forReadingFrom: target)
-                defer { try? input.close() }
                 try Data().write(to: staged, options: .withoutOverwriting)
                 try withWriteHandle(at: staged) { output in
-                    while let chunk = try input.read(upToCount: 64 * 1024), !chunk.isEmpty {
-                        try output.write(contentsOf: chunk)
-                    }
+                    try copyContents(of: target, to: output)
                 }
             } catch {
                 removeShareDirectory(shareDir)

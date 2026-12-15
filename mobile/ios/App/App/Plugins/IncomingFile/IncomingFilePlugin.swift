@@ -7,7 +7,7 @@ extension Notification.Name {
 
 /// Stages OS-delivered `.fit`/`.gpx`/`.tcx`/`.gz`/`.zip` files inside `Library/Application Support/velotrace/incoming/`
 /// using coordinated streaming copy so both cold-start launches and warm resumes handle large Strava ZIP exports
-/// safely without Base64 memory spikes, expired security-scoped URLs, or leftover `Documents/Inbox/` copies.
+/// safely without Base64 memory spikes, expired security-scoped URLs, or leftover system inbox copies.
 final class IncomingFileStore {
     static let shared = IncomingFileStore()
 
@@ -42,89 +42,211 @@ final class IncomingFileStore {
         return dir
     }
 
-    private func removeInboxCopyIfNeeded(_ sourceURL: URL) {
-        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
-            return
+    private func isSystemInboxFile(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        let source = url.resolvingSymlinksInPath().pathComponents
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let inbox = docs.appendingPathComponent("Inbox", isDirectory: true).resolvingSymlinksInPath().pathComponents
+            if source.count > inbox.count && source.starts(with: inbox) { return true }
         }
-        let inboxPath = docs.appendingPathComponent("Inbox", isDirectory: true).standardizedFileURL.path
-        let inboxPrefix = inboxPath.hasSuffix("/") ? inboxPath : inboxPath + "/"
-        let sourcePath = sourceURL.standardizedFileURL.path
-        if sourcePath.hasPrefix(inboxPrefix) {
+        let tmp = fm.temporaryDirectory.resolvingSymlinksInPath().pathComponents
+        guard source.count > tmp.count + 1, source.starts(with: tmp) else { return false }
+        let directory = source[tmp.count]
+        return directory == "Inbox" || directory.hasSuffix("-Inbox")
+    }
+
+    private func removeInboxCopyIfNeeded(_ sourceURL: URL) {
+        if isSystemInboxFile(sourceURL) {
             try? FileManager.default.removeItem(at: sourceURL)
         }
     }
 
-    private func isPrivateFile(_ url: URL) -> Bool {
-        // OS-delivered copies in Documents/Inbox are the only imports inside this app's container.
+    private func isPrivateFile(_ coordinatedURL: URL) -> Bool {
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath()
-        let source = url.resolvingSymlinksInPath().pathComponents
-        return source.starts(with: home.pathComponents) &&
-            !source.starts(with: home.appendingPathComponent("Documents/Inbox", isDirectory: true).pathComponents)
+        let source = coordinatedURL.resolvingSymlinksInPath().pathComponents
+        return source.starts(with: home.pathComponents) && !isSystemInboxFile(coordinatedURL)
+    }
+
+    private enum Format {
+        case detected(String), unsupported, needMore
     }
 
     private func detectFormatExtension(header: Data) -> String? {
+        var xml = XMLRootScanner()
+        if case let .detected(ext) = detectFormat(header: header, xml: &xml) { return ext }
+        return nil
+    }
+
+    private func detectFormat(header: Data, xml: inout XMLRootScanner) -> Format {
         if header.count >= 4,
            header[0] == 0x50,
            header[1] == 0x4B,
            ((header[2] == 0x03 && header[3] == 0x04) ||
             (header[2] == 0x05 && header[3] == 0x06) ||
             (header[2] == 0x07 && header[3] == 0x08)) {
-            return "zip"
+            return .detected("zip")
         }
         if header.count >= 14 {
             let hdrSize = Int(header[0])
             if hdrSize >= 12 &&
                 header[8] == 0x2E && header[9] == 0x46 && header[10] == 0x49 && header[11] == 0x54 {
-                return "fit"
+                return .detected("fit")
             }
         }
         if header.count >= 2 && header[0] == 0x1F && header[1] == 0x8B {
-            return "gz"
+            return .detected("gz")
         }
-        // A bounded read can end in the middle of a UTF-8 character.
-        switch xmlRootLocalName(String(decoding: header, as: UTF8.self)) {
-        case "trainingcenterdatabase": return "tcx"
-        case "gpx": return "gpx"
-        default: return nil
-        }
+        return xml.feed(header)
     }
 
-    /// Scan the bounded header without expanding entities or loading external DTDs.
-    private func xmlRootLocalName(_ text: String) -> String? {
-        var remaining = text.dropFirst(text.hasPrefix("\u{FEFF}") ? 1 : 0)
-        var inDoctype = false
-        var subsetDepth = 0
-        while let ch = remaining.first {
-            if ch.isWhitespace {
-                remaining.removeFirst()
-            } else if remaining.hasPrefix("<!--") || remaining.hasPrefix("<?") {
-                let comment = remaining.hasPrefix("<!--")
-                remaining.removeFirst(comment ? 4 : 2)
-                guard let end = remaining.range(of: comment ? "-->" : "?>") else { return nil }
-                remaining = remaining[end.upperBound...]
-            } else if inDoctype {
-                remaining.removeFirst()
-                if ch == "\"" || ch == "'" {
-                    guard let end = remaining.firstIndex(of: ch) else { return nil }
-                    remaining = remaining[remaining.index(after: end)...]
-                } else if ch == "[" {
-                    subsetDepth += 1
-                } else if ch == "]" && subsetDepth > 0 {
-                    subsetDepth -= 1
-                } else if ch == ">" && subsetDepth == 0 {
-                    inDoctype = false
-                }
-            } else if remaining.hasPrefix("<!DOCTYPE") {
-                remaining.removeFirst("<!DOCTYPE".count)
-                guard remaining.first?.isWhitespace == true else { return nil }
-                inDoctype = true
-            } else {
-                let startTag = #"^<(?:[\p{L}_][\p{L}\p{M}\p{N}_.·-]*:)?[a-zA-Z]+(?=[\s/>])"#
-                guard let tag = remaining.range(of: startTag, options: .regularExpression) else { return nil }
-                return remaining[tag].dropFirst().split(separator: ":").last?.lowercased()
+    /// Scan only the prolog and root name. Never load a DTD or buffer comments, PIs or a namespace prefix.
+    private struct XMLRootScanner {
+        private enum State {
+            case start, prolog, open, declaration, commentOpen, comment, commentDash, end
+            case piStart, piTarget, pi, piEnd
+            case doctype, doctypeSpace, doctypeName, dtd, quoted, name, selfClose
+        }
+
+        private static let doctype = Array("DOCTYPE".utf8)
+        private var state = State.start
+        private var scalar: UInt32 = 0
+        private var remaining = 0
+        private var minimum: UInt32 = 0
+        private var doctypeIndex = 0
+        private var subsetDepth = 0
+        private var quote: Unicode.Scalar = " "
+        private var prefixed = false
+        private var name = ""
+
+        private func nameStart(_ c: Unicode.Scalar) -> Bool {
+            switch c.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: return true
+            default: return c == "_"
             }
         }
-        return nil
+
+        private func nameChar(_ c: Unicode.Scalar) -> Bool {
+            switch c.properties.generalCategory {
+            case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .letterNumber, .otherNumber: return true
+            default: return nameStart(c) || c == "-" || c == "." || c == "·"
+            }
+        }
+
+        private func root() -> Format {
+            switch name.lowercased() {
+            case "gpx": return .detected("gpx")
+            case "trainingcenterdatabase": return .detected("tcx")
+            default: return .unsupported
+            }
+        }
+
+        mutating func feed(_ bytes: Data) -> Format {
+            for byte in bytes {
+                // Keep at most one incomplete UTF-8 scalar when a namespace straddles chunks.
+                let c: Unicode.Scalar
+                if remaining > 0 {
+                    guard byte & 0xc0 == 0x80 else { return .unsupported }
+                    scalar = (scalar << 6) | UInt32(byte & 0x3f)
+                    remaining -= 1
+                    if remaining > 0 { continue }
+                    guard scalar >= minimum, let value = Unicode.Scalar(scalar) else { return .unsupported }
+                    c = value
+                } else if byte >= 0x80 {
+                    guard byte >= 0xc2 && byte <= 0xf4 else { return .unsupported }
+                    remaining = byte < 0xe0 ? 1 : byte < 0xf0 ? 2 : 3
+                    minimum = remaining == 1 ? 0x80 : remaining == 2 ? 0x800 : 0x10000
+                    scalar = UInt32(byte & (0x3f >> remaining))
+                    continue
+                } else {
+                    c = Unicode.Scalar(byte)
+                }
+                let space = c == " " || c == "\t" || c == "\n" || c == "\r"
+                if byte < 0x20 && !space { return .unsupported }
+                switch state {
+                case .start, .prolog:
+                    if space || (state == .start && c == "\u{FEFF}") { state = .prolog }
+                    else if c == "<" { state = .open }
+                    else { return .unsupported }
+                case .open:
+                    if c == "?" { state = .piStart }
+                    else if c == "!" { state = .declaration }
+                    else if subsetDepth == 0 && nameStart(c) {
+                        name.unicodeScalars.append(c)
+                        state = .name
+                    } else { return .unsupported }
+                case .declaration:
+                    if c == "-" { state = .commentOpen }
+                    else if subsetDepth > 0 && nameStart(c) { state = .dtd }
+                    else if c == "D" && doctypeIndex == 0 {
+                        doctypeIndex = 1
+                        state = .doctype
+                    } else { return .unsupported }
+                case .commentOpen:
+                    guard c == "-" else { return .unsupported }
+                    state = .comment
+                case .comment:
+                    if c == "-" { state = .commentDash }
+                case .commentDash:
+                    state = c == "-" ? .end : .comment
+                case .end:
+                    guard c == ">" else { return .unsupported }
+                    state = subsetDepth > 0 ? .dtd : .prolog
+                case .piStart:
+                    guard nameStart(c) else { return .unsupported }
+                    state = .piTarget
+                case .piTarget:
+                    if c == "?" { state = .end }
+                    else if space { state = .pi }
+                    else if c != ":" && !nameChar(c) { return .unsupported }
+                case .pi:
+                    if c == "?" { state = .piEnd }
+                case .piEnd:
+                    if c == ">" { state = subsetDepth > 0 ? .dtd : .prolog }
+                    else if c != "?" { state = .pi }
+                case .doctype:
+                    guard byte == Self.doctype[doctypeIndex] else { return .unsupported }
+                    doctypeIndex += 1
+                    if doctypeIndex == Self.doctype.count { state = .doctypeSpace }
+                case .doctypeSpace:
+                    guard space else { return .unsupported }
+                    state = .doctypeName
+                case .doctypeName:
+                    if space { continue }
+                    guard nameStart(c) else { return .unsupported }
+                    state = .dtd
+                case .dtd:
+                    if c == "\"" || c == "'" {
+                        quote = c
+                        state = .quoted
+                    } else if c == "[" {
+                        subsetDepth += 1
+                    } else if c == "]" {
+                        guard subsetDepth > 0 else { return .unsupported }
+                        subsetDepth -= 1
+                    } else if c == "<" {
+                        guard subsetDepth > 0 else { return .unsupported }
+                        state = .open
+                    } else if c == ">" && subsetDepth == 0 {
+                        state = .prolog
+                    }
+                case .quoted:
+                    if c == quote { state = .dtd }
+                case .name:
+                    if space || c == ">" { return root() }
+                    if c == "/" { state = .selfClose }
+                    else if c == ":" && !prefixed {
+                        prefixed = true
+                        name.removeAll(keepingCapacity: true)
+                    } else if name.isEmpty ? nameStart(c) : nameChar(c) {
+                        // One extra character distinguishes an overlong name from an exact match.
+                        if name.utf8.count <= "trainingcenterdatabase".utf8.count { name.unicodeScalars.append(c) }
+                    } else { return .unsupported }
+                case .selfClose:
+                    return c == ">" ? root() : .unsupported
+                }
+            }
+            return .needMore
+        }
     }
 
     private func sanitizeFilename(_ raw: String, fallbackExt: String) -> String {
@@ -202,16 +324,16 @@ final class IncomingFileStore {
                           let bytes = try reader.read(upToCount: 4096 - headerData.count), !bytes.isEmpty {
                         headerData.append(bytes)
                     }
-                    guard let detectedExt = self.detectFormatExtension(header: headerData) else {
+                    var xml = XMLRootScanner()
+                    var format = self.detectFormat(header: headerData, xml: &xml)
+                    if case .unsupported = format {
                         self.rejectOnQueue(url, reason: "unsupported")
                         return
                     }
 
-                    let safeName = self.sanitizeFilename(coordinatedURL.lastPathComponent, fallbackExt: detectedExt)
                     let id = UUID().uuidString.lowercased()
                     let dir = try self.incomingDirectory()
-                    let dest = dir.appendingPathComponent("\(id)__\(safeName)")
-                    let part = dir.appendingPathComponent("\(id)__\(safeName).part")
+                    let part = dir.appendingPathComponent("\(id).part")
                     tempDest = part
 
                     guard FileManager.default.createFile(atPath: part.path, contents: nil) else {
@@ -232,6 +354,10 @@ final class IncomingFileStore {
                                 self.rejectOnQueue(url, reason: "tooLarge")
                                 return
                             }
+                            if case .needMore = format {
+                                format = xml.feed(chunk)
+                                if case .unsupported = format { break }
+                            }
                             try writer.write(contentsOf: chunk)
                         }
                         try writer.close()
@@ -240,6 +366,12 @@ final class IncomingFileStore {
                         throw error
                     }
 
+                    guard case let .detected(ext) = format else {
+                        self.rejectOnQueue(url, reason: "unsupported")
+                        return
+                    }
+                    let safeName = self.sanitizeFilename(coordinatedURL.lastPathComponent, fallbackExt: ext)
+                    let dest = dir.appendingPathComponent("\(id)__\(safeName)")
                     try FileManager.default.moveItem(at: part, to: dest)
                     tempDest = nil
                 } catch {

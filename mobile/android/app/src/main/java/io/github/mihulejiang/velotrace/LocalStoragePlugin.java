@@ -394,22 +394,30 @@ public class LocalStoragePlugin extends Plugin {
         });
     }
 
-    private static void writeBytes(File target, byte[] data, boolean append) throws IOException {
+    static void writeChunkToFile(File target, byte[] data, boolean append) throws IOException, ErrnoException {
+        long links = append && target.exists() ? Os.lstat(target.getPath()).st_nlink : 1;
+        writeChunkToFile(target, data, append, links);
+    }
+
+    static void writeChunkToFile(File target, byte[] data, boolean append, long links) throws IOException {
         Files.createDirectories(target.toPath().getParent());
-        // A previous export may still be hard-linked to a recipient's URI. Replace its inode on the first chunk.
-        File output = append ? target : File.createTempFile("write-", ".tmp", target.getParentFile());
+        // A shared export must keep its original inode even if more chunks arrive.
+        boolean copyOnWrite = append && links > 1;
+        boolean inPlace = append && !copyOnWrite;
+        File output = inPlace ? target : File.createTempFile("write-", ".tmp", target.getParentFile());
         try {
-            try (FileOutputStream out = new FileOutputStream(output, append)) {
+            try (FileOutputStream out = new FileOutputStream(output, inPlace)) {
+                if (copyOnWrite) Files.copy(target.toPath(), out);
                 out.write(data);
                 out.getFD().sync();
             }
-            if (!append) {
+            if (!inPlace) {
                 Files.move(
                     output.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
                 );
             }
         } finally {
-            if (!append) Files.deleteIfExists(output.toPath());
+            if (!inPlace) Files.deleteIfExists(output.toPath());
         }
     }
 
@@ -425,7 +433,7 @@ public class LocalStoragePlugin extends Plugin {
             try {
                 byte[] data = Base64.decode(b64, Base64.DEFAULT);
                 File target = resolveSandboxFile(getContext(), relPath);
-                writeBytes(target, data, false);
+                writeChunkToFile(target, data, false);
                 JSObject result = new JSObject();
                 result.put("size", data.length);
                 call.resolve(result);
@@ -452,7 +460,7 @@ public class LocalStoragePlugin extends Plugin {
                 }
                 // android.util.Base64 silently skips non-alphabet characters.
                 byte[] data = java.util.Base64.getDecoder().decode(b64);
-                writeBytes(target, data, append);
+                writeChunkToFile(target, data, append);
                 call.resolve(new JSObject().put("size", target.length()));
             } catch (Exception e) {
                 call.reject(e.getMessage(), e);
@@ -609,6 +617,7 @@ public class LocalStoragePlugin extends Plugin {
         final Uri uri;
         final String mime;
         PendingIntent pendingIntent;
+        boolean chooserOpened;
         boolean chosen;
 
         Share(PluginCall call, File file, Uri uri, String mime) {
@@ -639,6 +648,7 @@ public class LocalStoragePlugin extends Plugin {
             Context appContext = getContext().getApplicationContext();
             Intent callbackIntent = new Intent(appContext.getPackageName() + ".SHARE_CHOSEN");
             callbackIntent.setPackage(appContext.getPackageName());
+            callbackIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             // Extras alone don't distinguish PendingIntents.
             callbackIntent.setData(Uri.fromParts(SHARE_CACHE, shareId, null));
             callbackIntent.putExtra("shareId", shareId);
@@ -654,6 +664,7 @@ public class LocalStoragePlugin extends Plugin {
             Intent chooser = Intent.createChooser(send, safeFilename, share.pendingIntent.getIntentSender());
             chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(share.call, chooser, "onShareActivityResult");
+            share.chooserOpened = true;
         } catch (ActivityNotFoundException e) {
             finishShare(share, null);
         } catch (RuntimeException e) {
@@ -671,8 +682,21 @@ public class LocalStoragePlugin extends Plugin {
             share.markChosen();
             finishShare(share, null);
         } else {
-            // A cancelled result can precede the target-selection broadcast on the main looper.
-            shareHandler.postDelayed(() -> finishShare(share, null), 150);
+            // Queue behind the chooser's foreground selection broadcast before deciding it was cancelled.
+            Context appContext = getContext().getApplicationContext();
+            Intent barrier = new Intent(appContext.getPackageName() + ".SHARE_SETTLED")
+                .setPackage(appContext.getPackageName())
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+            try {
+                appContext.sendOrderedBroadcast(barrier, null, new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        finishShare(share, null);
+                    }
+                }, shareHandler, Activity.RESULT_OK, null, null);
+            } catch (RuntimeException e) {
+                finishShare(share, null);
+            }
         }
     }
 
@@ -684,10 +708,12 @@ public class LocalStoragePlugin extends Plugin {
 
     private void releaseShare(Share share, RuntimeException error) {
         if (share.pendingIntent != null) share.pendingIntent.cancel();
-        // Chosen recipients can open the URI asynchronously. Retain their copy until the TTL sweep.
+        // Even RESULT_CANCELED can leave a recipient reading the URI. The TTL sweep owns opened shares.
+        if (!share.chooserOpened) {
+            getContext().getApplicationContext().revokeUriPermission(share.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            removeShareDirectory(share.file.getParentFile());
+        }
         if (share.chosen) return;
-        getContext().getApplicationContext().revokeUriPermission(share.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        removeShareDirectory(share.file.getParentFile());
         if (error != null) share.call.reject(error.getMessage(), error);
         else share.call.resolve(new JSObject().put("shared", false));
     }

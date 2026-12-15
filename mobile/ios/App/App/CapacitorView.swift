@@ -2,7 +2,7 @@ import SwiftUI
 import Capacitor
 import WebKit
 
-/// Open the latest app link through Vue Router once it has initialized hash history.
+/// Deliver the latest app link after Vue mounts and the initial navigation completes.
 @MainActor
 final class AppLinkRouter {
     static let shared = AppLinkRouter()
@@ -16,17 +16,18 @@ final class AppLinkRouter {
 
     func enqueue(url: URL) {
         guard let pendingPath = Self.appLinkPath(url),
-              let target = try? JSONEncoder().encode("#" + pendingPath) else { return }
+              let target = try? JSONEncoder().encode(pendingPath) else { return }
         delivery?.cancel()
         delivery = Task {
             let script = """
-                ((targetHash) => {
-                    if (location.protocol !== 'about:' && document.readyState !== 'loading' &&
-                        Boolean(history.state && typeof history.state.current === 'string')) {
-                        if (location.hash !== targetHash) { location.hash = targetHash; }
-                        return '1';
-                    }
-                    return '0';
+                ((targetPath) => {
+                    if (location.protocol === 'about:' || document.readyState === 'loading') return '0';
+                    const root = document.getElementById('app');
+                    const router = root && root.__vue_app__ && root.__vue_app__.config &&
+                        root.__vue_app__.config.globalProperties && root.__vue_app__.config.globalProperties.$router;
+                    if (!router || typeof router.push !== 'function' || typeof router.isReady !== 'function') return '0';
+                    router.isReady().then(() => router.push(targetPath)).catch(() => {});
+                    return '1';
                 })(\(String(decoding: target, as: UTF8.self)))
                 """
             let deadline = ContinuousClock.now + .seconds(10)

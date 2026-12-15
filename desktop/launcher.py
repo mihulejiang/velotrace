@@ -390,15 +390,40 @@ def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str, *, migrati
     except (OSError, ValueError, AttributeError):
         return
     changed = last_version != version or (migrations_digest is not None and last_migrations != migrations_digest)
-    if last_version and changed and (pgdata / "PG_VERSION").is_file():
-        backups = data_dir / "backups"
-        backups.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        shutil.copytree(pgdata, backups / f"pgdata-{last_version}-{stamp}")
-        existing = [p for p in backups.iterdir() if p.name.startswith("pgdata-")]
-        existing.sort(key=lambda p: p.stat().st_mtime)
-        for old in existing[:-BACKUPS_KEPT]:
-            shutil.rmtree(old, ignore_errors=True)
+    if not last_version or not changed or not (pgdata / "PG_VERSION").is_file():
+        return
+
+    backups = data_dir / "backups"
+    backups.mkdir(parents=True, exist_ok=True)
+    marker = backups / ".pending-upgrade.json"
+    upgrade = {
+        "from_version": last_version,
+        "from_migrations": last_migrations,
+        "to_version": version,
+        "to_migrations": migrations_digest,
+    }
+    # On a retry the live cluster may already contain partially applied migrations.
+    with suppress(FileNotFoundError, ValueError):
+        pending = json.loads(marker.read_text(encoding="utf-8"))
+        name = pending.pop("backup", None) if isinstance(pending, dict) else None
+        if (
+            pending == upgrade
+            and isinstance(name, str)
+            and name.startswith("pgdata-")
+            and Path(name).name == name
+            and (backups / name / "PG_VERSION").is_file()
+        ):
+            return
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    backup = backups / f"pgdata-{last_version}-{stamp}"
+    shutil.copytree(pgdata, backup)
+    # copytree preserves the source directory's mtime, which can predate every other backup.
+    existing = [p for p in backups.iterdir() if p.name.startswith("pgdata-")]
+    existing.sort(key=lambda p: (p == backup, p.stat().st_mtime))
+    for old in existing[:-BACKUPS_KEPT]:
+        shutil.rmtree(old, ignore_errors=True)
+    _write_private_json(marker, {**upgrade, "backup": backup.name})
 
 
 def _write_private_json(path: Path, data: dict[str, Any]) -> None:
@@ -418,6 +443,7 @@ def record_started_version(data_dir: Path, version: str, *, migrations_digest: s
     if migrations_digest is not None:
         state["migrations"] = migrations_digest
     _write_private_json(data_dir / "launcher-state.json", state)
+    (data_dir / "backups" / ".pending-upgrade.json").unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------- local account
@@ -825,6 +851,36 @@ def _try_launcher_lock(fd: int) -> bool:
     return True
 
 
+def _publish_instance(
+    registry_module: Any,
+    *,
+    url: str,
+    health_url: str,
+    version: str,
+    started_at: str,
+    data_dir: Path,
+    pg_port: int,
+) -> Path:
+    """Publish the complete velo.instance v1 record in one replacement across independent data directories."""
+    reg_dir = registry_module.registry_dir()
+    reg_dir.mkdir(parents=True, exist_ok=True)
+    path = reg_dir / "velotrace.json"
+    record = {
+        "format": "velo.instance",
+        "format_version": 1,
+        "app": "velotrace",
+        "version": version,
+        "url": url.rstrip("/"),
+        "health_url": health_url,
+        "pid": os.getpid(),
+        "started_at": started_at,
+        "data_dir": str(data_dir),
+        "pg_port": pg_port,
+    }
+    _write_private_json(path, record)
+    return path
+
+
 def _handover(existing: dict[str, Any] | None, data_dir: Path, shell_stdout: Any, *, waiting: bool) -> bool:
     """While waiting on a lock, hand over only to the launcher for this directory or a legacy record."""
     if not existing or not is_strict_loopback_http_url(existing.get("url")):
@@ -945,6 +1001,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         worker = threading.Thread(target=server.run, name="velotrace-api", daemon=True)
         worker.start()
+        version_recorded = False
 
         @cleanup.callback
         def stop_api() -> None:
@@ -952,6 +1009,8 @@ def main(argv: list[str] | None = None) -> int:
             worker.join(timeout=WORKER_STOP_TIMEOUT if server.started else STARTUP_STOP_TIMEOUT)
             if worker.is_alive():
                 raise RuntimeError("VeloTrace API worker did not stop before database shutdown")
+            if server.started and not version_recorded:
+                record_started_version(data_dir, version, migrations_digest=migrations_digest)
 
         while not server.started:
             if stop.is_set():
@@ -964,6 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         record_started_version(data_dir, version, migrations_digest=migrations_digest)
+        version_recorded = True
         _log(f"VeloTrace {version} listening on {url} (data: {data_dir})")
         import modules.auth.onboarding.scheduled_jobs as onboarding_scheduled_jobs
 
@@ -984,18 +1044,16 @@ def main(argv: list[str] | None = None) -> int:
 
         if stop.is_set():
             return 0
-        reg_path = core_instance_registry.write_instance(
-            "velotrace",
+        cleanup.callback(core_instance_registry.remove_instance, "velotrace")
+        _publish_instance(
+            core_instance_registry,
             url=url,
             health_url=f"{url}/api/v1/desktop/status",
             version=version,
             started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+            data_dir=data_dir,
+            pg_port=pg.port,
         )
-        cleanup.callback(core_instance_registry.remove_instance, "velotrace")
-        if isinstance(reg_path, Path) and reg_path.is_file():
-            record = json.loads(reg_path.read_text(encoding="utf-8"))
-            record.update(data_dir=str(data_dir), pg_port=pg.port)
-            _write_private_json(reg_path, record)
         if stop.is_set():
             return 0
         if shell:

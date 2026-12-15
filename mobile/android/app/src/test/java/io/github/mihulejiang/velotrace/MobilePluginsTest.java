@@ -5,7 +5,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +18,31 @@ import org.junit.rules.TemporaryFolder;
 
 public class MobilePluginsTest {
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
+
+    @Test
+    public void writingChunksPreservesSharedHardLinks() throws Exception {
+        String original = "a".repeat(70_000);
+        byte[] chunk = "end".getBytes(StandardCharsets.US_ASCII);
+        for (boolean append : new boolean[] {false, true}) {
+            File target = folder.newFile("export-" + append);
+            Files.writeString(target.toPath(), original);
+            File shared = new File(folder.getRoot(), "shared-" + append);
+            Files.createLink(shared.toPath(), target.toPath());
+
+            if (append) {
+                // The local JVM has no Android Os.lstat. Supply the host filesystem's actual link count.
+                int links = (int) Files.getAttribute(target.toPath(), "unix:nlink");
+                LocalStoragePlugin.writeChunkToFile(target, chunk, true, links);
+            } else {
+                LocalStoragePlugin.writeChunkToFile(target, chunk, false);
+            }
+
+            assertEquals(original, Files.readString(shared.toPath()));
+            assertEquals(append ? original + "end" : "end", Files.readString(target.toPath()));
+            assertFalse(Files.isSameFile(target.toPath(), shared.toPath()));
+            assertEquals(1, Files.getAttribute(target.toPath(), "unix:nlink"));
+        }
+    }
 
     @Test
     public void failedSessionStartLeavesCallerSoundtrackIntact() throws IOException {
@@ -63,6 +90,42 @@ public class MobilePluginsTest {
         return IncomingFilePlugin.detectFormatExtension(header, header.length);
     }
 
+    private void checkStagedXml(String xml, String extension) throws IOException {
+        File dir = folder.newFolder();
+        byte[] data = xml.getBytes(StandardCharsets.UTF_8);
+        String refusal = IncomingFilePlugin.copyIncomingFile(new ByteArrayInputStream(data), dir, "ride");
+        File[] entries = dir.listFiles();
+        if (extension == null) {
+            assertEquals("unsupported", refusal);
+            assertEquals(0, entries.length);
+        } else {
+            assertNull(refusal);
+            assertEquals(1, entries.length);
+            assertTrue(entries[0].getName().endsWith("__ride." + extension));
+            assertArrayEquals(data, Files.readAllBytes(entries[0].toPath()));
+        }
+    }
+
+    @Test
+    public void streamsPastLongXmlCommentsAndDiscardsUnsupportedParts() throws IOException {
+        // Split the closing "-->" between the first two 64 KiB chunks after the header.
+        String comment = "<!--" + "x".repeat(4096 + 64 * 1024 - 6);
+        checkStagedXml(comment + "--><gpx/>", "gpx");
+        checkStagedXml(comment + "--><ns:TrainingCenterDatabase/>", "tcx");
+        checkStagedXml(comment + "--><kml><gpx/></kml>", null);
+        checkStagedXml(comment, null);
+    }
+
+    @Test
+    public void streamsProcessingInstructionsDoctypesAndSplitRootNames() throws IOException {
+        checkStagedXml("<?style " + "x".repeat(4087) + "?><gpx/>", "gpx");
+        checkStagedXml("<!DOCTYPE gpx [<!ENTITY value '" + "]>".repeat(40_000) + "'>]><gpx/>", "gpx");
+        checkStagedXml("<!DOCTYPE gpx [<!-- ]> --><?note ]> ?>]><gpx/>", "gpx");
+        checkStagedXml(" ".repeat(4090) + "<ns:TrainingCenterDatabase/>", "tcx");
+        checkStagedXml(" ".repeat(4094) + "<活动:gpx/>", "gpx");
+        checkStagedXml(" ".repeat(4092) + "<gpxExtra/>", null);
+    }
+
     @Test
     public void onlyXmlRootLocalNameDeterminesActivityFormat() {
         assertEquals("gpx", format("<ns0:gpx xmlns:ns0='urn:test'>"));
@@ -70,8 +133,10 @@ public class MobilePluginsTest {
         assertEquals("gpx", format("\uFEFF \n<?xml version='1.0'?><?style a?> <!-- <TrainingCenterDatabase> -->"
             + "<!DOCTYPE ns:gpx [<!ELEMENT ns:gpx ANY><!ENTITY t ']>'>]>\n<ns:GPX/>"));
         assertEquals("tcx", format("<!DOCTYPE TrainingCenterDatabase SYSTEM 'activity.dtd'><TrainingCenterDatabase/>"));
+        assertEquals("gpx", format("<a·1:gpx/>"));
         for (String invalid : new String[] {"<html><gpx/></html>", "<!-- <gpx> --><kml/>", "<gpxExtra/>",
-            "<kml><TrainingCenterDatabase/></kml>", "<1:gpx/>", "<:gpx/>", "<x:y:gpx/>", "<!-- <gpx>"}) {
+            "<kml><TrainingCenterDatabase/></kml>", "<1:gpx/>", "<:gpx/>", "<x:y:gpx/>", "<!-- <gpx>",
+            "<·:gpx/>", "<\u00a0:gpx/>", "<?style!bad?><gpx/>", "<!DOCTYPE><gpx/>", "<gpx/bad>"}) {
             assertNull(invalid, format(invalid));
         }
     }
