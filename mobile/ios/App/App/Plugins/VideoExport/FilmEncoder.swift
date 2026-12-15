@@ -4,13 +4,20 @@ import CoreMedia
 import CoreVideo
 
 /// Why a film could not be encoded.
-enum FilmEncoderError: Error, Equatable {
+enum FilmEncoderError: LocalizedError, Equatable {
     /// The size, frame rate or soundtrack format is one the H.264/AAC encoders cannot take.
     case unsupported(String)
     /// A frame's pixel data does not match the film's size, or frames arrived out of order.
     case invalidFrame(String)
     /// AVAssetWriter stopped; carries its error description.
     case writerFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupported(let message), .invalidFrame(let message), .writerFailed(let message):
+            return message
+        }
+    }
 }
 
 /// Encodes a film to an H.264/AAC MP4 on disk, one RGBA frame at a time.
@@ -42,18 +49,31 @@ final class FilmEncoder {
     /// - Throws: `FilmEncoderError.unsupported` for a size, rate or soundtrack the encoders cannot take,
     ///   `FilmEncoderError.writerFailed` when the writer cannot start.
     init(outputURL: URL, width: Int, height: Int, fps: Int, bitrate: Int, soundtrackURL: URL?) throws {
-        guard width > 0, height > 0, width % 2 == 0, height % 2 == 0 else {
-            throw FilmEncoderError.unsupported("frame size \(width)x\(height) must be positive and even")
+        guard width > 0, height > 0, width % 2 == 0, height % 2 == 0,
+              width <= Int(Int32.max) / height / 4 else {
+            throw FilmEncoderError.unsupported("invalid RGBA frame size \(width)x\(height)")
         }
-        guard fps > 0, bitrate > 0 else {
-            throw FilmEncoderError.unsupported("fps \(fps) and bitrate \(bitrate) must be positive")
+        guard fps > 0, fps <= Int(Int32.max), bitrate > 0, bitrate <= Int(Int32.max) else {
+            throw FilmEncoderError.unsupported("invalid fps \(fps) or bitrate \(bitrate)")
         }
         self.outputURL = outputURL
         self.width = width
         self.height = height
         self.fps = fps
 
-        try? FileManager.default.removeItem(at: outputURL)
+        let soundtrack = try soundtrackURL.map { try Soundtrack(url: $0) }
+        let files = FileManager.default
+        try files.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if files.fileExists(atPath: outputURL.path) {
+            guard try outputURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw FilmEncoderError.unsupported("output must be a regular file")
+            }
+            try files.removeItem(at: outputURL)
+        }
+        var started = false
+        defer {
+            if !started { try? files.removeItem(at: outputURL) }
+        }
         do {
             writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
         } catch {
@@ -90,8 +110,7 @@ final class FilmEncoder {
             ]
         )
 
-        if let soundtrackURL {
-            let soundtrack = try Soundtrack(url: soundtrackURL)
+        if let soundtrack {
             guard writer.canAdd(soundtrack.input) else {
                 throw FilmEncoderError.unsupported("AAC soundtrack")
             }
@@ -105,6 +124,7 @@ final class FilmEncoder {
             throw FilmEncoderError.writerFailed(writer.error?.localizedDescription ?? "could not start writing")
         }
         writer.startSession(atSourceTime: .zero)
+        started = true
     }
 
     /// Encodes the next frame.
@@ -147,6 +167,12 @@ final class FilmEncoder {
     /// - Returns: The finished MP4.
     /// - Throws: `FilmEncoderError.writerFailed` when the writer cannot finish.
     func finish() async throws -> URL {
+        guard nextFrameIndex > 0 else {
+            throw FilmEncoderError.invalidFrame("cannot finish a film with no frames")
+        }
+        guard writer.status == .writing else {
+            throw FilmEncoderError.writerFailed(writer.error?.localizedDescription ?? "writer stopped")
+        }
         let end = CMTime(value: CMTimeValue(nextFrameIndex), timescale: CMTimeScale(fps))
         // With the video closed the writer no longer holds audio back for it, so the rest can be written in full.
         videoInput.markAsFinished()

@@ -47,6 +47,7 @@ public class IncomingFilePlugin extends Plugin {
     private static final long INLINE_BASE64_MAX_BYTES = 4L * 1024L * 1024L;
     private static final long STALE_PART_MAX_AGE_MS = 10L * 60L * 1000L;
     private static final int STREAM_CHUNK_BYTES = 64 * 1024;
+    private static final int MAX_REJECTED_ITEMS = 32;
     private static final Set<String> ALLOWED_EXTENSIONS = new HashSet<>(Arrays.asList("fit", "gpx", "tcx", "gz", "zip"));
     private static final Object STORE_LOCK = new Object();
     private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor();
@@ -96,16 +97,21 @@ public class IncomingFilePlugin extends Plugin {
             uris.addAll(getMultipleStreamUris(intent));
         }
 
+        // Deep links go to Capacitor App, never to the file import queue.
+        uris.removeIf(uri -> uri == null ||
+            (!ContentResolver.SCHEME_CONTENT.equalsIgnoreCase(uri.getScheme()) &&
+             !ContentResolver.SCHEME_FILE.equalsIgnoreCase(uri.getScheme())));
         if (uris.isEmpty()) {
             return;
         }
+        uris.replaceAll(Uri::normalizeScheme);
 
         final Context appContext = context.getApplicationContext();
-        final List<Uri> uriSnapshot = new ArrayList<>(uris);
         final boolean persistableGrant = (intent.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0;
         if (persistableGrant) {
             ContentResolver resolver = appContext.getContentResolver();
-            for (Uri uri : uriSnapshot) {
+            for (Uri uri : uris) {
+                if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) continue;
                 try {
                     resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 } catch (SecurityException ignored) {
@@ -118,7 +124,7 @@ public class IncomingFilePlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             cleanupStaleParts(appContext, false);
             int stagedCount = 0;
-            for (Uri uri : uriSnapshot) {
+            for (Uri uri : uris) {
                 if (stageUri(appContext, uri)) {
                     stagedCount += 1;
                 }
@@ -217,7 +223,7 @@ public class IncomingFilePlugin extends Plugin {
         return dot >= 0 ? filename.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
     }
 
-    private static String detectFormatExtension(byte[] header, int headerLen, String originalExt) {
+    private static String detectFormatExtension(byte[] header, int headerLen) {
         if (headerLen >= 4
             && (header[0] & 0xFF) == 0x50
             && (header[1] & 0xFF) == 0x4B
@@ -239,16 +245,15 @@ public class IncomingFilePlugin extends Plugin {
         if (headerLen >= 2 && (header[0] & 0xFF) == 0x1F && (header[1] & 0xFF) == 0x8B) {
             return "gz";
         }
-        int prefixLen = Math.min(headerLen, 512);
-        String prefix = new String(header, 0, prefixLen, StandardCharsets.UTF_8)
+        String prefix = new String(header, 0, headerLen, StandardCharsets.UTF_8)
             .replace("\uFEFF", "")
             .trim();
         if (prefix.startsWith("<")) {
             String lower = prefix.toLowerCase(Locale.ROOT);
-            if (lower.contains("<trainingcenterdatabase") || "tcx".equals(originalExt)) {
+            if (lower.contains("<trainingcenterdatabase")) {
                 return "tcx";
             }
-            if (lower.contains("<gpx") || "gpx".equals(originalExt)) {
+            if (lower.contains("<gpx")) {
                 return "gpx";
             }
         }
@@ -289,30 +294,52 @@ public class IncomingFilePlugin extends Plugin {
         item.put("name", name);
         item.put("reason", reason);
         synchronized (STORE_LOCK) {
+            if (REJECTED.size() == MAX_REJECTED_ITEMS) {
+                REJECTED.remove(0);
+            }
             REJECTED.add(item);
         }
     }
 
+    private static InputStream openIncomingStream(Context context, Uri uri) throws IOException {
+        if (ContentResolver.SCHEME_CONTENT.equalsIgnoreCase(uri.getScheme())) {
+            return context.getContentResolver().openInputStream(uri);
+        }
+        String path = uri.getPath();
+        if (!ContentResolver.SCHEME_FILE.equalsIgnoreCase(uri.getScheme()) || path == null || !new File(path).isAbsolute()) {
+            return null;
+        }
+        // Resolve links before comparing directory components and open the same canonical target.
+        File target = new File(path).getCanonicalFile();
+        File dataDir = new File(context.getApplicationInfo().dataDir).getCanonicalFile();
+        File filesParent = context.getFilesDir().getParentFile().getCanonicalFile();
+        if (target.toPath().startsWith(dataDir.toPath()) || target.toPath().startsWith(filesParent.toPath())) {
+            return null;
+        }
+        return new FileInputStream(target);
+    }
+
     private static boolean stageUri(Context context, Uri uri) {
-        ContentResolver resolver = context.getContentResolver();
+        String displayName = resolveDisplayName(context.getContentResolver(), uri);
         File partFile = null;
-        try (InputStream in = resolver.openInputStream(uri)) {
+        try (InputStream in = openIncomingStream(context, uri)) {
             if (in == null) {
+                recordRejection(displayName, "unsupported");
                 return false;
             }
-            byte[] headerBuf = new byte[512];
+            byte[] headerBuf = new byte[4096];
             int headerLen = 0;
             while (headerLen < headerBuf.length) {
                 int n = in.read(headerBuf, headerLen, headerBuf.length - headerLen);
-                if (n < 0) break;
+                if (n <= 0) break;
                 headerLen += n;
             }
             if (headerLen == 0) {
+                recordRejection(displayName, "unsupported");
                 return false;
             }
 
-            String displayName = resolveDisplayName(resolver, uri);
-            String detectedExt = detectFormatExtension(headerBuf, headerLen, extractExtension(displayName));
+            String detectedExt = detectFormatExtension(headerBuf, headerLen);
             if (detectedExt == null) {
                 recordRejection(displayName, "unsupported");
                 return false;
@@ -336,8 +363,6 @@ public class IncomingFilePlugin extends Plugin {
                 while ((read = in.read(chunk)) >= 0) {
                     total += read;
                     if (total > MAX_FILE_BYTES) {
-                        out.close();
-                        partFile.delete();
                         recordRejection(displayName, "tooLarge");
                         return false;
                     }
@@ -347,17 +372,19 @@ public class IncomingFilePlugin extends Plugin {
 
             synchronized (STORE_LOCK) {
                 if (!partFile.renameTo(dest)) {
-                    partFile.delete();
+                    recordRejection(displayName, "unsupported");
                     return false;
                 }
             }
             partFile = null;
             return true;
-        } catch (Exception ignored) {
-            if (partFile != null && partFile.exists()) {
+        } catch (Exception e) {
+            recordRejection(displayName, "unsupported");
+            return false;
+        } finally {
+            if (partFile != null) {
                 partFile.delete();
             }
-            return false;
         }
     }
 

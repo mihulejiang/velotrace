@@ -1,15 +1,24 @@
 package io.github.mihulejiang.velotrace;
 
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteCursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteProgram;
 import android.database.sqlite.SQLiteStatement;
+import android.net.Uri;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.util.Base64;
+import android.webkit.MimeTypeMap;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -21,14 +30,18 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.InvalidKeyException;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.UnrecoverableKeyException;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import javax.crypto.BadPaddingException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -51,14 +64,25 @@ public class LocalStoragePlugin extends Plugin {
     private static final String PREFS_NAME = "velotrace_local_secrets";
     private static final String AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding";
     private static final int GCM_TAG_BITS = 128;
+    private static final int MAX_READ_BYTES = 16 * 1024 * 1024;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private SQLiteDatabase database;
     private String openedDbPath;
 
+    private synchronized void runOnExecutor(PluginCall call, Runnable task) {
+        try {
+            executor.execute(task);
+        } catch (RejectedExecutionException e) {
+            if (call != null) {
+                call.reject("Storage executor shut down");
+            }
+        }
+    }
+
     @Override
-    protected void handleOnDestroy() {
-        executor.execute(() -> {
+    protected synchronized void handleOnDestroy() {
+        runOnExecutor(null, () -> {
             if (database != null && database.isOpen()) {
                 database.close();
             }
@@ -68,33 +92,34 @@ public class LocalStoragePlugin extends Plugin {
         super.handleOnDestroy();
     }
 
-    private File getSandboxRoot() throws IOException {
-        File root = new File(getContext().getFilesDir(), "velotrace");
-        if (!root.exists() && !root.mkdirs()) {
-            throw new IOException("Unable to create velotrace sandbox directory");
+    static File getSandboxRoot(Context context) throws IOException {
+        File root = new File(context.getFilesDir(), "velotrace");
+        if (Files.isSymbolicLink(root.toPath())) {
+            throw new IOException("Invalid sandbox directory");
         }
-        return root;
+        Files.createDirectories(root.toPath());
+        return root.getCanonicalFile();
     }
 
-    private File resolveSandboxFile(String relPath) throws IOException {
+    static File resolveSandboxFile(Context context, String relPath) throws IOException {
         if (relPath == null || relPath.isEmpty() || relPath.indexOf('\0') >= 0) {
             throw new IOException("Invalid sandbox path");
         }
-        String normalized = relPath.replace('\\', '/').replaceAll("^/+", "");
-        if (normalized.isEmpty()) {
-            throw new IOException("Invalid sandbox path");
-        }
+        String normalized = relPath.replace('\\', '/');
+        File root = getSandboxRoot(context);
+        File target = root;
         for (String seg : normalized.split("/", -1)) {
             if (seg.isEmpty() || ".".equals(seg) || "..".equals(seg)) {
                 throw new IOException("Invalid sandbox path segment");
             }
+            target = new File(target, seg);
+            // A dangling link may survive canonicalization and be followed on the first write.
+            if (Files.isSymbolicLink(target.toPath())) {
+                throw new IOException("Invalid sandbox link");
+            }
         }
-        File root = getSandboxRoot().getCanonicalFile();
-        File target = new File(root, normalized).getCanonicalFile();
-        String rootPrefix = root.getPath().endsWith(File.separator)
-            ? root.getPath()
-            : root.getPath() + File.separator;
-        if (!target.getPath().startsWith(rootPrefix)) {
+        target = target.getCanonicalFile();
+        if (!target.getPath().startsWith(root.getPath() + File.separator)) {
             throw new IOException("Path escapes sandbox");
         }
         return target;
@@ -155,33 +180,44 @@ public class LocalStoragePlugin extends Plugin {
         }
     }
 
-    private static int executeSingle(SQLiteDatabase db, String sql, JSONArray params) throws JSONException {
+    private record StatementResult(long changes, long lastInsertRowid) {}
+
+    private static StatementResult executeSingle(SQLiteDatabase db, String sql, JSONArray params) throws JSONException {
         String trimmed = sql.trim();
-        String upper = trimmed.toUpperCase();
+        String upper = trimmed.toUpperCase(Locale.ROOT);
         if (upper.startsWith("PRAGMA")) {
             try (Cursor cursor = db.rawQuery(trimmed, null)) {
                 cursor.moveToFirst();
-                return 0;
+                return new StatementResult(0, 0);
             }
         }
         try (SQLiteStatement stmt = db.compileStatement(trimmed)) {
             bindArgs(stmt, params);
-            if (upper.startsWith("INSERT")) {
-                long rowId = stmt.executeInsert();
-                return rowId >= 0 ? 1 : 0;
+            if (upper.startsWith("INSERT") || upper.startsWith("REPLACE")) {
+                // changes() is connection-local. A transaction pins the WAL connection for both statements.
+                boolean ownTransaction = !db.inTransaction();
+                if (ownTransaction) db.beginTransactionNonExclusive();
+                try (SQLiteStatement count = db.compileStatement("SELECT changes()")) {
+                    long rowId = stmt.executeInsert();
+                    long changes = count.simpleQueryForLong();
+                    if (ownTransaction) db.setTransactionSuccessful();
+                    return new StatementResult(changes, rowId);
+                } finally {
+                    if (ownTransaction) db.endTransaction();
+                }
             }
             if (upper.startsWith("UPDATE") || upper.startsWith("DELETE")) {
-                return stmt.executeUpdateDelete();
+                return new StatementResult(stmt.executeUpdateDelete(), 0);
             }
             stmt.execute();
-            return 0;
+            return new StatementResult(0, 0);
         }
     }
 
     @PluginMethod
     public void open(final PluginCall call) {
         final String dbName = call.getString("dbName", "velotrace.db");
-        executor.execute(() -> {
+        runOnExecutor(call, () -> {
             try {
                 SQLiteDatabase db = ensureOpen(dbName);
                 JSObject result = new JSObject();
@@ -202,33 +238,13 @@ public class LocalStoragePlugin extends Plugin {
             return;
         }
         final JSONArray params = call.getArray("params", new JSArray());
-        executor.execute(() -> {
+        runOnExecutor(call, () -> {
             try {
                 SQLiteDatabase db = ensureOpen("velotrace.db");
-                String trimmed = sql.trim();
-                String upper = trimmed.toUpperCase();
-                int changes = 0;
-                long lastRowId = 0;
-                if (upper.startsWith("PRAGMA")) {
-                    try (Cursor cursor = db.rawQuery(trimmed, null)) {
-                        cursor.moveToFirst();
-                    }
-                } else {
-                    try (SQLiteStatement stmt = db.compileStatement(trimmed)) {
-                        bindArgs(stmt, params);
-                        if (upper.startsWith("INSERT")) {
-                            lastRowId = stmt.executeInsert();
-                            changes = lastRowId >= 0 ? 1 : 0;
-                        } else if (upper.startsWith("UPDATE") || upper.startsWith("DELETE")) {
-                            changes = stmt.executeUpdateDelete();
-                        } else {
-                            stmt.execute();
-                        }
-                    }
-                }
+                StatementResult statement = executeSingle(db, sql, params);
                 JSObject result = new JSObject();
-                result.put("changes", changes);
-                result.put("lastInsertRowid", lastRowId);
+                result.put("changes", statement.changes());
+                result.put("lastInsertRowid", statement.lastInsertRowid());
                 call.resolve(result);
             } catch (Exception e) {
                 call.reject(e.getMessage(), e);
@@ -244,7 +260,7 @@ public class LocalStoragePlugin extends Plugin {
             return;
         }
         final JSONArray params = call.getArray("params", new JSArray());
-        executor.execute(() -> {
+        runOnExecutor(call, () -> {
             try {
                 SQLiteDatabase db = ensureOpen("velotrace.db");
                 JSArray rows = new JSArray();
@@ -300,19 +316,24 @@ public class LocalStoragePlugin extends Plugin {
 
     @PluginMethod
     public void executeBatch(final PluginCall call) {
-        final JSONArray statements = call.getArray("statements", new JSArray());
-        executor.execute(() -> {
+        final JSONArray statements = call.getArray("statements");
+        if (statements == null) {
+            call.reject("Missing statements array");
+            return;
+        }
+        runOnExecutor(call, () -> {
             try {
                 SQLiteDatabase db = ensureOpen("velotrace.db");
-                int totalChanges = 0;
+                long totalChanges = 0;
                 db.beginTransactionNonExclusive();
                 try {
                     for (int i = 0; i < statements.length(); i++) {
                         JSONObject stmtObj = statements.getJSONObject(i);
-                        String sql = stmtObj.optString("sql", "");
-                        if (sql.isEmpty()) continue;
+                        if (!(stmtObj.opt("sql") instanceof String sql) || sql.trim().isEmpty()) {
+                            throw new JSONException("Missing or blank sql at index " + i);
+                        }
                         JSONArray params = stmtObj.optJSONArray("params");
-                        totalChanges += executeSingle(db, sql, params);
+                        totalChanges += executeSingle(db, sql, params).changes();
                     }
                     db.setTransactionSuccessful();
                 } finally {
@@ -335,11 +356,11 @@ public class LocalStoragePlugin extends Plugin {
             call.reject("Missing path or dataBase64");
             return;
         }
-        executor.execute(() -> {
+        runOnExecutor(call, () -> {
             File tmp = null;
             try {
                 byte[] data = Base64.decode(b64, Base64.DEFAULT);
-                File target = resolveSandboxFile(relPath);
+                File target = resolveSandboxFile(getContext(), relPath);
                 File parent = target.getParentFile();
                 if (parent != null && !parent.exists() && !parent.mkdirs()) {
                     throw new IOException("Unable to create parent directory");
@@ -372,15 +393,180 @@ public class LocalStoragePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void writeFileChunk(final PluginCall call) {
+        String relPath = call.getString("path");
+        String b64 = call.getString("dataBase64");
+        if (relPath == null || b64 == null) {
+            call.reject("Missing path or dataBase64");
+            return;
+        }
+        boolean append = call.getBoolean("append", false);
+        runOnExecutor(call, () -> {
+            try {
+                File target = resolveSandboxFile(getContext(), relPath);
+                if (b64.length() % 4 != 0) {
+                    throw new IllegalArgumentException("Invalid base64 payload");
+                }
+                // android.util.Base64 silently skips non-alphabet characters.
+                byte[] data = java.util.Base64.getDecoder().decode(b64);
+                Files.createDirectories(target.toPath().getParent());
+                try (FileOutputStream out = new FileOutputStream(target, append)) {
+                    out.write(data);
+                    out.getFD().sync();
+                }
+                call.resolve(new JSObject().put("size", target.length()));
+            } catch (Exception e) {
+                call.reject(e.getMessage(), e);
+            }
+        });
+    }
+
+    // Capacitor's getLong ignores small integers and getInt ignores offsets past 2 GiB.
+    private static long byteCount(PluginCall call, String key) {
+        Object value = call.getData().opt(key);
+        if (value instanceof Number number && number.doubleValue() == number.longValue()) {
+            return number.longValue();
+        }
+        return -1;
+    }
+
+    @PluginMethod
+    public void readFileChunk(final PluginCall call) {
+        String relPath = call.getString("path");
+        long offset = byteCount(call, "offset");
+        long length = byteCount(call, "length");
+        if (offset < 0 || length <= 0) {
+            call.reject("Expected a non-negative offset and positive length");
+            return;
+        }
+        runOnExecutor(call, () -> {
+            try {
+                File target = resolveSandboxFile(getContext(), relPath);
+                JSObject result = new JSObject();
+                if (!target.isFile()) {
+                    result.put("exists", false);
+                    result.put("totalSize", 0);
+                    result.put("dataBase64", JSONObject.NULL);
+                    result.put("eof", true);
+                    call.resolve(result);
+                    return;
+                }
+                try (RandomAccessFile raf = new RandomAccessFile(target, "r")) {
+                    long totalSize = raf.length();
+                    result.put("exists", true);
+                    result.put("totalSize", totalSize);
+                    if (offset >= totalSize) {
+                        result.put("dataBase64", "");
+                        result.put("eof", true);
+                    } else {
+                        int count = (int) Math.min(MAX_READ_BYTES, Math.min(length, totalSize - offset));
+                        byte[] data = new byte[count];
+                        raf.seek(offset);
+                        int bytesRead = Math.max(0, raf.read(data));
+                        result.put("dataBase64", Base64.encodeToString(data, 0, bytesRead, Base64.NO_WRAP));
+                        result.put("eof", offset + bytesRead >= totalSize);
+                    }
+                }
+                call.resolve(result);
+            } catch (Exception e) {
+                call.reject(e.getMessage(), e);
+            }
+        });
+    }
+
+    private static String shareFilename(String filename, File target) {
+        if (filename == null) return target.getName();
+        String clean = filename.replaceAll("[/\\\\\\p{Cc}]", "").replaceFirst("^[.\\p{Z}]+", "").trim();
+        return clean.isEmpty() ? target.getName() : clean;
+    }
+
+    private static File stageShareFile(Context context, File target, String safeFilename) throws IOException {
+        if (safeFilename.equals(target.getName())) return target;
+        File dir = new File(getSandboxRoot(context), ".share-staging");
+        if (Files.isSymbolicLink(dir.toPath())) {
+            throw new IOException("Invalid share staging directory");
+        }
+        Files.createDirectories(dir.toPath());
+        File staged = new File(dir, safeFilename);
+        Files.deleteIfExists(staged.toPath());
+        try {
+            Os.link(target.getPath(), staged.getPath());
+        } catch (ErrnoException linkFailure) {
+            try (FileInputStream in = new FileInputStream(target); FileOutputStream out = new FileOutputStream(staged)) {
+                byte[] buffer = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, n);
+                }
+                out.getFD().sync();
+            } catch (IOException e) {
+                Files.deleteIfExists(staged.toPath());
+                throw e;
+            }
+        }
+        return staged;
+    }
+
+    private static String shareMimeType(String mimeType, String filename) {
+        if (mimeType != null && !mimeType.trim().isEmpty()) return mimeType.trim();
+        int dot = filename.lastIndexOf('.');
+        String ext = dot < 0 ? "" : filename.substring(dot + 1).toLowerCase(Locale.ROOT);
+        String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        return mime != null ? mime : "application/octet-stream";
+    }
+
+    @PluginMethod
+    public void shareFile(final PluginCall call) {
+        runOnExecutor(call, () -> {
+            try {
+                Context context = getContext();
+                File target = resolveSandboxFile(context, call.getString("path"));
+                if (!target.isFile()) {
+                    call.reject("File to share does not exist or is not a regular file");
+                    return;
+                }
+                String safeFilename = shareFilename(call.getString("filename"), target);
+                File shareTarget = stageShareFile(context, target, safeFilename);
+                String mime = shareMimeType(call.getString("mimeType"), safeFilename);
+                Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", shareTarget);
+                getBridge().executeOnMainThread(() -> {
+                    Activity activity = getActivity();
+                    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                        call.resolve(new JSObject().put("shared", false));
+                        return;
+                    }
+                    try {
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType(mime);
+                        send.putExtra(Intent.EXTRA_STREAM, uri);
+                        send.setClipData(ClipData.newRawUri(safeFilename, uri));
+                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        Intent chooser = Intent.createChooser(send, safeFilename);
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        activity.startActivity(chooser);
+                        call.resolve(new JSObject().put("shared", true));
+                    } catch (ActivityNotFoundException e) {
+                        call.resolve(new JSObject().put("shared", false));
+                    } catch (RuntimeException e) {
+                        call.reject(e.getMessage(), e);
+                    }
+                });
+            } catch (Exception e) {
+                call.reject(e.getMessage(), e);
+            }
+        });
+    }
+
+    @PluginMethod
     public void readFile(final PluginCall call) {
         final String relPath = call.getString("path");
         if (relPath == null) {
             call.reject("Missing path");
             return;
         }
-        executor.execute(() -> {
+        runOnExecutor(call, () -> {
             try {
-                File target = resolveSandboxFile(relPath);
+                File target = resolveSandboxFile(getContext(), relPath);
                 JSObject result = new JSObject();
                 if (!target.exists() || !target.isFile()) {
                     result.put("exists", false);
@@ -405,9 +591,9 @@ public class LocalStoragePlugin extends Plugin {
             call.reject("Missing path");
             return;
         }
-        executor.execute(() -> {
+        runOnExecutor(call, () -> {
             try {
-                File target = resolveSandboxFile(relPath);
+                File target = resolveSandboxFile(getContext(), relPath);
                 boolean deleted = target.exists() && target.delete();
                 JSObject result = new JSObject();
                 result.put("deleted", deleted);
@@ -425,9 +611,9 @@ public class LocalStoragePlugin extends Plugin {
             call.reject("Missing path");
             return;
         }
-        executor.execute(() -> {
+        runOnExecutor(call, () -> {
             try {
-                File target = resolveSandboxFile(relPath);
+                File target = resolveSandboxFile(getContext(), relPath);
                 JSObject result = new JSObject();
                 result.put("exists", target.exists() && target.isFile());
                 call.resolve(result);
@@ -503,7 +689,7 @@ public class LocalStoragePlugin extends Plugin {
             call.reject("Missing key or value");
             return;
         }
-        executor.execute(() -> {
+        runOnExecutor(call, () -> {
             try {
                 String encoded;
                 try {
@@ -527,7 +713,7 @@ public class LocalStoragePlugin extends Plugin {
             call.reject("Missing key");
             return;
         }
-        executor.execute(() -> {
+        runOnExecutor(call, () -> {
             SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             JSObject result = new JSObject();
             try {
@@ -578,7 +764,7 @@ public class LocalStoragePlugin extends Plugin {
             call.reject("Missing key");
             return;
         }
-        executor.execute(() -> {
+        runOnExecutor(call, () -> {
             SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             prefs.edit().remove(key).apply();
             call.resolve();

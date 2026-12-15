@@ -1,0 +1,458 @@
+"""Exercise desktop startup, packaging and Electron with isolated process and registry doubles."""
+
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+import zipfile
+from contextlib import chdir
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import ANY, Mock, call, patch
+
+import pytest
+
+DESKTOP = Path(__file__).resolve().parents[1]
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(f"desktop_{name}", DESKTOP / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+launcher = _load("launcher")
+build = _load("build")
+
+
+class TestDesktop(TestCase):
+    """Exercise file-backed launcher and build operations in a temporary directory."""
+
+    @pytest.fixture(autouse=True)
+    def _workspace(self, tmp_path):
+        self.root = tmp_path
+
+    def test_loopback_requires_http_hostname_and_port_without_credentials(self):
+        """Check the full authority, including malformed ports and non-string values."""
+        for raw in ("http://127.0.0.1:1", "http://localhost:65535/path?key=value"):
+            self.assertTrue(launcher.is_strict_loopback_http_url(raw), raw)
+        for raw in (
+            None,
+            8888,
+            "http://localhost",
+            "http://localhost:0",
+            "http://localhost:65536",
+            "http://localhost:abc",
+            "http://[broken",
+            "http://127.0.0.1:8800@example.org:8000",
+            "http://user@localhost:8000",
+            "http://:pass@127.0.0.1:8000",
+            "https://localhost:8000",
+            "http://localhost.example.org:8000",
+        ):
+            self.assertFalse(launcher.is_strict_loopback_http_url(raw), raw)
+
+    def test_port_validation_and_search_limit(self):
+        """Keep the last six ports searchable without binding an invalid port."""
+        self.assertEqual(launcher.parse_preferred_port(None), launcher.DEFAULT_PORT)
+        self.assertEqual(launcher.parse_preferred_port(None, 9080), 9080)
+        for port in (1, 65535):
+            self.assertEqual(launcher.parse_preferred_port(str(port)), port)
+        for raw in ("-1", "0", "65536", "1.5", "abc"):
+            with pytest.raises(RuntimeError, match="VELOTRACE_PORT"):
+                launcher.parse_preferred_port(raw)
+        with patch.object(launcher.socket, "socket") as socket:
+            bind = socket.return_value.__enter__.return_value.bind
+            bind.side_effect = OSError("in use")
+            with pytest.raises(RuntimeError, match="65530-65535"):
+                launcher.pick_port(65530)
+            self.assertEqual(bind.call_args_list, [call((launcher.HOST, port)) for port in range(65530, 65536)])
+
+    def test_migration_fingerprint_tracks_relative_paths_and_code_only(self):
+        """Ignore cache files, absolute roots, mtimes and directory enumeration order."""
+        versions = self.root / "versions"
+        nested = versions / "nested"
+        nested.mkdir(parents=True)
+        migration = nested / "002.py"
+        migration.write_text("b")
+        (versions / "001.py").write_text("a")
+        digest = launcher.migrations_fingerprint(versions)
+        self.assertRegex(digest, "^[0-9a-f]{64}$")
+        (versions / "ignored.pyc").write_bytes(b"modified")
+        self.assertEqual(launcher.migrations_fingerprint(shutil.copytree(versions, self.root / "copy")), digest)
+        migration.write_text("c")
+        self.assertNotEqual(launcher.migrations_fingerprint(versions), digest)
+        migration.write_text("b")
+        migration.rename(versions / "002.py")
+        self.assertNotEqual(launcher.migrations_fingerprint(versions), digest)
+
+    def test_backup_when_migrations_change_even_at_same_version(self):
+        """Back up a closed existing cluster once per change, including a legacy state upgrade."""
+        pgdata = self.root / "pgdata"
+        pgdata.mkdir()
+        state = self.root / "launcher-state.json"
+        version = "1.0.0"
+        launcher.record_started_version(self.root, version)
+        self.assertEqual(json.loads(state.read_text()), {"version": version})
+        launcher.backup_before_upgrade(self.root, pgdata, version, migrations_digest="new")
+        self.assertFalse((self.root / "backups").exists())
+        (pgdata / "PG_VERSION").write_text("18")
+        for old, new, count in ((None, None, 0), (None, "new", 1), ("old", "old", 0), ("old", "new", 1)):
+            launcher.record_started_version(self.root, version, migrations_digest=old)
+            expected = {"version": version, "migrations": old} if old else {"version": version}
+            launcher.backup_before_upgrade(self.root, pgdata, version, migrations_digest=new)
+            self.assertEqual(json.loads(state.read_text()), expected)
+            copies = list((self.root / "backups").glob("pgdata-1.0.0-*/PG_VERSION"))
+            self.assertEqual(len(copies), count)
+            for copy in copies:
+                self.assertEqual(copy.read_text(), "18")
+                shutil.rmtree(copy.parent)
+
+    def test_logs_remain_private_and_redacted_across_rotation(self):
+        """Redact tokens even when no ticket appears in the same message."""
+        path = self.root / "launcher.log"
+        path.touch(mode=0o644)
+        stream = launcher._RotatingLogStream(path, max_bytes=60)
+        try:
+            stream.write("/onboarding?ToKeN=first&next=value\n")
+            stream.write("/ws?ticket=second&TOKEN=third&next=value\n")
+        finally:
+            stream.close()
+        previous = path.with_suffix(".log.1")
+        self.assertEqual(previous.read_text(), "/onboarding?ToKeN=[REDACTED]&next=value\n")
+        self.assertEqual(path.read_text(), "/ws?ticket=[REDACTED]&TOKEN=[REDACTED]&next=value\n")
+        if os.name != "nt":
+            for log in (path, previous):
+                self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+
+    def test_postgres_stop_is_idempotent(self):
+        """Only stop a cluster the launcher started and handle a failing stop once."""
+        pg = launcher.Postgres(self.root, "", self.root / "logs")
+        pg.pgdata.mkdir()
+        (pg.pgdata / "PG_VERSION").write_text("18")
+        with patch.object(pg, "_run") as run, patch.object(launcher, "pick_port", return_value=54329):
+            pg.stop()
+            run.assert_not_called()
+            pg.start()
+            run.side_effect = subprocess.TimeoutExpired("pg_ctl", 60)
+            pg.stop()
+            pg.stop()
+            self.assertEqual([c.args[-1] for c in run.call_args_list], ["start", "stop"])
+
+    def test_postgres_commands_keep_the_same_binary_after_chdir(self):
+        """Resolve relative tool overrides before switching to the API working directory."""
+        with patch.dict(os.environ, {"VELOTRACE_PG_DIR": "postgres"}), chdir(self.root):
+            pg = launcher.Postgres(self.root, "", self.root / "logs")
+        pg.pgdata.mkdir()
+        (pg.pgdata / "PG_VERSION").write_text("18")
+        executable = self.root / "postgres" / "bin" / f"pg_ctl{launcher.EXE}"
+        with patch.object(subprocess, "run") as run, patch.object(launcher, "pick_port", return_value=54329):
+            pg.start()
+            run.return_value.returncode = 3
+            self.assertFalse(pg.is_running())
+            pg.stop()
+        for invocation, action in zip(run.call_args_list, ["start", "status", "stop"], strict=True):
+            options = invocation.kwargs
+            self.assertEqual(options["args"][:3], [str(executable), "-D", str(pg.pgdata)])
+            self.assertEqual(options["args"][-1], action)
+            self.assertEqual(options["check"], action != "status")
+            self.assertFalse(options.get("shell"))
+
+    def test_build_commands_and_downloads(self):
+        """Resolve build tools, capture uv output, and reject local file URLs."""
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "deps")) as run:
+            self.assertEqual(build.run(sys.executable, "--version", capture_output=True), "deps")
+            self.assertEqual(run.call_args.kwargs["args"], [sys.executable, "--version"])
+            configure = self.root / "configure"
+            with patch.object(shutil, "which", return_value=str(configure)) as which:
+                build.run("./configure", "--disable-lzlib", cwd=self.root)
+            which.assert_called_once_with(str(configure), path=None)
+            self.assertEqual(run.call_args.kwargs["cwd"], self.root)
+            self.assertEqual(run.call_args.kwargs["args"], [str(configure), "--disable-lzlib"])
+            self.assertFalse(run.call_args.kwargs.get("shell"))
+        with pytest.raises(ValueError, match="HTTPS"):
+            build.download("file:///local")
+
+    def test_postgres_archives_are_verified_before_unpacking(self):
+        """Reject corrupt data before invoking ZIP parsing on any supported target."""
+        for platform, arch, package in (
+            ("darwin", "arm64", "darwin-arm64v8"),
+            ("darwin", "x64", "darwin-amd64"),
+            ("win32", "x64", "windows-amd64"),
+        ):
+            with (
+                patch.object(build.sys, "platform", platform),
+                patch.object(build, "arch", return_value=arch),
+                patch.object(build, "download", return_value=b"invalid") as download,
+                patch.object(zipfile, "ZipFile") as unzip,
+            ):
+                with pytest.raises(SystemExit, match="PostgreSQL bundle archive checksum mismatch"):
+                    build.fetch_postgres(self.root)
+                download.assert_called_once_with(build.PG_URL.format(plat=package, v="18.7.0"))
+                unzip.assert_not_called()
+                self.assertRegex(build.PG_SHA256[package], "^[0-9a-f]{64}$")
+        data = b"verified"
+        with (
+            patch.object(build.sys, "platform", "darwin"),
+            patch.object(build, "arch", return_value="arm64"),
+            patch.dict(build.PG_SHA256, {"darwin-arm64v8": hashlib.sha256(data).hexdigest()}),
+            patch.object(build, "download", return_value=data),
+            patch.object(zipfile, "ZipFile", side_effect=zipfile.BadZipFile) as unzip,
+            pytest.raises(zipfile.BadZipFile),
+        ):
+            build.fetch_postgres(self.root)
+        self.assertEqual(unzip.call_args.args[0].read(), data)
+
+
+class TestStartup(TestCase):
+    """Run the launcher end to end with simulated PostgreSQL, Uvicorn and onboarding."""
+
+    @pytest.fixture(autouse=True)
+    def _startup(self, monkeypatch, tmp_path):
+        self.root = tmp_path
+        self.stop = threading.Event()
+        self.registry = Mock()
+        self.registry.read_instance.return_value = None
+        self.pg = Mock(pgdata=tmp_path / "pgdata", port=54321, bin=tmp_path / "bin")
+        self.server = Mock(started=True, should_exit=False)
+        self.worker = Mock()
+        self.worker.is_alive.return_value = False
+        onboarding = Mock()
+        onboarding.issue_onboarding_token_if_needed.return_value = None
+        modules = {"core": SimpleNamespace(instance_registry=self.registry), "core.instance_registry": self.registry}
+        modules["modules"] = SimpleNamespace(
+            auth=SimpleNamespace(onboarding=SimpleNamespace(scheduled_jobs=onboarding))
+        )
+        modules["modules.auth.onboarding.scheduled_jobs"] = onboarding
+        modules["main"] = SimpleNamespace(app=object())
+        modules["uvicorn"] = Mock(Server=Mock(return_value=self.server))
+        for name, module in modules.items():
+            monkeypatch.setitem(sys.modules, name, module)
+        monkeypatch.setattr(sys, "path", sys.path.copy())
+        monkeypatch.setattr(launcher, "threading", Mock(Event=lambda: self.stop, Thread=Mock(return_value=self.worker)))
+        monkeypatch.setattr(launcher, "os", Mock(wraps=os, environ={"VELOTRACE_PORT": "8081"}, chdir=Mock()))
+        monkeypatch.setattr(launcher, "Postgres", Mock(return_value=self.pg))
+        monkeypatch.setattr(launcher, "resolve_data_dir", lambda: tmp_path)
+        monkeypatch.setattr(launcher, "app_version", lambda: "1.0.0")
+        monkeypatch.setattr(launcher, "webbrowser", Mock())
+        monkeypatch.setattr(launcher, "pick_port", lambda port: port)
+        for name in (
+            "install_signal_handlers",
+            "stop_on_stdin_eof",
+            "announce_ready",
+            "configure_libmagic",
+            "redirect_output",
+            "backup_before_upgrade",
+            "record_started_version",
+            "launcher_setting",
+            "system_language",
+            "system_timezone",
+        ):
+            monkeypatch.setattr(launcher, name, Mock(return_value=None))
+        monkeypatch.setattr(launcher, "local_identity", lambda: ("Rider", "rider"))
+        monkeypatch.setattr(
+            launcher,
+            "load_or_create_secrets",
+            Mock(return_value=dict.fromkeys(("DB_PASSWORD", "SECRET_KEY", "FERNET_KEY"), "")),
+        )
+
+    def test_handover_uses_running_instance_metadata_or_legacy_defaults(self):
+        """Use the active data root even if the new shell has a different configuration."""
+        url = "http://localhost:8079"
+        live = self.root / "live"
+        for directory, port, expected_dir, expected_port in (
+            (str(live), 54321, live, 54321),
+            (None, None, self.root, None),
+            ("   ", True, self.root, None),
+            (123, -1, self.root, None),
+            (None, "54321", self.root, None),
+        ):
+            self.registry.read_instance.return_value = {"url": url, "data_dir": directory, "pg_port": port}
+            self.assertEqual(launcher.main(["--shell"]), 0)
+            launcher.announce_ready.assert_called_with(
+                sys.stdout, url, expected_dir, pg_port=expected_port, pg_bin=launcher.pg_bin_dir()
+            )
+        self.pg.start.assert_not_called()
+
+    def test_stop_during_postgres_start(self):
+        """Install handlers before starting the database and honor a pending termination."""
+
+        def terminate():
+            launcher.install_signal_handlers.assert_called_once_with(self.stop)
+            self.stop.set()
+
+        self.pg.start.side_effect = terminate
+        self.assertEqual(launcher.main([]), 0)
+        launcher.webbrowser.open.assert_not_called()
+        self.pg.stop.assert_called_once_with()
+        self.registry.write_instance.assert_not_called()
+
+    def test_shell_eof_during_migrations(self):
+        """Shut down the worker and PostgreSQL before recording migrations or sending ready."""
+        self.server.started = False
+        self.worker.start.side_effect = self.stop.set
+        self.assertEqual(launcher.main(["--shell"]), 0)
+        launcher.stop_on_stdin_eof.assert_called_once_with(sys.stdin, self.stop)
+        self.assertTrue(self.server.should_exit)
+        self.worker.join.assert_called_once()
+        self.pg.stop.assert_called_once_with()
+        self.registry.write_instance.assert_not_called()
+        launcher.record_started_version.assert_not_called()
+        launcher.announce_ready.assert_not_called()
+
+    def test_late_stop_before_ready(self):
+        """A stop concurrent with API readiness still suppresses registration and handover."""
+        self.worker.start.side_effect = self.stop.set
+        self.assertEqual(launcher.main([]), 0)
+        launcher.webbrowser.open.assert_not_called()
+        self.registry.write_instance.assert_not_called()
+        self.assertTrue(self.server.should_exit)
+        self.pg.stop.assert_called_once_with()
+
+    def test_failed_registry_update_stops_the_api_and_database(self):
+        """Clean up every acquired resource when writing the extended registry fails."""
+        path = self.root / "velotrace.json"
+        path.write_text("{}")
+        self.registry.write_instance.return_value = path
+        launcher.os.replace.side_effect = OSError("read-only registry")
+        with pytest.raises(OSError, match="read-only registry"):
+            launcher.main(["--shell"])
+        self.assertEqual(list(self.root.iterdir()), [path])
+        self.assertEqual(path.read_text(), "{}")
+        launcher.announce_ready.assert_not_called()
+        self.registry.remove_instance.assert_called_once_with("velotrace")
+        self.assertTrue(self.server.should_exit)
+        self.worker.join.assert_called_once()
+        self.pg.stop.assert_called_once_with()
+
+    def test_ready_writes_private_metadata_and_tracks_migrations(self):
+        """Ignore unsafe handovers and extend the registry without changing its API."""
+        self.registry.read_instance.return_value = {"url": "http://localhost:8081@example.org:8081"}
+        path = self.root / "velotrace.json"
+        path.write_text(json.dumps({"app": "velotrace", "pid": os.getpid()}))
+        self.registry.write_instance.return_value = path
+        launcher.announce_ready.side_effect = lambda *_args, **_kwargs: self.stop.set()
+        with patch.object(launcher, "migrations_fingerprint", return_value="digest"):
+            self.assertEqual(launcher.main(["--shell"]), 0)
+        self.registry.write_instance.assert_called_once_with(
+            "velotrace",
+            url="http://127.0.0.1:8081",
+            health_url="http://127.0.0.1:8081/api/v1/desktop/status",
+            version="1.0.0",
+            started_at=ANY,
+        )
+        self.assertEqual(
+            json.loads(path.read_text()),
+            {"app": "velotrace", "pid": os.getpid(), "data_dir": str(self.root), "pg_port": self.pg.port},
+        )
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        launcher.backup_before_upgrade.assert_called_once_with(
+            self.root, self.pg.pgdata, "1.0.0", migrations_digest="digest"
+        )
+        launcher.record_started_version.assert_called_once_with(self.root, "1.0.0", migrations_digest="digest")
+        self.registry.remove_instance.assert_called_once_with("velotrace")
+        self.pg.stop.assert_called_once_with()
+        self.assertTrue(self.server.should_exit)
+
+
+def test_electron_shell():
+    """Run the real shell with inert Electron, process and filesystem substitutes in Node."""
+    script = r"""
+const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
+const { runInNewContext } = require('node:vm')
+const source = require('node:fs').readFileSync('main.js', 'utf8')
+const windows = [], opened = [], exits = []
+const lines = new EventEmitter()
+const app = Object.assign(new EventEmitter(), {
+  setPath() {}, getPath: () => '.', getLocale: () => 'en', requestSingleInstanceLock: () => false,
+  quit() {}, exit: code => exits.push(code),
+})
+class BrowserWindow extends EventEmitter {
+  constructor(options) {
+    super()
+    this.options = options
+    this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} })
+    windows.push(this)
+  }
+  loadURL(url) { this.url = url }
+  isDestroyed() { return false }
+  destroy() { this.emit('closed') }
+}
+const peer = { format: 'velo.instance', format_version: 1, app: 'velocut', url: 'http://localhost:9020' }
+const shell = {
+  async openExternal(url) {
+    opened.push(url)
+    if (url.startsWith('velocut:')) throw new Error('not installed')
+  },
+}
+const modules = {
+  electron: { app, BrowserWindow, nativeTheme: {}, dialog: { showErrorBox() {} }, shell },
+  'node:fs': { readFileSync: () => JSON.stringify(peer) },
+  'node:child_process': { spawn: () => Object.assign(new EventEmitter(), { stderr: { pipe() {} } }) },
+  'node:readline': { createInterface: () => lines },
+}
+const methods = '({startBackend, createWindow, createSplashWindow, appLinkFor, openVelocutPath})'
+const api = runInNewContext(source + '\n;' + methods, {
+  URL, process, __dirname: '.', require: name => modules[name] || require(name),
+})
+async function test() {
+  api.createSplashWindow()
+  assert.equal(windows[0].options.webPreferences.preload, undefined)
+  const csp = `http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"`
+  assert.ok(decodeURIComponent(windows[0].url).includes(csp))
+  const ready = api.startBackend()
+  const announce = url => lines.emit('line', JSON.stringify({event:'ready', url}))
+  const invalid = [null, 'http://localhost:9020@external.example:9020', 'http://user@localhost:9020',
+    'http://127.0.0.1:9020@localhost:9020', 'https://localhost:9020', 'http://localhost',
+    'http://localhost:0', 'http://localhost:65536', 'malformed']
+  for (const url of invalid) {
+    announce(url)
+    assert.equal(exits.pop(), 1, String(url))
+  }
+  announce('http://127.0.0.1:8080/onboarding?token=x')
+  assert.equal((await ready).url, 'http://127.0.0.1:8080/onboarding?token=x')
+  api.createWindow()
+  const win = windows[1]
+  assert.ok(win.options.webPreferences.preload.endsWith('preload.js'))
+  for (const event of ['will-navigate', 'will-redirect']) {
+    function blocked(url) {
+      let prevented = false
+      win.webContents.emit(event, {preventDefault() { prevented = true }}, url)
+      return prevented
+    }
+    assert.equal(blocked('http://127.0.0.1:8080/home'), false)
+    assert.equal(blocked('bad url'), true)
+    assert.equal(blocked('file:///local'), true)
+    assert.equal(blocked('https://outside.example/'), true)
+    assert.deepEqual(opened.splice(0), ['https://outside.example/'])
+  }
+  const target = new URL('http://127.0.0.1:9020/film')
+  const link = 'velocut://open?path=%2Ffilm'
+  assert.equal(api.appLinkFor(target), link)
+  assert.equal(await api.openVelocutPath('/film'), true)
+  assert.deepEqual(opened.splice(0), [link, 'http://localhost:9020/film'])
+  for (const url of invalid) {
+    peer.url = url
+    assert.equal(api.appLinkFor(target), null)
+    assert.equal(await api.openVelocutPath('/film'), false)
+    assert.deepEqual(opened.splice(0), [link])
+  }
+}
+test().then(() => process.stdout.write('ok')).catch(error => {console.error(error); process.exitCode = 1})
+"""
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node is required to test the Electron desktop shell")
+    options = {"args": [node, "-"], "cwd": DESKTOP / "electron", "input": script, "text": True}
+    result = subprocess.run(**options, check=False, capture_output=True, timeout=15)
+    if result.returncode or result.stdout != "ok":
+        pytest.fail(f"Electron shell test did not finish: {result.stderr}")

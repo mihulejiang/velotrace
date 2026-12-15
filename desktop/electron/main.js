@@ -62,7 +62,8 @@ function createSplashWindow() {
   const fg = dark ? '#ecece6' : '#181a18'
   const muted = dark ? '#9ca39b' : '#5f6760'
   const label = zh ? '正在启动 VeloTrace…' : 'Starting VeloTrace…'
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+  const html = `<!doctype html><html><head><meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>
     *{box-sizing:border-box}html,body{margin:0;height:100%;background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;user-select:none}
     .wrap{text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px}
     .ring{width:28px;height:28px;border:2.5px solid rgba(16,185,129,.22);border-top-color:#10b981;border-radius:50%;animation:s .8s linear infinite}
@@ -82,7 +83,6 @@ function createSplashWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
     },
   })
   splashWin.on('closed', () => {
@@ -119,6 +119,7 @@ function startBackend() {
         return
       }
       if (message && message.event === 'ready' && !ready) {
+        if (!parseLoopbackHttpUrl(message.url)) return fail(startFailed)
         ready = {
           url: message.url,
           data_dir: message.data_dir,
@@ -155,10 +156,36 @@ function registryDir() {
   return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'Velo', 'instances')
 }
 
-// Port of an http URL on 127.0.0.1 or localhost (the two count as the same host), else null.
-function loopbackPort(url) {
-  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname)) return null
-  return url.port || '80'
+// Parse both launcher and registry addresses before trusting the origin or comparing peer ports.
+function parseLoopbackHttpUrl(raw) {
+  if (typeof raw !== 'string') return null
+  try {
+    const url = new URL(raw)
+    const port = Number(url.port)
+    if (
+      url.protocol !== 'http:' ||
+      url.username !== '' ||
+      url.password !== '' ||
+      !['127.0.0.1', 'localhost'].includes(url.hostname) ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535 ||
+      String(port) !== url.port
+    ) return null
+    return url
+  } catch {
+    return null
+  }
+}
+
+function peerUrl() {
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(registryDir(), `${PEER}.json`), 'utf8'))
+    if (record?.format !== 'velo.instance' || record.format_version !== 1 || record.app !== PEER) return null
+    return parseLoopbackHttpUrl(record.url)
+  } catch {
+    return null // The peer may be offline.
+  }
 }
 
 // Whether a loopback URL targets VeloCut's port range on a non-API page path for cold-start wakeup.
@@ -180,25 +207,9 @@ function looksLikePeerUrl(target, port) {
 
 // The peer's app link for a URL its desktop backend serves (per its registry record or known VeloCut port), else null.
 function appLinkFor(target) {
-  const port = loopbackPort(target)
-  if (!port || (ready && target.origin === new URL(ready.url).origin)) return null
+  if (!parseLoopbackHttpUrl(target.href) || (ready && target.origin === new URL(ready.url).origin)) return null
   const peerPath = target.pathname + target.search + target.hash
-  try {
-    const record = JSON.parse(fs.readFileSync(path.join(registryDir(), `${PEER}.json`), 'utf8'))
-    if (
-      record?.format === 'velo.instance' &&
-      record.format_version === 1 &&
-      record.app === PEER &&
-      typeof record.url === 'string' &&
-      /^http:\/\/(127\.0\.0\.1|localhost):/.test(record.url) &&
-      loopbackPort(new URL(record.url)) === port
-    ) {
-      return `${PEER}://open?path=${encodeURIComponent(peerPath)}`
-    }
-  } catch {
-    // Peer may be cold/offline; fall through to known-port wakeup check.
-  }
-  if (looksLikePeerUrl(target, port)) {
+  if (peerUrl()?.port === target.port || looksLikePeerUrl(target, target.port)) {
     return `${PEER}://open?path=${encodeURIComponent(peerPath)}`
   }
   return null
@@ -294,20 +305,14 @@ async function openVelocutPath(peerPath) {
     await shell.openExternal(link)
     return true
   } catch {
+    const peer = peerUrl()
+    if (!peer) return false
     try {
-      const record = JSON.parse(fs.readFileSync(path.join(registryDir(), `${PEER}.json`), 'utf8'))
-      if (
-        record?.format === 'velo.instance' &&
-        record.format_version === 1 &&
-        record.app === PEER &&
-        typeof record.url === 'string' &&
-        /^http:\/\/(127\.0\.0\.1|localhost):/.test(record.url)
-      ) {
-        await shell.openExternal(record.url.replace(/\/+$/, '') + safePath)
-        return true
-      }
-    } catch {}
-    return false
+      await shell.openExternal(peer.origin + safePath)
+      return true
+    } catch {
+      return false
+    }
   }
 }
 
@@ -428,11 +433,18 @@ function createWindow(url = ready.url) {
     openOutside(url, ['http:', 'https:', 'mailto:'])
     return { action: 'deny' }
   })
-  win.webContents.on('will-navigate', (event, url) => {
-    if (new URL(url).origin === origin) return
+  function guardNavigation(event, url) {
+    try {
+      if (new URL(url).origin === origin) return
+    } catch {
+      event.preventDefault()
+      return
+    }
     event.preventDefault()
     openOutside(url, ['http:', 'https:'])
-  })
+  }
+  win.webContents.on('will-navigate', guardNavigation)
+  win.webContents.on('will-redirect', guardNavigation)
   win.loadURL(url)
 }
 

@@ -1,0 +1,599 @@
+package io.github.mihulejiang.velotrace;
+
+import android.media.Image;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
+import android.os.SystemClock;
+import android.util.Log;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayDeque;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Streams RGBA frames and an optional WAV soundtrack into an H.264/AAC MP4. */
+@CapacitorPlugin(name = "VideoExport")
+public class VideoExportPlugin extends Plugin {
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Map<String, Session> sessions = new HashMap<>();
+
+    private interface Operation {
+        JSObject run() throws IOException;
+    }
+
+    // Submission and shutdown share a lock so no new session can follow the final cleanup.
+    private synchronized void submit(PluginCall call, Operation operation) {
+        if (executor.isShutdown()) {
+            call.reject("Video exporter shut down");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                if (executor.isShutdown()) throw new IOException("Video exporter shut down");
+                JSObject result = operation.run();
+                if (result == null) call.resolve();
+                else call.resolve(result);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : "Video export failed", e);
+            }
+        });
+    }
+
+    @Override
+    protected synchronized void handleOnDestroy() {
+        if (!executor.isShutdown()) {
+            executor.execute(() -> {
+                for (Session session : sessions.values()) session.abort();
+                sessions.clear();
+            });
+            executor.shutdown();
+        }
+        super.handleOnDestroy();
+    }
+
+    @PluginMethod
+    public void beginSession(PluginCall call) {
+        submit(call, () -> {
+            int width = call.getInt("width", 0);
+            int height = call.getInt("height", 0);
+            int fps = call.getInt("fps", 0);
+            int bitrate = call.getInt("videoBitrate", 0);
+            if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0 || fps <= 0 || bitrate <= 0) {
+                throw new IOException("Expected positive even dimensions, positive fps and videoBitrate");
+            }
+            File output = LocalStoragePlugin.resolveSandboxFile(getContext(), call.getString("outputPath"));
+            String audioPath = call.getString("soundtrackPath");
+            File soundtrack = null;
+            if (audioPath != null && !audioPath.isEmpty()) {
+                soundtrack = LocalStoragePlugin.resolveSandboxFile(getContext(), audioPath);
+                if (!soundtrack.isFile() || soundtrack.equals(output)) {
+                    throw new IOException("Expected a separate soundtrack file");
+                }
+            }
+            for (Session active : sessions.values()) {
+                if (active.uses(output) || (soundtrack != null && active.uses(soundtrack))) {
+                    throw new IOException("File already in use by a video export");
+                }
+            }
+            if (output.exists() && !output.isFile()) throw new IOException("Invalid video output file");
+            Files.createDirectories(output.getParentFile().toPath());
+            String path = LocalStoragePlugin.getSandboxRoot(getContext()).toPath().relativize(output.toPath()).toString();
+            Session session = new Session(output, path, soundtrack, width, height, fps);
+            try {
+                session.start(bitrate);
+            } catch (IOException | RuntimeException e) {
+                session.abort();
+                throw e;
+            }
+            String id = UUID.randomUUID().toString();
+            sessions.put(id, session);
+            return new JSObject().put("sessionId", id);
+        });
+    }
+
+    @PluginMethod
+    public void appendFrame(PluginCall call) {
+        submit(call, () -> {
+            String id = call.getString("sessionId");
+            Session session = sessions.get(id);
+            if (session == null) throw new IOException("Unknown video session");
+            try {
+                session.append(call.getInt("index", -1), call.getString("rgbaBase64"));
+            } catch (IOException | RuntimeException e) {
+                sessions.remove(id);
+                session.abort();
+                throw e;
+            }
+            return null;
+        });
+    }
+
+    @PluginMethod
+    public void finishSession(PluginCall call) {
+        submit(call, () -> {
+            Session session = sessions.remove(call.getString("sessionId"));
+            if (session == null) throw new IOException("Unknown video session");
+            try (session) {
+                session.finish();
+            }
+            return new JSObject().put("path", session.path).put("size", session.output.length());
+        });
+    }
+
+    @PluginMethod
+    public void cancelSession(PluginCall call) {
+        submit(call, () -> {
+            Session session = sessions.remove(call.getString("sessionId"));
+            if (session != null) session.close();
+            return null;
+        });
+    }
+
+    private static final class Track implements AutoCloseable {
+        final MediaCodec codec;
+        final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        int index = -1;
+        boolean inputEnded;
+        boolean outputEnded;
+        boolean hasSamples;
+
+        Track(MediaCodec codec, MediaFormat format) {
+            this.codec = codec;
+            try {
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                codec.start();
+            } catch (RuntimeException e) {
+                codec.release();
+                throw e;
+            }
+        }
+
+        static Track video(int width, int height, int fps, int bitrate) throws IOException {
+            MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
+            format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+            format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+            format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+            int[] colors = {
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar
+            };
+            IOException unsupported = new IOException("No supported H.264 YUV420 encoder configuration");
+            for (int color : colors) {
+                format.setInteger(MediaFormat.KEY_COLOR_FORMAT, color);
+                try {
+                    return new Track(MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC), format);
+                } catch (IllegalArgumentException | MediaCodec.CodecException e) {
+                    unsupported.addSuppressed(e);
+                }
+            }
+            throw unsupported;
+        }
+
+        static Track audio(Wave wave) throws IOException {
+            MediaFormat format = MediaFormat.createAudioFormat(
+                MediaFormat.MIMETYPE_AUDIO_AAC, wave.sampleRate, wave.channels
+            );
+            format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+            format.setInteger(MediaFormat.KEY_BIT_RATE, 192_000);
+            return new Track(MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC), format);
+        }
+
+        @Override
+        public void close() {
+            try {
+                codec.stop();
+            } finally {
+                codec.release();
+            }
+        }
+    }
+
+    /** Codec buffers cease to be valid on release. Only packets waiting for the other track need a copy. */
+    private static final class Packet {
+        final Track track;
+        final ByteBuffer bytes;
+        final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+
+        Packet(Track track, ByteBuffer source) {
+            this.track = track;
+            bytes = ByteBuffer.allocateDirect(track.info.size);
+            bytes.put(source);
+            bytes.flip();
+            info.set(0, track.info.size, track.info.presentationTimeUs, track.info.flags);
+        }
+    }
+
+    private static final class Session implements AutoCloseable {
+        private static final long WAIT_US = 10_000;
+        private static final long STALL_MS = 15_000;
+        final File output;
+        final String path;
+        final File soundtrack;
+        final int width;
+        final int height;
+        final int fps;
+        private final int frameBytes;
+        private final Plane y = new Plane();
+        private final Plane u = new Plane();
+        private final Plane v = new Plane();
+        private final ArrayDeque<Packet> pending = new ArrayDeque<>();
+        private byte[] encoded;
+        private byte[] rgba;
+        private int nextFrameIndex;
+        private RandomAccessFile input;
+        private Wave wave;
+        private Track video;
+        private Track audio;
+        private MediaMuxer muxer;
+        private boolean outputOwned;
+        private boolean muxerStarted;
+        private boolean finished;
+
+        Session(File output, String path, File soundtrack, int width, int height, int fps) {
+            this.output = output;
+            this.path = path;
+            this.soundtrack = soundtrack;
+            this.width = width;
+            this.height = height;
+            this.fps = fps;
+            frameBytes = Math.multiplyExact(Math.multiplyExact(width, height), 4);
+        }
+
+        boolean uses(File file) {
+            return file.equals(output) || file.equals(soundtrack);
+        }
+
+        void start(int bitrate) throws IOException {
+            if (soundtrack != null) {
+                input = new RandomAccessFile(soundtrack, "r");
+                wave = new Wave(input);
+                audio = Track.audio(wave);
+            }
+            video = Track.video(width, height, fps, bitrate);
+            // Replace the directory entry instead of truncating any existing hard-linked share.
+            Files.deleteIfExists(output.toPath());
+            outputOwned = true;
+            muxer = new MediaMuxer(output.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        }
+
+        void append(int index, String base64) throws IOException {
+            if (index != nextFrameIndex) throw new IOException("Expected frame " + nextFrameIndex);
+            if (base64 == null || base64.length() != (frameBytes + 2L) / 3 * 4) {
+                throw new IOException("Incorrect RGBA frame size");
+            }
+            if (rgba == null) {
+                encoded = new byte[base64.length()];
+                rgba = new byte[frameBytes];
+            }
+            for (int i = 0; i < encoded.length; i++) {
+                char c = base64.charAt(i);
+                if (c > 127) throw new IOException("Invalid base64 frame");
+                encoded[i] = (byte) c;
+            }
+            if (Base64.getDecoder().decode(encoded, rgba) != frameBytes) {
+                throw new IOException("Incorrect RGBA frame size");
+            }
+
+            int slot = acquire(video);
+            int size = writeVideoInput(slot);
+            video.codec.queueInputBuffer(slot, 0, size, index * 1_000_000L / fps, 0);
+            nextFrameIndex++;
+            drain(video, false);
+            if (audio != null) feedAudio();
+        }
+
+        private int writeVideoInput(int slot) throws IOException {
+            try (Image image = video.codec.getInputImage(slot)) {
+                if (image != null) {
+                    Image.Plane[] planes = image.getPlanes();
+                    y.bind(planes[0]);
+                    u.bind(planes[1]);
+                    v.bind(planes[2]);
+                    convert(rgba, width, height, y, u, v);
+                    return width * height * 3 / 2;
+                }
+            }
+            ByteBuffer buffer = video.codec.getInputBuffer(slot);
+            if (buffer == null) throw new IOException("No video input buffer");
+            MediaFormat format = video.codec.getInputFormat();
+            int stride = format.containsKey(MediaFormat.KEY_STRIDE) ? format.getInteger(MediaFormat.KEY_STRIDE) : 0;
+            int slice = format.containsKey(MediaFormat.KEY_SLICE_HEIGHT) ? format.getInteger(MediaFormat.KEY_SLICE_HEIGHT) : 0;
+            stride = Math.max(width, stride);
+            slice = Math.max(height, slice);
+            int color = format.getInteger(MediaFormat.KEY_COLOR_FORMAT);
+            boolean semi = color == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
+            int chromaStride = semi ? stride : (stride + 1) / 2;
+            int ySize = Math.multiplyExact(stride, slice);
+            int chromaSize = Math.multiplyExact(chromaStride, (slice + 1) / 2);
+            int size = Math.addExact(ySize, Math.multiplyExact(chromaSize, semi ? 1 : 2));
+            if (size > buffer.capacity()) throw new IOException("Video input buffer too small");
+            y.bind(buffer, 0, stride, 1);
+            u.bind(buffer, ySize, chromaStride, semi ? 2 : 1);
+            v.bind(buffer, ySize + (semi ? 1 : chromaSize), chromaStride, semi ? 2 : 1);
+            convert(rgba, width, height, y, u, v);
+            return size;
+        }
+
+        private void feedAudio() throws IOException {
+            long limit = Math.min(wave.frames, (long) nextFrameIndex * wave.sampleRate / fps);
+            while (wave.framesRead < limit) {
+                int slot = acquire(audio);
+                ByteBuffer buffer = audio.codec.getInputBuffer(slot);
+                if (buffer == null) throw new IOException("No audio input buffer");
+                long pts = wave.timeUs();
+                int size = wave.read(buffer, limit);
+                audio.codec.queueInputBuffer(slot, 0, size, pts, 0);
+            }
+            if (wave.framesRead == wave.frames) endInput(audio, wave.timeUs());
+            drain(audio, false);
+        }
+
+        // A codec can hold all its input buffers while waiting for its output to be consumed.
+        private int acquire(Track track) throws IOException {
+            long deadline = SystemClock.elapsedRealtime() + STALL_MS;
+            do {
+                drain(track, false);
+                int slot = track.codec.dequeueInputBuffer(WAIT_US);
+                if (slot >= 0) return slot;
+            } while (SystemClock.elapsedRealtime() < deadline);
+            throw new IOException("Timed out waiting for encoder input");
+        }
+
+        private void endInput(Track track, long timeUs) throws IOException {
+            if (track.inputEnded) return;
+            int slot = acquire(track);
+            track.codec.queueInputBuffer(slot, 0, 0, timeUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+            track.inputEnded = true;
+        }
+
+        private void drain(Track track, boolean waitForEnd) throws IOException {
+            long deadline = SystemClock.elapsedRealtime() + STALL_MS;
+            MediaCodec.BufferInfo info = track.info;
+            while (!track.outputEnded) {
+                int slot = track.codec.dequeueOutputBuffer(info, waitForEnd ? WAIT_US : 0);
+                if (slot == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                    if (!waitForEnd) return;
+                    if (SystemClock.elapsedRealtime() >= deadline) throw new IOException("Encoder did not finish");
+                    continue;
+                }
+                if (slot == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    addTrack(track);
+                    continue;
+                }
+                if (slot < 0) continue; // INFO_OUTPUT_BUFFERS_CHANGED
+                try {
+                    track.outputEnded = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                    if (info.size == 0 || (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) continue;
+                    // AAC can include encoder priming or padding outside the submitted PCM interval.
+                    if (track == audio && (info.presentationTimeUs < 0 || info.presentationTimeUs >= wave.timeUs())) continue;
+                    ByteBuffer data = track.codec.getOutputBuffer(slot);
+                    if (data == null) throw new IOException("No encoded sample data");
+                    data.position(info.offset);
+                    data.limit(info.offset + info.size);
+                    info.flags &= ~MediaCodec.BUFFER_FLAG_END_OF_STREAM;
+                    if (muxerStarted) muxer.writeSampleData(track.index, data, info);
+                    else pending.addLast(new Packet(track, data));
+                    track.hasSamples = true;
+                } finally {
+                    track.codec.releaseOutputBuffer(slot, false);
+                }
+            }
+        }
+
+        private void addTrack(Track track) throws IOException {
+            if (track.index >= 0) throw new IOException("Encoder changed format during export");
+            track.index = muxer.addTrack(track.codec.getOutputFormat());
+            if (video.index < 0 || (audio != null && audio.index < 0)) return;
+            muxer.start();
+            muxerStarted = true;
+            while (!pending.isEmpty()) {
+                Packet packet = pending.removeFirst();
+                muxer.writeSampleData(packet.track.index, packet.bytes, packet.info);
+            }
+        }
+
+        void finish() throws IOException {
+            if (nextFrameIndex == 0) throw new IOException("No video frames");
+            long endUs = nextFrameIndex * 1_000_000L / fps;
+            endInput(video, endUs);
+            if (audio != null) endInput(audio, wave.timeUs());
+            drain(video, true);
+            if (audio != null) drain(audio, true);
+            if (!muxerStarted || !video.hasSamples || (audio != null && !audio.hasSamples)) {
+                throw new IOException("Missing encoded track");
+            }
+            // Explicit final timestamps also give single-frame films and partial AAC packets their duration.
+            ByteBuffer empty = ByteBuffer.allocate(0);
+            video.info.set(0, 0, endUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+            muxer.writeSampleData(video.index, empty, video.info);
+            if (audio != null) {
+                audio.info.set(0, 0, wave.timeUs(), MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                muxer.writeSampleData(audio.index, empty, audio.info);
+            }
+            finished = true;
+        }
+
+        void abort() {
+            try {
+                close();
+            } catch (Exception e) {
+                Log.w("VideoExport", "Unable to clean up video export", e);
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            boolean keepOutput = false;
+            try {
+                try (Track videoTrack = video; Track audioTrack = audio; RandomAccessFile file = input) {
+                    if (muxer != null) {
+                        try {
+                            if (muxerStarted) muxer.stop();
+                        } finally {
+                            muxer.release();
+                        }
+                    }
+                } finally {
+                    if (soundtrack != null) Files.deleteIfExists(soundtrack.toPath());
+                }
+                if (finished && (!output.isFile() || output.length() == 0)) {
+                    throw new IOException("Missing MP4 output");
+                }
+                keepOutput = finished;
+            } finally {
+                if (outputOwned && !keepOutput) Files.deleteIfExists(output.toPath());
+            }
+        }
+    }
+
+    private static final class Plane {
+        private ByteBuffer data;
+        private int offset;
+        private int rowStride;
+        private int pixelStride;
+
+        void bind(Image.Plane plane) {
+            ByteBuffer buffer = plane.getBuffer();
+            bind(buffer, buffer.position(), plane.getRowStride(), plane.getPixelStride());
+        }
+
+        void bind(ByteBuffer buffer, int start, int row, int pixel) {
+            data = buffer;
+            offset = start;
+            rowStride = row;
+            pixelStride = pixel;
+        }
+
+        void put(int col, int row, int value) {
+            data.put(offset + row * rowStride + col * pixelStride, (byte) value);
+        }
+    }
+
+    /** Limited-range BT.601. Average each 2x2 block before subsampling its chroma. */
+    private static void convert(byte[] rgba, int width, int height, Plane y, Plane u, Plane v) {
+        for (int row = 0; row < height; row += 2) {
+            for (int col = 0; col < width; col += 2) {
+                int red = 0;
+                int green = 0;
+                int blue = 0;
+                for (int dy = 0; dy < 2; dy++) {
+                    int pos = ((row + dy) * width + col) * 4;
+                    for (int dx = 0; dx < 2; dx++, pos += 4) {
+                        int r = rgba[pos] & 255;
+                        int g = rgba[pos + 1] & 255;
+                        int b = rgba[pos + 2] & 255;
+                        y.put(col + dx, row + dy, 16 + ((66 * r + 129 * g + 25 * b + 128) >> 8));
+                        red += r;
+                        green += g;
+                        blue += b;
+                    }
+                }
+                u.put(col / 2, row / 2, 128 + ((-38 * red - 74 * green + 112 * blue + 512) >> 10));
+                v.put(col / 2, row / 2, 128 + ((112 * red - 94 * green - 18 * blue + 512) >> 10));
+            }
+        }
+    }
+
+    /** A seekable RIFF reader. Chunk lengths exclude the pad byte following odd-length chunks. */
+    private static final class Wave {
+        final RandomAccessFile file;
+        final long frames;
+        int channels;
+        int sampleRate;
+        private int sampleBytes;
+        long framesRead;
+        private final ByteBuffer samples = ByteBuffer.allocate(1024 * 2 * 4).order(ByteOrder.LITTLE_ENDIAN);
+
+        Wave(RandomAccessFile file) throws IOException {
+            this.file = file;
+            if (!"RIFF".equals(chunkName())) throw new IOException("Expected RIFF soundtrack");
+            long end = 8 + unsignedInt();
+            if (!"WAVE".equals(chunkName()) || end > file.length()) throw new IOException("Invalid WAVE file");
+            long dataOffset = -1;
+            long dataLength = 0;
+            while (file.getFilePointer() + 8 <= end && (dataOffset < 0 || sampleBytes == 0)) {
+                String name = chunkName();
+                long size = unsignedInt();
+                long start = file.getFilePointer();
+                if (start + size > end) throw new IOException("Truncated WAV chunk");
+                if ("fmt ".equals(name)) {
+                    if (size < 16) throw new IOException("Invalid WAV format chunk");
+                    int format = unsignedShort();
+                    channels = unsignedShort();
+                    sampleRate = Math.toIntExact(unsignedInt());
+                    unsignedInt(); // Average bytes per second.
+                    int alignment = unsignedShort();
+                    int bits = unsignedShort();
+                    if ((format != 1 || bits != 16) && (format != 3 || bits != 32)) {
+                        throw new IOException("Expected PCM16 or IEEE float32 WAV");
+                    }
+                    sampleBytes = bits / 8;
+                    if ((channels != 1 && channels != 2) || sampleRate <= 0 || alignment != channels * sampleBytes) {
+                        throw new IOException("Invalid mono or stereo WAV format");
+                    }
+                } else if ("data".equals(name)) {
+                    dataOffset = start;
+                    dataLength = size;
+                }
+                file.seek(start + size + (size & 1));
+            }
+            if (sampleBytes == 0 || dataLength == 0 || dataLength % (channels * sampleBytes) != 0) {
+                throw new IOException("Missing WAV format or incomplete audio data");
+            }
+            frames = dataLength / (channels * sampleBytes);
+            file.seek(dataOffset);
+        }
+
+        private String chunkName() throws IOException {
+            file.readFully(samples.array(), 0, 4);
+            return new String(samples.array(), 0, 4, StandardCharsets.US_ASCII);
+        }
+
+        private int unsignedShort() throws IOException {
+            return Short.toUnsignedInt(Short.reverseBytes(file.readShort()));
+        }
+
+        private long unsignedInt() throws IOException {
+            return Integer.toUnsignedLong(Integer.reverseBytes(file.readInt()));
+        }
+
+        long timeUs() {
+            return framesRead * 1_000_000L / sampleRate;
+        }
+
+        int read(ByteBuffer buffer, long limit) throws IOException {
+            int count = (int) Math.min(limit - framesRead, Math.min(1024, buffer.remaining() / (channels * 2)));
+            if (count <= 0) throw new IOException("Audio input buffer too small");
+            int n = count * channels;
+            file.readFully(samples.array(), 0, n * sampleBytes);
+            if (sampleBytes == 2) {
+                buffer.put(samples.array(), 0, n * 2);
+            } else {
+                buffer.order(ByteOrder.LITTLE_ENDIAN);
+                for (int i = 0; i < n; i++) {
+                    int value = Math.round(samples.getFloat(i * 4) * 32768f);
+                    buffer.putShort((short) Math.max(-32768, Math.min(32767, value)));
+                }
+            }
+            framesRead += count;
+            return n * 2;
+        }
+    }
+}

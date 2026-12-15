@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(SystemThemePlugin.class);
         registerPlugin(LocalStoragePlugin.class);
+        registerPlugin(VideoExportPlugin.class);
         registerPlugin(IncomingFilePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);

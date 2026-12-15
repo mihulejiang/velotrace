@@ -14,6 +14,7 @@ final class IncomingFileStore {
     private static let maxFileBytes: Int64 = 500 * 1024 * 1024
     private static let inlineBase64MaxBytes: Int64 = 4 * 1024 * 1024
     private static let streamChunkBytes = 64 * 1024
+    private static let maxRejectedItems = 32
     private static let allowedExtensions: Set<String> = ["fit", "gpx", "tcx", "gz", "zip"]
     private let queue = DispatchQueue(label: "io.velotrace.incomingfile.serial")
     private var cleanedStaleParts = false
@@ -51,7 +52,7 @@ final class IncomingFileStore {
         }
     }
 
-    private func detectFormatExtension(header: Data, originalExt: String) -> String? {
+    private func detectFormatExtension(header: Data) -> String? {
         if header.count >= 4,
            header[0] == 0x50,
            header[1] == 0x4B,
@@ -70,18 +71,13 @@ final class IncomingFileStore {
         if header.count >= 2 && header[0] == 0x1F && header[1] == 0x8B {
             return "gz"
         }
-        let prefix = header.prefix(512)
-        if let text = String(data: prefix, encoding: .utf8) {
-            let trimmed = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
-            if trimmed.hasPrefix("<") {
-                if trimmed.range(of: "<TrainingCenterDatabase", options: .caseInsensitive) != nil || originalExt == "tcx" {
-                    return "tcx"
-                }
-                if trimmed.range(of: "<gpx", options: .caseInsensitive) != nil || originalExt == "gpx" {
-                    return "gpx"
-                }
-            }
-        }
+        // A bounded read can end in the middle of a UTF-8 character.
+        let prefix = String(decoding: header, as: UTF8.self)
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+            .lowercased()
+        guard prefix.hasPrefix("<") else { return nil }
+        if prefix.contains("<trainingcenterdatabase") { return "tcx" }
+        if prefix.contains("<gpx") { return "gpx" }
         return nil
     }
 
@@ -121,27 +117,23 @@ final class IncomingFileStore {
                 if scoped { url.stopAccessingSecurityScopedResource() }
             }
             var coordinationError: NSError?
+            var didCoordinate = false
             let coordinator = NSFileCoordinator(filePresenter: nil)
             coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+                didCoordinate = true
                 var tempDest: URL?
                 do {
                     let values = try coordinatedURL.resourceValues(forKeys: [.fileSizeKey])
                     if let fileSize = values.fileSize, fileSize == 0 || Int64(fileSize) > Self.maxFileBytes {
-                        if fileSize > 0 {
-                            self.rejectOnQueue(url, reason: "tooLarge")
-                        }
+                        self.rejectOnQueue(url, reason: fileSize == 0 ? "unsupported" : "tooLarge")
                         return
                     }
 
                     let reader = try FileHandle(forReadingFrom: coordinatedURL)
                     defer { try? reader.close() }
 
-                    guard let headerData = try reader.read(upToCount: 512), !headerData.isEmpty else {
-                        return
-                    }
-
-                    let rawExt = coordinatedURL.pathExtension.lowercased()
-                    guard let detectedExt = self.detectFormatExtension(header: headerData, originalExt: rawExt) else {
+                    guard let headerData = try reader.read(upToCount: 4096), !headerData.isEmpty,
+                          let detectedExt = self.detectFormatExtension(header: headerData) else {
                         self.rejectOnQueue(url, reason: "unsupported")
                         return
                     }
@@ -196,14 +188,20 @@ final class IncomingFileStore {
                     if let part = tempDest {
                         try? FileManager.default.removeItem(at: part)
                     }
-                    // Unreadable external file URLs are ignored without crashing launch.
+                    self.rejectOnQueue(url, reason: "unsupported")
                 }
+            }
+            if coordinationError != nil && !didCoordinate {
+                self.rejectOnQueue(url, reason: "unsupported")
             }
         }
     }
 
     /// Records a refused file, drops its `Documents/Inbox` copy and wakes the JS drain, which reads the refusal.
     private func rejectOnQueue(_ url: URL, reason: String) {
+        if rejected.count == Self.maxRejectedItems {
+            rejected.removeFirst()
+        }
         rejected.append(["name": url.lastPathComponent, "reason": reason])
         removeInboxCopyIfNeeded(url)
         DispatchQueue.main.async {

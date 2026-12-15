@@ -39,6 +39,11 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "desktop"
 PYTHON_VERSION = "3.13"
 PG_VERSION = "18.7.0"
+PG_SHA256 = {
+    "darwin-arm64v8": "42b3812af4fd991ba3b06378590069b082a5912c77ee35b54b25800fcfc52af1",
+    "darwin-amd64": "b30057b89dcf6d9c45b22d1f9acddd1a0c8999193d00e7fad8058b6863c6620b",
+    "windows-amd64": "789d0261833f6c1fc9ea9e0a882ba5ef5d49366144516a44ed6fd7461d08c3f8",
+}
 PG_URL = (
     "https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-{plat}/{v}/"
     "embedded-postgres-binaries-{plat}-{v}.jar"
@@ -52,17 +57,36 @@ IS_MAC = sys.platform == "darwin"
 IS_WIN = os.name == "nt"
 
 
-def run(*cmd: str | Path, cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
-    print("+", " ".join(str(c) for c in cmd), flush=True)
-    subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, check=True)
+def _log(message: str) -> None:
+    sys.stdout.write(message + "\n")
+    sys.stdout.flush()
+
+
+def run(
+    *cmd: str | Path, cwd: Path | None = None, env: dict[str, str] | None = None, capture_output: bool = False
+) -> str:
+    """Run a build tool directly and optionally capture its text output."""
+    args = [str(c) for c in cmd]
+    _log("+ " + " ".join(args))
+    program = args[0]
+    if cwd and os.path.dirname(program):
+        program = str((cwd / program).absolute())
+    executable = shutil.which(program, path=env.get("PATH") if env else None)
+    if executable is None:
+        raise FileNotFoundError(f"Missing build tool: {program}")
+    options = {"args": [executable, *args[1:]], "cwd": cwd, "env": env, "capture_output": capture_output}
+    return subprocess.run(**options, text=True, check=True).stdout or ""
 
 
 def download(url: str, attempts: int = 3) -> bytes:
     """Fetch a build input over HTTPS; large downloads through proxies drop now and then, so retry a few times."""
+    if not url.startswith("https://"):
+        raise ValueError("Build downloads require HTTPS")
+    opener = urllib.request.build_opener()
     for attempt in range(1, attempts + 1):
-        print(f"+ download {url} (attempt {attempt})", flush=True)
+        _log(f"+ download {url} (attempt {attempt})")
         try:
-            with urllib.request.urlopen(url, timeout=300) as resp:
+            with opener.open(url, timeout=300) as resp:
                 return resp.read()
         except OSError:
             if attempt == attempts:
@@ -71,16 +95,19 @@ def download(url: str, attempts: int = 3) -> bytes:
 
 
 def arch() -> str:
+    """Return the target architecture name used by Electron."""
     machine = platform.machine().lower()
     return "arm64" if machine in ("arm64", "aarch64") else "x64"
 
 
 def version() -> str:
+    """Read the version shared by the app and installer."""
     with (ROOT / "backend" / "pyproject.toml").open("rb") as fh:
         return str(tomllib.load(fh)["project"]["version"])
 
 
 def build_frontend() -> None:
+    """Build the desktop distribution of the web app."""
     env = {**os.environ, "VELOTRACE_DESKTOP": "1"}
     npm = "npm.cmd" if IS_WIN else "npm"
     run(npm, "ci", "--no-audit", "--no-fund", cwd=ROOT / "frontend", env=env)
@@ -105,19 +132,24 @@ def stage_python(dest: Path) -> Path:
 
 
 def install_dependencies(python: Path) -> None:
+    """Install locked production dependencies into the private Python runtime."""
     requirements = OUT / "requirements.txt"
-    exported = subprocess.run(
-        [*UV, "export", "--frozen", "--no-dev", "--no-hashes", "--no-emit-project"],
+    exported = run(
+        *UV,
+        "export",
+        "--frozen",
+        "--no-dev",
+        "--no-hashes",
+        "--no-emit-project",
         cwd=ROOT / "backend",
-        check=True,
         capture_output=True,
-        text=True,
-    ).stdout
+    )
     requirements.write_text(exported, encoding="utf-8")
     run(*UV, "pip", "install", "--python", python, "--no-cache", "-r", requirements)
 
 
 def copy_app(app: Path, app_version: str) -> None:
+    """Stage app sources and assets without runtime data."""
     ignored_names = frozenset({"__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".DS_Store"})
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".DS_Store")
     source_app = ROOT / "backend" / "app"
@@ -140,18 +172,22 @@ def copy_app(app: Path, app_version: str) -> None:
 
 
 def fetch_postgres(vendor: Path) -> None:
+    """Verify and unpack the pinned PostgreSQL bundle for the target platform."""
     plat = {
         ("darwin", "arm64"): "darwin-arm64v8",
         ("darwin", "x64"): "darwin-amd64",
         ("win32", "x64"): "windows-amd64",
     }[(sys.platform, arch())]
     url = PG_URL.format(plat=plat, v=PG_VERSION)
-    jar = zipfile.ZipFile(io.BytesIO(download(url)))
-    txz = next(n for n in jar.namelist() if n.endswith(".txz"))
+    data = download(url)
+    if hashlib.sha256(data).hexdigest() != PG_SHA256[plat]:
+        raise SystemExit("PostgreSQL bundle archive checksum mismatch")
     target = vendor / "pgsql"
-    target.mkdir(parents=True)
-    with tarfile.open(fileobj=io.BytesIO(jar.read(txz)), mode="r:xz") as tar:
-        tar.extractall(target, filter="data")
+    with zipfile.ZipFile(io.BytesIO(data)) as jar:
+        txz = next(n for n in jar.namelist() if n.endswith(".txz"))
+        target.mkdir(parents=True)
+        with tarfile.open(fileobj=io.BytesIO(jar.read(txz)), mode="r:xz") as tar:
+            tar.extractall(target, filter="data")
     for tool in ("initdb", "pg_ctl", "postgres"):
         exe = target / "bin" / (tool + (".exe" if IS_WIN else ""))
         if not exe.exists():
@@ -161,6 +197,7 @@ def fetch_postgres(vendor: Path) -> None:
 
 
 def fetch_libmagic(vendor: Path) -> None:
+    """Stage libmagic and its database for the current platform."""
     target = vendor / "libmagic"
     if IS_MAC:
         # Built from the official source for macOS 14 (LSMinimumSystemVersion): Homebrew only ships a bottle for the
@@ -177,8 +214,15 @@ def fetch_libmagic(vendor: Path) -> None:
         prefix = build_dir / "prefix"
         env = {**os.environ, "MACOSX_DEPLOYMENT_TARGET": "14.0", "CFLAGS": "-O2 -mmacosx-version-min=14.0"}
         configure = [
-            "./configure", f"--prefix={prefix}", "--disable-dependency-tracking", "--disable-silent-rules",
-            "--disable-bzlib", "--disable-xzlib", "--disable-zstdlib", "--disable-lzlib", "--disable-lrziplib",
+            "./configure",
+            f"--prefix={prefix}",
+            "--disable-dependency-tracking",
+            "--disable-silent-rules",
+            "--disable-bzlib",
+            "--disable-xzlib",
+            "--disable-zstdlib",
+            "--disable-lzlib",
+            "--disable-lrziplib",
         ]
         run(*configure, cwd=src, env=env)
         run("make", f"-j{os.cpu_count() or 2}", cwd=src, env=env)
@@ -270,6 +314,7 @@ _UNUSED_MAC_PRIVACY_KEYS = (
 
 
 def package_mac(app_dir: Path, app_version: str) -> Path:
+    """Sign the macOS application and create its disk image."""
     bundle = app_dir / "VeloTrace.app"
     plist_path = bundle / "Contents" / "Info.plist"
     with plist_path.open("rb") as fh:
@@ -289,6 +334,7 @@ def package_mac(app_dir: Path, app_version: str) -> Path:
 
 
 def package_windows(app_dir: Path, icon: Path, app_version: str) -> Path:
+    """Create the Windows installer using Inno Setup."""
     run(
         "iscc",
         f"/DAppVersion={app_version}",
@@ -301,6 +347,7 @@ def package_windows(app_dir: Path, icon: Path, app_version: str) -> Path:
 
 
 def main() -> int:
+    """Build and package the desktop application for this machine."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--skip-frontend", action="store_true", help="reuse frontend/dist (built with VELOTRACE_DESKTOP=1)"
@@ -324,7 +371,7 @@ def main() -> int:
     icon = make_icons(python)
     app_dir = package_electron(resources, icon, app_version)
     artifact = package_mac(app_dir, app_version) if IS_MAC else package_windows(app_dir, icon, app_version)
-    print(f"Built {artifact}", flush=True)
+    _log(f"Built {artifact}")
     return 0
 
 

@@ -7,10 +7,12 @@ on:
       - main
     paths:
       - backend/**
+      - desktop/**
       - .github/workflows/lint-backend.yml
   pull_request:
     paths:
       - backend/**
+      - desktop/**
       - .github/workflows/lint-backend.yml
 
 concurrency:
@@ -42,11 +44,14 @@ jobs:
 
       - name: Lint check
         working-directory: backend
-        run: uv run --no-sync ruff check .
+        run: uv run --no-sync ruff check . ../desktop
 
       - name: Format check
         working-directory: backend
-        run: uv run --no-sync ruff format --check .
+        run: uv run --no-sync ruff format --check . ../desktop
+
+      - name: Check Electron syntax
+        run: node --check desktop/electron/main.js && node --check desktop/electron/preload.js
 
   typecheck-backend:
     name: Backend (${{ matrix.tool }})
