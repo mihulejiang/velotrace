@@ -5,11 +5,16 @@
 
 import { DEFAULT_PUBLIC_SERVER_SETTINGS } from '@/features/config/services/serverSettings'
 import type { ActivityType } from '@/features/activities/types'
+import type { ProfileExportStatus, ProfileImportStatus } from '@/features/profile/types'
+
+import type { Schemas } from '@/types'
 
 import { sportOfActivityType } from '../compute/metrics'
 import { LOCAL_USER_ID } from '../db/database'
-import type { SqlRow } from '../db/driver'
+import { PROFILE_EXPORT_PATH, type SqlRow } from '../db/driver'
 import { parseFieldClocks, serializeFieldClocks, stampFieldClocks } from '../db/hlc'
+import { ZipFormatError } from '../parsers/zipReader'
+import { BulkImportError } from './bulkImport'
 import {
   addDaysIsoDate,
   asUploadedFile,
@@ -18,6 +23,7 @@ import {
   cleanupUnreferencedMediaFile,
   jsonResponse,
   type LocalEngineContext,
+  type LocalJobRecord,
   preconditionFailedResponse,
   problemResponse,
   readFormData,
@@ -27,6 +33,92 @@ import {
   todayLocalDate,
   versionedJsonResponse,
 } from './httpHelpers'
+import { createProfileBackupToFile, importProfileArchive } from './profileBackup'
+import { OlderProfileArchiveError } from './serverProfile'
+
+interface ProfileArchiveFile {
+  source: Blob | Uint8Array
+  filename: string
+}
+
+async function uploadedArchive(request: Request): Promise<ProfileArchiveFile> {
+  let file
+  try {
+    file = asUploadedFile((await readFormData(request)).get('file'))
+  } catch {
+    throw new BulkImportError(422, 'invalid-input', 'Invalid multipart upload')
+  }
+  if (!file) throw new BulkImportError(422, 'invalid-input', 'Missing file field')
+  return { source: file.blob ?? new Uint8Array(await file.arrayBuffer()), filename: file.name }
+}
+
+/** Runs HTTP and native profile transfers through the same exclusive job slot. */
+export async function transferProfile(
+  ctx: LocalEngineContext,
+  request: Request | ProfileArchiveFile,
+  kind: 'profile_export' | 'profile_import',
+) {
+  for (const existing of ctx.jobs.values()) {
+    if (
+      existing.kind === kind &&
+      (existing.status === 'pending' || existing.status === 'running')
+    ) {
+      return problemResponse(409, 'conflict', 'Profile transfer already in progress', {
+        job_id: existing.id,
+      })
+    }
+  }
+  const job: LocalJobRecord & (ProfileExportStatus | ProfileImportStatus) = {
+    id: ctx.db.newId(),
+    created_at: new Date().toISOString(),
+    finished_at: null,
+    status: 'running',
+    error_code: null,
+    ...(kind === 'profile_export' ? { kind, size_bytes: null } : { kind, imported: null }),
+  }
+  // Claim the job before reading the form or snapshot so simultaneous requests cannot both start.
+  ctx.jobs.set(job.id, job)
+  try {
+    if (job.kind === 'profile_export') {
+      const result = await ctx.db.withWriteLock(() =>
+        createProfileBackupToFile(ctx.db, PROFILE_EXPORT_PATH),
+      )
+      job.size_bytes = result.size
+    } else {
+      const file = request instanceof Request ? await uploadedArchive(request) : request
+      const { imported, incomplete } = await importProfileArchive(ctx, file.source, file.filename)
+      job.imported = imported
+      if (incomplete) job.error_code = 'files_incomplete'
+    }
+    job.status = job.error_code ? 'failed' : 'succeeded'
+  } catch (error) {
+    job.status = 'failed'
+    if (job.kind === 'profile_import' && error instanceof OlderProfileArchiveError) {
+      job.error_code = 'older_version'
+      return job
+    }
+    if (
+      job.kind === 'profile_import' &&
+      (error instanceof ZipFormatError || error instanceof BulkImportError)
+    ) {
+      const tooLarge =
+        error instanceof ZipFormatError ? error.code === 'too_large' : error.status === 413
+      job.error_code = tooLarge ? 'too_large' : 'invalid_file'
+      if (!(request instanceof Request)) return job
+      if (error instanceof BulkImportError)
+        return problemResponse(error.status, error.problemSlug, error.message)
+      return problemResponse(
+        tooLarge ? 413 : 400,
+        tooLarge ? 'payload-too-large' : 'invalid-input',
+        error.message,
+      )
+    }
+    job.error_code = 'processing_failed'
+  } finally {
+    job.finished_at = new Date().toISOString()
+  }
+  return job
+}
 
 export interface UserProfileRow extends SqlRow {
   id: string
@@ -204,6 +296,21 @@ export async function computeActivityStatsForRange(
   return { stats, count: rows.length }
 }
 
+async function updateProfilePhoto(ctx: LocalEngineContext, path: string | null) {
+  const row = await getLocalProfileRow(ctx)
+  const seq = await ctx.db.nextSyncSeq()
+  const clocks = stampFieldClocks(
+    parseFieldClocks(row.field_clocks_json),
+    ['photo_path'],
+    await ctx.db.tickHlc(),
+  )
+  await ctx.db.execute(
+    'UPDATE user_profile SET photo_path = ?, sync_seq = ?, updated_at = ?, field_clocks_json = ? WHERE id = ?',
+    [path, seq, new Date().toISOString(), serializeFieldClocks(clocks), LOCAL_USER_ID],
+  )
+  if (row.photo_path !== path) await cleanupUnreferencedMediaFile(ctx, row.photo_path)
+}
+
 /** Handles auth, config, profile, privacy, default gear, and user overview routes. */
 export async function handleProfileAndAuthRoutes(
   ctx: LocalEngineContext,
@@ -240,8 +347,38 @@ export async function handleProfileAndAuthRoutes(
   if (method === 'POST' && path === '/ws/ticket') {
     return jsonResponse({ ticket: 'local-mobile-idle' })
   }
-  if (method === 'GET' && (path === '/about/version' || path === '/version')) {
-    return jsonResponse({ version: '1.0.0' })
+  if (method === 'GET' && (path === '/about' || path === '/about/version' || path === '/version')) {
+    const version = '1.0.0'
+    if (path !== '/about') return jsonResponse({ version })
+    return jsonResponse({
+      name: 'VeloTrace API',
+      version,
+      license: {
+        name: 'GNU Affero General Public License v3.0 or later',
+        identifier: 'AGPL-3.0-or-later',
+        url: 'https://spdx.org/licenses/AGPL-3.0-or-later.html',
+      },
+    } satisfies Schemas['AboutResponse'])
+  }
+
+  if (method === 'POST' && (path === '/profile/export' || path === '/profile/import')) {
+    const result = await transferProfile(
+      ctx,
+      request,
+      path === '/profile/export' ? 'profile_export' : 'profile_import',
+    )
+    return result instanceof Response ? result : jsonResponse(result, 202)
+  }
+  if (method === 'GET' && path === '/profile/export/download') {
+    const bytes = await ctx.db.driver.readFile(PROFILE_EXPORT_PATH)
+    if (!bytes) return problemResponse(404, 'not-found', 'Profile export not found')
+    return new Response(new Uint8Array(bytes), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename=user_${LOCAL_USER_ID}_export.zip`,
+      },
+    })
   }
 
   // Profile read & update
@@ -371,30 +508,16 @@ export async function handleProfileAndAuthRoutes(
     if (!file) {
       return problemResponse(422, 'validation-failed', 'Missing profile photo file')
     }
-    const prevPhotoPath = (await getLocalProfileRow(ctx)).photo_path
     const bytes = new Uint8Array(await file.arrayBuffer())
     const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg'
     const stored = await ctx.db.writeMediaFile(bytes, ext)
-    const seq = await ctx.db.nextSyncSeq()
-    await ctx.db.execute(
-      'UPDATE user_profile SET photo_path = ?, sync_seq = ?, updated_at = ? WHERE id = ?',
-      [stored.path, seq, new Date().toISOString(), LOCAL_USER_ID],
-    )
-    if (prevPhotoPath && prevPhotoPath !== stored.path) {
-      await cleanupUnreferencedMediaFile(ctx, prevPhotoPath)
-    }
+    await updateProfilePhoto(ctx, stored.path)
     return jsonResponse({
       photo_path: await resolveLocalMediaUrl(ctx, stored.path, file.type || 'image/jpeg'),
     })
   }
   if (method === 'DELETE' && path === '/profile/photo') {
-    const row = await getLocalProfileRow(ctx)
-    const seq = await ctx.db.nextSyncSeq()
-    await ctx.db.execute(
-      'UPDATE user_profile SET photo_path = ?, sync_seq = ?, updated_at = ? WHERE id = ?',
-      [null, seq, new Date().toISOString(), LOCAL_USER_ID],
-    )
-    await cleanupUnreferencedMediaFile(ctx, row.photo_path)
+    await updateProfilePhoto(ctx, null)
     return new Response(null, { status: 204 })
   }
 
@@ -415,9 +538,21 @@ export async function handleProfileAndAuthRoutes(
     const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
     const nextDg = { ...dg, ...body, version: version + 1 }
     const seq = await ctx.db.nextSyncSeq()
+    const clocks = stampFieldClocks(
+      parseFieldClocks(row.field_clocks_json),
+      ['default_gear'],
+      await ctx.db.tickHlc(),
+    )
     const res = await ctx.db.execute(
-      'UPDATE user_profile SET default_gear_json = ?, sync_seq = ?, updated_at = ? WHERE id = ? AND default_gear_json = ?',
-      [JSON.stringify(nextDg), seq, new Date().toISOString(), LOCAL_USER_ID, row.default_gear_json],
+      'UPDATE user_profile SET default_gear_json = ?, sync_seq = ?, updated_at = ?, field_clocks_json = ? WHERE id = ? AND default_gear_json = ?',
+      [
+        JSON.stringify(nextDg),
+        seq,
+        new Date().toISOString(),
+        serializeFieldClocks(clocks),
+        LOCAL_USER_ID,
+        row.default_gear_json,
+      ],
     )
     if (res.changes !== 1) return preconditionFailedResponse()
     return versionedJsonResponse(nextDg, version + 1)

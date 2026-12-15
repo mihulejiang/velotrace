@@ -132,6 +132,14 @@ def statuses_for_state(state: core_job_status.JobState) -> list[IngestionJobStat
     return [status for status, mapped in _JOB_STATES.items() if mapped == state]
 
 
+class BulkJobWriteOutcome(StrEnum):
+    """Outcome of advancing or completing an in-flight bulk import row."""
+
+    UPDATED = "updated"
+    TERMINAL = "terminal"
+    MISSING = "missing"
+
+
 class IngestionJobErrorCode(StrEnum):
     """Stable, sanitized reasons an ingestion job can fail.
 

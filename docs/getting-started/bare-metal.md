@@ -60,7 +60,7 @@ Copy the provided example.
 cp /path/to/velotrace/.env.example /path/to/velotrace/.env
 ```
 
-Generate your `SECRET_KEY` and `FERNET_KEY`. These keys are required for VeloTrace to work, so be sure to paste them into your `.env` file. You can run the commands below or use the [Secret Generators](../tools.md#secret-generators) tool.
+Run these commands separately and copy each result into the matching variable in `.env`.
 
 ```bash
 openssl rand -hex 32 # SECRET_KEY
@@ -92,7 +92,7 @@ npm ci
 npm run build
 ```
 
-Create `env.js`. Edit the URL if you use a reverse proxy.
+Create `env.js` after each build. Edit the URL if you use a reverse proxy.
 
 ```bash
 cat << 'EOF' > /path/to/velotrace/frontend/dist/env.js
@@ -101,6 +101,8 @@ window.env = {
 };
 EOF
 ```
+
+**Optional community heatmap preset.** Add `COMMUNITY_HEATMAP_PATH: "/rides/{z}/{x}/{y}.png"` to `window.env` in `frontend/dist/env.js` and serve the tiles at that same-origin path through your reverse proxy. The backend variable alone cannot set the preset. Bare-metal installs skip `docker/start.sh`, and only desktop mode (`DESKTOP_MODE=true`) generates `/env.js` dynamically.
 
 ## 6. Set Up the Backend
 

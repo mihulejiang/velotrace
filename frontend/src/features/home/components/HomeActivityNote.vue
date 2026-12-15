@@ -3,7 +3,7 @@ import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, useId } fr
 import { useI18n } from 'vue-i18n'
 import { ChartNoAxesColumn, ChevronDown } from '@lucide/vue'
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from 'reka-ui'
-import { SafeHtml } from '@/components/federation'
+import { SafeHtml } from '@/components/ui/safe-html'
 import { openNotesKey } from '@/features/home/composables/useFeedReturn'
 
 const props = defineProps<{ source: string; activityId: string }>()

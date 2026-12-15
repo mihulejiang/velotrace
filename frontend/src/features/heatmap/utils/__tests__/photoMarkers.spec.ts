@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 
+import { setImageSourceResolver } from '@/components/ui/image/imageSource'
+
 import { PHOTO_SOURCE, PhotoMarkerLayer } from '../photoMarkers'
 
 type Feature = { properties: Record<string, unknown>; geometry: GeoJSON.Point }
@@ -53,6 +55,31 @@ function cluster(clusterId: number, count: number): Feature {
 }
 
 describe('PhotoMarkerLayer', () => {
+  it('resolves thumbnails for individual pins and cluster covers', ({ onTestFinished }) => {
+    FakeMarker.live.clear()
+    const { map, state } = fakeMap()
+    const layer = new PhotoMarkerLayer(
+      { Marker: FakeMarker } as never,
+      map,
+      { onPhoto: () => {}, onCluster: () => {} },
+      { photo: 'photo', cluster: (n) => `${n} photos` },
+    )
+    setImageSourceResolver((src) => '/proxy' + src)
+    onTestFinished(() => {
+      setImageSourceResolver((src) => src)
+      layer.clear()
+    })
+    state.features = [photo('a', 116.3), cluster(7, 2)]
+    state.features[0]!.properties.thumb = '/a.jpg'
+    state.features[1]!.properties.thumb = '/b.jpg'
+    layer.refresh()
+    expect(
+      [...FakeMarker.live].map((marker) =>
+        marker.getElement().querySelector('img')?.getAttribute('src'),
+      ),
+    ).toEqual(['/proxy/a.jpg', '/proxy/b.jpg'])
+  })
+
   it('updates translated labels on existing pins and clusters without replacing their images', () => {
     FakeMarker.live.clear()
     const { map, state } = fakeMap()

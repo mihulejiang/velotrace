@@ -773,8 +773,9 @@ export interface paths {
          * Read Ride Package
          * @description Return the caller's ride with its streams merged into one track, for an outside editing tool.
          *
-         *     Owner only: another user's activity is not found, whatever its visibility. Each point carries
-         *     every stream's value at that moment; a stream with no sample there leaves its field out.
+         *     Only the owner can export a ride. The default package includes the full ride and its privacy flags.
+         *     Set ``mask_hidden=true`` to apply those flags. Hiding the start time then omits the entire track.
+         *     Weight always requires ``health:read``.
          */
         get: operations["read_ride_package"];
         put?: never;
@@ -4085,14 +4086,15 @@ export interface paths {
          * Read Sync
          * @description Report what changed in the caller's records since a cursor, oldest first, deletions included.
          *
-         *     Without a cursor the walk starts from the beginning and reports every record. Send the `next_cursor` back as
-         *     `cursor`: while `has_more` is true, ask again at once; once it is false, keep the cursor for the next sync.
-         *     A change carries the record as its owner reads it; a deletion carries `record: null`. `types` limits the walk
-         *     to some record types (repeat the parameter); without it, every type the caller's scopes can read is walked:
-         *     `activities:read` for activities, `health:read` for health records, `health-targets:read` for the targets and
-         *     `gears:read` for gear and components. A type asked for without its scope is `403`. A cursor older than
-         *     90 days is `410` with `urn:velotrace:error:sync-expired`: discard the local copy and sync from the start.
-         *     Changes appear about two minutes after they happen.
+         *     Without a cursor the walk starts from the beginning. Send `next_cursor` as `cursor` while `has_more` is true.
+         *     Once it is false, keep the cursor for the next sync. Changes appear about two minutes after they happen.
+         *     A change carries the record as its owner reads it. A deletion carries `record: null`.
+         *
+         *     Repeat `types` to select record types. Omit it to continue the cursor's selection or start with all readable types.
+         *     Missing a scope for a selected or inherited type returns `403`. Activities require `activities:read`, health
+         *     records `health:read`, targets `health-targets:read` and gear and components `gears:read`.
+         *     Changing users or widening the selection returns `400`. A cursor older than 90 days or of an expired format
+         *     returns `410` with `urn:velotrace:error:sync-expired`. Discard the local copy and start over in that case.
          */
         get: operations["read_sync"];
         put?: never;
@@ -12005,11 +12007,13 @@ export interface components {
          *         points: The merged track, oldest first.
          */
         RidePackage: {
+            /** @description Ride summary and privacy settings */
             activity: components["schemas"]["RidePackageActivity"];
             /** @description Rider physiological references (FTP, max HR, weight) when available */
             athlete?: components["schemas"]["RidePackageAthlete"] | null;
             /**
              * Format
+             * @description Ride package format
              * @default velotrace.ride-package
              * @constant
              */
@@ -12021,7 +12025,10 @@ export interface components {
              * @constant
              */
             format_version: 1;
-            /** Points */
+            /**
+             * Points
+             * @description Merged track samples in chronological order
+             */
             points: components["schemas"]["RidePackagePoint"][];
             /**
              * Web Url
@@ -12031,7 +12038,7 @@ export interface components {
         };
         /**
          * RidePackageActivity
-         * @description The ride a package describes.
+         * @description The ride a package describes, including what the owner hides from others.
          *
          *     Attributes:
          *         id: The activity identifier.
@@ -12047,8 +12054,17 @@ export interface components {
          *         average_speed_mps: Average speed.
          *         average_hr_bpm: Average heart rate.
          *         average_power_w: Average power.
+         *         hide_start_time: Whether ride and sample times are hidden from others.
+         *         hide_location: Whether the ride's time zone is hidden.
+         *         hide_map: Whether the route coordinates are hidden.
+         *         hide_hr: Whether heart rate and the rider's maximum heart rate are hidden.
+         *         hide_power: Whether power and the rider's FTP are hidden.
+         *         hide_cadence: Whether cadence is hidden.
+         *         hide_elevation: Whether elevation is hidden.
+         *         hide_speed: Whether speed is hidden.
          */
         RidePackageActivity: {
+            /** @description Sport recorded for the activity */
             activity_type: components["schemas"]["ActivityType"];
             /**
              * Average Hr Bpm
@@ -12086,8 +12102,57 @@ export interface components {
              */
             end_time?: string | null;
             /**
+             * Hide Cadence
+             * @description Whether the owner hides cadence from others
+             * @default false
+             */
+            hide_cadence: boolean;
+            /**
+             * Hide Elevation
+             * @description Whether the owner hides elevation from others
+             * @default false
+             */
+            hide_elevation: boolean;
+            /**
+             * Hide Hr
+             * @description Whether the owner hides heart rate and maximum HR from others
+             * @default false
+             */
+            hide_hr: boolean;
+            /**
+             * Hide Location
+             * @description Whether the owner hides the ride's time zone from others
+             * @default false
+             */
+            hide_location: boolean;
+            /**
+             * Hide Map
+             * @description Whether the owner hides route coordinates from others
+             * @default false
+             */
+            hide_map: boolean;
+            /**
+             * Hide Power
+             * @description Whether the owner hides power and FTP from others
+             * @default false
+             */
+            hide_power: boolean;
+            /**
+             * Hide Speed
+             * @description Whether the owner hides speed from others
+             * @default false
+             */
+            hide_speed: boolean;
+            /**
+             * Hide Start Time
+             * @description Whether the owner hides ride and sample times from others
+             * @default false
+             */
+            hide_start_time: boolean;
+            /**
              * Id
              * Format: uuid
+             * @description Activity identifier
              */
             readonly id: string;
             /**
@@ -12095,7 +12160,10 @@ export interface components {
              * @description Active timer duration in seconds
              */
             moving_time_s?: number | null;
-            /** Name */
+            /**
+             * Name
+             * @description Ride name
+             */
             name: string;
             /**
              * Start Time
@@ -19177,7 +19245,10 @@ export interface operations {
     };
     read_ride_package: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Omit metrics, references and track samples marked hidden on the activity. */
+                mask_hidden?: boolean;
+            };
             header?: never;
             path: {
                 activity_id: string;

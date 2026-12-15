@@ -6,6 +6,7 @@
 
 import type { ActivitySummary as ActivityRecord } from '@/features/activities/types'
 import type { SummaryBreakdownRow, SummaryTotals } from '@/features/summary/types'
+import { createZonedDateTimeFormatter, rideStartMs } from '@/utils/datetime'
 
 const DAY_MS = 86_400_000
 
@@ -134,21 +135,20 @@ export function rideBests(activities: readonly ActivityRecord[]): RideBests {
  * Minute of the day (0–1439) a ride started, in the timezone it was recorded in.
  *
  * @param startTime - UTC instant (ISO 8601), or `null`.
- * @param timezone - IANA timezone of the ride, or `null` for the viewer's.
+ * @param timezone - IANA zone or fixed offset of the ride, or `null` for the viewer's.
  * @returns Minutes since local midnight, or `null` without a start.
  */
 export function localStartMinute(startTime: string | null, timezone: string | null): number | null {
-  if (!startTime) return null
-  const date = new Date(startTime)
-  if (Number.isNaN(date.getTime())) return null
+  const ms = rideStartMs(startTime)
+  if (ms === null) return null
   let parts: Intl.DateTimeFormatPart[]
   try {
-    parts = new Intl.DateTimeFormat('en-GB', {
+    parts = createZonedDateTimeFormatter('en-GB', {
       hour: '2-digit',
       minute: '2-digit',
       hourCycle: 'h23',
       timeZone: timezone ?? undefined,
-    }).formatToParts(date)
+    }).formatToParts(ms)
   } catch {
     return null
   }
@@ -190,22 +190,21 @@ export function clockLabel(minute: number): string {
  * Short `MM/DD HH:MM` stamp of a ride's start, in the timezone it was recorded in.
  *
  * @param startTime - UTC instant (ISO 8601), or `null`.
- * @param timezone - IANA timezone of the ride, or `null` for the viewer's.
+ * @param timezone - IANA zone or fixed offset of the ride, or `null` for the viewer's.
  * @returns The stamp, or an empty string without a start.
  */
 export function rideStamp(startTime: string | null, timezone: string | null): string {
-  if (!startTime) return ''
-  const date = new Date(startTime)
-  if (Number.isNaN(date.getTime())) return ''
+  const ms = rideStartMs(startTime)
+  if (ms === null) return ''
   try {
-    const parts = new Intl.DateTimeFormat('en-GB', {
+    const parts = createZonedDateTimeFormatter('en-GB', {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
       hourCycle: 'h23',
       timeZone: timezone ?? undefined,
-    }).formatToParts(date)
+    }).formatToParts(ms)
     const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
     return `${get('month')}/${get('day')} ${get('hour')}:${get('minute')}`
   } catch {

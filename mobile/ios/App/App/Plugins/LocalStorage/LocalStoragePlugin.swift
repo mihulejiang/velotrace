@@ -2,6 +2,7 @@ import Capacitor
 import Foundation
 import Security
 import SQLite3
+import UIKit
 
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
@@ -17,6 +18,9 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "query", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "executeBatch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "writeFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "writeFileChunk", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "readFileChunk", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "shareFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "readFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deleteFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "existsFile", returnType: CAPPluginReturnPromise),
@@ -26,8 +30,19 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private static let keychainService = "io.github.mihulejiang.velotrace.secrets"
+    private static let shareStageTTL: TimeInterval = 60 * 60
     private let queue = DispatchQueue(label: "io.velotrace.localstorage.serial")
     private var db: OpaquePointer?
+
+    override public func load() {
+        queue.async {
+            do {
+                _ = try Self.prepareShareCache()
+            } catch {
+                NSLog("LocalStorage: could not prepare the share cache: %@", error.localizedDescription)
+            }
+        }
+    }
 
     deinit {
         if let handle = db {
@@ -35,23 +50,24 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private var legacyMigrated = false
+    private static let sandboxDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first?.appendingPathComponent("velotrace", isDirectory: true)
 
-    private func rootDirectory() throws -> URL {
-        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+    static func rootDirectory() throws -> URL {
+        guard let dir = sandboxDirectory else {
             throw NSError(domain: "LocalStorage", code: 1, userInfo: [NSLocalizedDescriptionKey: "Application Support directory unavailable"])
         }
-        let dir = appSupport.appendingPathComponent("velotrace", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if !legacyMigrated {
-            legacyMigrated = true
-            migrateLegacyDocumentsDirectoryIfNeeded(to: dir)
+        guard try dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw NSError(domain: "LocalStorage", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid sandbox directory"])
         }
-        return dir
+        _ = migrateLegacyDocumentsDirectoryIfNeeded
+        return dir.resolvingSymlinksInPath()
     }
 
-    /// One-time migration from legacy `Documents/velotrace/` into private `Library/Application Support/velotrace/`.
-    private func migrateLegacyDocumentsDirectoryIfNeeded(to targetDir: URL) {
+    /// Static initialization runs the migration once, even when VideoExport and LocalStorage start concurrently.
+    private static let migrateLegacyDocumentsDirectoryIfNeeded: Void = {
+        guard let targetDir = sandboxDirectory else { return }
         let fm = FileManager.default
         guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
         let legacyDir = docs.appendingPathComponent("velotrace", isDirectory: true)
@@ -67,26 +83,30 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
                 try? fm.moveItem(at: item, to: dest)
             }
         }
-    }
+    }()
 
-    private func resolveSandboxFile(_ relPath: String) throws -> URL {
-        let normalized = relPath.replacingOccurrences(of: "\\", with: "/").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    static func resolveSandboxFile(_ relPath: String) throws -> URL {
+        let normalized = relPath.replacingOccurrences(of: "\\", with: "/")
         let segments = normalized.split(separator: "/", omittingEmptySubsequences: false)
-        if normalized.isEmpty || normalized.contains("\0") || segments.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) {
+        if normalized.isEmpty || normalized.contains("\0") ||
+            segments.first?.lowercased() == VideoExportPlugin.stagingDirectoryName ||
+            segments.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) {
             throw NSError(domain: "LocalStorage", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid sandbox path"])
         }
-        let root = try rootDirectory().standardizedFileURL
-        let target = root.appendingPathComponent(normalized).standardizedFileURL
-        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        guard target.path.hasPrefix(rootPrefix) else {
-            throw NSError(domain: "LocalStorage", code: 3, userInfo: [NSLocalizedDescriptionKey: "Path escapes sandbox"])
+        var target = try rootDirectory()
+        // A missing last component prevents resolvingSymlinksInPath from resolving its parents.
+        for segment in segments {
+            target.appendPathComponent(String(segment))
+            if (try? target.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+                throw NSError(domain: "LocalStorage", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid sandbox link"])
+            }
         }
         return target
     }
 
     private func ensureOpen(dbName: String = "velotrace.db") throws -> (OpaquePointer, String, Bool) {
         let safeName = dbName.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
-        let dbURL = try rootDirectory().appendingPathComponent(safeName.isEmpty ? "velotrace.db" : safeName)
+        let dbURL = try Self.rootDirectory().appendingPathComponent(safeName.isEmpty ? "velotrace.db" : safeName)
         if let existing = db {
             return (existing, dbURL.path, true)
         }
@@ -235,7 +255,10 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc public func executeBatch(_ call: CAPPluginCall) {
-        let statements = call.getArray("statements") ?? []
+        guard let statements = call.getArray("statements") else {
+            call.reject("Missing statements array")
+            return
+        }
         queue.async {
             do {
                 let (handle, _, _) = try self.ensureOpen()
@@ -244,9 +267,12 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
                 }
                 var totalChanges = 0
                 do {
-                    for raw in statements {
-                        guard let dict = raw as? [String: Any], let sql = dict["sql"] as? String else {
-                            continue
+                    for (index, raw) in statements.enumerated() {
+                        guard let dict = raw as? [String: Any], let sql = dict["sql"] as? String,
+                              !sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                            throw NSError(domain: "LocalStorage", code: 14, userInfo: [
+                                NSLocalizedDescriptionKey: "Invalid statement or missing sql at index \(index)",
+                            ])
                         }
                         let params = (dict["params"] as? [Any]) ?? []
                         let (changes, _) = try self.executeStatement(handle, sql: sql, params: params)
@@ -267,22 +293,248 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc public func writeFile(_ call: CAPPluginCall) {
+        writeFile(call, append: false)
+    }
+
+    @objc public func writeFileChunk(_ call: CAPPluginCall) {
+        writeFile(call, append: call.getBool("append", false))
+    }
+
+    private static func withWriteHandle<T>(at url: URL, _ write: (FileHandle) throws -> T) throws -> T {
+        let handle = try FileHandle(forWritingTo: url)
+        let result: T
+        do {
+            result = try write(handle)
+        } catch {
+            try? handle.close()
+            throw error
+        }
+        try handle.close()
+        return result
+    }
+
+    private static func copyContents(of source: URL, to output: FileHandle) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        while let chunk = try input.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            try output.write(contentsOf: chunk)
+        }
+    }
+
+    private static func appendChunk(_ data: Data, to url: URL) throws -> UInt64 {
+        let fm = FileManager.default
+        let links = try fm.attributesOfItem(atPath: url.path)[.referenceCount] as? Int ?? 1
+        if links == 1 {
+            return try withWriteHandle(at: url) { handle in
+                try handle.seekToEnd()
+                try handle.write(contentsOf: data)
+                return try handle.offset()
+            }
+        }
+
+        // A staged share still references this inode. Publish a new one only after the full append succeeds.
+        let tmp = url.deletingLastPathComponent().appendingPathComponent("write-\(UUID().uuidString).tmp")
+        try Data().write(to: tmp, options: .withoutOverwriting)
+        defer { try? fm.removeItem(at: tmp) }
+        let size = try withWriteHandle(at: tmp) { handle in
+            try copyContents(of: url, to: handle)
+            try handle.write(contentsOf: data)
+            return try handle.offset()
+        }
+        _ = try fm.replaceItemAt(url, withItemAt: tmp)
+        return size
+    }
+
+    private func writeFile(_ call: CAPPluginCall, append: Bool) {
         guard let relPath = call.getString("path"), let b64 = call.getString("dataBase64") else {
             call.reject("Missing path or dataBase64")
             return
         }
         queue.async {
             do {
-                guard let data = Data(base64Encoded: b64) else {
+                let url = try Self.resolveSandboxFile(relPath)
+                // Foundation accepts excess trailing padding, including an all-padding string.
+                guard !b64.hasSuffix("==="), let data = Data(base64Encoded: b64) else {
                     throw NSError(domain: "LocalStorage", code: 20, userInfo: [NSLocalizedDescriptionKey: "Invalid base64 payload"])
                 }
-                let url = try self.resolveSandboxFile(relPath)
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
-                call.resolve(["size": data.count])
+                if append && FileManager.default.fileExists(atPath: url.path) {
+                    let size = try Self.appendChunk(data, to: url)
+                    call.resolve(["size": size])
+                } else {
+                    try data.write(to: url, options: .atomic)
+                    call.resolve(["size": data.count])
+                }
             } catch {
                 call.reject(error.localizedDescription)
             }
+        }
+    }
+
+    private static func isRegularFile(_ url: URL) throws -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        return try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+    }
+
+    @objc public func readFileChunk(_ call: CAPPluginCall) {
+        guard let relPath = call.getString("path"),
+              let offset = call.getInt("offset"), offset >= 0,
+              let length = call.getInt("length"), length > 0 else {
+            call.reject("Expected a path, non-negative offset and positive length")
+            return
+        }
+        queue.async {
+            do {
+                let url = try Self.resolveSandboxFile(relPath)
+                guard try Self.isRegularFile(url) else {
+                    call.resolve(["exists": false, "totalSize": 0, "dataBase64": NSNull(), "eof": true])
+                    return
+                }
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                let totalSize = try handle.seekToEnd()
+                guard UInt64(offset) < totalSize else {
+                    call.resolve(["exists": true, "totalSize": totalSize, "dataBase64": "", "eof": true])
+                    return
+                }
+                let count = min(UInt64(length), totalSize - UInt64(offset), 16 * 1024 * 1024)
+                try handle.seek(toOffset: UInt64(offset))
+                let data = try handle.read(upToCount: Int(count)) ?? Data()
+                call.resolve([
+                    "exists": true,
+                    "totalSize": totalSize,
+                    "dataBase64": data.base64EncodedString(),
+                    "eof": UInt64(offset) + UInt64(data.count) >= totalSize,
+                ])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    private static func removeShareDirectory(_ directory: URL) {
+        do {
+            try FileManager.default.removeItem(at: directory)
+        } catch CocoaError.fileNoSuchFile {
+            // A completed share or the system cache sweep already removed it.
+        } catch {
+            NSLog("LocalStorage: could not remove share directory: %@", error.localizedDescription)
+        }
+    }
+
+    private static func prepareShareCache() throws -> URL {
+        let fm = FileManager.default
+        let legacy = try rootDirectory().appendingPathComponent(".share-staging", isDirectory: true)
+        if fm.fileExists(atPath: legacy.path) {
+            removeShareDirectory(legacy)
+        }
+        let cache = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("velotrace-share", isDirectory: true)
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        guard try cache.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw NSError(domain: "LocalStorage", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid share directory"])
+        }
+        let cutoff = Date().addingTimeInterval(-shareStageTTL)
+        for item in try fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: [.contentModificationDateKey]) {
+            if let modified = try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               modified < cutoff {
+                removeShareDirectory(item)
+            }
+        }
+        return cache
+    }
+
+    private static func stageShareFile(_ target: URL, filename: String?, cache: URL) throws -> URL {
+        let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\"))
+        let clean = String((filename ?? "").components(separatedBy: forbidden).joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .drop(while: { $0 == "." || $0.isWhitespace }))
+        let safeFilename = clean.isEmpty ? target.lastPathComponent : clean
+
+        let fm = FileManager.default
+        let shareDir = cache.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: shareDir, withIntermediateDirectories: false)
+        let staged = shareDir.appendingPathComponent(safeFilename)
+        do {
+            try fm.linkItem(at: target, to: staged)
+        } catch {
+            do {
+                try Data().write(to: staged, options: .withoutOverwriting)
+                try withWriteHandle(at: staged) { output in
+                    try copyContents(of: target, to: output)
+                }
+            } catch {
+                removeShareDirectory(shareDir)
+                throw error
+            }
+        }
+        return staged
+    }
+
+    @objc public func shareFile(_ call: CAPPluginCall) {
+        let relPath = call.getString("path")
+        let filename = call.getString("filename")
+        queue.async {
+            do {
+                let cache = try Self.prepareShareCache()
+                guard let relPath else {
+                    call.reject("Missing path")
+                    return
+                }
+                let target = try Self.resolveSandboxFile(relPath)
+                guard try Self.isRegularFile(target) else {
+                    call.reject("File to share does not exist or is not a regular file")
+                    return
+                }
+                let shareURL = try Self.stageShareFile(target, filename: filename, cache: cache)
+                DispatchQueue.main.async {
+                    self.presentShareSheet(shareURL, call: call)
+                }
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    @MainActor private func presentShareSheet(_ shareURL: URL, call: CAPPluginCall) {
+        let shareDir = shareURL.deletingLastPathComponent()
+        func presentationFailed() {
+            Self.removeShareDirectory(shareDir)
+            call.reject("Share presenter unavailable")
+        }
+        guard var presenter = bridge?.viewController else {
+            presentationFailed()
+            return
+        }
+        while let next = presenter.presentedViewController, !next.isBeingDismissed {
+            presenter = next
+        }
+        guard !presenter.isBeingDismissed, !presenter.isBeingPresented,
+              presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil else {
+            presentationFailed()
+            return
+        }
+        let sheet = UIActivityViewController(activityItems: [shareURL], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        var didComplete = false
+        sheet.completionWithItemsHandler = { _, completed, _, activityError in
+            guard !didComplete else { return }
+            didComplete = true
+            Self.removeShareDirectory(shareDir)
+            if let activityError {
+                call.reject(activityError.localizedDescription, nil, activityError)
+            } else {
+                call.resolve(["shared": completed])
+            }
+        }
+        presenter.present(sheet, animated: true)
+        if sheet.presentingViewController == nil && !didComplete {
+            sheet.completionWithItemsHandler = nil
+            presentationFailed()
         }
     }
 
@@ -293,7 +545,7 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         queue.async {
             do {
-                let url = try self.resolveSandboxFile(relPath)
+                let url = try Self.resolveSandboxFile(relPath)
                 guard FileManager.default.fileExists(atPath: url.path) else {
                     call.resolve(["exists": false, "dataBase64": NSNull()])
                     return
@@ -313,7 +565,7 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         queue.async {
             do {
-                let url = try self.resolveSandboxFile(relPath)
+                let url = try Self.resolveSandboxFile(relPath)
                 if FileManager.default.fileExists(atPath: url.path) {
                     try FileManager.default.removeItem(at: url)
                     call.resolve(["deleted": true])
@@ -333,7 +585,7 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         queue.async {
             do {
-                let url = try self.resolveSandboxFile(relPath)
+                let url = try Self.resolveSandboxFile(relPath)
                 call.resolve(["exists": FileManager.default.fileExists(atPath: url.path)])
             } catch {
                 call.reject(error.localizedDescription)

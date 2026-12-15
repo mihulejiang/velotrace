@@ -165,6 +165,20 @@ def list_ingestion_jobs(
     return [activity_ingestion_serializers.to_read_schema(orm_job) for orm_job in db.scalars(stmt)]
 
 
+def job_exists(job_id: uuid.UUID, db: Session) -> bool:
+    """Check whether a worker's job still exists, including terminal jobs.
+
+    Args:
+        job_id: The job identifier.
+        db: Database session.
+
+    Returns:
+        True if the row still exists.
+    """
+    model = activity_ingestion_models.ActivityIngestionJob
+    return db.scalar(select(model.id).where(model.id == job_id)) is not None
+
+
 def get_job_work_item(job_id: uuid.UUID, db: Session) -> tuple[uuid.UUID, str] | None:
     """Read the owner and staged key of a job, for the background executor.
 
@@ -363,7 +377,9 @@ def get_active_bulk_import_job_id(user_id: uuid.UUID, db: Session) -> uuid.UUID 
     return db.scalars(stmt).first()
 
 
-def get_bulk_import_state(job_id: uuid.UUID, db: Session) -> activity_ingestion_contracts.BulkImportState | None:
+def get_bulk_import_state(
+    job_id: uuid.UUID, db: Session, *, for_update: bool = False
+) -> activity_ingestion_contracts.BulkImportState | None:
     """Read a bulk-import job's resume state, for the background executor.
 
     Not user-scoped, for the same reason as :func:`get_job_owner`.
@@ -371,16 +387,18 @@ def get_bulk_import_state(job_id: uuid.UUID, db: Session) -> activity_ingestion_
     Args:
         job_id: The job identifier.
         db: Database session.
+        for_update: Keep the archive attachment stable until a terminal transition commits.
 
     Returns:
         The state, or ``None`` when the job is unknown or is not a bulk import.
     """
-    orm_job = db.get(activity_ingestion_models.ActivityIngestionJob, job_id)
+    orm_job = db.get(activity_ingestion_models.ActivityIngestionJob, job_id, with_for_update=for_update)
     if orm_job is None or orm_job.kind != activity_ingestion_constants.IngestionJobKind.BULK_IMPORT.value:
         return None
     return activity_ingestion_contracts.BulkImportState(
         user_id=orm_job.user_id,
         import_source=orm_job.import_source or "",
+        filename=orm_job.filename,
         staged_key=orm_job.staged_key,
         cursor=orm_job.cursor,
         files_total=orm_job.files_total or 0,
@@ -427,6 +445,18 @@ def touch_job(job_id: uuid.UUID, db: Session) -> None:
         db.flush()
 
 
+def _get_job_for_bulk_write(
+    job_id: uuid.UUID, db: Session
+) -> tuple[activity_ingestion_models.ActivityIngestionJob | None, activity_ingestion_constants.BulkJobWriteOutcome]:
+    """Lock the job and distinguish an erased row from a terminal one that may still own its archive."""
+    orm_job = db.get(activity_ingestion_models.ActivityIngestionJob, job_id, with_for_update=True)
+    if orm_job is None:
+        return None, activity_ingestion_constants.BulkJobWriteOutcome.MISSING
+    if orm_job.completed_at is not None:
+        return None, activity_ingestion_constants.BulkJobWriteOutcome.TERMINAL
+    return orm_job, activity_ingestion_constants.BulkJobWriteOutcome.UPDATED
+
+
 def record_bulk_progress(
     job_id: uuid.UUID,
     cursor: str | None,
@@ -435,7 +465,7 @@ def record_bulk_progress(
     db: Session,
     *,
     release: bool = False,
-) -> None:
+) -> activity_ingestion_constants.BulkJobWriteOutcome:
     """Stage a bulk import's resume point and counters (not committed).
 
     Args:
@@ -446,10 +476,13 @@ def record_bulk_progress(
         db: Database session.
         release: Leave the job ``pending`` instead of ``processing``, so the
             continuation queued with this checkpoint can claim it.
+
+    Returns:
+        Whether the cursor advanced or the job was already terminal or missing.
     """
-    orm_job = _get_open_job_for_update(job_id, db)
+    orm_job, outcome = _get_job_for_bulk_write(job_id, db)
     if orm_job is None:
-        return
+        return outcome
     orm_job.status = (
         activity_ingestion_constants.IngestionJobStatus.PENDING.value
         if release
@@ -460,9 +493,12 @@ def record_bulk_progress(
     orm_job.files_failed = files_failed
     orm_job.updated_at = func.now()
     db.flush()
+    return outcome
 
 
-def mark_bulk_completed(job_id: uuid.UUID, cursor: str | None, files_done: int, files_failed: int, db: Session) -> None:
+def mark_bulk_completed(
+    job_id: uuid.UUID, cursor: str | None, files_done: int, files_failed: int, db: Session
+) -> activity_ingestion_constants.BulkJobWriteOutcome:
     """Stage a bulk import as finished (not committed).
 
     A finished import with failed files is still ``completed``: the counters say
@@ -474,10 +510,13 @@ def mark_bulk_completed(job_id: uuid.UUID, cursor: str | None, files_done: int, 
         files_done: Files imported.
         files_failed: Files that could not be imported.
         db: Database session.
+
+    Returns:
+        Whether this batch completed the job or the row was already terminal or missing.
     """
-    orm_job = _get_open_job_for_update(job_id, db)
+    orm_job, outcome = _get_job_for_bulk_write(job_id, db)
     if orm_job is None:
-        return
+        return outcome
     now = datetime.now(UTC)
     orm_job.status = activity_ingestion_constants.IngestionJobStatus.COMPLETED.value
     orm_job.error_code = None
@@ -488,6 +527,7 @@ def mark_bulk_completed(job_id: uuid.UUID, cursor: str | None, files_done: int, 
     orm_job.updated_at = now
     orm_job.completed_at = now
     db.flush()
+    return outcome
 
 
 def mark_processing(job_id: uuid.UUID, db: Session, *, lease: timedelta) -> bool:
@@ -640,13 +680,18 @@ def _fail(
     orm_job: activity_ingestion_models.ActivityIngestionJob,
     error_code: activity_ingestion_constants.IngestionJobErrorCode,
     now: datetime,
-) -> None:
-    """Move a loaded job row to the failed state."""
+) -> str | None:
+    """Fail a job and return the staged key that can safely be discarded."""
     orm_job.status = activity_ingestion_constants.IngestionJobStatus.FAILED.value
     orm_job.error_code = error_code.value
-    orm_job.staged_key = None
     orm_job.updated_at = now
     orm_job.completed_at = now
+    # A consumed folder's only copy must stay referenced through job retention or until it is recovered.
+    if orm_job.kind == activity_ingestion_constants.IngestionJobKind.BULK_IMPORT.value and orm_job.filename is None:
+        return None
+    staged_key = orm_job.staged_key
+    orm_job.staged_key = None
+    return staged_key
 
 
 def mark_failed(
@@ -673,6 +718,33 @@ def mark_failed(
     return orm_job.user_id, activity_ingestion_constants.IngestionJobKind(orm_job.kind)
 
 
+def release_recovered_archive(job_id: uuid.UUID, staged_key: str, db: Session) -> bool:
+    """Clear a failed job's staging reference once its folder archive is safe in the error area.
+
+    Args:
+        job_id: The failed import's identifier.
+        staged_key: The archive that was copied.
+        db: Database session.
+
+    Returns:
+        True if the job still exists, even when another worker already cleared its staging reference.
+    """
+    if not job_exists(job_id, db):
+        return False
+    model = activity_ingestion_models.ActivityIngestionJob
+    db.execute(
+        update(model)
+        .where(
+            model.id == job_id,
+            model.status == activity_ingestion_constants.IngestionJobStatus.FAILED.value,
+            model.staged_key == staged_key,
+        )
+        .values(staged_key=None)
+    )
+    db.flush()
+    return True
+
+
 def fail_jobs_idle_since(
     cutoff: datetime,
     error_code: activity_ingestion_constants.IngestionJobErrorCode,
@@ -694,8 +766,7 @@ def fail_jobs_idle_since(
             touches the job while it works, so a quiet one has been lost.
 
     Returns:
-        ``(job id, staged key)`` for each failed job; the key is the staged upload
-        the job still held, or ``None``.
+        ``(job id, staged key)`` for each failed job, with a key only for disposable uploads.
     """
     # A deferred refresh is waiting on purpose, possibly for a day, so it is not idle.
     stmt = select(activity_ingestion_models.ActivityIngestionJob).where(
@@ -721,8 +792,7 @@ def fail_jobs_idle_since(
     now = datetime.now(UTC)
     failed: list[tuple[uuid.UUID, str | None]] = []
     for orm_job in db.scalars(stmt).all():
-        failed.append((orm_job.id, orm_job.staged_key))
-        _fail(orm_job, error_code, now)
+        failed.append((orm_job.id, _fail(orm_job, error_code, now)))
     db.flush()
     return failed
 

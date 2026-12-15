@@ -3,6 +3,10 @@
  * optimistic concurrency helpers, and blob-URL cache for local media rendering.
  */
 
+import type { ProfileImportStatus } from '@/features/profile/types'
+import { readBlobBuffer } from '@/lib/blob'
+
+import { toLocalDateString } from '../compute/metrics'
 import { uint8ToBase64 } from '../db/crypto'
 import type { LocalDatabase } from '../db/database'
 
@@ -14,9 +18,11 @@ export interface LocalJobRecord {
     | 'activity_refresh'
     | 'activities_bulk_edit'
     | 'gear_deletion'
+    | 'profile_export'
+    | 'profile_import'
   status: 'pending' | 'running' | 'succeeded' | 'failed'
   created_at: string
-  updated_at: string
+  updated_at?: string
   finished_at: string | null
   error_code?: string | null
   filename?: string | null
@@ -27,12 +33,40 @@ export interface LocalJobRecord {
   activity_ids?: string[]
   gear_id?: string
   updated_count?: number
+  size_bytes?: number | null
+  imported?: ProfileImportStatus['imported']
 }
 
 export interface LocalEngineContext {
   db: LocalDatabase
   jobs: Map<string, LocalJobRecord>
   mediaUrls: Map<string, string>
+  readonly writeLocked?: true
+}
+
+const pendingMediaUrls = new WeakMap<LocalEngineContext, Map<string, Promise<string>>>()
+
+function pendingMediaFor(ctx: LocalEngineContext): Map<string, Promise<string>> {
+  let pending = pendingMediaUrls.get(ctx)
+  if (!pending) {
+    pending = new Map()
+    pendingMediaUrls.set(ctx, pending)
+  }
+  return pending
+}
+
+/** Pass a scoped context to nested writes without marking unrelated requests as lock holders. */
+export function withLocalWrite<T>(
+  ctx: LocalEngineContext,
+  fn: (locked: LocalEngineContext) => Promise<T>,
+): Promise<T> {
+  if (ctx.writeLocked) return fn(ctx)
+  return ctx.db.withWriteLock(() => {
+    const locked: LocalEngineContext = { ...ctx, writeLocked: true }
+    // Reads and writes share both the completed URL cache and its in-flight reads.
+    pendingMediaUrls.set(locked, pendingMediaFor(ctx))
+    return fn(locked)
+  })
 }
 
 export function jsonResponse(
@@ -80,29 +114,15 @@ export function preconditionFailedResponse(): Response {
   )
 }
 
-/**
- * Validates the `If-Match` precondition header against a row's current numeric version.
- * Returns a `412` problem response when stale or malformed, or `null` when valid.
- */
+/** Requires an If-Match header with a matching strong tag and rejects wildcard writes. */
 export function checkIfMatch(headers: Headers, currentVersion: number): Response | null {
   const raw = headers.get('if-match')
-  if (!raw) return null
-  const normalized = raw
-    .trim()
-    .replace(/^W\//i, '')
-    .replace(/^"(.*)"$/, '$1')
-    .trim()
-  if (normalized === '*') {
-    return problemResponse(412, 'precondition-failed', 'Wildcard If-Match is not allowed')
+  if (raw === null) return problemResponse(428, 'precondition-required', 'If-Match is required')
+  const tags = raw.split(',').map((tag) => tag.trim().replace(/^"(.*)"$/, '$1'))
+  if (tags.includes('*')) {
+    return problemResponse(400, 'invalid-input', 'Wildcard If-Match is not allowed')
   }
-  if (!/^\d+$/.test(normalized)) {
-    return preconditionFailedResponse()
-  }
-  const parsed = Number.parseInt(normalized, 10)
-  if (!Number.isSafeInteger(parsed) || parsed !== currentVersion) {
-    return preconditionFailedResponse()
-  }
-  return null
+  return tags.includes(String(currentVersion)) ? null : preconditionFailedResponse()
 }
 
 /** Parses a JSON request body safely, returning `null` on empty body. */
@@ -150,22 +170,8 @@ export async function readFormData(request: Request): Promise<FormData> {
 export interface UploadedFileLike {
   readonly name: string
   readonly type: string
+  readonly blob?: Blob
   arrayBuffer(): Promise<ArrayBuffer>
-}
-
-function readBlobViaFileReader(blob: Blob): Promise<ArrayBuffer> {
-  return new Promise<ArrayBuffer>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      if (reader.result instanceof ArrayBuffer) {
-        resolve(reader.result)
-      } else {
-        reject(new Error('Failed to read uploaded file as ArrayBuffer'))
-      }
-    }
-    reader.onerror = () => reject(reader.error ?? new Error('FileReader failed'))
-    reader.readAsArrayBuffer(blob)
-  })
 }
 
 /**
@@ -178,6 +184,7 @@ export function asUploadedFile(value: unknown): UploadedFileLike | null {
     name?: unknown
     type?: unknown
     size?: unknown
+    slice?: unknown
     arrayBuffer?: unknown
   }
   const hasArrayBuffer = typeof candidate.arrayBuffer === 'function'
@@ -186,10 +193,11 @@ export function asUploadedFile(value: unknown): UploadedFileLike | null {
   return {
     name: typeof candidate.name === 'string' && candidate.name ? candidate.name : 'upload.bin',
     type: typeof candidate.type === 'string' ? candidate.type : 'application/octet-stream',
-    arrayBuffer: () =>
-      hasArrayBuffer
-        ? (candidate.arrayBuffer as () => Promise<ArrayBuffer>).call(value)
-        : readBlobViaFileReader(value as Blob),
+    blob:
+      typeof candidate.size === 'number' && typeof candidate.slice === 'function'
+        ? (value as Blob)
+        : undefined,
+    arrayBuffer: () => readBlobBuffer(value as Blob),
   }
 }
 
@@ -274,6 +282,21 @@ export async function resolveLocalMediaUrl(
     ctx.mediaUrls.set(relPath, cached)
     return cached
   }
+  const pending = pendingMediaFor(ctx)
+  const existing = pending.get(relPath)
+  if (existing) return existing
+  const resolution = loadLocalMediaUrl(ctx, relPath, mimeType).finally(() =>
+    pending.delete(relPath),
+  )
+  pending.set(relPath, resolution)
+  return resolution
+}
+
+async function loadLocalMediaUrl(
+  ctx: LocalEngineContext,
+  relPath: string,
+  mimeType: string,
+): Promise<string> {
   const bytes = await ctx.db.readMediaFile(relPath)
   if (!bytes) return ''
   let url: string
@@ -365,18 +388,5 @@ export function addDaysIsoDate(isoDate: string, days: number): string {
 }
 
 export function todayLocalDate(timezone: string): string {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone || 'UTC',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(new Date())
-    const y = parts.find((p) => p.type === 'year')?.value ?? '2026'
-    const m = parts.find((p) => p.type === 'month')?.value ?? '01'
-    const d = parts.find((p) => p.type === 'day')?.value ?? '01'
-    return `${y}-${m}-${d}`
-  } catch {
-    return new Date().toISOString().slice(0, 10)
-  }
+  return toLocalDateString(new Date().toISOString(), timezone)
 }

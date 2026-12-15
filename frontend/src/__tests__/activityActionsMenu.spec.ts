@@ -16,7 +16,7 @@ vi.mock('vue-router', () => ({
 }))
 
 vi.mock('@/lib/download', () => ({
-  downloadBlob: vi.fn<typeof downloadBlob>(),
+  downloadBlob: vi.fn<typeof downloadBlob>().mockResolvedValue(undefined),
 }))
 
 vi.mock('@/features/activities/services/activities', async (importOriginal) => ({
@@ -74,6 +74,32 @@ describe('ActivityActionsMenu file download', () => {
 
     expect(downloadActivityFile).toHaveBeenCalledWith(makeActivity().id)
     expect(downloadBlob).toHaveBeenCalledWith(blob, 'morning-ride.fit')
+  })
+
+  it('keeps the action disabled until sharing settles and reports a share failure', async () => {
+    const blob = new Blob(['gpx'])
+    vi.mocked(downloadActivityFile).mockResolvedValueOnce({ blob, filename: null })
+    let failShare!: (error: Error) => void
+    const share = new Promise<void>((_, reject) => {
+      failShare = reject
+    })
+    vi.mocked(downloadBlob).mockReturnValueOnce(share)
+    const wrapper = mountMenu()
+    const button = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes(i18n.global.t('activities.actions.download')))!
+
+    await button.trigger('click')
+    await flushPromises()
+    expect(downloadBlob).toHaveBeenCalledWith(blob, `activity-${makeActivity().id}.gpx`)
+    expect(button.element.disabled).toBe(true)
+    failShare(new Error('share failed'))
+    await flushPromises()
+    expect(button.element.disabled).toBe(false)
+    expect(useToasts().toasts.value[0]).toMatchObject({
+      kind: 'error',
+      message: i18n.global.t('activities.actions.downloadError'),
+    })
   })
 
   it('shows a specific toast when neither an original file nor GPS route is available', async () => {

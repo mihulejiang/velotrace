@@ -1,4 +1,4 @@
-"""The container entrypoint writes the same canonical ``VELOTRACE_HOST`` the backend validates."""
+"""Container startup, runtime frontend settings and storage defaults."""
 
 import asyncio
 import re
@@ -14,6 +14,14 @@ START_SH = Path(__file__).resolve().parents[3] / "docker" / "start.sh"
 SHELL = shutil.which("sh")
 
 pytestmark = pytest.mark.skipif(SHELL is None, reason="needs a POSIX shell")
+
+
+def test_compose_defaults_pgdata_to_the_mounted_directory() -> None:
+    compose = (START_SH.parents[1] / "docker-compose.yml.example").read_text()
+    postgres = compose.split("\n  postgres:\n", 1)[1]
+
+    assert "      PGDATA: ${PGDATA:-/var/lib/postgresql/data/pgdata}" in postgres
+    assert ":/var/lib/postgresql/data:Z" in postgres
 
 
 def _canonical_in_shell(value: str) -> str:
@@ -88,11 +96,12 @@ def _run_start_script(tmp_path: Path, **env: str) -> tuple[int, str, str]:
     stub = stub_dir / "uvicorn"
     stub.write_text(
         '#!/bin/sh\necho "UVICORN $*"\necho "FORWARDED_ALLOW_IPS=$FORWARDED_ALLOW_IPS"\n'
-        'cat "$FRONTEND_DIR/env.js" 2>/dev/null || true\n'
+        'cat "$FRONTEND_DIR/env.js" "$FRONTEND_DIR/index.html" 2>/dev/null || true\n'
     )
     stub.chmod(0o755)
     environment = {
         "PATH": f"{stub_dir}:/usr/bin:/bin",
+        "TMPDIR": str(tmp_path),
         "APP_ROLE": "api",
         "BACKEND_DIR": str(tmp_path / "backend"),
         "DATA_DIR": str(tmp_path / "data"),
@@ -134,26 +143,96 @@ def test_start_honours_forwarded_headers_from_a_trusted_proxy(tmp_path: Path) ->
     assert "FORWARDED_ALLOW_IPS=10.0.0.1" in out
 
 
-def _start_with_frontend(tmp_path: Path, **env: str) -> str:
-    """Start the script with a built frontend and return what it printed, the runtime ``env.js`` included."""
+def _start_with_frontend(tmp_path: Path, **env: str) -> tuple[str, str]:
+    """Return stdout (including the runtime env.js and index.html) and stderr."""
     frontend = tmp_path / "dist"
     frontend.mkdir()
-    (frontend / "index.html").write_text("<html></html>")
-    status, out, _ = _run_start_script(
-        tmp_path, VELOTRACE_HOST="https://velotrace.example.com", FRONTEND_DIR=str(frontend), **env
+    (frontend / "index.html").write_text(
+        '<meta http-equiv="Content-Security-Policy" '
+        'content="default-src &#39;self&#39;; connect-src &#39;self&#39; https:">'
     )
+    env.setdefault("VELOTRACE_HOST", "https://velotrace.example.com")
+    status, out, err = _run_start_script(tmp_path, FRONTEND_DIR=str(frontend), **env)
     assert status == 0
-    return out
+    return out, err
 
 
 def test_start_passes_the_community_heatmap_path_to_the_frontend(tmp_path: Path) -> None:
-    out = _start_with_frontend(tmp_path, COMMUNITY_HEATMAP_PATH="/heatmap-tiles/{z}/{x}/{y}.png")
+    out, _ = _start_with_frontend(tmp_path, COMMUNITY_HEATMAP_PATH="/heatmap-tiles/{z}/{x}/{y}.png")
 
     assert 'COMMUNITY_HEATMAP_PATH: "/heatmap-tiles/{z}/{x}/{y}.png"' in out
 
 
 @pytest.mark.parametrize("path", ["https://tiles.example.com/{z}/{x}/{y}.png", "//evil.example/{z}", '/a"};alert(1)//'])
 def test_start_drops_a_community_heatmap_path_that_is_not_a_clean_local_path(tmp_path: Path, path: str) -> None:
-    out = _start_with_frontend(tmp_path, COMMUNITY_HEATMAP_PATH=path)
+    out, _ = _start_with_frontend(tmp_path, COMMUNITY_HEATMAP_PATH=path)
 
     assert "COMMUNITY_HEATMAP_PATH" not in out
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        ("https://tiles.example.com", "https://tiles.example.com"),
+        (
+            "https://*.tiles.example.com,wss://*.realtime.example.com:8443",
+            "https://*.tiles.example.com wss://*.realtime.example.com:8443",
+        ),
+        (
+            " http://[::1]:8090\t, ,\tws://localhost:9000, wss://stream.example.com/events/v1,",
+            "http://[::1]:8090 ws://localhost:9000 wss://stream.example.com/events/v1",
+        ),
+    ],
+)
+def test_start_appends_connect_sources_to_the_meta_csp(tmp_path: Path, sources: str, expected: str) -> None:
+    out, err = _start_with_frontend(tmp_path, CSP_ADDITIONAL_CONNECT_SRC=sources)
+
+    assert "CSP_ADDITIONAL_CONNECT_SRC" not in err
+    meta = out.split('<meta http-equiv="Content-Security-Policy"', 1)[1]
+    assert "connect-src 'self' https://velotrace.example.com wss://velotrace.example.com " in meta
+    assert f' {expected}">' in meta
+
+
+def test_start_rewrites_the_meta_csp_for_an_ipv6_host(tmp_path: Path) -> None:
+    out, _ = _start_with_frontend(
+        tmp_path,
+        VELOTRACE_HOST="https://[2001:db8::1]:8443",
+        CSP_ADDITIONAL_CONNECT_SRC="https://auth.example.com",
+    )
+
+    meta = out.split('<meta http-equiv="Content-Security-Policy"', 1)[1]
+    assert "connect-src 'self' https://[2001:db8::1]:8443 wss://[2001:db8::1]:8443 " in meta
+    assert ' https://auth.example.com">' in meta
+
+
+def test_start_warns_and_skips_invalid_connect_sources_without_dropping_neighbours(tmp_path: Path) -> None:
+    invalid = [
+        "*",
+        "https://*",
+        "https://*.com",
+        "https://sub.*.example.com",
+        "https://*.tiles.example.com:65536",
+        "wss://*.realtime.example.com:0",
+        "https://bad.example; script-src 'unsafe-inline'",
+        'https://bad.example/"><script>',
+        "http://bad.example/path with spaces",
+        "ws://bad.example/path\nhttps://other.example",
+        "https://bad.example/\\path",
+        "https://bad.example/a&b",
+        "https://bad.example/a|b",
+        "https://bad.example:65536",
+        "http://bad.example:0",
+        "https://[bad]",
+        "https://-",
+        "https://user@bad.example",
+        "https:",
+        "ftp://bad.example",
+    ]
+    sources = ",".join(["https://first.example", *invalid, "https://last.example"])
+    out, err = _start_with_frontend(tmp_path, CSP_ADDITIONAL_CONNECT_SRC=sources)
+
+    assert err.count("CSP_ADDITIONAL_CONNECT_SRC") == len(invalid)
+    meta = out.split('<meta http-equiv="Content-Security-Policy"', 1)[1]
+    assert ' https://first.example https://last.example">' in meta
+    assert "bad.example" not in meta
+    assert "<script>" not in meta

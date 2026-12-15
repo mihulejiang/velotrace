@@ -50,7 +50,7 @@ async function onDownload(): Promise<void> {
   isDownloading.value = true
   try {
     const { blob, filename } = await downloadActivityFile(props.activity.id)
-    downloadBlob(blob, filename ?? `activity-${props.activity.id}.gpx`)
+    await downloadBlob(blob, filename ?? `activity-${props.activity.id}.gpx`)
   } catch (error) {
     toasts.error(
       isProblem(error, 'not-found')

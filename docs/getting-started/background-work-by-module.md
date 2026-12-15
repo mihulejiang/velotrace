@@ -1,6 +1,6 @@
 # Background work and failure handling
 
-VeloTrace does some work after a request has returned: map thumbnails, reverse geocoding, notifications, emails, imports and provider syncs. This page explains how that work is delivered, what happens when it fails or is dropped, and how each module behaves on a single process versus a distributed deployment.
+VeloTrace does some work after a request has returned: map thumbnails, reverse geocoding, emails, imports and provider syncs. This page explains how that work is delivered, what happens when it fails or is dropped, and how each module behaves on a single process versus a distributed deployment.
 
 For the settings that choose the mode, see [Scaling and background jobs](scaling-and-background-jobs.md). For how to write a subscriber, see [Events and subscribers](../developer-guide/events-and-subscribers.md).
 
@@ -163,10 +163,7 @@ Workers do not run the scheduler, the relay or the reaper, so with `JOBS_RUN_IN_
 | A bounded local pool for a command is full (uploads, imports, syncs, Garmin Connect and Strava links, profile import and export, gear and account deletion, bulk edit) | The request is refused **before** anything is staged, with `503` and a message to try again shortly | The client retries | `503 Too many <name> jobs in progress; try again shortly` |
 | The pool fills between accepting the request and starting the job | The job is closed as failed instead of left pending | The user retries | Logged, and the job shows failed |
 | A durable job fails every attempt | Dead-lettered, and the user-visible state is closed | A net for derived work, or the user retries | Row in `jasil_processing_jobs` with status `dead_letter` |
-| Redis is down while a realtime hint is sent | The hint is lost | The client refetches (every minute, on reconnect, when the menu opens) | WARNING `Dropped a realtime hint for key ...: publish failed` |
-| A notification's handler is dropped | The notification is not created, and not recreated later | None: notifications have no net | WARNING for the dropped subscriber |
-
-Notifications are the one derived item without a repair, on purpose: the activity or follow row is the source of truth and the notification is a transient signal.
+| Redis is down while a realtime hint is sent | The hint is lost | The client polls active jobs and refetches data on reconnect | WARNING `Dropped a realtime hint for key ...: publish failed` |
 
 ## Scheduled jobs
 
@@ -193,7 +190,7 @@ Recurring jobs are declared by each module and run by the scheduler of the API p
 | Remove user photos no user names | 24 h | yes | Cleanup |
 | Remove gear and gear component deletion records past their retention | 24 h each | yes | Retention |
 | Remove health record deletion records past their retention | 24 h | yes | Retention |
-| Purge read notifications past retention | 24 h | yes | Retention |
+| Backfill missing power bests | 24 h | yes | Recompute missing bests for activities with power data |
 | Authentication clean-ups (reset and sign-up tokens, OAuth states, sessions, rotated tokens) | 1 to 60 min | yes | Delete what has expired; an email change's rows stay 7 days, for its "this wasn't me" link |
 | Delete unverified sign-ups whose verification link expired | 60 min | yes | Deletes the account row; each one is audited as `users.user.purge` |
 | Revoke identity provider tokens of ended sessions | 15 min | yes | Net for identity provider token revocation |
@@ -243,12 +240,7 @@ Each section says what triggers the work, what happens locally and when distribu
 
 ### Notifications
 
-| | |
-| --- | --- |
-| Triggers | `activity.created`, follower requested, accepted and removed |
-| Local | Created on the subscriber pool. A hint then goes to the browser in the same process |
-| Distributed | Durable job. The hint travels over the Redis channel to whichever replica holds your socket |
-| If dropped | The notification is not created and not recreated. The creation is idempotent, so a redelivered event does not duplicate it |
+The runtime no longer registers the [notifications module](../reference/notifications.md) for event delivery or scheduled cleanup. Garmin Connect and Strava still record certain integration changes directly and send [WebSocket hints](../integrate/realtime.md#messages) after commit. Account and sign-up emails have separate subscribers.
 
 ### Emails: sign-up and password reset
 
@@ -306,7 +298,7 @@ A change to the tile server publishes `server_settings.tile_settings_changed` in
 
 ### Followers and activities
 
-These modules publish events and subscribe to none. `activity.created`, `activity.updated` and `activity.deleted` and the follower events are consumed by the modules above.
+Activity events still trigger the work described above. The legacy followers module has no HTTP routes, and the runtime no longer subscribes to follow requests or changes.
 
 ### Realtime hints
 
@@ -328,10 +320,7 @@ Every durable job is one subscriber reacting to one event. The **subscriber id**
 | `activity_geocoding.reverse_geocode` | `activity.created` | Bus | Hourly location backfill | Net fills the gap |
 | `activity_file_storage.cleanup` | `activity.deleted` | Bus | Daily orphan sweep | Net fills the gap |
 | `activity_media.cleanup` | `activity.deleted` | Bus | Daily orphan sweep | Net fills the gap |
-| `activity.notify_created` | `activity.created` | Bus | Nothing, by design | Nothing |
-| `followers.notify_requested` | `follower.requested` | Bus | Nothing, by design | Nothing |
-| `followers.notify_accepted` | `follower.accepted` | Bus | Nothing, by design | Nothing |
-| `followers.clear_request_notification` | `follower.request_removed` | Bus | Nothing, by design | Nothing |
+| `activity_power_bests.compute` | `activity.created` | Bus | Daily power bests backfill | Net fills the gap |
 | `auth.send_sign_up_verification_email` | `auth.sign_up_verification_requested` | Bus | The user signs up again, or an administrator helps | Nothing |
 | `auth.send_admin_invitation_email` | `auth.admin_invitation_requested` | Bus | The administrator sets a password for the account | Nothing |
 | `auth.send_email_change_verification_email` | `auth.email_change_verification_requested` | Bus | The user resends the confirmation from Settings, or an administrator helps | Nothing |
@@ -339,34 +328,22 @@ Every durable job is one subscriber reacting to one event. The **subscriber id**
 | `auth.send_email_changed_email` | `auth.email_changed` | Bus | Nothing: the notice is a courtesy | Nothing |
 | `auth.send_email_change_address_taken_email` | `auth.email_change_address_taken` | Bus | Nothing: the notice is a courtesy | Nothing |
 | `auth.send_sign_up_approval_request_email` | `auth.sign_up_approval_requested` | Bus | Administrators also see the pending user | Nothing |
-| `auth.notify_admin_sign_up_approval` | `auth.sign_up_approval_requested` | Bus | Administrators also see the pending user | Nothing |
 | `auth.send_sign_up_approved_email` | `auth.sign_up_approved` | Bus | Nothing: the email is a courtesy | Nothing |
 | `auth.send_sign_up_existing_account_email` | `auth.sign_up_existing_account` | Bus | Nothing: the email is a courtesy | Nothing |
 | `auth.send_password_reset_email` | `auth.password_reset_requested` | Bus | The user requests another reset | Nothing |
 | `auth.revoke_idp_session_tokens` | `auth.sessions_revoked` | Bus | The 15-minute revocation sweep | Net fills the gap |
 | `auth.refresh_idp_tokens` | `auth.idp_token_refresh_requested` | Bus | Every session refresh queues it again | Nothing |
 | `websocket.close_sockets` | `auth.sessions_revoked` | Bus | Nothing: a socket ends at its 15-minute lifetime | Nothing |
-| `auth.notify_idp_linked` | `auth.idp_linked` | Bus | Nothing, by design | Nothing |
-| `auth.notify_account_security_changed` | `auth.account_security_changed` | Bus | Nothing, by design | Nothing |
 | `auth.send_account_security_changed_email` | `auth.account_security_changed` | Bus | Nothing: the change is stored and audited | Nothing |
 | `auth.send_idp_linked_email` | `auth.idp_linked` | Bus | Nothing: the change is stored and audited | Nothing |
-| `auth.notify_password_reset_completed` | `auth.password_reset_completed` | Bus | Nothing, by design | Nothing |
 | `auth.send_password_reset_completed_email` | `auth.password_reset_completed` | Bus | Nothing: the reset is stored and audited | Nothing |
-| `auth.notify_account_locked` | `auth.account_locked` | Bus | Nothing, by design | Nothing |
 | `auth.send_account_locked_email` | `auth.account_locked` | Bus | Nothing: the lock is audited | Nothing |
-| `auth.notify_mfa_locked` | `auth.mfa_locked` | Bus | Nothing, by design | Nothing |
 | `auth.send_mfa_locked_email` | `auth.mfa_locked` | Bus | Nothing: the lock is audited | Nothing |
-| `auth.notify_step_up_session_ended` | `auth.step_up_session_ended` | Bus | Nothing, by design | Nothing |
 | `auth.send_step_up_session_ended_email` | `auth.step_up_session_ended` | Bus | Nothing: the session end is audited | Nothing |
-| `auth.notify_step_up_locked` | `auth.step_up_locked` | Bus | Nothing, by design | Nothing |
 | `auth.send_step_up_locked_email` | `auth.step_up_locked` | Bus | Nothing: the lock is audited | Nothing |
-| `auth.notify_new_device_sign_in` | `auth.new_device_sign_in` | Bus | Nothing, by design | Nothing |
 | `auth.send_new_device_sign_in_email` | `auth.new_device_sign_in` | Bus | Nothing: the sign-in is audited | Nothing |
-| `auth.notify_backup_code_used` | `auth.backup_code_used` | Bus | Nothing, by design | Nothing |
 | `auth.send_backup_code_used_email` | `auth.backup_code_used` | Bus | Nothing: the use is audited | Nothing |
-| `auth.notify_refresh_reuse` | `auth.refresh_reuse_detected` | Bus | Nothing, by design | Nothing |
 | `auth.send_refresh_reuse_email` | `auth.refresh_reuse_detected` | Bus | Nothing: the reuse is audited | Nothing |
-| `users.notify_admin_user_promoted` | `users.admin_promoted` | Bus | Nothing, by design | Nothing |
 | `users.send_admin_promoted_email` | `users.admin_promoted` | Bus | Nothing: the promotion is stored and audited | Nothing |
 | `users.profile_import_requested` | `users.profile_import_requested` | Bus, then the profile transfer pool | The user starts again | Import state closed as failed |
 | `users.profile_export_requested` | `users.profile_export_requested` | Bus, then the profile transfer pool | The user starts again | Export state closed as failed |
@@ -382,7 +359,7 @@ Every durable job is one subscriber reacting to one event. The **subscriber id**
 Three things follow from the table:
 
 - A handler that **has a repair job** is derived work. Losing one costs time, not data.
-- A handler that **repairs nothing** is either a command the user can repeat or a transient signal such as a notification. Each of these says why in its module's `subscriber_registry.py`, and a test fails if a durable subscriber declares neither a repair job nor a reason.
+- A handler that **repairs nothing** is either a command the user can repeat or a transient signal such as a session closure over the WebSocket. Each of these says why in its module's `subscriber_registry.py`, and a test fails if a durable subscriber declares neither a repair job nor a reason.
 - The ingestion, provider sync, gear deletion, bulk edit and account deletion commands have **no bus subscriber**. Without durable jobs the service hands them to its own bounded pool instead, which is why a full pool answers the request with `503`.
 
 The realtime hint to the browser is not a job. It is delivered over the WebSocket and, with several processes, over a Redis channel; see [Realtime updates](../integrate/realtime.md#local-and-distributed-deployments).

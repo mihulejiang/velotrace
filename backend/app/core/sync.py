@@ -10,7 +10,7 @@ here, in ``(stamp, id)`` order.
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import ColumnElement, DateTime, ForeignKey, delete, func, insert, select, tuple_
@@ -22,6 +22,21 @@ TOMBSTONE_RETENTION = timedelta(days=90)
 
 #: A position in a ``(stamp, id)`` keyset walk: the stamp and id of the last row a page returned.
 type Position = tuple[datetime, uuid.UUID]
+
+
+def current_database_time(db: Session) -> datetime:
+    """Read the UTC instant from the same clock that stamps changes and deletions.
+
+    Args:
+        db: Database session for the sync page.
+
+    Returns:
+        Database time in UTC, or the current UTC time if the session supplied no datetime.
+    """
+    stamp = db.scalar(select(func.now()))
+    if isinstance(stamp, datetime):
+        return stamp.replace(tzinfo=UTC) if stamp.tzinfo is None else stamp.astimezone(UTC)
+    return datetime.now(UTC)
 
 
 class UpdatedAtMixin:

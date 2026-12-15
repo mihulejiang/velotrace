@@ -127,7 +127,7 @@ class TestAdminUserPromotedType:
 
 
 class TestBackupCodeUsedSubscriber:
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch(f"{_SUBSCRIBERS}.core_database")
     @patch(f"{_SUBSCRIBERS}.notifications_service")
     def test_notifies_the_owner_with_the_codes_left(self, mock_notif, _db, mock_ws):
@@ -163,7 +163,7 @@ class TestBackupCodeUsedSubscriber:
 
 
 class TestRefreshTokenReuseSubscriber:
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch(f"{_SUBSCRIBERS}.core_database")
     @patch(f"{_SUBSCRIBERS}.notifications_service")
     def test_notifies_the_owner(self, mock_notif, _db, mock_ws):
@@ -199,7 +199,7 @@ class TestRefreshTokenReuseSubscriber:
 
 
 class TestAdminPromotedSubscriber:
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch(f"{_SUBSCRIBERS}.core_database")
     @patch(f"{_SUBSCRIBERS}.notifications_service")
     def test_notifies_only_the_admin_the_event_names(self, mock_notif, _db, mock_ws):
@@ -214,7 +214,7 @@ class TestAdminPromotedSubscriber:
         mock_ws.push_to_user.assert_called_once()
         assert mock_ws.push_to_user.call_args.args[0] == _ID_8
 
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch(f"{_SUBSCRIBERS}.core_database")
     @patch(f"{_SUBSCRIBERS}.notifications_service")
     def test_drops_the_event_when_the_promoted_user_is_gone(self, mock_notif, _db, mock_ws):

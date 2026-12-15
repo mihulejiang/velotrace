@@ -81,8 +81,8 @@ registry.register(
 )
 ```
 
-A subscriber with nothing a user waits on (a thumbnail, a notification) needs neither: its
-reconciliation net repairs what was lost.
+A subscriber with nothing a user waits on (such as thumbnail generation) needs neither.
+Its reconciliation net repairs what was lost.
 
 ## Register it
 

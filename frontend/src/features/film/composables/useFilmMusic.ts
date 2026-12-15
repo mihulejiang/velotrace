@@ -1,4 +1,16 @@
-import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  triggerRef,
+  watch,
+  type Ref,
+} from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import { useToasts } from '@/composables/useToasts'
 
 import {
   detectBeats,
@@ -27,13 +39,16 @@ export function useFilmMusic(
 ) {
   const fileName = ref<string | null>(null)
   const decoding = ref(false)
-  const error = ref(false)
+  const decodeFailed = ref(false)
+  const mixFailed = ref(false)
+  const error = computed(() => decodeFailed.value || mixFailed.value)
   const source = shallowRef<AudioBuffer | null>(null)
   const grid = shallowRef<BeatGrid | null>(null)
   const mixed = shallowRef<AudioBuffer | null>(null)
   let ctx: AudioContext | null = null
   let node: AudioBufferSourceNode | null = null
   let mixToken = 0
+  let pendingMix: Promise<void>
 
   const trackDurationS = computed(() => source.value?.duration ?? 0)
   const beats = computed(() =>
@@ -48,14 +63,15 @@ export function useFilmMusic(
   async function load(file: File): Promise<void> {
     stop()
     decoding.value = true
-    error.value = false
+    decodeFailed.value = false
+    mixFailed.value = false
     try {
       const buffer = await audioContext().decodeAudioData(await file.arrayBuffer())
       source.value = buffer
       grid.value = detectBeats(toMono(buffer), buffer.sampleRate)
       fileName.value = file.name
     } catch {
-      error.value = true
+      decodeFailed.value = true
     } finally {
       decoding.value = false
     }
@@ -63,16 +79,21 @@ export function useFilmMusic(
 
   function clear(): void {
     stop()
+    decodeFailed.value = false
+    mixFailed.value = false
+    mixToken += 1
+    mixed.value = null
+    // A failed first selection leaves source null. Rebuild any clip audio in that case too.
+    if (!source.value && clipSounds.value.length) triggerRef(source)
     source.value = null
     grid.value = null
     fileName.value = null
   }
 
-  watch(
-    [source, durationS, offsetS, volume, clipSounds],
-    async () => {
-      const token = ++mixToken
-      const buffer = source.value
+  async function remix(): Promise<void> {
+    const token = ++mixToken
+    const buffer = source.value
+    try {
       const result = await mixSoundtrack(
         buffer
           ? { buffer, offsetS: offsetS.value, durationS: durationS.value, volume: volume.value }
@@ -80,10 +101,35 @@ export function useFilmMusic(
         clipSounds.value,
         durationS.value,
       )
-      if (token === mixToken) mixed.value = result
+      if (token === mixToken) {
+        mixed.value = result
+        mixFailed.value = false
+      }
+    } catch {
+      if (token === mixToken) {
+        mixed.value = null
+        mixFailed.value = true
+      }
+    }
+  }
+
+  watch(
+    [source, durationS, offsetS, volume, clipSounds],
+    () => {
+      pendingMix = remix()
     },
     { immediate: true },
   )
+
+  /** Waits for queued edits and any newer mix started while rendering. */
+  async function ensureMixed(): Promise<void> {
+    await nextTick()
+    let current: Promise<void>
+    do {
+      current = pendingMix
+      await current
+    } while (current !== pendingMix)
+  }
 
   /** Plays the soundtrack from film time `t`. */
   function playFrom(t: number): void {
@@ -109,6 +155,7 @@ export function useFilmMusic(
   }
 
   onBeforeUnmount(() => {
+    mixToken += 1
     stop()
     void ctx?.close()
   })
@@ -122,8 +169,33 @@ export function useFilmMusic(
     mixed,
     trackDurationS,
     load,
+    ensureMixed,
     clear,
     playFrom,
     stop,
+  }
+}
+
+/**
+ * Reports late audio failures in the editor and once per blocked export.
+ *
+ * @param music - The editor's soundtrack.
+ * @param exporting - Whether an export is in progress.
+ * @returns A check that waits for the soundtrack before encoding.
+ */
+export function useFilmMusicExport(
+  music: ReturnType<typeof useFilmMusic>,
+  exporting: Ref<boolean>,
+) {
+  const { t } = useI18n()
+  const toasts = useToasts()
+  const reportFailure = () => toasts.error(t('film.music.decodeFailed'))
+  watch(music.error, (failed) => {
+    if (failed && !exporting.value) reportFailure()
+  })
+  return async (): Promise<boolean> => {
+    await music.ensureMixed()
+    if (music.error.value) reportFailure()
+    return !music.error.value
   }
 }

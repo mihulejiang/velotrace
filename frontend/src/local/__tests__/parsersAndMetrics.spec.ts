@@ -5,6 +5,7 @@ import {
   calculateAvgAndMax,
   calculateNormalizedPower,
   computeDailyTrainingLoads,
+  computeDistanceFromWaypoints,
   computeEddingtonScore,
   computePowerBests,
   downsampleSeries,
@@ -32,6 +33,7 @@ function buildTestFitBinary(options: {
     distanceM: number
     records: Array<{
       offsetSec: number
+      eventBefore?: [event: number, eventType: number]
       lat?: number
       lon?: number
       ele?: number
@@ -151,6 +153,18 @@ function buildTestFitBinary(options: {
   for (const s of options.sessions) {
     s.records.forEach((r, idx) => {
       const fitTs = s.startUnix + r.offsetSec - FIT_EPOCH_UNIX_SECONDS
+      if (r.eventBefore) {
+        // event (global 21) on local 7
+        writeDef(7, 21, [
+          [253, 4, 0x86],
+          [0, 1, 0x00],
+          [1, 1, 0x00],
+        ])
+        pushU8(7)
+        pushU32(fitTs)
+        pushU8(r.eventBefore[0])
+        pushU8(r.eventBefore[1])
+      }
       if (options.compressedRecords && idx > 0) {
         pushU8(0x80 | (2 << 5) | (fitTs & 0x1f))
       } else {
@@ -219,7 +233,212 @@ function buildTestFitBinary(options: {
   return out
 }
 
+type TimedPoint = [time: string, lat: number, lon: number]
+
+function gpxTrack(points: TimedPoint[]) {
+  const body = points
+    .map(
+      ([time, lat, lon]) =>
+        `<trkpt lat="${lat}" lon="${lon}"><time>${time}</time><extensions><hr>150</hr></extensions></trkpt>`,
+    )
+    .join('')
+  return new TextEncoder().encode(`<gpx><trk><trkseg>${body}</trkseg></trk></gpx>`)
+}
+
+function tcxActivity(points: TimedPoint[], lapStart = '', id = '') {
+  const body = points
+    .map(
+      ([time, lat, lon]) =>
+        `<Trackpoint><Time>${time}</Time><Position><LatitudeDegrees>${lat}</LatitudeDegrees><LongitudeDegrees>${lon}</LongitudeDegrees></Position><HeartRateBpm><Value>150</Value></HeartRateBpm></Trackpoint>`,
+    )
+    .join('')
+  const activityId = id ? `<Id>${id}</Id>` : ''
+  return `<Activity Sport="Biking">${activityId}<Lap StartTime="${lapStart}"><Track>${body}</Track></Lap></Activity>`
+}
+
+function tcxFile(...activities: string[]) {
+  return new TextEncoder().encode(
+    `<TrainingCenterDatabase><Activities>${activities.join('')}</Activities></TrainingCenterDatabase>`,
+  )
+}
+
+describe('activity time and GPS integrity', () => {
+  it.each([
+    ['+05:30', 'UTC+05:30', '2026-08-14T19:00:00Z'],
+    ['+0800', 'UTC+08:00', '2026-08-14T16:30:00Z'],
+    ['-0400', 'UTC-04:00', '2026-08-15T04:30:00Z'],
+    ['Z', 'Asia/Tokyo', '2026-08-15T00:30:00Z'],
+    ['+00:00', 'Asia/Tokyo', '2026-08-15T00:30:00Z'],
+    ['-00:00', 'Asia/Tokyo', '2026-08-15T00:30:00Z'],
+    ['', 'Asia/Tokyo', '2026-08-15T00:30:00Z'],
+  ] as const)(
+    'uses the first valid GPX timestamp with suffix "%s"',
+    async (suffix, timezone, start) => {
+      const [ride] = await parseGpxBytes(
+        gpxTrack([
+          ['bad+02:00', 31, 121],
+          [`2026-08-15T00:30:00${suffix}`, 31, 121],
+          [new Date(Date.parse(start) + 1000).toISOString(), 31.0001, 121],
+        ]),
+        { defaultTimezone: 'Asia/Tokyo' },
+      )
+      expect(ride!.activity).toMatchObject({
+        timezone,
+        start_time: start,
+        local_date: '2026-08-15',
+      })
+    },
+  )
+
+  it('uses the first explicit non-zero TCX offset, including later trackpoints and lap-only recordings', async () => {
+    const rides = await parseTcxBytes(
+      tcxFile(
+        tcxActivity([
+          ['bad+01:00', 31, 121],
+          ['2026-08-15T23:30:00-0400', 31, 121],
+        ]),
+        tcxActivity([['2026-08-15T00:30:00+05:30', 31, 121]]),
+        tcxActivity([
+          ['2026-08-15T23:30:00Z', 31, 121],
+          ['2026-08-16T03:30:01+04:00', 31.0001, 121],
+        ]),
+        tcxActivity([['2026-08-15T23:30:00Z', 31, 121]], '2026-08-15T23:30:00+00:00'),
+        tcxActivity([], '2026-08-15T00:30:00+08:00'),
+      ),
+      { defaultTimezone: 'Asia/Tokyo' },
+    )
+    expect(rides.map(({ activity }) => [activity.timezone, activity.local_date])).toEqual([
+      ['UTC-04:00', '2026-08-15'],
+      ['UTC+05:30', '2026-08-15'],
+      ['UTC+04:00', '2026-08-16'],
+      ['Asia/Tokyo', '2026-08-16'],
+      ['UTC+08:00', '2026-08-15'],
+    ])
+  })
+
+  it('preserves TCX Id or Lap offsets when the track is recorded in UTC', async () => {
+    const points: TimedPoint[] = [['2026-08-14T16:30:00Z', 31, 121]]
+    const lapStart = '2026-08-15T00:30:00+08:00'
+    const rides = await parseTcxBytes(
+      tcxFile(
+        tcxActivity(points, lapStart),
+        tcxActivity(points, lapStart, '2026-08-14T12:30:00-04:00'),
+      ),
+      { defaultTimezone: 'UTC' },
+    )
+    expect(rides.map(({ activity }) => [activity.timezone, activity.local_date])).toEqual([
+      ['UTC+08:00', '2026-08-15'],
+      ['UTC-04:00', '2026-08-14'],
+    ])
+  })
+
+  it.each(['GPX', 'TCX'])(
+    'removes invalid %s positions before speed, distance and lap calculations, retaining telemetry',
+    async (kind) => {
+      const points: TimedPoint[] = [
+        ['2026-08-15T00:30:00Z', 0, 0],
+        ['2026-08-15T00:30:01Z', 0, 121],
+        ['2026-08-15T00:30:02Z', -0.0000001, 0.0000001],
+        ['2026-08-15T00:30:03Z', 91, 121],
+        ['2026-08-15T00:30:04Z', 0, -181],
+        ['2026-08-15T00:30:05Z', Infinity, 121],
+        ['2026-08-15T00:30:06Z', 0, 121.0001],
+        ['2026-08-15T00:30:07Z', -91, 121],
+      ]
+      const [ride] =
+        kind === 'GPX'
+          ? await parseGpxBytes(gpxTrack(points))
+          : await parseTcxBytes(tcxFile(tcxActivity(points)))
+      expect(ride!.streams.lat_lon?.map((p) => [p.lat, p.lon])).toEqual([
+        [0, 121],
+        [0, 121.0001],
+      ])
+      expect(ride!.streams.heart_rate).toHaveLength(points.length)
+      expect(ride!.activity.distance).toBe(11)
+      expect(ride!.streams.speed?.every((p) => p.vel < 3)).toBe(true)
+      expect(ride!.streams.speed?.find((p) => p.time.endsWith('00:30:06'))?.vel).toBeCloseTo(
+        2.23,
+        1,
+      )
+      const lapLatitude = kind === 'TCX' ? null : 0
+      expect(ride!.laps[0]).toMatchObject({
+        start_position_lat: lapLatitude,
+        end_position_lat: lapLatitude,
+      })
+    },
+  )
+
+  it.each([
+    { seconds: [10, 8], duration: 0 },
+    { seconds: [10, 12, 11, 13, 13, 9], duration: 3 },
+  ])('clamps GPX clock rollback for $seconds', async ({ seconds, duration }) => {
+    const start = Date.parse('2026-08-15T00:30:00Z')
+    const [ride] = await parseGpxBytes(
+      gpxTrack(
+        seconds.map((s, i) => [new Date(start + s * 1000).toISOString(), 31 + i * 0.0001, 121]),
+      ),
+    )
+    expect(ride!.activity).toMatchObject({
+      total_elapsed_time: duration,
+      total_timer_time: duration,
+      end_time: `2026-08-15T00:30:${10 + duration}Z`,
+    })
+    expect(ride!.laps[0]!.total_elapsed_time).toBeGreaterThanOrEqual(0)
+  })
+
+  it.each([1, 4, 8, 9])(
+    'splits FIT timer event %i and skips invalid fixes across the pause',
+    async (eventType) => {
+      const bytes = buildTestFitBinary({
+        sessions: [
+          {
+            sport: 2,
+            subSport: 0,
+            startUnix: Date.parse('2026-08-15T00:30:00Z') / 1000,
+            durationSec: 7,
+            distanceM: 0,
+            records: [
+              { offsetSec: 0, lat: 31, lon: 121 },
+              { offsetSec: 1, lat: 31.0001, lon: 121, eventBefore: [3, eventType] },
+              { offsetSec: 2, eventBefore: [0, eventType] },
+              { offsetSec: 3, lat: 0, lon: 0, hr: 144, eventBefore: [0, 0] },
+              { offsetSec: 4, lat: 91, lon: 121 },
+              { offsetSec: 5, lat: 50, lon: -1 },
+              { offsetSec: 6, lat: 50.0001, lon: -1 },
+            ],
+          },
+        ],
+      })
+      const [ride] = await parseFitBytes(bytes)
+      expect(ride!.streams.lat_lon?.map((p) => Boolean(p.segment_start))).toEqual([
+        false,
+        false,
+        true,
+        false,
+      ])
+      expect(ride!.activity.distance).toBe(22)
+      expect(ride!.streams.speed?.map((p) => Math.round(p.vel))).toEqual([0, 11, 0, 11])
+      expect(ride!.activity.average_hr).toBe(144)
+    },
+  )
+})
+
 describe('FIT, GPX, and TCX parsers + metrics consistency', () => {
+  it('sums distances only within continuous GPS segments', () => {
+    const first = [
+      { lat: 31, lon: 121 },
+      { lat: 31.0001, lon: 121 },
+    ]
+    const second = [
+      { lat: 50, lon: -1, segment_start: true },
+      { lat: 50.0001, lon: -1 },
+    ]
+    expect(computeDistanceFromWaypoints([...first, ...second])).toBeCloseTo(
+      computeDistanceFromWaypoints(first) + computeDistanceFromWaypoints(second),
+      6,
+    )
+  })
+
   it('decodes FIT with power, HR dropouts, big-endian, compressed timestamps, and VeloRealm identity', async () => {
     const startUnix = Math.floor(Date.parse('2026-12-01T08:00:00Z') / 1000)
     const records = Array.from({ length: 60 }, (_, i) => ({

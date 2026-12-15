@@ -8,6 +8,7 @@ import SummaryHero from '@/features/summary/components/SummaryHero.vue'
 import SummaryPeriodStats from '@/features/summary/components/SummaryPeriodStats.vue'
 import SummaryRideHighlights from '@/features/summary/components/SummaryRideHighlights.vue'
 import SummaryTrendPanel from '@/features/summary/components/SummaryTrendPanel.vue'
+import { localStartMinute, rideStamp } from '@/features/summary/utils/dashboard'
 import { activityUuid, makeActivitySummary } from './fixtures/activity'
 
 const { chartCreated } = vi.hoisted(() => ({ chartCreated: vi.fn<(config: unknown) => void>() }))
@@ -54,6 +55,25 @@ afterEach(() => {
 })
 
 describe('summary dashboard', () => {
+  it('shows fixed-offset ride stamps and the start dial across New Year', () => {
+    const east = makeActivitySummary({ startTime: '2026-12-31T19:00:00Z', timezone: 'UTC+05:30' })
+    const west = makeActivitySummary({
+      id: activityUuid(2),
+      startTime: '2027-01-01T02:00:00Z',
+      timezone: 'UTC-03:30',
+    })
+    expect(localStartMinute(east.startTime, east.timezone)).toBe(30)
+    expect(localStartMinute(west.startTime, west.timezone)).toBe(22 * 60 + 30)
+    expect(rideStamp(east.startTime, east.timezone)).toBe('01/01 00:30')
+    expect(rideStamp(west.startTime, west.timezone)).toBe('12/31 22:30')
+    const highlights = mount(SummaryRideHighlights, {
+      props: { activities: [east, west], units: 'metric' },
+      global,
+    })
+    expect(highlights.text()).toContain('01/01 00:30')
+    expect(highlights.text()).toContain(i18n.global.t('summary.dash.clock.title'))
+  })
+
   it('distinguishes missing duration from zero speed in the selected bucket', async () => {
     const view = mount(SummaryFocusPanel, {
       global,

@@ -55,6 +55,8 @@ _REJECTION_CODES: tuple[tuple[type[Exception], profile_constants.ImportFailure],
     (profile_exceptions.JSONParseError, _Failure.INVALID_FILE),
     (profile_exceptions.SchemaValidationError, _Failure.INVALID_FILE),
     (core_exceptions.InvalidInputError, _Failure.INVALID_FILE),
+    (core_exceptions.UnsupportedMediaTypeError, _Failure.INVALID_FILE),
+    (core_exceptions.PayloadTooLargeError, _Failure.TOO_LARGE),
     (ValidationError, _Failure.INVALID_FILE),
 )
 
@@ -86,7 +88,7 @@ def request_import(
     storage: platform_providers.StorageProvider,
     db: Session,
 ) -> profile_schema.ProfileImportStatus:
-    """Validate an upload, stage it and queue its import.
+    """Check the ZIP headers, stage the upload and queue full validation and import.
 
     The claim and the pool are checked before the body is read, so a request that will be refused never
     pays for receiving up to 500 MB. The archive goes to disk and from there into storage in chunks, so

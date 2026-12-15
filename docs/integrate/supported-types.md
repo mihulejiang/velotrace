@@ -176,14 +176,17 @@ Every enumerated value is a string. The API refuses the number the database stor
 
 | Field | Values |
 | ----- | ------ |
-| `visibility` of an activity, the `visibility` of the bulk edit and `default_activity_visibility` of the profile | `public`, `followers`, `private` |
+| Activity and bulk edit `visibility`, profile `default_activity_visibility` | `private`, `public`, `followers` (legacy value, see [Sharing and privacy](../features/sharing-and-privacy.md#followers)) |
 | `media_type` of an activity photo | `photo` |
-| `type` of a notification | `new_activity`, `duplicate_activity`, `new_follower_request`, `new_follower_request_accepted`, `garmin_token_expired`, `strava_token_expired`, `strava_data_deleted`, `idp_linked`, `account_security_changed`, `new_device_sign_in`, `admin_new_sign_up_approval_request`, `admin_user_promoted` |
 | `bristol_type` of a bowel movement | `type_1` to `type_7` |
 | `stage_type` of a sleep stage | `deep`, `light`, `rem`, `awake` |
 | `period` of `GET /users/{user_id}/activities/stats` | `week`, `month` |
 | `period` of `GET /activities/summaries` | `week`, `month`, `year`, `lifetime` |
 | `stream_type` of an activity stream | `heart_rate`, `power`, `cadence`, `elevation`, `speed`, `pace`, `map`, `temperature` |
+
+New accounts start with `default_activity_visibility` set to `private`. Activities from uploads, bulk imports and provider syncs inherit the user's current default. Activities synced through the Strava API remain visible only to their owner, regardless of that setting.
+
+`POST /profile/import` preserves each activity's saved `visibility` and `hide_*` flags from the archive. Omitting `visibility` in a single-activity edit or bulk edit leaves each activity's visibility unchanged.
 
 `is_strava_linked` and `is_garminconnect_linked` of the signed-in user are booleans.
 

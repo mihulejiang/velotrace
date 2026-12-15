@@ -19,7 +19,6 @@ import core.logger as core_logger
 import core.sync_runner as core_sync_runner
 import modules.activities.activity.schema as activity_schema
 import modules.activities.activity_ingestion.background as activity_ingestion_background
-import modules.activities.activity_ingestion.constants as activity_ingestion_constants
 import modules.activities.activity_ingestion.contracts as activity_ingestion_contracts
 import modules.activities.activity_ingestion.crud as activity_ingestion_crud
 import modules.activities.activity_ingestion.provider_entry_service as activity_ingestion_provider_entry_service
@@ -207,17 +206,7 @@ def delete_bulk_import_errors(user_id: uuid.UUID, storage: platform_providers.St
         user_id: The user whose failed bulk-import files to remove.
         storage: The platform storage provider.
     """
-    try:
-        storage.delete_prefix(
-            activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA,
-            activity_ingestion_constants.bulk_import_error_prefix(user_id),
-        )
-    except platform_providers.StorageBackendUnavailableError as err:
-        logger.warning(
-            "Could not delete a user's failed bulk-import files",
-            exc_info=err,
-            extra=core_logger.context(user_id=user_id),
-        )
+    activity_ingestion_service.delete_bulk_import_errors(user_id, storage)
 
 
 def read_job(

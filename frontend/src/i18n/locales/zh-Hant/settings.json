@@ -1255,6 +1255,7 @@
       "title": "您的資料",
       "subtitle": "匯出您的資料副本，或匯入先前的匯出",
       "note": "匯出不包含您的密碼或安全性設定，匯入將在您的帳戶中新增資料。",
+      "localNote": "還原備份會合併本機與備份中的騎行和事件，並更新您的個人資料、隱私設定、預設裝備、目標及相同日期的健康紀錄。",
       "export": "匯出資料",
       "import": "匯入資料",
       "invalidType": "請選擇 .zip 壓縮檔。",
@@ -1272,11 +1273,18 @@
         "queued": "正在等待匯出開始…",
         "running": "正在準備您的匯出…",
         "succeeded": "您的匯出檔案已可下載，將保留兩小時。",
+        "localReady": "您的匯出檔案已可下載。",
         "failed": "匯出未完成：{reason}"
       },
       "exportFailure": {
         "timed_out": "耗時過長，您可以再試一次。",
         "processing_failed": "發生問題，您可以再試一次。"
+      },
+      "confirmIncoming": {
+        "title": "還原此備份？",
+        "description": "還原「{name}」將更新您的個人資料、隱私設定、預設裝備、健康目標及相同日期的健康紀錄。",
+        "confirm": "還原備份",
+        "cancel": "取消"
       },
       "importQueued": "匯入已開始，您可以離開此頁面。",
       "importError": "無法匯入壓縮檔，請確認檔案後再試一次。",

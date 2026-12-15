@@ -9,8 +9,10 @@ import type { IdpStepUpResume } from '@/features/security/composables/useIdpStep
 import StepUpDialog from '@/features/security/components/StepUpDialog.vue'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToasts } from '@/composables/useToasts'
 import { isProblem } from '@/services/problems'
+import { isLocalMobileMode } from '@/services/runtime'
 import { downloadBlob } from '@/lib/download'
 import {
   isStepUpFailed,
@@ -18,10 +20,14 @@ import {
   useIdpReauthChallenge,
 } from '@/features/security/composables/useIdpStepUp'
 import { isTerminalJobState } from '@/services/jobStatus'
+import { profileImportMessage } from '@/features/profile/utils/importMessage'
 import {
+  stageIncomingProfileBackup,
+  takePendingProfileBackup,
   useDownloadProfileExportMutation,
   useExportProfileMutation,
   useImportProfileMutation,
+  usePendingProfileBackup,
   useProfileExportQuery,
   useProfileImportQuery,
 } from '@/features/profile/composables/useDataTransfer'
@@ -44,6 +50,7 @@ const exportJob = useProfileExportQuery()
 const downloadMutation = useDownloadProfileExportMutation()
 const importMutation = useImportProfileMutation()
 const importJob = useProfileImportQuery()
+const pendingBackup = usePendingProfileBackup()
 const handleIdpChallenge = useIdpReauthChallenge()
 
 const isStepUpOpen = ref(false)
@@ -64,6 +71,8 @@ const isExportActive = computed(
 )
 /** Whether a finished export is waiting to be downloaded. */
 const isExportReady = computed(() => exportStatus.value?.status === 'succeeded')
+const savingArchive = ref(false)
+const isDownloading = computed(() => downloadMutation.isPending.value || savingArchive.value)
 
 /** The one-line progress or outcome of the latest export. */
 const exportMessage = computed<string | null>(() => {
@@ -77,42 +86,42 @@ const exportMessage = computed<string | null>(() => {
     )
     return t('settings.profile.dataTransfer.exportStatus.failed', { reason })
   }
+  if (status.status === 'succeeded' && isLocalMobileMode()) {
+    return t('settings.profile.dataTransfer.exportStatus.localReady')
+  }
   return t(`settings.profile.dataTransfer.exportStatus.${status.status}`)
 })
 
 const importStatus = importJob
 /** Whether an import is queued or running, so a second one cannot start. */
 const isImportActive = computed(
-  () => importStatus.value !== null && !isTerminalJobState(importStatus.value.status),
+  () =>
+    importMutation.isPending.value ||
+    (importStatus.value !== null && !isTerminalJobState(importStatus.value.status)),
 )
 
-/** The one-line progress or outcome of the latest import. */
-const importMessage = computed<string | null>(() => {
-  const status = importStatus.value
-  if (!status) {
-    return null
-  }
-  if (status.status === 'failed') {
-    const reason = t(
-      `settings.profile.dataTransfer.failure.${status.error_code ?? 'processing_failed'}`,
-    )
-    return t('settings.profile.dataTransfer.status.failed', { reason })
-  }
-  return t(`settings.profile.dataTransfer.status.${status.status}`, {
-    activities: status.imported?.activities ?? 0,
-    count: status.imported?.activities ?? 0,
-    gears: status.imported?.gears ?? 0,
-  })
+const isIncomingOpen = computed({
+  get: () => pendingBackup.value !== null && !isImportActive.value,
+  set(open: boolean) {
+    if (!open) takePendingProfileBackup()
+  },
 })
+
+/** The one-line progress or outcome of the latest import. */
+const importMessage = computed(() =>
+  importStatus.value ? profileImportMessage(importStatus.value, t) : null,
+)
 
 const fileInput = ref<HTMLInputElement | null>(null)
 
 /** Queues an export of the user's data after step-up; the finished archive is downloaded from the card. */
 function handleExport(input: StepUpInput): void {
   exportMutation.mutate(input, {
-    onSuccess: () => {
+    onSuccess: (job) => {
       isStepUpOpen.value = false
-      toasts.success(t('settings.profile.dataTransfer.exportQueued'))
+      if (!isTerminalJobState(job.status)) {
+        toasts.success(t('settings.profile.dataTransfer.exportQueued'))
+      }
     },
     onError: (error) => {
       if (handleIdpChallenge(error)) {
@@ -134,13 +143,21 @@ function handleExport(input: StepUpInput): void {
 
 /** Downloads the finished export archive and saves it to disk. */
 function handleDownload(): void {
+  const onError = () => toasts.error(t('settings.profile.dataTransfer.downloadError'))
   downloadMutation.mutate(undefined, {
-    onSuccess: (blob) => {
+    onSuccess: async (blob) => {
       const stamp = new Date().toISOString().slice(0, 16).replace(':', '-')
-      downloadBlob(blob, `velotrace_user_${props.userId}_${stamp}.zip`)
-      toasts.success(t('settings.profile.dataTransfer.downloadSuccess'))
+      savingArchive.value = true
+      try {
+        await downloadBlob(blob, `velotrace_user_${props.userId}_${stamp}.zip`)
+        toasts.success(t('settings.profile.dataTransfer.downloadSuccess'))
+      } catch {
+        onError()
+      } finally {
+        savingArchive.value = false
+      }
     },
-    onError: () => toasts.error(t('settings.profile.dataTransfer.downloadError')),
+    onError,
   })
 }
 
@@ -150,7 +167,7 @@ function pickArchive(): void {
 }
 
 /**
- * Validates the chosen file is a ZIP archive and imports it. The input is
+ * Validates the ZIP and stages local restores for confirmation. The input is
  * always reset so re-selecting the same file fires `change` again.
  *
  * @param event - The file input change event.
@@ -170,8 +187,26 @@ function onArchiveChange(event: Event): void {
     toasts.error(t('settings.profile.dataTransfer.invalidType'))
     return
   }
+  if (isLocalMobileMode()) stageIncomingProfileBackup(file)
+  else importArchive(file, 'picker')
+}
+
+function confirmIncomingBackup(): void {
+  const file = takePendingProfileBackup()
+  if (file) importArchive(file, 'incoming')
+}
+
+function importArchive(file: File, source: 'picker' | 'incoming'): void {
   importMutation.mutate(file, {
-    onSuccess: () => toasts.success(t('settings.profile.dataTransfer.importQueued')),
+    onSuccess: (job) => {
+      if (!isTerminalJobState(job.status)) {
+        toasts.success(t('settings.profile.dataTransfer.importQueued'))
+      } else if (source === 'incoming') {
+        const message = profileImportMessage(job, t)
+        if (job.status === 'succeeded') toasts.success(message)
+        else toasts.error(message)
+      }
+    },
     onError: (error) =>
       toasts.error(
         isProblem(error, 'conflict')
@@ -215,28 +250,20 @@ function onArchiveChange(event: Event): void {
       <Button
         v-if="isExportReady"
         class="w-full sm:w-auto"
-        :disabled="downloadMutation.isPending.value"
+        :disabled="isDownloading"
         @click="handleDownload"
       >
-        <LoaderCircle
-          v-if="downloadMutation.isPending.value"
-          class="size-4 animate-spin"
-          aria-hidden="true"
-        />
+        <LoaderCircle v-if="isDownloading" class="size-4 animate-spin" aria-hidden="true" />
         <Download v-else class="size-4" aria-hidden="true" />
         {{ t('settings.profile.dataTransfer.download') }}
       </Button>
       <Button
         variant="outline"
         class="w-full sm:w-auto"
-        :disabled="importMutation.isPending.value || isImportActive"
+        :disabled="isImportActive"
         @click="pickArchive"
       >
-        <LoaderCircle
-          v-if="importMutation.isPending.value || isImportActive"
-          class="size-4 animate-spin"
-          aria-hidden="true"
-        />
+        <LoaderCircle v-if="isImportActive" class="size-4 animate-spin" aria-hidden="true" />
         <Upload v-else class="size-4" aria-hidden="true" />
         {{ t('settings.profile.dataTransfer.import') }}
       </Button>
@@ -250,7 +277,26 @@ function onArchiveChange(event: Event): void {
       {{ importMessage }}
     </p>
 
-    <p class="text-hint">{{ t('settings.profile.dataTransfer.note') }}</p>
+    <p class="text-hint">
+      {{
+        isLocalMobileMode()
+          ? t('settings.profile.dataTransfer.localNote')
+          : t('settings.profile.dataTransfer.note')
+      }}
+    </p>
+
+    <ConfirmDialog
+      v-if="pendingBackup"
+      v-model:open="isIncomingOpen"
+      :title="t('settings.profile.dataTransfer.confirmIncoming.title')"
+      :description="
+        t('settings.profile.dataTransfer.confirmIncoming.description', { name: pendingBackup.name })
+      "
+      :confirm-label="t('settings.profile.dataTransfer.confirmIncoming.confirm')"
+      :cancel-label="t('settings.profile.dataTransfer.confirmIncoming.cancel')"
+      :close-label="t('app.close')"
+      @confirm="confirmIncomingBackup"
+    />
 
     <StepUpDialog
       v-model:open="isStepUpOpen"

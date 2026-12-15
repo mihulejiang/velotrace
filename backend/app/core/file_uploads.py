@@ -7,7 +7,7 @@ All file uploads in the backend MUST go through this module:
 - :func:`validate_bytes_sync` / :func:`save_validated_bytes_sync` /
   :func:`validate_local_file_sync` — the same for bytes and files on disk.
 - :func:`extract_validated_zip_sync` — zip-slip-safe extraction.
-- :data:`file_validator` — single shared :class:`FileValidator` instance.
+- :func:`verify_zip_archive_sync` — full worker-side inspection of a staged ZIP.
 
 Every entry point blocks: the safeuploads synchronous validators refuse a
 thread that runs an event loop, so they are called from synchronous FastAPI
@@ -24,6 +24,7 @@ The unified pipeline gives every upload the same defenses:
 """
 
 import contextlib
+import copy
 import gzip
 import hashlib
 import io
@@ -31,22 +32,25 @@ import os
 import shutil
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
-from typing import BinaryIO
+from typing import Any, BinaryIO, override
 
 from fastapi import UploadFile
 from PIL import Image, ImageOps, UnidentifiedImageError
 from safeuploads import (
+    CompressionSecurityValidator,
     ErrorCode,
     FileSecurityConfig,
     FileValidator,
     SecurityLimits,
     SeekableFile,
     ValidationResult,
+    ZipContentInspector,
 )
 from safeuploads.exceptions import (
     CompressionSecurityError,
@@ -121,11 +125,14 @@ def _is_webp(data: bytes) -> bool:
     return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
 
 
-def _build_security_config(max_files_same_type: int = _MAX_FILES_SAME_TYPE) -> FileSecurityConfig:
+def _build_security_config(
+    max_files_same_type: int = _MAX_FILES_SAME_TYPE, *, verify_zip_decompression: bool = True
+) -> FileSecurityConfig:
     """Build a :class:`FileSecurityConfig` with the VeloTrace-specific limits.
 
     Args:
         max_files_same_type: Most entries of one extension an archive may hold.
+        verify_zip_decompression: Whether to verify all entries against their headers.
 
     Returns:
         Configured instance with VeloTrace-specific limits applied.
@@ -138,6 +145,7 @@ def _build_security_config(max_files_same_type: int = _MAX_FILES_SAME_TYPE) -> F
         max_gzip_size=_MAX_GZIP_BYTES,
         max_uncompressed_size=_MAX_UNCOMPRESSED_BYTES,
         max_number_files_same_type=max_files_same_type,
+        verify_zip_decompression=verify_zip_decompression,
         # Strava bulk exports store activities as ``.fit.gz`` entries inside the ZIP.
         allow_nested_archives=True,
         enable_audit_logging=True,
@@ -147,18 +155,47 @@ def _build_security_config(max_files_same_type: int = _MAX_FILES_SAME_TYPE) -> F
     return config
 
 
-#: Application-wide :class:`FileValidator`. Stateless w.r.t. uploads;
-#: safe to share. Do **not** instantiate ``FileValidator`` elsewhere.
-file_validator: FileValidator = FileValidator(config=_build_security_config())
+class _StagingCompressionValidator(CompressionSecurityValidator):
+    """Check declared sizes and ratios without inflating streamed ZIP entries."""
 
-#: Validator for a profile export archive, which may hold far more files of one type than a bulk import.
-_profile_archive_validator: FileValidator = FileValidator(
+    @override
+    def _check_layout(self, file_obj: SeekableFile, entries: list[zipfile.ZipInfo]) -> None:
+        # Bit 3 indicates a data descriptor. Locating it requires inflating the stream, so the
+        # worker verifies the layout of these archives together with the contents.
+        if not any(entry.flag_bits & 0x08 for entry in entries):
+            super()._check_layout(file_obj, entries)
+
+
+class _StagingZipInspector(ZipContentInspector):
+    """Apply the top-level directory, name and extension rules before queuing."""
+
+    @override
+    def inspect_nested_archives(self, file_obj: SeekableFile, **kwargs: object) -> None:
+        """Leave recursive inspection to the worker because it opens every outer entry."""
+        return None
+
+    @override
+    def _inspect_entry_content(self, entry: zipfile.ZipInfo, zip_file: zipfile.ZipFile) -> list[Any]:
+        """Defer even the per-entry content sample to the worker."""
+        return []
+
+
+def _staging_validator(max_files_same_type: int) -> FileValidator:
+    """Keep ZIP metadata checks. safeuploads also reads payloads outside its decompression pass."""
+    config = _build_security_config(max_files_same_type, verify_zip_decompression=False)
+    validator = FileValidator(config=config)
+    validator.compression_validator = _StagingCompressionValidator(config)
+    validator.zip_inspector = _StagingZipInspector(config)
+    return validator
+
+
+file_validator = FileValidator(config=_build_security_config())
+_staged_zip_validator = _staging_validator(_MAX_FILES_SAME_TYPE)
+_profile_archive_validator = _staging_validator(MAX_PROFILE_ARCHIVE_ENTRIES)
+_profile_archive_verifier = FileValidator(
     config=_build_security_config(max_files_same_type=MAX_PROFILE_ARCHIVE_ENTRIES)
 )
 
-#: Structured audit logger backing the ``safeuploads.audit`` Python
-#: logger. Records validation start/success/failure events with a
-#: per-request correlation ID.
 # ---------------------------------------------------------------------------
 # Upload kinds and per-kind dispatch
 # ---------------------------------------------------------------------------
@@ -169,6 +206,7 @@ class UploadKind(StrEnum):
 
     IMAGE = "image"
     ZIP = "zip"
+    STAGED_ZIP = "staged_zip"
     PROFILE_ARCHIVE = "profile_archive"
     ACTIVITY = "activity"
     GZIP = "gzip"
@@ -182,6 +220,8 @@ def _validator_for(
         return file_validator.validate_image_file_sync
     if kind is UploadKind.ZIP:
         return file_validator.validate_zip_file_sync
+    if kind is UploadKind.STAGED_ZIP:
+        return _staged_zip_validator.validate_zip_file_sync
     if kind is UploadKind.PROFILE_ARCHIVE:
         return _profile_archive_validator.validate_zip_file_sync
     if kind is UploadKind.ACTIVITY:
@@ -196,7 +236,7 @@ def max_bytes_for(kind: UploadKind) -> int:
     limits = file_validator.config.limits
     if kind is UploadKind.IMAGE:
         return limits.max_image_size
-    if kind is UploadKind.ZIP:
+    if kind in (UploadKind.ZIP, UploadKind.STAGED_ZIP):
         return limits.max_zip_size
     if kind is UploadKind.PROFILE_ARCHIVE:
         return _profile_archive_validator.config.limits.max_zip_size
@@ -294,6 +334,26 @@ def _validate_upload(file: UploadFile, *, kind: UploadKind) -> None:
         DomainError: As :func:`_validate_file`.
     """
     file.filename = _validate_file(file.file, file.filename or "", kind=kind)
+
+
+def verify_zip_archive_sync(zip_path: str | os.PathLike[str] | BinaryIO, *, profile_archive: bool = False) -> None:
+    """Verify a staged ZIP and all of its contents before a worker imports it.
+
+    Args:
+        zip_path: Local archive path or the open binary stream used by the profile importer.
+        profile_archive: Allow the larger number of files of one type in profile exports.
+
+    Raises:
+        DomainError: When the archive fails full validation.
+    """
+    validator = _profile_archive_verifier if profile_archive else file_validator
+    with (
+        open(zip_path, "rb") if isinstance(zip_path, str | os.PathLike) else contextlib.nullcontext(zip_path)
+    ) as archive:
+        try:
+            validator.validate_zip_file_sync(archive, "archive.zip")
+        except FileSecurityError as err:
+            raise _to_domain_error(err) from err
 
 
 def validate_local_file_sync(
@@ -1322,6 +1382,52 @@ def list_zip_members(zip_path: str | os.PathLike[str], *, max_entries: int | Non
     except zipfile.BadZipFile as err:
         raise core_exceptions.InvalidInputError("Invalid ZIP archive") from err
     return members
+
+
+def read_zip_member_bytes(
+    archive: zipfile.ZipFile, member_name: str, *, max_bytes: int = MAX_READ_MEMBER_BYTES
+) -> bytes:
+    """Read a manifest or sidecar with a cap on the actual decompressed bytes.
+
+    Args:
+        archive: The open ZIP archive.
+        member_name: The stored name of the member to read.
+        max_bytes: Maximum number of bytes to return.
+
+    Returns:
+        The complete member contents.
+
+    Raises:
+        KeyError: When the member is absent.
+        InvalidInputError: When the member is a directory or corrupted.
+        PayloadTooLargeError: When the declared or decompressed size exceeds the cap.
+    """
+    info = archive.getinfo(member_name)
+    if info.is_dir():
+        raise core_exceptions.InvalidInputError("Archive entry is a directory")
+    if info.file_size > max_bytes:
+        raise core_exceptions.PayloadTooLargeError("Archive entry exceeds the allowed size")
+
+    # ZipExtFile truncates at file_size before checking the CRC. Give a private copy enough room for
+    # the first over-limit chunk so an understated header cannot hide the actual decompressed size.
+    chunk_size = 64 * 1024
+    declared_size = info.file_size
+    info = copy.copy(info)
+    info.file_size = max_bytes + chunk_size + 1
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        with archive.open(info) as src:
+            while chunk := src.read(chunk_size):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise core_exceptions.PayloadTooLargeError("Archive entry exceeds the allowed size")
+                chunks.append(chunk)
+    except (zipfile.BadZipFile, zlib.error, EOFError) as err:
+        raise core_exceptions.InvalidInputError("Archive entry is corrupted") from err
+    if total != declared_size:
+        raise core_exceptions.InvalidInputError("Archive entry is corrupted")
+    return b"".join(chunks)
 
 
 def copy_zip_member(

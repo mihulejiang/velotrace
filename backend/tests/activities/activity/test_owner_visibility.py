@@ -46,21 +46,20 @@ def owner_state():
 def stubs():
     activity = activity_schema.ActivityRead(id=_ACTIVITY_ID, user_id=_OWNER, distance=0, name="Run", activity_type=1)
     with (
-        patch("modules.activities.activity.child_access_service.followers_integration") as followers,
+        patch("modules.followers.crud.list_accepted_followee_ids", return_value=[_OWNER]) as followees,
         patch("modules.activities.activity.child_access_service.server_settings_integration") as settings,
         patch("modules.activities.activity.service.server_settings_integration") as service_settings,
         patch("modules.activities.activity.child_access_service.activity_crud") as child_crud,
         patch("modules.activities.activity.service.activity_crud") as crud,
         patch.object(activity_service, "_with_thumbnail_urls", side_effect=lambda items: items),
     ):
-        followers.list_accepted_followee_ids.return_value = [_OWNER]
         settings.public_shareable_links_enabled.return_value = True
         service_settings.public_shareable_links_enabled.return_value = True
         for target in (child_crud, crud):
             target.get_viewable_activity_by_id_for_user.return_value = activity
             target.get_activity_by_id_from_user_id_or_has_visibility.return_value = activity
             target.get_activity_by_id_if_is_public.return_value = activity
-        yield SimpleNamespace(activity=activity, crud=crud, followers=followers)
+        yield SimpleNamespace(activity=activity, crud=crud, followees=followees)
 
 
 class TestSingleActivityRead:
@@ -127,10 +126,11 @@ class TestFollowingFeed:
 
         assert stubs.crud.get_following_feed_after.call_args.args[0] == []
 
-    def test_the_feed_queries_an_active_owner(self, owner_state, stubs):
+    def test_the_feed_ignores_an_accepted_follow_even_for_an_active_owner(self, owner_state, stubs):
         owner_state(active=True, pending_admin_approval=False)
         stubs.crud.get_following_feed_after.return_value = []
 
         activity_service.scroll_feed(_FOLLOWER, None, 25, MagicMock())
 
-        assert stubs.crud.get_following_feed_after.call_args.args[0] == [_OWNER]
+        stubs.followees.assert_not_called()
+        assert stubs.crud.get_following_feed_after.call_args.args[0] == []

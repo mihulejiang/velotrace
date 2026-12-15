@@ -59,11 +59,66 @@ class TestRegistry:
         with patch.object(core_instance_registry.requests, "get", **kwargs):
             assert core_instance_registry.read_instance("velocut") is None
 
-    def test_a_record_off_loopback_is_ignored_without_a_request(self, registry):
-        _write_velocut(url="http://example.com:8765")
+    @pytest.mark.parametrize("url", ["http://example.com:8765", "http://LOCALHOST:8765"])
+    def test_an_unapproved_host_is_ignored_without_a_request(self, registry, url):
+        _write_velocut(url=url)
         with patch.object(core_instance_registry.requests, "get") as get:
             assert core_instance_registry.read_instance("velocut") is None
         get.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("url", "http://127.0.0.1:8765@attacker.example"),
+            ("url", "http://127.0.0.1"),
+            ("url", "http://127.0.0.1:"),
+            ("url", "http://127.0.0.1:0"),
+            ("url", "http://127.0.0.1:65536"),
+            ("url", "http://127.0.0.1:bad"),
+            ("url", "http://127.0.0.1:8765/subpath"),
+            ("url", "https://127.0.0.1:8765"),
+            ("url", "http://127.0.0.1:8765?query"),
+            ("url", "http://127.0.0.1:8765#fragment"),
+            ("url", "http://127.0.0.1:8765 "),
+            ("url", "http://127.0.0.1:87\n65"),
+            ("url", None),
+            ("health_url", "http://localhost:8080:pw@evil.com/health"),
+            ("health_url", "http://127.0.0.1:8766/health"),
+            ("health_url", "http://localhost:8765/health"),
+            ("health_url", "http://127.0.0.1:8765"),
+            ("health_url", "http://127.0.0.1:8765//health"),
+            ("health_url", "http://127.0.0.1:8765/health?query"),
+            ("health_url", "http://127.0.0.1:8765/health#fragment"),
+            ("health_url", "http://127.0.0.1:8765/hea\x00lth"),
+            ("health_url", "http://127.0.0.1:8765/hea lth"),
+            ("health_url", []),
+        ],
+    )
+    def test_invalid_or_mismatched_addresses_are_never_probed(self, registry, field, value):
+        path = _write_velocut()
+        record = json.loads(path.read_text())
+        record[field] = value
+        path.write_text(json.dumps(record))
+
+        with patch.object(core_instance_registry.requests, "get", return_value=_Response({"app": "velocut"})) as get:
+            assert core_instance_registry.read_instance("velocut") is None
+            assert core_instance_registry.read_instance("velocut", check_health=False) is None
+        get.assert_not_called()
+
+    @pytest.mark.parametrize("origin", ["http://127.0.0.1:8765", "http://localhost:65535"])
+    def test_same_origin_health_path_with_normalized_base_url(self, registry, origin):
+        path = _write_velocut()
+        record = json.loads(path.read_text())
+        record.update(url=f"{origin}/", health_url=f"{origin}/health")
+        path.write_text(json.dumps(record))
+
+        with patch.object(core_instance_registry.requests, "get", return_value=_Response({"app": "velocut"})) as get:
+            instance = core_instance_registry.read_instance("velocut")
+        assert instance is not None
+        assert instance["url"] == origin
+        get.assert_called_once_with(
+            f"{origin}/health", timeout=core_instance_registry.HEALTH_TIMEOUT_SECONDS, allow_redirects=False
+        )
 
     def test_another_format_version_is_ignored(self, registry):
         path = _write_velocut()

@@ -1,4 +1,4 @@
-import { computed, watch } from 'vue'
+import { computed, shallowReactive, watch } from 'vue'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
 
 import type { ProfileExportStatus, ProfileImportStatus } from '@/features/profile/types'
@@ -15,6 +15,27 @@ import {
 } from '@/features/profile/services/dataTransfer'
 
 const POLL_MS = 3000
+
+// A native share can deliver several backups before the profile card mounts.
+const incomingBackups = shallowReactive<File[]>([])
+
+/** Keeps an OS-delivered archive in memory until the user reviews it. */
+export function stageIncomingProfileBackup(file: File): void {
+  incomingBackups.push(file)
+}
+
+/** Tracks the next archive awaiting confirmation, including on cold start. */
+export function usePendingProfileBackup() {
+  return computed(() => {
+    const file = incomingBackups[0]
+    return file ? { file, name: file.name } : null
+  })
+}
+
+/** Removes the reviewed backup on either confirmation or dismissal. */
+export function takePendingProfileBackup(): File | undefined {
+  return incomingBackups.shift()
+}
 
 /**
  * Finds a profile job of one kind and follows it to a terminal state. The latest job of the kind is
@@ -72,8 +93,8 @@ export function useDownloadProfileExportMutation() {
 }
 
 /**
- * Refreshes every domain an import can change: profile, activities, gear,
- * and the current-user shell. The import's own state is left alone,
+ * Refreshes the profile, activities, gear, goals, health and current-user shell.
+ * The import's own state is left alone,
  * so refreshing the profile cannot restart the polling that triggered it.
  *
  * @param client - The active query client.
@@ -83,7 +104,21 @@ function invalidateImportedData(client: ReturnType<typeof useQueryClient>): void
   void client.invalidateQueries({ queryKey: queryKeys.profile.defaultGear() })
   void client.invalidateQueries({ queryKey: queryKeys.gears.all() })
   void invalidateActivityData(client)
+  void client.invalidateQueries({ queryKey: queryKeys.users.all() })
+  void client.invalidateQueries({ queryKey: queryKeys.goals.all() })
+  void client.invalidateQueries({ queryKey: queryKeys.health.all() })
   void client.invalidateQueries({ queryKey: queryKeys.currentUser() })
+}
+
+/** Seeds the profile card and refreshes restored sections for completed local imports. */
+export function recordProfileImport(
+  client: ReturnType<typeof useQueryClient>,
+  job: ProfileImportStatus,
+) {
+  seedJob(client, job)
+  if (job.status === 'succeeded' || job.error_code === 'files_incomplete') {
+    invalidateImportedData(client)
+  }
 }
 
 /**
@@ -98,7 +133,7 @@ export function useImportProfileMutation() {
 
   return useMutation<ProfileImportStatus, Error, File>({
     mutationFn: (file) => importProfileData(file),
-    onSuccess: (job) => seedJob(client, job),
+    onSuccess: (job) => recordProfileImport(client, job),
     onError: (error) => refreshLatestJobOnConflict(client, 'profile_import', error),
   })
 }

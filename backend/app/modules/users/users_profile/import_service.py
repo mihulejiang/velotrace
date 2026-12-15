@@ -202,6 +202,7 @@ class ImportService:
         Raises:
             FileSizeError: If file exceeds size limit.
             FileFormatError: If ZIP format is invalid.
+            DomainError: If an entry fails full archive validation.
             FileSystemError: If file system error occurs.
             ImportAccountMismatchError: If the archive was exported from a different account.
             ImportArchiveFromOlderVersionError: If the archive was exported by a version that used integer ids.
@@ -227,13 +228,14 @@ class ImportService:
 
         committed = False
         try:
-            with zipfile.ZipFile(BytesIO(zip_data)) as zipf:
+            with BytesIO(zip_data) as stream, zipfile.ZipFile(stream) as zipf:
                 if len(zipf.infolist()) > self.performance_config.max_entries:
                     raise FileSizeError(
                         f"ZIP file has {len(zipf.infolist())} entries, more than the "
                         f"{self.performance_config.max_entries} allowed"
                     )
 
+                file_uploads.verify_zip_archive_sync(stream, profile_archive=True)
                 archive = profile_utils.ZipArchiveReader(
                     zipf,
                     max_json_bytes=self.performance_config.max_json_mb * 1024 * 1024,

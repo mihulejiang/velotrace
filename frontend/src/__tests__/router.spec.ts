@@ -16,7 +16,7 @@ const { fetchOnboardingStatus } = vi.hoisted(() => ({
 
 vi.mock('@/features/auth/services/onboarding', () => ({ fetchOnboardingStatus }))
 
-import { authGuard } from '@/router'
+import router, { authGuard } from '@/router'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { queryClient } from '@/plugins/vueQuery'
 import { queryKeys } from '@/services/queryKeys'
@@ -104,6 +104,46 @@ describe('authGuard', () => {
     const result = await authGuard(routeTo({ requiresAuth: true }))
 
     expect(result).toBe(true)
+  })
+
+  describe('server settings and OAuth routes', () => {
+    function checkRoute(name: string) {
+      const to = router.resolve({ name })
+      return authGuard({ ...to, name: to.name ?? undefined, matched: to.matched })
+    }
+
+    beforeEach(() => {
+      const auth = useAuthStore()
+      auth.isReady = true
+      auth.isAuthenticated = true
+    })
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+      window.env = undefined
+    })
+
+    it.each([
+      ['settings-security', 'settings-profile'],
+      ['settings-integrations', 'settings-profile'],
+      ['strava-callback', 'home'],
+    ])('redirects %s to %s on local mobile', async (name, destination) => {
+      vi.stubEnv('VITE_LOCAL_MOBILE', 'true')
+      expect(await checkRoute(name)).toEqual({ name: destination })
+      expect(await checkRoute(destination)).toBe(true)
+    })
+
+    it.each([
+      { platform: 'web', desktop: false, mobile: 'false' },
+      { platform: 'desktop', desktop: true, mobile: 'false' },
+      { platform: 'desktop with a local build', desktop: true, mobile: 'true' },
+    ])('keeps these routes available on $platform', async ({ desktop, mobile }) => {
+      vi.stubEnv('VITE_LOCAL_MOBILE', mobile)
+      if (desktop) window.env = { DESKTOP: '1' }
+      for (const name of ['settings-security', 'settings-integrations', 'strava-callback']) {
+        expect(await checkRoute(name)).toBe(true)
+      }
+    })
   })
 
   it('redirects authenticated users away from guest-only routes', async () => {

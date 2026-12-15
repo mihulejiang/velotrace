@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/vue-query'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -23,6 +24,7 @@ export function useLocale() {
   const { t, locale } = useI18n()
   const { config } = useAppConfig()
   const { isAuthenticated } = storeToRefs(useAuthStore())
+  const queryClient = useQueryClient()
   const savePreferredLanguage = useSavePreferredLanguage()
   const toasts = useToasts()
 
@@ -50,7 +52,8 @@ export function useLocale() {
     try {
       await loadLocaleMessages(next)
       setI18nLocale(next)
-      if (isAuthenticated.value && !isOnlineDemo()) await savePreferredLanguage(next)
+      if (isOnlineDemo()) await queryClient.invalidateQueries()
+      else if (isAuthenticated.value) await savePreferredLanguage(next)
     } catch (error) {
       toasts.error(isStaleWrite(error) ? t('app.staleError') : t('app.error.toast'))
     }

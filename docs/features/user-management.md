@@ -32,7 +32,7 @@ Some edits end the user's sessions, so a session issued under the old values can
 
 VeloTrace always keeps at least one active administrator. You cannot delete, deactivate or demote the only active administrator; make someone else an administrator first.
 
-Changing another user's access type or deactivating their account tells that user, by email and by a notification in the app (see [Security notifications](accounts-and-sign-in.md#security-notifications)). Making a user an administrator also tells every other active administrator, naming the user. Editing your own account sends neither.
+If mail is configured, changing another user's access type or deactivating their account sends them a [security email](accounts-and-sign-in.md#security-notifications). A promotion also emails every other active administrator, naming the user. Editing your own account sends neither notice.
 
 ## Your own account
 
@@ -40,7 +40,7 @@ The administrative actions that change how an account is secured, resetting the 
 
 ## Approving sign-ups
 
-When [admin approval](server-settings.md#registration) is required, a new user stays inactive and shows the **Pending approval** badge. Every administrator gets a [notification](notifications.md) (and an email, if mail is configured) when a user is waiting.
+When [admin approval](server-settings.md#registration) is required, a new user stays inactive and shows the **Pending approval** badge. If [email](server-settings.md#email) is configured, VeloTrace also emails administrators when a sign-up needs approval.
 
 Approve the user from their row or their detail page. VeloTrace activates the account and emails the user. When **Require email verification for new sign-ups** is on, you can approve only a user whose email is verified; a user who has not verified it yet stays pending. Rejecting a sign-up deletes the account and does not depend on email verification.
 
@@ -57,11 +57,11 @@ A password an administrator sets, whether with **Reset password** or when adding
 
 ## Requiring a password change
 
-**Require password change** makes the user choose a new password at their next password sign-in, without setting one for them: the current password stays valid until then, and the sign-in step is the one described under [password set by an administrator](#password-set-by-an-administrator). All of the user's sessions end, so they are signed out of every device, and they are notified by email and in the app. It asks for your own password and MFA code (or a fresh identity-provider sign-in if your account has no password). It is refused for an account that has no local password, and for your own account. Single sign-on does not use the password, so signing in through an identity provider is not affected.
+**Require password change** makes the user choose a new password at their next password sign-in, without setting one for them: the current password stays valid until then, and the sign-in step is the one described under [password set by an administrator](#password-set-by-an-administrator). All of the user's sessions end, so they are signed out of every device, and they get an email if mail is configured. It asks for your own password and MFA code (or a fresh identity-provider sign-in if your account has no password). It is refused for an account that has no local password, and for your own account. Single sign-on does not use the password, so signing in through an identity provider is not affected.
 
 ## Resetting MFA
 
-**Reset MFA** turns off two-factor authentication for a user who cannot use their authenticator or backup codes. It removes the user's MFA secret and backup codes, ends all of their sessions and notifies them by email and in the app. The button only shows for a user who has MFA on. The user can set up MFA again from **Settings → Security** after signing in. It asks for your own password and MFA code (or a fresh identity-provider sign-in if your account has no password), and is refused for your own account.
+**Reset MFA** turns off two-factor authentication for a user who cannot use their authenticator or backup codes. It removes the user's MFA secret and backup codes, ends all of their sessions and emails them if mail is configured. The button only shows for a user who has MFA on. The user can set up MFA again from **Settings → Security** after signing in. It asks for your own password and MFA code (or a fresh identity-provider sign-in if your account has no password), and is refused for your own account.
 
 ## Sessions and identity providers
 
@@ -69,11 +69,11 @@ A user's detail page shows their sessions, which you can revoke, and the identit
 
 ## API keys
 
-A user's detail page lists their [API keys](../integrate/api-keys.md), which you can revoke one at a time or all at once. Revoking asks for your own password and MFA code, as it cuts off the integrations that use the keys. A revoked key stops working at once, and the user gets an email and a notification that an administrator revoked keys of their account. You see the keys' names, prefixes, scopes and dates, never a key itself.
+A user's detail page lists their [API keys](../integrate/api-keys.md), which you can revoke one at a time or all at once. Revoking asks for your own password and MFA code, as it cuts off the integrations that use the keys. A revoked key stops working at once, and the user gets an email about the revocation if mail is configured. You see the keys' names, prefixes, scopes and dates, never a key itself.
 
 ## Deleting a user
 
-Deleting a user asks for your own password and MFA code (or a fresh identity-provider sign-in if your account has no password). It deletes the account and everything it owns: activities, their laps, streams, photos, thumbnails and stored source files, gear, health records, goals, notifications and the profile photo. The user is signed out and deactivated at once, and a background job erases their data, so a large account does not hold up the server; the request answers `202` with the deletion job, which `GET /jobs/{job_id}` reports on for any administrator. If the job fails, the account stays deactivated and signed out, and VeloTrace queues the deletion again every hour, up to five times. After that, delete the account again yourself. Reactivating the account cancels a deletion that has not finished. There is no grace period, and once the job finishes the data cannot be recovered, so ask users to [export their data](export-import.md) first if they want a copy. When the erasure starts, the job emails the account's owner at the address on the account, if the server has mail configured. It is an email only, with no in-app notification, since the account is erased; it is sent once, not again when VeloTrace queues the deletion again, and a failure to send it does not stop the deletion.
+Deleting a user asks for your own password and MFA code (or a fresh identity-provider sign-in if your account has no password). It deletes the account and everything it owns: activities, their laps, streams, photos, thumbnails and stored source files, gear, health records, goals, notifications and the profile photo. The user is signed out and deactivated at once, and a background job erases their data, so a large account does not hold up the server; the request answers `202` with the deletion job, which `GET /jobs/{job_id}` reports on for any administrator. If the job fails, the account stays deactivated and signed out, and VeloTrace queues the deletion again every hour, up to five times. After that, delete the account again yourself. Reactivating the account cancels a deletion that has not finished. There is no grace period, and once the job finishes the data cannot be recovered, so ask users to [export their data](export-import.md) first if they want a copy. When the erasure starts, the job emails the account's owner at the address on the account, if the server has mail configured. Requeuing deletion does not send another email. A mail failure does not stop deletion.
 
 ## For the person editing at the same time
 

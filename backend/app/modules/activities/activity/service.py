@@ -49,16 +49,12 @@ logger = core_logger.get_logger(__name__)
 def _followees_of(requester_user_id: uuid.UUID | None, db: Session) -> list[uuid.UUID]:
     """Resolve whose followers-only activities the requester may see.
 
-    The cross-domain half of the visibility rule, answered here so the queries
-    below receive a plain list of ids. Persistence asking the followers module a
-    question mid-``SELECT`` is a service decision in the wrong layer.
-
     Args:
         requester_user_id: The authenticated caller, or ``None`` when anonymous.
         db: Database session.
 
     Returns:
-        The requester's accepted-followee user ids whose accounts are visible, empty when anonymous.
+        An empty list, since legacy follows do not grant access.
     """
     if requester_user_id is None:
         return []
@@ -74,8 +70,7 @@ def sum_activities_in_timeframe(
 ) -> list[activity_contracts.ActivityTypeTotals]:
     """Add up a user's activities in ``[start, end]`` per activity type, scoped to the requester.
 
-    The owner is counted with all of their activities; any other requester with only the ones visible
-    to them (the query applies the visibility filter).
+    Totals exclude hidden activities for everyone. Other requesters only see activities visible to them.
 
     Args:
         user_id: The owner of the activities.
@@ -320,6 +315,7 @@ def user_profile_summary(
         end_date=month_end.date(),
         user_is_owner=user_id == requester_user_id,
         followee_ids=followee_ids,
+        exclude_hidden=True,
     )
     return activity_contracts.UserProfileActivitySummary(
         week_stats=week_stats(user_id, requester_user_id, db, anchor=anchor),
@@ -725,6 +721,20 @@ def get_public_activity(activity_id: uuid.UUID, db: Session) -> activity_schema.
     return _with_thumbnail_urls([_require_public_activity(activity_id, db)])[0]
 
 
+def normalize_visibility[T: (activity_contracts.ActivityCore, activity_schema.ActivityEdit)](activity: T) -> T:
+    """Treat the legacy followers setting as private on activity writes.
+
+    Args:
+        activity: A new activity or a partial edit.
+
+    Returns:
+        The input unchanged unless its visibility needs replacing. Omitted fields stay omitted.
+    """
+    if activity.visibility == activity_constants.ActivityVisibility.FOLLOWERS:
+        return activity.model_copy(update={"visibility": activity_constants.ActivityVisibility.PRIVATE})
+    return activity
+
+
 def _is_visibility_field(field: str) -> bool:
     """Return whether an activity field decides who can see the activity or a part of it.
 
@@ -800,6 +810,7 @@ def edit_activity(
         extra=core_logger.context(activity_id=activity_id, user_id=user_id),
     )
     gears_integration.require_owned_gears(user_id, [activity_attributes.gear_id], db)
+    activity_attributes = normalize_visibility(activity_attributes)
     # Only the fields the client actually sent; the CRUD applies the same set.
     changed_fields = [field for field in activity_attributes.model_dump(exclude_unset=True) if field != "id"]
     with core_etag.refuse_stale_write(
@@ -1000,17 +1011,18 @@ def owns_activity(activity_id: uuid.UUID, user_id: uuid.UUID, db: Session) -> bo
     return activity_crud.get_activity_by_id_from_user_id(activity_id, user_id, db) is not None
 
 
-def prune_activity_deletions(now: datetime, db: Session) -> int:
+def prune_activity_deletions(db: Session, *, now: datetime | None = None) -> int:
     """Remove the activity tombstones older than the retention, and commit.
 
     Args:
-        now: The current instant.
         db: Database session.
+        now: The current instant, defaulting to the database clock.
 
     Returns:
         How many tombstones were removed.
     """
-    removed = activity_crud.prune_activity_deletions(now - core_sync.TOMBSTONE_RETENTION, db)
+    resolved_now = core_sync.current_database_time(db) if now is None else now
+    removed = activity_crud.prune_activity_deletions(resolved_now - core_sync.TOMBSTONE_RETENTION, db)
     db.commit()
     if removed:
         logger.info("Pruned activity deletion tombstones", extra=core_logger.context(removed=removed))

@@ -79,6 +79,37 @@ it('returns to a disabled preset when a custom source is cleared', async () => {
   }
 })
 
+it('keeps a blocked tile address editable and applies the corrected source', async () => {
+  const policy = document.createElement('meta')
+  policy.httpEquiv = 'Content-Security-Policy'
+  policy.content = "connect-src 'self' https://*.openstreetmap.org"
+  document.head.append(policy)
+  const wrapper = mountLayers()
+  try {
+    await wrapper.get('button[aria-label="Layers"]').trigger('click')
+    await flushPromises()
+    const menu = new DOMWrapper(document.body).get('[data-slot="popover-content"]')
+    await menu.get('button[aria-expanded="false"]').trigger('click')
+    const blocked = 'https://tiles.example.org/{z}/{x}/{y}.png'
+    await menu.get('form input').setValue(blocked)
+    await menu.get('form').trigger('submit')
+    expect(wrapper.emitted('update:overlayUrl')).toBeUndefined()
+    expect(menu.get<HTMLInputElement>('form input').element.value).toBe(blocked)
+    expect(menu.get('form input').attributes('aria-invalid')).toBe('true')
+    expect(menu.get('[role="alert"]').text()).toContain('CSP_ADDITIONAL_CONNECT_SRC')
+
+    const allowed = 'https://tiles.openstreetmap.org/{z}/{x}/{y}.png'
+    await menu.get('form input').setValue(allowed)
+    expect(menu.find('[role="alert"]').exists()).toBe(false)
+    await menu.get('form').trigger('submit')
+    expect(wrapper.emitted('update:overlayUrl')).toEqual([[allowed]])
+    expect(menu.find('form').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+    policy.remove()
+  }
+})
+
 it('adds heatmap controls to the common layers menu and forwards each change', async () => {
   const wrapper = mountLayers()
   try {

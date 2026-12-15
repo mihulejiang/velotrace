@@ -6,7 +6,7 @@ If you run one container with the default compose file, you do not need to chang
 
 ## How background work flows
 
-Some work happens after a request returns: map thumbnails, reverse geocoding, retained source files, imports and notifications. Heart-rate zones are not stored; they are computed from your current max heart rate whenever an activity's streams are read. VeloTrace publishes an event when something happens (for example an activity is created), and independent subscribers react to it.
+Some work happens after a request returns: map thumbnails, reverse geocoding, retained source files, imports and email delivery. Heart-rate zones are not stored; they are computed from your current max heart rate whenever an activity's streams are read. VeloTrace publishes an event when something happens (for example an activity is created), and independent subscribers react to it.
 
 | Mode | Setting | Behaviour |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ Every derived-work subscriber also has a scheduled backfill, so a lost event is 
 
 How each module behaves, what is retried, what is dropped and what repairs it is in [Background work and failure handling](background-work-by-module.md). The [subscriber catalog](background-work-by-module.md#subscriber-catalog) lists every durable job by id, and [the same event, two deployments](background-work-by-module.md#the-same-event-two-deployments) walks one event through both modes.
 
-When an activity is stored, VeloTrace publishes an event such as `activity.created`. Subscribers (thumbnails, geocoding, notifications) react to it. Where the event goes depends on your settings.
+When an activity is stored, VeloTrace publishes an event such as `activity.created`. Subscribers generate thumbnails, look up locations and compute power bests. Where the event goes depends on your settings.
 
 ### Default: one process
 
@@ -30,7 +30,7 @@ flowchart LR
     API[API request] --> DB[(PostgreSQL)]
     API -- after commit --> BUS[In-process event bus]
     BUS --> POOL[Thread pool, 2 threads]
-    POOL --> W[Thumbnail, geocoding, notifications]
+    POOL --> W[Thumbnail, geocoding, power bests]
     W --> FS[(Local disk)]
     SCHED[Scheduled backfills] -. repair missed work .-> W
 ```
@@ -72,9 +72,9 @@ Replicas share no local state: rate limits, login lockout and pending MFA live i
 
 ### Live updates
 
-The browser keeps a WebSocket open to one API replica, and VeloTrace uses it only to say "something changed, refetch" (for example, a new notification). A process that notices the change, whether another replica or a dedicated worker, publishes that hint on a Redis channel that every replica listens to. The replica holding the user's socket passes it on; the others drop it.
+The browser keeps a WebSocket open to one API replica, and VeloTrace uses it only to say "something changed, refetch" (for example, a change in job status). A process that notices the change, whether another replica or a dedicated worker, publishes that hint on a Redis channel that every replica listens to. The replica holding the user's socket passes it on; the others drop it.
 
-With the default single process there is no Redis involved and the hint is delivered in the same process. A hint is never the record: it is best-effort and can be lost, for example while a replica reconnects to Redis. Notifications are always saved first, and the interface also refreshes them every minute, when the connection comes back and when the notifications panel opens, so a lost hint only delays an update.
+With the default single process, hints stay in that process and require no Redis. A hint can be lost, for example while a replica reconnects to Redis. The web app refreshes activities, goal results, gear and health data on reconnect. Clients should keep polling active jobs as described in [Realtime updates](../integrate/realtime.md#messages).
 
 The channel is called `velotrace:realtime` and is shared by the whole Redis server, so two deployments on one server need separate Redis instances.
 
@@ -180,7 +180,7 @@ Every replica must share the same database, Redis and bucket. Run one or more wo
 
 - When the event bus is Redis and `JOBS_ENABLED=false`, the API logs a warning at startup: delivery is best-effort, with no per-subscriber retry and no recovery of a crashed consumer's in-flight events. The scheduled backfills still repair the results; enable `JOBS_ENABLED` for retries you can see.
 - Without `JOBS_ENABLED`, a Strava or Garmin Connect sync runs on a small pool inside the API process and is lost if that process stops. Its claim in the shared state then blocks another sync of the same kind for that user until it expires (30 minutes). A Strava or Garmin Connect account link always runs on such a pool, because it holds a one-time code or the user's credentials that are never stored in a job; a link lost this way is simply started again once its claim expires.
-- A burst of events that fills the in-process subscriber pool (500 pending) drops the excess subscribers with a warning. Derived work such as thumbnails is repaired by its scheduled backfill; a notification is not, so enable `JOBS_ENABLED` when losing one is not acceptable.
+- A burst of events that fills the in-process subscriber pool (500 pending) drops the excess subscribers with a warning. Scheduled backfills repair missing thumbnails. Enable `JOBS_ENABLED` for retries of work without a backfill, such as email delivery.
 - With `JOBS_ENABLED=true` and `JOBS_RUN_IN_PROCESS_WORKER=false`, jobs accumulate unless a worker is running.
 - A worker killed mid-job is not noticed instantly: its job is requeued once the lease expires and the reaper (which runs every minute) sees it, so expect it to finish a few minutes late rather than be lost.
 - A single job is abandoned after 30 minutes of running, even while its worker is healthy; it is handed back to the reaper like a job whose worker died.

@@ -16,8 +16,6 @@ _USER_2 = uuid.UUID(int=2)
 _USER_3 = uuid.UUID(int=3)
 _USER_4 = uuid.UUID(int=4)
 _USER_7 = uuid.UUID(int=7)
-_USER_9 = uuid.UUID(int=9)
-_USER_10 = uuid.UUID(int=10)
 
 # A Thursday, so week bounds straddle a month boundary in neither direction.
 _TODAY = date(2026, 3, 12)
@@ -81,20 +79,9 @@ class TestSumActivitiesInTimeframe:
         from modules.activities.activity import service
 
         db = MagicMock()
-        with (
-            patch(
-                "modules.activities.activity.child_access_service.followers_integration.list_accepted_followee_ids",
-                return_value=[_USER_1],
-            ),
-            patch(
-                "modules.activities.activity.child_access_service.users_integration.list_public_profiles",
-                return_value={_USER_1: object()},
-            ),
-        ):
-            service.sum_activities_in_timeframe(_USER_1, "s", "e", _USER_2, db)
-        # Non-owner path: the service resolves the followees, the query filters on them.
+        service.sum_activities_in_timeframe(_USER_1, "s", "e", _USER_2, db)
         mock_crud.sum_user_activities_per_timeframe_by_type.assert_called_once_with(
-            _USER_1, "s", "e", db, user_is_owner=False, followee_ids=[_USER_1]
+            _USER_1, "s", "e", db, user_is_owner=False, followee_ids=[]
         )
 
 
@@ -131,12 +118,8 @@ class TestPeriodStats:
 
 
 class TestListUserActivitiesPaginated:
-    @patch(
-        "modules.activities.activity.child_access_service.followers_integration.list_accepted_followee_ids",
-        return_value=[],
-    )
     @patch("modules.activities.activity.service.activity_crud")
-    def test_owner_scoping(self, mock_crud, _mock_followers):
+    def test_owner_scoping(self, mock_crud):
         from modules.activities.activity import service
 
         service.list_user_activities_paginated(
@@ -146,22 +129,14 @@ class TestListUserActivitiesPaginated:
         assert kwargs["user_is_owner"] is True
         assert kwargs["activity_type"] == 2
 
-    @patch(
-        "modules.activities.activity.child_access_service.users_integration.list_public_profiles",
-        return_value={_USER_9: object()},
-    )
-    @patch(
-        "modules.activities.activity.child_access_service.followers_integration.list_accepted_followee_ids",
-        return_value=[_USER_9],
-    )
     @patch("modules.activities.activity.service.activity_crud")
-    def test_non_owner_scoping(self, mock_crud, _mock_followers, _mock_profiles):
+    def test_non_owner_scoping(self, mock_crud):
         from modules.activities.activity import service
 
         service.list_user_activities_paginated(_USER_1, _USER_2, MagicMock(), page_number=1, num_records=10)
         kwargs = mock_crud.get_user_activities_with_pagination.call_args.kwargs
         assert kwargs["user_is_owner"] is False
-        assert kwargs["followee_ids"] == [_USER_9]
+        assert kwargs["followee_ids"] == []
 
 
 class TestPeriodBounds:
@@ -493,26 +468,19 @@ class TestPageUserActivities:
 
 
 class TestScrollFeed:
-    def test_reads_only_the_callers_followees(self):
+    def test_legacy_follows_never_populate_the_feed(self):
         from modules.activities.activity.service import scroll_feed
 
         with (
-            patch(
-                "modules.activities.activity.child_access_service.followers_integration.list_accepted_followee_ids",
-                return_value=[_USER_9, _USER_10],
-            ) as followees,
-            patch(
-                "modules.activities.activity.child_access_service.users_integration.list_public_profiles",
-                side_effect=lambda ids, db: {i: object() for i in ids},
-            ),
+            patch("modules.followers.crud.list_accepted_followee_ids", return_value=[_USER_1]) as followees,
             patch(
                 "modules.activities.activity.service.activity_crud.get_following_feed_after", return_value=[]
             ) as feed,
         ):
             page = scroll_feed(_USER_7, None, 25, MagicMock())
 
-        followees.assert_called_once_with(_USER_7, ANY)
-        assert feed.call_args.args[0] == [_USER_9, _USER_10]
+        followees.assert_not_called()
+        assert feed.call_args.args[0] == []
         assert page.items == []
         assert page.next_cursor is None
 
@@ -533,7 +501,7 @@ class TestScrollOwnFeed:
             for i in (3, 2, 1)
         ]
         with (
-            patch("modules.activities.activity.child_access_service.followers_integration") as followers,
+            patch("modules.activities.activity.child_access_service.list_visible_followee_ids") as followees,
             patch("modules.activities.activity.service.activity_crud.get_following_feed_after") as following,
             patch("modules.activities.activity.service.activity_crud.get_own_feed_after", return_value=entries) as own,
             patch("modules.activities.activity.service.activities_contributor_registry") as registry,
@@ -547,7 +515,7 @@ class TestScrollOwnFeed:
         page = build.call_args.kwargs
 
         own.assert_called_once_with(_USER_7, None, 3, ANY)
-        followers.list_accepted_followee_ids.assert_not_called()
+        followees.assert_not_called()
         following.assert_not_called()
         assert [item.id for item in page["items"]] == [_IDS[3], _IDS[2]]
         assert all(isinstance(item, activity_schema.ActivitySummaryRead) for item in page["items"])

@@ -7,7 +7,7 @@ version-race guard, and charting a metric over an interval. A package passes the
 
 import uuid
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -298,16 +298,18 @@ def restore_archived_records[CreateT: BaseModel](
     return staged
 
 
-def prune_deletions(db: Session) -> int:
+def prune_deletions(db: Session, *, now: datetime | None = None) -> int:
     """Remove the deleted-record tombstones kept past their retention and commit.
 
     Args:
         db: Database session.
+        now: The current instant, defaulting to the database clock.
 
     Returns:
         How many were removed.
     """
-    removed = health_record_crud.prune_deletions(datetime.now(UTC) - core_sync.TOMBSTONE_RETENTION, db)
+    resolved_now = core_sync.current_database_time(db) if now is None else now
+    removed = health_record_crud.prune_deletions(resolved_now - core_sync.TOMBSTONE_RETENTION, db)
     db.commit()
     logger.info("Pruned deleted health record tombstones", extra=core_logger.context(count=removed))
     return removed

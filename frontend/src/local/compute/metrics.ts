@@ -272,6 +272,32 @@ export function toLocalDateTimeString(isoUtc: string, timezone: string): string 
   }
 }
 
+/** Returns a zone's UTC offset from its second-precision local clock at an instant. */
+export function wallClockOffsetMs(local: string, instantMs: number): number {
+  return Date.parse(local + 'Z') - Math.floor(instantMs / 1000) * 1000
+}
+
+/** Resolves an offset-less camera time to a verified instant during a ride, including DST folds. */
+export function resolveRideWallTime(
+  wallMs: number,
+  start: number,
+  end: number,
+  timezone: string,
+): string | null {
+  const margin = 30 * 3_600_000
+  if (wallMs < start - margin || wallMs > end + margin) return null
+  const wall = formatUtcSecond(wallMs)
+  // Wall times can run backwards during DST fall-back. Compare only verified UTC instants.
+  for (const utc of [start, end, (start + end) / 2]) {
+    const local = toLocalDateTimeString(new Date(utc).toISOString(), timezone)
+    const candidate = wallMs - wallClockOffsetMs(local, utc)
+    if (candidate < start || candidate > end) continue
+    const iso = new Date(candidate).toISOString()
+    if (toLocalDateTimeString(iso, timezone) === wall) return iso
+  }
+  return null
+}
+
 /**
  * Great-circle Haversine distance in metres between `(lon1, lat1)` and `(lon2, lat2)`.
  * Mirrors `heatmap_service._haversine_m`.
@@ -746,12 +772,13 @@ export function computeMovingTimeFromTimes(timesMs: readonly number[]): number {
 }
 
 export function computeDistanceFromWaypoints(
-  waypoints: ReadonlyArray<{ lat: number; lon: number }>,
+  waypoints: ReadonlyArray<{ lat: number; lon: number; segment_start?: boolean }>,
 ): number {
   let total = 0
   for (let i = 1; i < waypoints.length; i += 1) {
     const prev = waypoints[i - 1]!
     const cur = waypoints[i]!
+    if (cur.segment_start) continue
     total += geodesicDistanceMeters(prev.lat, prev.lon, cur.lat, cur.lon)
   }
   return total
@@ -833,6 +860,7 @@ export function computeDailyTrainingLoads(
         form: Math.round(form * 10) / 10,
       })
     }
+    if (day === endDate) break
     day = addDaysIso(day, 1)
   }
   return days
@@ -1005,18 +1033,26 @@ export function analyzeExplorerTiles(tiles: ReadonlyArray<[number, number]>): {
   return { tiles: uniqueTiles, clusterTiles, square }
 }
 
+/** Reject missing GPS fixes, including devices' near-zero Null Island placeholders. */
+export function isValidGpsPoint(lat: number | null, lon: number | null): boolean {
+  return (
+    lat !== null &&
+    lon !== null &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lon) <= 180 &&
+    (Math.abs(lat) >= 1e-6 || Math.abs(lon) >= 1e-6)
+  )
+}
+
 /** Keep recorded positions in order at their original precision, including revisits. */
 export function gpsCoordinates(
   samples: readonly { lon: number; lat: number }[],
 ): [number, number][] {
   const points: [number, number][] = []
   for (const { lon, lat } of samples) {
-    if (
-      Number.isFinite(lon) &&
-      Number.isFinite(lat) &&
-      Math.abs(lon) <= 180 &&
-      Math.abs(lat) <= 90
-    ) {
+    if (isValidGpsPoint(lat, lon)) {
       points.push([lon, lat])
     }
   }
@@ -1079,6 +1115,20 @@ export interface HrZoneBreakdownDto {
   zone_3: HrZoneDto
   zone_4: HrZoneDto
   zone_5: HrZoneDto
+}
+
+/** Resolve the stored maximum or 220 minus completed years in the rider's timezone. */
+export function resolveMaxHeartRate(
+  maxHr: number | null,
+  birthdate: string | null,
+  timezone: string | null,
+): number | null {
+  if (maxHr) return maxHr
+  if (!birthdate) return null
+  const today = toLocalDateString(new Date().toISOString(), timezone || 'UTC')
+  const years = Number(today.slice(0, 4)) - Number(birthdate.slice(0, 4))
+  const age = today.slice(5) < birthdate.slice(5) ? years - 1 : years
+  return 220 - age
 }
 
 /** Computes 5-zone heart rate breakdown matching `activity_streams/hr_zones.py`. */
@@ -1162,7 +1212,7 @@ export function downsampleSeries(
 }
 
 /** Python's `round`: halves go to the even neighbour, so both engines agree on every mean. */
-function roundHalfEven(value: number): number {
+export function roundHalfEven(value: number): number {
   const floor = Math.floor(value)
   const diff = value - floor
   if (diff > 0.5) return floor + 1

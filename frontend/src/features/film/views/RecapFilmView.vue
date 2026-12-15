@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Music,
   Pause,
   Play,
   RotateCcw,
@@ -44,8 +43,10 @@ import {
   useHeatmapQuery,
 } from '@/features/heatmap/composables/useHeatmapQuery'
 
+import FilmMusicPicker from '../components/FilmMusicPicker.vue'
 import VelocutSendDialog from '../components/VelocutSendDialog.vue'
-import { useFilmMusic } from '../composables/useFilmMusic'
+import { useExportedFilm } from '../composables/useExportedFilm'
+import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import type { FilmCamera } from '../utils/filmCamera'
 import { exportFilm, FilmExportError } from '../utils/filmExport'
 import { formatFilmDistance, formatFilmElevation, type FilmUnitKey } from '../utils/filmHud'
@@ -570,27 +571,18 @@ const music = useFilmMusic(
   musicOffset,
   musicVolume,
 )
-const musicInput = ref<HTMLInputElement | null>(null)
-async function onMusicFile(event: Event): Promise<void> {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  pause()
-  await music.load(file)
-  if (music.error.value) toasts.error(t('film.music.error'))
-  ;(event.target as HTMLInputElement).value = ''
-}
 
 // --- Export ---
 const exporting = ref(false)
+const prepareMusic = useFilmMusicExport(music, exporting)
 const exportProgress = ref(0)
-/** The last exported recap film, kept so it can also be sent to VeloCut. */
-const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
 let exportAbort: AbortController | null = null
 
 // --- VeloCut bridge ---
 const velocutUrl = useVelocutUrl()
 const velocutInstalled = useVelocutInstalled()
 const canUseVelocut = computed(() => Boolean(velocutUrl.value || velocutInstalled.value))
+const { exportedFilm, clearExportedFilm, downloadFilm } = useExportedFilm(canUseVelocut)
 const launchingVelocut = ref(false)
 const velocutSendOpen = ref(false)
 
@@ -627,9 +619,7 @@ watch(
     basemap,
     () => music.mixed.value,
   ],
-  () => {
-    exportedFilm.value = null
-  },
+  clearExportedFilm,
 )
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
@@ -671,10 +661,11 @@ async function startExport(): Promise<void> {
   exporting.value = true
   exportProgress.value = 0
   exportAbort = new AbortController()
-  await document.fonts.ready
   const map = recapMap
   const { width, height } = size.value
   try {
+    await document.fonts.ready
+    if (!(await prepareMusic()) || exportAbort.signal.aborted) return
     const result = await exportFilm({
       width,
       height,
@@ -693,15 +684,9 @@ async function startExport(): Promise<void> {
         return complete
       },
     })
-    const url = URL.createObjectURL(result.blob)
-    const link = document.createElement('a')
-    link.href = url
     const period = mode.value === 'year' ? String(year.value) : `${fromDate.value}_${toDate.value}`
     const filename = `velotrace-${mode.value === 'trip' ? 'trip' : 'recap'}-${period}-${aspect.value}-${durationS.value}s.mp4`
-    exportedFilm.value = { blob: result.blob, filename }
-    link.download = filename
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 5000)
+    await downloadFilm(result.blob, filename, exportAbort.signal)
     if (result.incompleteFrames > 0)
       toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
     else toasts.success(t('film.export.done'))
@@ -797,7 +782,7 @@ const chip = (active: boolean) =>
           <X class="size-4" />
           {{ t('film.export.cancel') }}
         </Button>
-        <Button :disabled="!mapReady || exporting" @click="startExport">
+        <Button :disabled="!mapReady || exporting || music.decoding.value" @click="startExport">
           <Download class="size-4" />
           {{
             exporting
@@ -1051,31 +1036,9 @@ const chip = (active: boolean) =>
             </button>
           </div>
         </div>
-        <div class="flex flex-col gap-2">
-          <Label>{{ t('film.music.label') }}</Label>
-          <div class="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              :disabled="exporting || music.decoding.value"
-              @click="musicInput?.click()"
-            >
-              <Music class="size-4" />
-              {{ music.fileName.value ? t('film.music.change') : t('film.music.pick') }}
-            </Button>
-            <span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{{
-              music.fileName.value
-            }}</span>
-          </div>
+        <FilmMusicPicker :music="music" :exporting="exporting" @before-load="pause">
           <p class="text-hint">{{ t('film.music.hint') }}</p>
-          <input
-            ref="musicInput"
-            type="file"
-            accept="audio/*"
-            class="hidden"
-            @change="onMusicFile"
-          />
-        </div>
+        </FilmMusicPicker>
       </Card>
     </div>
     <VelocutSendDialog

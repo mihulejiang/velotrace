@@ -1,6 +1,5 @@
 """API route that reports what changed in the caller's records, served under ``/sync``."""
 
-from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Security
@@ -33,14 +32,15 @@ def read_sync(
 ) -> sync_schema.SyncPage:
     """Report what changed in the caller's records since a cursor, oldest first, deletions included.
 
-    Without a cursor the walk starts from the beginning and reports every record. Send the `next_cursor` back as
-    `cursor`: while `has_more` is true, ask again at once; once it is false, keep the cursor for the next sync.
-    A change carries the record as its owner reads it; a deletion carries `record: null`. `types` limits the walk
-    to some record types (repeat the parameter); without it, every type the caller's scopes can read is walked:
-    `activities:read` for activities, `health:read` for health records, `health-targets:read` for the targets and
-    `gears:read` for gear and components. A type asked for without its scope is `403`. A cursor older than
-    90 days is `410` with `urn:velotrace:error:sync-expired`: discard the local copy and sync from the start.
-    Changes appear about two minutes after they happen.
+    Without a cursor the walk starts from the beginning. Send `next_cursor` as `cursor` while `has_more` is true.
+    Once it is false, keep the cursor for the next sync. Changes appear about two minutes after they happen.
+    A change carries the record as its owner reads it. A deletion carries `record: null`.
+
+    Repeat `types` to select record types. Omit it to continue the cursor's selection or start with all readable types.
+    Missing a scope for a selected or inherited type returns `403`. Activities require `activities:read`, health
+    records `health:read`, targets `health-targets:read` and gear and components `gears:read`.
+    Changing users or widening the selection returns `400`. A cursor older than 90 days or of an expired format
+    returns `410` with `urn:velotrace:error:sync-expired`. Discard the local copy and start over in that case.
     """
     return sync_service.sync(
         token_user_id,
@@ -49,5 +49,5 @@ def read_sync(
         cursor=cursor,
         types=types,
         num_records=num_records or _DEFAULT_NUM_RECORDS,
-        now=datetime.now(UTC),
+        require_scopes=auth_dependencies.require_scopes,
     )

@@ -11,7 +11,6 @@ import {
   HeartPulse,
   Mountain,
   MountainSnow,
-  Music,
   Pause,
   Play,
   Send,
@@ -62,14 +61,21 @@ import { useFootprintPhotosQuery } from '@/features/heatmap/composables/useHeatm
 import { themeColor } from '@/lib/themeColor'
 import { formatHmsDuration } from '@/features/activities/utils/format'
 import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
-import { formatZonedDateTime, rideLocalDay, rideStartMs } from '@/utils/datetime'
+import {
+  createZonedDateTimeFormatter,
+  formatZonedDateTime,
+  rideLocalDay,
+  rideStartMs,
+} from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
+import FilmMusicPicker from '../components/FilmMusicPicker.vue'
 import FilmTimeline from '../components/FilmTimeline.vue'
 import VelocutImportDialog from '../components/VelocutImportDialog.vue'
 import VelocutSendDialog from '../components/VelocutSendDialog.vue'
+import { useExportedFilm } from '../composables/useExportedFilm'
 import { useFilmClips } from '../composables/useFilmClips'
-import { useFilmMusic } from '../composables/useFilmMusic'
+import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import { useRoutePlaces } from '@/features/activities/composables/useRoutePlaces'
 import { buildFilmFrames, frameAtTime, type FilmCamera, type FilmFrame } from '../utils/filmCamera'
 import { hookSuggestions, titleSuggestions, type CopySuggestion } from '../utils/filmCopy'
@@ -343,13 +349,13 @@ function toggleClip(id: string): void {
 function clipClock(startMs: number | null): string {
   if (startMs === null) return '–'
   try {
-    return new Intl.DateTimeFormat(locale.value, {
+    return createZonedDateTimeFormatter(locale.value, {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
       timeZone: activity.value?.timezone ?? undefined,
-    }).format(new Date(startMs))
+    }).format(startMs)
   } catch {
     return '–'
   }
@@ -373,15 +379,6 @@ const music = useFilmMusic(
   computed(() => edits.value.musicVolume),
   clips.sounds,
 )
-const musicInput = ref<HTMLInputElement | null>(null)
-async function onMusicFile(event: Event): Promise<void> {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  pause()
-  await music.load(file)
-  if (music.error.value) toasts.error(t('film.music.error'))
-  ;(event.target as HTMLInputElement).value = ''
-}
 
 const script = computed<FilmScript | null>(() =>
   canShowRoute.value
@@ -498,12 +495,13 @@ const copyFacts = computed(() => {
   const gain =
     vis.elevation && a.elevationGain !== null ? formatFilmElevation(a.elevationGain, fmt) : null
   const summit = events.value.find((e) => e.kind === 'summit')
-  const startParts = clockFormatter.value?.formatToParts(new Date(rideStart.value ?? 0))
+  const startParts = clockFormatter.value?.formatToParts(rideStart.value ?? 0)
   const hour =
     startParts && rideStart.value !== null
       ? Number(startParts.find((p) => p.type === 'hour')?.value)
       : NaN
-  const month = a.startTime ? Number(a.startTime.slice(5, 7)) : NaN
+  const month =
+    rideStart.value !== null ? Number(rideLocalDay(a.startTime, a.timezone).slice(5, 7)) : NaN
   const places = routePlaces.places.value
   return {
     distance: `${dist.value} ${dist.unit}`,
@@ -564,10 +562,10 @@ const clockFormatter = computed(() => {
   const a = activity.value
   if (!a || !canViewField(a, 'hideStartTime', currentUserId.value)) return null
   try {
-    return new Intl.DateTimeFormat(locale.value, {
+    return createZonedDateTimeFormatter(locale.value, {
       hour: '2-digit',
       minute: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
       timeZone: a.timezone ?? undefined,
     })
   } catch {
@@ -597,7 +595,7 @@ const content = computed<FilmHudContent | null>(() => {
     clockAt: (timeS) => {
       const start = rideStart.value
       const f = clockFormatter.value
-      return start !== null && timeS !== null && f ? f.format(new Date(start + timeS * 1000)) : null
+      return start !== null && timeS !== null && f ? f.format(start + timeS * 1000) : null
     },
     attribution: getBasemapPreset(basemap.value).attribution.replace(/&copy;/g, '©'),
     brand: config.value.branding.appName,
@@ -795,17 +793,15 @@ watch(script, () => {
 
 // --- Export ---
 const exporting = ref(false)
+const prepareMusic = useFilmMusicExport(music, exporting)
 const exportProgress = ref(0)
-/** The last exported film, kept so it can also be sent to VeloCut. */
-const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
+const { exportedFilm, clearExportedFilm, downloadFilm } = useExportedFilm(canUseVelocut)
 let exportAbort: AbortController | null = null
 
 // Any edit invalidates the previously exported MP4 so a stale file is never sent to VeloCut.
 watch(
   [edits, basemap, colorMode, () => clips.sources.value, () => music.mixed.value],
-  () => {
-    exportedFilm.value = null
-  },
+  clearExportedFilm,
   { deep: true },
 )
 
@@ -858,10 +854,11 @@ async function startExport(): Promise<void> {
   exporting.value = true
   exportProgress.value = 0
   exportAbort = new AbortController()
-  await document.fonts.ready
   const map = filmMap
   const { width, height } = size.value
   try {
+    await document.fonts.ready
+    if (!(await prepareMusic()) || exportAbort.signal.aborted) return
     const result = await exportFilm({
       width,
       height,
@@ -880,16 +877,10 @@ async function startExport(): Promise<void> {
         drawOverlay(frame, ctx, clipCanvas ? { frame: clipCanvas, size: { width, height } } : null)
         return complete
       },
-    })
-    const url = URL.createObjectURL(result.blob)
-    const link = document.createElement('a')
+    }).finally(() => clips.disposeExportFrames())
     const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
     const filename = `velotrace-${day}-${aspect.value}-${s.durationS}s${fps.value === 60 ? '-60fps' : ''}.mp4`
-    exportedFilm.value = { blob: result.blob, filename }
-    link.href = url
-    link.download = filename
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 5000)
+    await downloadFilm(result.blob, filename, exportAbort.signal)
     if (result.incompleteFrames > 0) {
       toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
     } else {
@@ -987,7 +978,7 @@ const chip = (active: boolean) =>
           <X class="size-4" />
           {{ t('film.export.cancel') }}
         </Button>
-        <Button :disabled="!mapReady || exporting" @click="startExport">
+        <Button :disabled="!mapReady || exporting || music.decoding.value" @click="startExport">
           <Download class="size-4" />
           {{
             exporting
@@ -1463,38 +1454,7 @@ const chip = (active: boolean) =>
           />
         </div>
 
-        <div class="flex flex-col gap-2">
-          <Label>{{ t('film.music.label') }}</Label>
-          <div class="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              :disabled="exporting || music.decoding.value"
-              @click="musicInput?.click()"
-            >
-              <Music class="size-4" />
-              {{
-                music.decoding.value
-                  ? t('film.music.decoding')
-                  : music.fileName.value
-                    ? t('film.music.change')
-                    : t('film.music.pick')
-              }}
-            </Button>
-            <span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{{
-              music.fileName.value
-            }}</span>
-            <Button
-              v-if="music.fileName.value"
-              variant="ghost"
-              size="icon"
-              :aria-label="t('film.music.remove')"
-              :disabled="exporting"
-              @click="music.clear()"
-            >
-              <X class="size-4" />
-            </Button>
-          </div>
+        <FilmMusicPicker :music="music" :exporting="exporting" @before-load="pause">
           <template v-if="music.fileName.value">
             <label class="flex items-center gap-2 text-xs">
               {{ t('film.music.offset') }}
@@ -1524,14 +1484,7 @@ const chip = (active: boolean) =>
             </label>
           </template>
           <p class="text-hint">{{ t('film.music.hint') }}</p>
-          <input
-            ref="musicInput"
-            type="file"
-            accept="audio/*"
-            class="hidden"
-            @change="onMusicFile"
-          />
-        </div>
+        </FilmMusicPicker>
 
         <div class="flex flex-col gap-2">
           <Label>{{ t('film.events.label') }}</Label>

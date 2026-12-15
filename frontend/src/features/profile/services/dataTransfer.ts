@@ -1,7 +1,10 @@
 import type { ProfileExportStatus, ProfileImportStatus } from '@/features/profile/types'
 import type { StepUpInput, StepUpRequestDto } from '@/features/security/types'
 
-import { apiFetch } from '@/services/http'
+import { createNativeFileBlob } from '@/lib/download'
+import { getNativeLocalStoragePlugin, PROFILE_EXPORT_PATH } from '@/local/db/driver'
+import { apiFetch, HttpError } from '@/services/http'
+import { isLocalMobileMode } from '@/services/runtime'
 import { toStepUpWire } from '@/features/security/services/security'
 
 /**
@@ -26,10 +29,25 @@ export function requestProfileExport(input: StepUpInput): Promise<ProfileExportS
  * large archive can take a while to stream.
  *
  * @param signal - Optional abort signal for cancellation.
- * @returns The export archive as a {@link Blob}.
+ * @returns The archive as a {@link Blob} or a handle to its native sandbox file.
  * @throws {HttpError} When there is no finished export to download.
  */
-export function downloadProfileExport(signal?: AbortSignal): Promise<Blob> {
+export async function downloadProfileExport(signal?: AbortSignal): Promise<Blob> {
+  const plugin = isLocalMobileMode() ? getNativeLocalStoragePlugin() : null
+  if (typeof plugin?.shareFile === 'function') {
+    signal?.throwIfAborted()
+    const { exists } = await plugin.existsFile({ path: PROFILE_EXPORT_PATH })
+    signal?.throwIfAborted()
+    if (!exists) {
+      throw new HttpError(
+        404,
+        'Not Found',
+        'Profile export not found',
+        'urn:velotrace:error:not-found',
+      )
+    }
+    return createNativeFileBlob(PROFILE_EXPORT_PATH, 'application/zip')
+  }
   return apiFetch<Blob>('/profile/export/download', {
     responseType: 'blob',
     timeoutMs: 0,

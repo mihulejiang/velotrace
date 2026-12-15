@@ -1,7 +1,7 @@
 """Strava account linking: the state is single-use and the caller's, and a failed exchange keeps the setup."""
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import jasil.runtime as platform_runtime
 import jasil.testing as jasil_testing
@@ -272,7 +272,7 @@ class TestDeleteRevokedData:
     def _run(self, integrations, *, batches=(2,)):
         order: list[str] = []
         sessions = MagicMock()
-        sessions.return_value.__enter__.side_effect = lambda: MagicMock()
+        sessions.return_value.__enter__.side_effect = lambda: MagicMock(commit=lambda: order.append("commit"))
         batch_counts = iter(batches)
         with (
             patch.object(strava_service.core_database, "SessionLocal", sessions),
@@ -294,24 +294,26 @@ class TestDeleteRevokedData:
                 "clear_strava_revoked_at",
                 side_effect=lambda *_a, **_k: order.append("clear"),
             ),
-            patch.object(
-                strava_service.notifications_integration,
-                "create_strava_data_deleted_notification",
-                side_effect=lambda *_a, **_k: order.append("notify") or ("n", "ws"),
-            ),
-            patch.object(strava_service.notifications_integration, "push_notification") as push,
+            patch("modules.notifications.crud.create_notification") as create,
+            patch(
+                "modules.websocket.integration_service.push_to_user", side_effect=lambda *_: order.append("notify")
+            ) as push,
             patch.object(strava_service.strava_client_service, "create_strava_client") as create_client,
             jasil_testing.capture_audit() as audit,
         ):
             result = strava_service.delete_revoked_data(MOCK_USER_ID)
+        create.assert_not_called()
         return result, order, push, create_client, audit
 
     def test_data_of_a_user_revoked_past_the_grace_period_is_deleted_and_the_user_told(self):
         result, order, push, create_client, audit = self._run(self._integrations(revoked_days_ago=8))
 
         assert result is True
-        assert order == ["batch", "gear", "clear", "notify"]
-        push.assert_called_once_with(MOCK_USER_ID, "n", "ws")
+        assert order == ["batch", "commit", "gear", "clear", "commit", "notify", "notify"]
+        assert push.call_args_list == [
+            call(MOCK_USER_ID, {"message": "STRAVA_DATA_DELETED"}),
+            call(MOCK_USER_ID, {"message": "GEARS_CHANGED"}),
+        ]
         create_client.assert_not_called()
         entry = audit.assert_audited(
             strava_audit_actions.DATA_DELETE.id,
@@ -342,5 +344,5 @@ class TestDeleteRevokedData:
             self._integrations(revoked_days_ago=8), batches=(batch, batch, 3)
         )
 
-        assert order == ["batch", "batch", "batch", "gear", "clear", "notify"]
+        assert order == ["batch", "commit"] * 3 + ["gear", "clear", "commit", "notify", "notify"]
         assert audit.assert_audited(strava_audit_actions.DATA_DELETE.id).details == {"activity_count": 2 * batch + 3}

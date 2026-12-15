@@ -239,7 +239,7 @@ This needs the provider to be configured with an issuer URL, so VeloTrace can us
 
 If your provider cannot prove a fresh sign-in, an administrator sets a local password for you. Keep at least one administrator account with a local password: an administrator cannot reset their own password through the admin route, so create it before relying only on SSO.
 
-Linking an identity provider asks you to confirm with your password (or a fresh provider sign-in) and MFA code first, then sends you to the provider; the browser that started the link must be the one that finishes it. When the link completes, VeloTrace signs you out of your other devices and keeps the one that started the link, unless you turned off **Sign out of all other sessions** in that form. It sends a notification to the account.
+Linking an identity provider asks you to confirm with your password (or a fresh provider sign-in) and MFA code first, then sends you to the provider; the browser that started the link must be the one that finishes it. When the link completes, VeloTrace signs you out of your other devices and keeps the one that started the link, unless you turned off **Sign out of all other sessions** in that form. If mail is configured, VeloTrace emails the account owner about the new link.
 
 ## Sign-up rules for new accounts
 
@@ -248,7 +248,7 @@ VeloTrace creates an account at the first sign-in only when both switches allow 
 The account follows the server's other sign-up settings:
 
 - **Email verification.** VeloTrace creates an account only for an address the provider asserts as verified (the standard `email_verified` claim on the `email` claim), whatever **Require email verification for new sign-ups** says, and refuses the sign-in otherwise; the login page tells the user to verify the address with the provider. The new account's email counts as verified, so VeloTrace sends no verification link for it.
-- **Admin approval required.** The account is created inactive and waits for an administrator to approve it in [user management](user-management.md#approving-sign-ups). The administrators get an email and a notification, when the server has mail configured. Until then, each sign-in through the provider is refused and the login page says the account is waiting for approval.
+- **Admin approval required.** The account is created inactive and waits for an administrator to approve it in [user management](user-management.md#approving-sign-ups). Administrators receive an email if the server has mail configured. Until then, each sign-in through the provider is refused and the login page says the account is waiting for approval.
 
 A sign-in to a deactivated account, or one queued for deletion, is refused and the login page says the account cannot sign in.
 

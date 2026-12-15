@@ -12,6 +12,10 @@ import { base64ToUint8, uint8ToBase64 } from './crypto'
 export type SqlValue = string | number | null
 export type SqlRow = Record<string, SqlValue>
 
+/** Each call passes ownership of a chunk to the sink, starting with append=false. */
+export type FileChunkWriter = (chunk: Uint8Array, append: boolean) => Promise<void>
+export type FileStreamSource = (writeChunk: FileChunkWriter) => Promise<unknown>
+
 export interface SqlStatement {
   sql: string
   params?: readonly SqlValue[]
@@ -26,7 +30,8 @@ export interface LocalSqlDriver {
   query<T extends SqlRow = SqlRow>(sql: string, params?: readonly SqlValue[]): Promise<T[]>
   executeBatch(statements: readonly SqlStatement[]): Promise<{ totalChanges: number }>
   writeFile(relPath: string, data: Uint8Array): Promise<{ size: number }>
-  readFile(relPath: string): Promise<Uint8Array | null>
+  writeFileStream(relPath: string, produce: FileStreamSource): Promise<{ size: number }>
+  readFile(relPath: string, maxBytes?: number): Promise<Uint8Array | null>
   deleteFile(relPath: string): Promise<boolean>
   existsFile(relPath: string): Promise<boolean>
   setSecret(key: string, value: string): Promise<void>
@@ -34,7 +39,13 @@ export interface LocalSqlDriver {
   deleteSecret(key: string): Promise<void>
 }
 
-interface NativeLocalStoragePlugin {
+/** Maximum binary payload per native file bridge call. */
+export const NATIVE_FILE_CHUNK_BYTES = 512 * 1024
+
+/** Sandbox path shared by the local profile export and the native share sheet. */
+export const PROFILE_EXPORT_PATH = 'exports/profile-export.zip'
+
+export interface NativeLocalStoragePlugin {
   open(options: { dbName?: string }): Promise<{ path: string; walMode: boolean }>
   execute(options: {
     sql: string
@@ -45,7 +56,22 @@ interface NativeLocalStoragePlugin {
     statements: Array<{ sql: string; params?: SqlValue[] }>
   }): Promise<{ totalChanges: number }>
   writeFile(options: { path: string; dataBase64: string }): Promise<{ size: number }>
+  writeFileChunk?(options: {
+    path: string
+    dataBase64: string
+    append?: boolean
+  }): Promise<{ size: number }>
   readFile(options: { path: string }): Promise<{ exists: boolean; dataBase64: string | null }>
+  readFileChunk?(options: {
+    path: string
+    offset: number
+    length: number
+  }): Promise<{ exists: boolean; totalSize: number; dataBase64: string | null; eof: boolean }>
+  shareFile?(options: {
+    path: string
+    filename?: string
+    mimeType?: string
+  }): Promise<{ shared: boolean }>
   deleteFile(options: { path: string }): Promise<{ deleted: boolean }>
   existsFile(options: { path: string }): Promise<{ exists: boolean }>
   setSecret(options: { key: string; value: string }): Promise<void>
@@ -53,7 +79,8 @@ interface NativeLocalStoragePlugin {
   deleteSecret(options: { key: string }): Promise<void>
 }
 
-function getNativePlugin(): NativeLocalStoragePlugin | null {
+/** Returns the installed Capacitor storage bridge, or null outside the native app. */
+export function getNativeLocalStoragePlugin(): NativeLocalStoragePlugin | null {
   const cap = (
     globalThis as { Capacitor?: { Plugins?: { LocalStorage?: NativeLocalStoragePlugin } } }
   ).Capacitor
@@ -71,6 +98,26 @@ export function normalizeSandboxPath(relPath: string): string {
     throw new Error(`Invalid sandbox path: ${relPath}`)
   }
   return cleaned
+}
+
+async function collectChunks(produce: FileStreamSource) {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  await produce(async (chunk) => {
+    chunks.push(chunk)
+    size += chunk.byteLength
+  })
+  return { chunks, size }
+}
+
+function joinChunks(chunks: Uint8Array[], size: number): Uint8Array {
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
 }
 
 /** Native iOS / Android driver calling Capacitor's `LocalStorage` plugin. */
@@ -107,14 +154,89 @@ export class CapacitorLocalSqlDriver implements LocalSqlDriver {
 
   async writeFile(relPath: string, data: Uint8Array): Promise<{ size: number }> {
     const safePath = normalizeSandboxPath(relPath)
-    return this.plugin.writeFile({ path: safePath, dataBase64: uint8ToBase64(data) })
+    const write = this.plugin.writeFileChunk?.bind(this.plugin)
+    if (!write) {
+      return this.plugin.writeFile({ path: safePath, dataBase64: uint8ToBase64(data) })
+    }
+    const writeChunks = async (bytes: Uint8Array) => {
+      let offset = 0
+      let result: { size: number }
+      do {
+        const chunk = bytes.subarray(offset, offset + NATIVE_FILE_CHUNK_BYTES)
+        result = await write({
+          path: safePath,
+          dataBase64: uint8ToBase64(chunk),
+          append: offset > 0,
+        })
+        offset += chunk.byteLength
+      } while (offset < bytes.byteLength)
+      return result
+    }
+    // The first chunk truncates the destination even if a later append fails.
+    const previous = (await this.existsFile(safePath)) ? await this.readFile(safePath) : null
+    try {
+      return await writeChunks(data)
+    } catch (error) {
+      if (previous === null) await this.deleteFile(safePath).catch(() => false)
+      else await writeChunks(previous)
+      throw error
+    }
   }
 
-  async readFile(relPath: string): Promise<Uint8Array | null> {
+  async writeFileStream(relPath: string, produce: FileStreamSource): Promise<{ size: number }> {
+    const path = normalizeSandboxPath(relPath)
+    const write = this.plugin.writeFileChunk?.bind(this.plugin)
+    if (!write) {
+      const { chunks, size } = await collectChunks(produce)
+      return this.plugin.writeFile({ path, dataBase64: uint8ToBase64(joinChunks(chunks, size)) })
+    }
+    let size = 0
+    let started = false
+    try {
+      await produce(async (chunk, append) => {
+        started = true
+        const result = await write({ path, append, dataBase64: uint8ToBase64(chunk) })
+        size = result.size
+      })
+      return { size }
+    } catch (error) {
+      if (started) await this.deleteFile(path)
+      throw error
+    }
+  }
+
+  async readFile(relPath: string, maxBytes = Infinity): Promise<Uint8Array | null> {
     const safePath = normalizeSandboxPath(relPath)
+    if (typeof this.plugin.readFileChunk === 'function') {
+      let bytes: Uint8Array | undefined
+      let offset = 0
+      for (;;) {
+        const res = await this.plugin.readFileChunk({
+          path: safePath,
+          offset,
+          length: Math.min(NATIVE_FILE_CHUNK_BYTES, maxBytes - offset),
+        })
+        if (!res.exists || res.dataBase64 === null) {
+          if (offset === 0) return null
+          throw new Error('File disappeared during native read')
+        }
+        if (res.totalSize > maxBytes) throw new RangeError('File exceeds maximum size')
+        bytes ??= new Uint8Array(res.totalSize)
+        if (res.totalSize !== bytes.length) throw new Error('File size changed during native read')
+        if (!bytes.length && res.dataBase64 === '') return bytes
+        const chunk = base64ToUint8(res.dataBase64)
+        if (!chunk.byteLength && !res.eof) throw new Error('Empty native file chunk before EOF')
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+        if (offset === bytes.length) return bytes
+        if (res.eof) throw new Error('File truncated during native read')
+      }
+    }
     const res = await this.plugin.readFile({ path: safePath })
     if (!res.exists || res.dataBase64 === null) return null
-    return base64ToUint8(res.dataBase64)
+    const bytes = base64ToUint8(res.dataBase64)
+    if (bytes.length > maxBytes) throw new RangeError('File exceeds maximum size')
+    return bytes
   }
 
   async deleteFile(relPath: string): Promise<boolean> {
@@ -146,13 +268,18 @@ export class CapacitorLocalSqlDriver implements LocalSqlDriver {
 interface TableSchema {
   primaryKeys: string[]
   uniqueCols: string[]
-  rows: SqlRow[]
+  partialUnique?: { column: string; value: string }[]
+  rows: Readonly<SqlRow>[]
 }
 
 interface PersistedMemoryState {
   tables: Record<string, TableSchema>
   files: Record<string, string>
   secrets: Record<string, string>
+}
+
+function isTemporaryExport(path: string): boolean {
+  return path.startsWith('exports/')
 }
 
 function splitTopLevelCommas(input: string): string[] {
@@ -181,7 +308,7 @@ function splitTopLevelCommas(input: string): string[] {
  */
 export class MemoryLocalSqlDriver implements LocalSqlDriver {
   private tables = new Map<string, TableSchema>()
-  private files = new Map<string, Uint8Array>()
+  private files = new Map<string, { chunks: Uint8Array[]; size: number }>()
   private secrets = new Map<string, string>()
   private readonly persistKey: string | null
 
@@ -197,7 +324,12 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
           const parsed = JSON.parse(raw) as PersistedMemoryState
           this.tables = new Map(Object.entries(parsed.tables ?? {}))
           this.files = new Map(
-            Object.entries(parsed.files ?? {}).map(([k, v]) => [k, base64ToUint8(v)]),
+            Object.entries(parsed.files ?? {})
+              .filter(([path]) => !isTemporaryExport(path))
+              .map(([path, data]) => {
+                const bytes = base64ToUint8(data)
+                return [path, { chunks: [bytes], size: bytes.byteLength }]
+              }),
           )
           this.secrets = new Map(Object.entries(parsed.secrets ?? {}))
         }
@@ -210,18 +342,34 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
 
   private persist(): void {
     if (!this.persistKey || typeof globalThis.localStorage === 'undefined') return
-    try {
-      const state: PersistedMemoryState = {
-        tables: Object.fromEntries(this.tables.entries()),
-        files: Object.fromEntries(
-          Array.from(this.files.entries()).map(([k, v]) => [k, uint8ToBase64(v)]),
-        ),
-        secrets: Object.fromEntries(this.secrets.entries()),
-      }
-      globalThis.localStorage.setItem(this.persistKey, JSON.stringify(state))
-    } catch {
-      // Ignore quota exceeded in browser preview fallback.
+    const state: PersistedMemoryState = {
+      tables: Object.fromEntries(this.tables.entries()),
+      files: Object.fromEntries(
+        Array.from(this.files)
+          .filter(([path]) => !isTemporaryExport(path))
+          .map(([key, { chunks, size }]) => [
+            key,
+            uint8ToBase64(chunks.length === 1 ? chunks[0]! : joinChunks(chunks, size)),
+          ]),
+      ),
+      secrets: Object.fromEntries(this.secrets.entries()),
     }
+    globalThis.localStorage.setItem(this.persistKey, JSON.stringify(state))
+  }
+
+  private updateEntry<T>(entries: Map<string, T>, key: string, value?: T): boolean {
+    const previous = entries.get(key)
+    if (value !== undefined) entries.set(key, value)
+    else if (!entries.delete(key)) return false
+    if (entries === this.files && isTemporaryExport(key)) return true
+    try {
+      this.persist()
+    } catch (error) {
+      if (previous === undefined) entries.delete(key)
+      else entries.set(key, previous)
+      throw error
+    }
+    return true
   }
 
   private getTable(name: string): TableSchema {
@@ -276,18 +424,20 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     return table.primaryKeys.every((pk) => a[pk] === b[pk] && a[pk] !== null && a[pk] !== undefined)
   }
 
-  private violatesUnique(table: TableSchema, candidate: SqlRow, ignoreIndex = -1): boolean {
+  private uniqueConflict(table: TableSchema, candidate: SqlRow, ignoreIndex = -1) {
     for (let i = 0; i < table.rows.length; i += 1) {
       if (i === ignoreIndex) continue
       const existing = table.rows[i]!
-      for (const col of table.uniqueCols) {
-        const v = candidate[col]
-        if (v !== null && v !== undefined && existing[col] === v) {
-          return true
-        }
-      }
+      const column =
+        table.uniqueCols.find(
+          (col) => candidate[col] != null && existing[col] === candidate[col],
+        ) ??
+        table.partialUnique?.find(
+          ({ column, value }) => candidate[column] === value && existing[column] === value,
+        )?.column
+      if (column) return { column, index: i }
     }
-    return false
+    return null
   }
 
   private execSync(
@@ -295,6 +445,21 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     params: readonly SqlValue[],
   ): { changes: number; lastInsertRowid: number } {
     const sql = rawSql.trim().replace(/;$/, '')
+    // A partial unique index can constrain one value while allowing others to repeat.
+    const partialIndex =
+      /^CREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+\w+\s+ON\s+(\w+)\s*\((\w+)\)\s+WHERE\s+\2\s*=\s*'([^']+)'$/i.exec(
+        sql,
+      )
+    if (partialIndex) {
+      const table = this.getTable(partialIndex[1]!)
+      const column = partialIndex[2]!
+      const value = partialIndex[3]!
+      const indexes = (table.partialUnique ??= [])
+      if (!indexes.some((index) => index.column === column && index.value === value)) {
+        indexes.push({ column, value })
+      }
+      return { changes: 0, lastInsertRowid: 0 }
+    }
     if (!sql || /^PRAGMA\b/i.test(sql) || /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(sql)) {
       return { changes: 0, lastInsertRowid: 0 }
     }
@@ -325,6 +490,14 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
       return { changes: 0, lastInsertRowid: 0 }
     }
 
+    const addColumn = /^ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)\s+\w+$/i.exec(sql)
+    if (addColumn) {
+      const table = this.getTable(addColumn[1]!)
+      const column = addColumn[2]!
+      table.rows = table.rows.map((row) => ({ ...row, [column]: null }))
+      return { changes: 0, lastInsertRowid: 0 }
+    }
+
     const insertMatch =
       /^INSERT(?:\s+OR\s+(REPLACE|IGNORE))?\s+INTO\s+([a-zA-Z_]\w*)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)$/i.exec(
         sql,
@@ -342,28 +515,23 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
       if (pkIdx >= 0) {
         if (mode === 'IGNORE') return { changes: 0, lastInsertRowid: 0 }
         if (mode === 'REPLACE') {
-          if (this.violatesUnique(table, row, pkIdx)) {
-            throw new Error('UNIQUE constraint failed')
+          const conflict = this.uniqueConflict(table, row, pkIdx)
+          if (conflict) {
+            throw new Error('UNIQUE constraint failed: ' + insertMatch[2] + '.' + conflict.column)
           }
           table.rows[pkIdx] = row
           return { changes: 1, lastInsertRowid: pkIdx + 1 }
         }
         throw new Error('UNIQUE constraint failed: primary key')
       }
-      if (this.violatesUnique(table, row)) {
+      const conflict = this.uniqueConflict(table, row)
+      if (conflict) {
         if (mode === 'IGNORE') return { changes: 0, lastInsertRowid: 0 }
         if (mode === 'REPLACE') {
-          const dupIdx = table.rows.findIndex((existing) =>
-            table.uniqueCols.some(
-              (col) => row[col] !== null && row[col] !== undefined && existing[col] === row[col],
-            ),
-          )
-          if (dupIdx >= 0) {
-            table.rows[dupIdx] = row
-            return { changes: 1, lastInsertRowid: dupIdx + 1 }
-          }
+          table.rows[conflict.index] = row
+          return { changes: 1, lastInsertRowid: conflict.index + 1 }
         }
-        throw new Error('UNIQUE constraint failed')
+        throw new Error('UNIQUE constraint failed: ' + insertMatch[2] + '.' + conflict.column)
       }
       table.rows.push(row)
       return { changes: 1, lastInsertRowid: table.rows.length }
@@ -388,8 +556,9 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
         setCols.forEach((col, j) => {
           updated[col] = params[j] ?? null
         })
-        if (this.violatesUnique(table, updated, i)) {
-          throw new Error('UNIQUE constraint failed')
+        const conflict = this.uniqueConflict(table, updated, i)
+        if (conflict) {
+          throw new Error('UNIQUE constraint failed: ' + updateMatch[1] + '.' + conflict.column)
         }
         table.rows[i] = updated
         changes += 1
@@ -413,29 +582,36 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     sql: string,
     params: readonly SqlValue[] = [],
   ): Promise<{ changes: number; lastInsertRowid: number }> {
-    const res = this.execSync(sql, params)
-    this.persist()
-    return res
+    const write = () => this.execSync(sql, params)
+    return this.persistKey ? this.commitTables(write) : write()
   }
 
   async executeBatch(statements: readonly SqlStatement[]): Promise<{ totalChanges: number }> {
-    // Snapshot for atomic rollback on error.
+    return this.commitTables(() => {
+      let totalChanges = 0
+      for (const stmt of statements) {
+        const res = this.execSync(stmt.sql, stmt.params ?? [])
+        totalChanges += res.changes
+      }
+      return { totalChanges }
+    })
+  }
+
+  private commitTables<T>(write: () => T): T {
+    // Writes replace rows, so a rollback snapshot can share the row objects.
     const backup = new Map<string, TableSchema>()
     for (const [k, v] of this.tables.entries()) {
       backup.set(k, {
         primaryKeys: [...v.primaryKeys],
         uniqueCols: [...v.uniqueCols],
-        rows: v.rows.map((r) => ({ ...r })),
+        partialUnique: v.partialUnique?.slice(),
+        rows: v.rows.slice(),
       })
     }
-    let totalChanges = 0
     try {
-      for (const stmt of statements) {
-        const res = this.execSync(stmt.sql, stmt.params ?? [])
-        totalChanges += res.changes
-      }
+      const result = write()
       this.persist()
-      return { totalChanges }
+      return result
     } catch (error) {
       this.tables = backup
       throw error
@@ -508,25 +684,27 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     const safePath = normalizeSandboxPath(relPath)
     const copy = new Uint8Array(data.byteLength)
     copy.set(data)
-    this.files.set(safePath, copy)
-    this.persist()
+    this.updateEntry(this.files, safePath, { chunks: [copy], size: copy.byteLength })
     return { size: copy.byteLength }
   }
 
-  async readFile(relPath: string): Promise<Uint8Array | null> {
+  async writeFileStream(relPath: string, produce: FileStreamSource): Promise<{ size: number }> {
+    const safePath = normalizeSandboxPath(relPath)
+    const file = await collectChunks(produce)
+    this.updateEntry(this.files, safePath, file)
+    return { size: file.size }
+  }
+
+  async readFile(relPath: string, maxBytes = Infinity): Promise<Uint8Array | null> {
     const safePath = normalizeSandboxPath(relPath)
     const existing = this.files.get(safePath)
     if (!existing) return null
-    const copy = new Uint8Array(existing.byteLength)
-    copy.set(existing)
-    return copy
+    if (existing.size > maxBytes) throw new RangeError('File exceeds maximum size')
+    return joinChunks(existing.chunks, existing.size)
   }
 
   async deleteFile(relPath: string): Promise<boolean> {
-    const safePath = normalizeSandboxPath(relPath)
-    const deleted = this.files.delete(safePath)
-    if (deleted) this.persist()
-    return deleted
+    return this.updateEntry(this.files, normalizeSandboxPath(relPath))
   }
 
   async existsFile(relPath: string): Promise<boolean> {
@@ -534,8 +712,7 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
   }
 
   async setSecret(key: string, value: string): Promise<void> {
-    this.secrets.set(key, value)
-    this.persist()
+    this.updateEntry(this.secrets, key, value)
   }
 
   async getSecret(key: string): Promise<string | null> {
@@ -543,14 +720,13 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
   }
 
   async deleteSecret(key: string): Promise<void> {
-    this.secrets.delete(key)
-    this.persist()
+    this.updateEntry(this.secrets, key)
   }
 }
 
 /** Creates the active platform driver: native Capacitor SQLite on iOS/Android, browser fallback elsewhere. */
 export function createDefaultLocalDriver(): LocalSqlDriver {
-  const nativePlugin = getNativePlugin()
+  const nativePlugin = getNativeLocalStoragePlugin()
   if (nativePlugin) {
     return new CapacitorLocalSqlDriver(nativePlugin)
   }

@@ -79,6 +79,9 @@ def edit_privacy_settings(
     """
     # The caller composes this into its own unit of work (the profile edit, the importer) and decides the
     # precondition: the profile edit names the version its client read, the importer overwrites.
+    if "default_activity_visibility" in privacy_settings.model_fields_set:
+        visibility = resolve_visibility(privacy_settings.default_activity_visibility)
+        privacy_settings = privacy_settings.model_copy(update={"default_activity_visibility": visibility.value})
     return users_privacy_settings_crud.edit_user_privacy_settings(user_id, privacy_settings, db, if_match=if_match)
 
 
@@ -91,9 +94,8 @@ def resolve_visibility(
         visibility: Visibility as string, enum, or None.
 
     Returns:
-        The visibility. An unset or unrecognized value resolves to private, never to public.
+        Public only for an explicit public setting. Legacy followers and unknown settings are private.
     """
-    return next(
-        (level for level in activity_constants.ActivityVisibility if level == visibility),
-        activity_constants.ActivityVisibility.PRIVATE,
-    )
+    if visibility == activity_constants.ActivityVisibility.PUBLIC:
+        return activity_constants.ActivityVisibility.PUBLIC
+    return activity_constants.ActivityVisibility.PRIVATE

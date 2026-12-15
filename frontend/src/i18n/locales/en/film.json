@@ -152,7 +152,7 @@
     "volume": "Volume",
     "bpm": "{n} BPM",
     "hint": "Pick an audio file from this device; it is analysed and mixed here and never uploaded. Use music you have the rights to.",
-    "error": "This audio file could not be read."
+    "decodeFailed": "Couldn't prepare the soundtrack. Try a different audio file or change the mix."
   },
   "clips": {
     "label": "Action-camera clips",

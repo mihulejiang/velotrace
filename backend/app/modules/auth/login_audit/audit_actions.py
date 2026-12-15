@@ -17,6 +17,7 @@ class LoginMethod(StrEnum):
 
     PASSWORD = "password"
     IDENTITY_PROVIDER = "identity_provider"
+    LOCAL = "local"
 
 
 class LoginFailureReason(StrEnum):
@@ -49,6 +50,7 @@ class LoginFailureReason(StrEnum):
     SECURITY_CHANGED = "security_changed"
     BROWSER_MISMATCH = "browser_mismatch"
     SSO_SESSION_ENDED = "sso_session_ended"
+    NON_LOOPBACK_CLIENT = "non_loopback_client"
 
 
 class StepUpMethod(StrEnum):
@@ -101,7 +103,7 @@ class LoginDetails(VersionedPayload):
 
     model_config = ConfigDict(extra="forbid")
 
-    SCHEMA_VERSION: ClassVar[int] = 7
+    SCHEMA_VERSION: ClassVar[int] = 8
 
     method: LoginMethod
     mfa: bool = False

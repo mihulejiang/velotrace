@@ -7,19 +7,24 @@ VeloTrace lets you upload single files from the web interface. To import many fi
 
 Nike Run Club data can be imported with the generic bulk import after converting it, see [Importing data from a Nike Run Club export](#importing-data-from-a-nike-run-club-export).
 
-Each can be started two ways:
+Generic and Strava bulk imports limit each ZIP entry to **200 MiB** uncompressed, including files in `activities/`. [Strava CSVs and `media/` files](#importing-data-from-a-strava-bulk-export-beta) have tighter limits. Other limits depend on how you import.
 
-- **Upload a ZIP.** Works everywhere, including a hosted instance where you have no access to the server. The archive is limited to the upload size the server allows (500 MiB) and 20,000 files.
-- **Import from your folder on the server.** For self-hosted installs, and for exports too large to upload. Put the files in your own folder on the server and start the import from the page. The files you put there are packed and staged first, and removed from the folder only once they are safely staged, so a failure leaves them where you left them.
+| Import method | ZIP size | Total uncompressed | Total entries | Files per extension |
+| --- | --- | --- | --- | --- |
+| **Upload a ZIP** to the server (maximum compression ratio **100:1** per entry and overall) | 500 MiB | 2 GiB | 10,000 | 2,000 |
+| **Import from your folder on the server** | — | 8 GiB | 20,000 | No separate limit |
+| Local mobile importer (Open With or Share) | 500 MiB (shown as **500 MB**) | 2 GiB | 20,000 | No separate limit |
 
-Both start a background import and show its progress on the page (files imported, files failed, total). You can leave the page; the import continues. Only one bulk import runs per user at a time.
+You can upload a ZIP even on a hosted instance. If you self-host and your export is too large to upload, put the files in your own folder on the server and start the import from the page. VeloTrace packs the folder directly, so the upload limits don't apply. It removes the files only after staging them successfully.
+
+Both server options start a background import and show its progress on the page (files imported, files failed, total). You can leave the page while the import runs. Only one bulk import runs per user at a time.
 
 ## Duplicate detection
 
 VeloTrace checks every imported activity, whatever the source (upload, bulk import, Garmin Connect or Strava), so importing the same data twice is safe.
 
 - **Same activity again:** an activity you already have is skipped and nothing new is created. It is recognised by its Strava or Garmin Connect activity id, or, for plain files, by the file's content plus the activity's start time. Re-running a bulk import, or uploading the same file twice, does not create duplicates. A multi-activity `.fit` file is handled per activity.
-- **Same activity from another source:** a file that has no provider id cannot be matched to an activity that came from Garmin Connect or Strava. If its start time matches an existing activity, it is still stored but hidden, and you get a notification about the duplicate. You can unhide it from the activity's edit dialog (see [Sharing, privacy and followers](sharing-and-privacy.md)).
+- **Same activity from another source:** if a file lacks a provider ID and its start time matches a stored activity, VeloTrace keeps the new activity but hides it. If the two activities are distinct, clear **Hide this activity from everyone** in the [activity editor](sharing-and-privacy.md#hiding-details).
 
 ## Generic bulk import
 
@@ -45,48 +50,73 @@ Reverse geocoding services may rate limit large imports; locations that could no
 
 ## Importing data from a Strava bulk export (BETA)
 
-Strava lets you request a bulk export of your history from its website. The export is a ZIP with `activities.csv`, an `activities` folder of GPS files, and a `media` folder of photos. The import only works with English `.csv` files; if your Strava profile uses another language, switch it to English before exporting.
+Request your data export on Strava's website. In VeloTrace, open **Settings → Import** and choose **Upload Strava ZIP**. Keep `activities.csv`, the `activities/` folder and any `media/`, `bikes.csv` and `shoes.csv` together. VeloTrace imports bundled gear before matching it to activities.
 
-Recommended procedure:
+The server and the local mobile importer recognize **English, Simplified Chinese, and Traditional Chinese** CSV headers. Keep your Strava profile in any of these languages. Reimporting the same ZIP does not duplicate activities, gear or photos.
 
-1. Back up your database.
-2. Import, or create, any gear that was present in Strava (see below). Activities are linked to gear by name, so the gear has to exist first.
-3. Import activities and photos, ideally after a small test import.
+### CSV limits
+
+The server limits apply to both **Upload Strava ZIP** and **Import activities (server folder)**. Sizes are uncompressed.
+
+| CSV file | Server | Local mobile importer |
+| --- | --- | --- |
+| `activities.csv` | 10 MiB and 100,000 data rows | 20 MiB |
+| `bikes.csv` and `shoes.csv` (each) | 2 MiB and 100,000 data rows | 2 MiB |
+
+If `activities.csv` exceeds a limit, the import stops before processing activities. Both importers reject standalone gear CSVs that exceed their limits.
+
+- The **server** stops the import if a bundled gear CSV exceeds the **50 MiB** read limit. Otherwise it skips any gear CSV over 2 MiB or 100,000 data rows and continues with the activities.
+- The **local mobile importer** stops the ZIP import if either gear CSV exceeds **2 MiB**.
 
 ### Gear (bikes and shoes)
 
-In the settings "Import" page, choose "Import bikes" or "Import shoes" and upload the `bikes.csv` or `shoes.csv` from your export. The file needs a header row with `Bike Name`, `Bike Brand`, `Bike Model` (bikes) or `Shoe Name`, `Shoe Brand`, `Shoe Model` (shoes). Components are not imported, only the gear itself.
+To import gear separately, choose **More → Import bikes** or **More → Import shoes** on the Strava import card. Use the name, brand and model columns from the export.
 
-- Gear is screened for duplicates by nickname, case-insensitively and across bikes and shoes, so existing gear with the same nickname prevents the import of that item.
-- All gear is imported as active.
-- `+` characters are replaced with spaces and surrounding spaces are removed.
-- Strava allows shoes with no name, VeloTrace does not: they are named "Unnamed Shoe N".
-- Gear that is already present because you linked Strava is not imported again.
+| CSV | English | Simplified Chinese | Traditional Chinese |
+| --- | --- | --- | --- |
+| `bikes.csv` | `Bike Name`, `Bike Brand`, `Bike Model` | `自行车名`, `自行车品牌`, `自行车型号` | `自行車名`, `自行車品牌`, `自行車型號` |
+| `shoes.csv` | `Shoe Name`, `Shoe Brand`, `Shoe Model` | `鞋名`, `鞋品牌`, `鞋型号` | `鞋名`, `鞋品牌`, `鞋型號` |
+
+Both importers mark new gear as active and skip components and unnamed bikes.
+
+- The **server** checks for duplicate nicknames across all gear types, ignoring case. A bike named `Road` prevents importing a shoe named `road`. Standalone CSV imports trim surrounding whitespace. They treat `+` as a space when checking for blank shoe names but preserve it in names like `Pegasus+`.
+- The **local mobile importer** compares trimmed nicknames within each gear type (bike or shoe) for gear bundled in a ZIP. The comparison is case-sensitive.
+
+For unnamed shoes in a ZIP, both importers assign names in CSV order, such as `Unnamed Shoe 1` and `Unnamed Shoe 2`. They can also recognize an existing unnamed shoe by brand and model.
+
+VeloTrace matches `Activity Gear` against the nickname or `{brand} {model} {nickname}`, treating `+` in the activity field as a space. If a shoe is listed by brand and model alone, you may need to select it manually. Open the **Gear** tab on the [activity page](activities.md#the-activity-page) and choose **Add gear** or **Change gear**.
 
 ### Activities and photos
 
-Upload the Strava export ZIP as it came from Strava (with `activities.csv`, `activities/` and `media/` at its top level), or extract it into:
+On a self-hosted server you can also extract the ZIP into `data/activity_files/strava_import/<your user id>/` and choose **More → Import activities (server folder)**.
 
-- Folder: `data/activity_files/strava_import/<your user id>/`
+- VeloTrace matches files to `activities.csv` by filename (`Filename`, `文件名` or `檔案名稱`). It applies the name, description and matched gear, and keeps the Strava ID in the server's import record.
+- For a FIT file containing multiple activities, the start time identifies the matching activity. The importer reads localized dates in English and Chinese, including 24-hour times and `AM`/`PM` or `上午`/`下午`, as well as ISO 8601 timestamps.
+- Recognized localized activity types map to their Strava equivalents. For example, both `骑行` and `騎行` map to `Ride`.
+- The optional `Media`, `媒体` or `媒體` column lists files in `media/`. Identical photos are skipped by content hash within each activity.
 
-The import:
+Both importers ignore media comments. After saving the activity, they check each referenced `media/` file against a **50 MiB** uncompressed read limit before checking its type. If a file such as a video exceeds that limit, the activity stays saved, but the importer adds one to the failed-file count and skips all remaining items in that activity's `Media` column.
 
-- reads each file in `activities/`,
-- applies the name, description, activity type and gear listed in `activities.csv`,
-- keeps the Strava activity id in a non-displayed field,
-- attaches the photos listed for each activity from `media/` (images only, not videos).
+For files up to 50 MiB, a failed image check skips only that file and leaves the failed-file count unchanged.
 
-To do a small test import, put only a few files into `activities/`, together with the full `activities.csv` and `media/`.
+- The **server** saves only JPEG (`.jpg` or `.jpeg`), PNG (`.png`) and WebP (`.webp`) images up to **20 MiB** and **50 megapixels**. It logs and skips videos, other formats (including HEIC, AVIF and GIF) and images over either limit.
+- The **local mobile importer** checks file headers and accepts JPEG, PNG, WebP, GIF, HEIC and AVIF up to the 50 MiB read limit. It skips videos and other files.
+
+Before importing, remove files over 50 MiB from `media/` in a copy of the export, or remove their paths from the `Media` column in `activities.csv`. Files over 200 MiB must be removed from the ZIP itself because both importers reject them during archive validation.
+
+For a small test, use a **separate test account** or back up your data first. In a copy of the export, keep only a few files in `activities/`. Leave any `bikes.csv` and `shoes.csv` intact, with all rows in their original order.
+
+You can leave `activities.csv` intact if it fits the [CSV limits](#csv-limits). If it exceeds a limit, split it into smaller batches, even for a test import. Keep the header row and only the rows matching the files in each batch's `activities/` folder.
+
+For **Upload Strava ZIP** on the server, keep only the `media/` files those activities reference. Even unused media counts toward the limits of **2,000 files per extension** (such as `.jpg`) and **10,000 total entries**.
+
+- The server imports and commits all new gear from each accepted gear CSV before processing `activities/`. The gear stays in your account even if an activity fails.
+- Omitting a gear CSV on your main account leaves test activities without links to the missing gear. A later full import skips duplicate activities and won't add those links.
+- Removing rows from `shoes.csv` can renumber unnamed shoes. A later full import may then skip the wrong shoe if its generated nickname or its brand and model match a shoe from the test.
 
 ### Limitations
 
-**There is no mechanism to undo an import.**
-
-Large exports take a while: each file is parsed, enriched and stored, and the import works through them in batches. You can follow the count on the page.
-
-Comments on media are not imported (VeloTrace does not have comments on media).
-
-If you had unnamed shoes in Strava, the gear import renames them, so activities that refer to them by their Strava name are not linked. Edit `activities.csv` to use the new name before importing, using the format Strava writes: `{brand} {model} {name}`.
+**There is no undo for an import.** Back up your data before starting. Large exports are processed in batches. Follow progress on the Import page.
 
 ## Importing data from a Nike Run Club export
 

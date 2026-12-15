@@ -1,10 +1,26 @@
+<script lang="ts">
+import { hasOpenModalOverlay, registerBackHandler } from '@/lib/nativeBack'
+
+const openSheets: Array<() => void> = []
+const overlayEscapes = new WeakSet<KeyboardEvent>()
+
+// Reka can change data-state synchronously before the key reaches the bubble listener.
+function captureEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && hasOpenModalOverlay()) overlayEscapes.add(event)
+}
+
+function dismissTopSheet(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && !event.defaultPrevented && !overlayEscapes.has(event)) {
+    openSheets[openSheets.length - 1]?.()
+  }
+}
+</script>
+
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from 'vue'
+import { watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { X } from '@lucide/vue'
 import { kSheet } from 'konsta/vue'
-
-import { registerBackHandler } from '@/lib/nativeBack'
 
 /**
  * Phone bottom sheet: Konsta's iOS sheet (slide-up motion, dimmed backdrop),
@@ -14,33 +30,33 @@ defineProps<{ title: string }>()
 const open = defineModel<boolean>('open', { required: true })
 const { t } = useI18n()
 
-let unregisterBack: (() => void) | null = null
-
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') open.value = false
-}
-
-function clearDismissListeners(): void {
-  document.removeEventListener('keydown', onKeydown)
-  unregisterBack?.()
-  unregisterBack = null
-}
-
 watch(
   open,
-  (value) => {
-    clearDismissListeners()
-    if (value) {
-      document.addEventListener('keydown', onKeydown)
-      unregisterBack = registerBackHandler(() => {
-        open.value = false
-        return true
-      })
+  (value, _, onCleanup) => {
+    if (!value) return
+    if (!openSheets.length) {
+      document.addEventListener('keydown', captureEscape, true)
+      document.addEventListener('keydown', dismissTopSheet)
     }
+    const close = () => {
+      open.value = false
+    }
+    openSheets.push(close)
+    const unregisterBack = registerBackHandler(() => {
+      close()
+      return true
+    })
+    onCleanup(() => {
+      unregisterBack()
+      openSheets.splice(openSheets.indexOf(close), 1)
+      if (!openSheets.length) {
+        document.removeEventListener('keydown', captureEscape, true)
+        document.removeEventListener('keydown', dismissTopSheet)
+      }
+    })
   },
   { immediate: true },
 )
-onBeforeUnmount(clearDismissListeners)
 </script>
 
 <template>

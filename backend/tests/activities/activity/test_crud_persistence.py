@@ -14,13 +14,23 @@ So these exercise the actual schema objects and a real session.
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
+import jasil.testing as jasil_testing
 import pytest
 from tests._helpers.db import create_sqlite_session
 
+import core.exceptions as core_exceptions
+import modules.activities.activity.audit_actions as activity_audit_actions
+import modules.activities.activity.child_access_service as child_access_service
 import modules.activities.activity.contracts as activity_contracts
 import modules.activities.activity.crud as activity_crud
+import modules.activities.activity.ingestion_service as ingestion_service
+import modules.activities.activity.integration_service as integration_service
 import modules.activities.activity.schema as activity_schema
+import modules.activities.activity.service as activity_service
+import modules.followers.models as followers_models
+from modules.activities.activity.constants import ActivityVisibility
 
 _USER_1 = uuid.UUID(int=1)
 
@@ -152,6 +162,52 @@ class TestDuplicateStartTime:
 
         assert third.is_hidden is True
         assert third.id is not None
+
+
+class TestLegacyVisibility:
+    @pytest.mark.parametrize("restore", [False, True], ids=["ingestion", "profile-restore"])
+    def test_new_activities_with_followers_visibility_are_private(self, db, restore):
+        activity = _core(visibility="followers", hide_map=True)
+        with patch.object(ingestion_service.activity_event_publishers, "publish_activity_created"):
+            if restore:
+                created = integration_service.restore_activity(activity, db)
+            else:
+                created = ingestion_service.store_parsed_activity(activity_contracts.ParsedActivity(activity), db)
+
+        assert created.visibility is ActivityVisibility.PRIVATE
+        assert created.hide_map is True
+        assert activity.visibility is ActivityVisibility.FOLLOWERS
+
+    def test_an_accepted_historical_follow_cannot_grant_parent_or_child_access(self, db):
+        viewer = uuid.UUID(int=2)
+        activity = activity_crud.create_activity(_core(visibility=1), db)
+        db.add(followers_models.Follower(follower_id=viewer, followee_id=_USER_1, status="accepted"))
+        db.flush()
+
+        with patch.object(
+            child_access_service.users_integration, "list_public_profiles", return_value={_USER_1: object()}
+        ):
+            assert activity_service.get_activity(activity.id, _USER_1, db).visibility is ActivityVisibility.FOLLOWERS
+            assert child_access_service.resolve_readable_parent(activity.id, _USER_1, db) is not None
+            assert child_access_service.resolve_readable_parent(activity.id, viewer, db) is None
+            with pytest.raises(core_exceptions.NotFoundError):
+                activity_service.get_activity(activity.id, viewer, db)
+
+    def test_an_edit_upgrades_followers_to_private_and_audits_the_actual_change(self, db):
+        activity = activity_crud.create_activity(_core(visibility=1), db)
+        edit = activity_schema.ActivityEdit(visibility="followers", name="Evening ride")
+        with (
+            jasil_testing.capture_audit() as audit,
+            patch.object(activity_service.activity_event_publishers, "publish_activity_updated") as publish,
+        ):
+            updated = activity_service.edit_activity(activity.id, _USER_1, edit, db, if_match='"1"')
+
+        assert updated.visibility is ActivityVisibility.PRIVATE
+        assert updated.name == "Evening ride"
+        assert edit.visibility is ActivityVisibility.FOLLOWERS
+        assert publish.call_args.kwargs["changed_fields"] == ["name", "visibility"]
+        entry = audit.assert_audited(activity_audit_actions.VISIBILITY_UPDATE.id)
+        assert entry.details == {"changed_fields": ["visibility"]}
 
 
 class TestLocationLookupSchedule:

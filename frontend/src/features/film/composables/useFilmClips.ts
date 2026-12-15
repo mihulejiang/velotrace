@@ -290,11 +290,7 @@ export function useFilmClips(options: {
 
   /** Releases the decoders and forgets the clips in memory (kept clips stay in the browser). */
   function dispose(): void {
-    for (const d of previewDecoders.values()) d.dispose()
-    previewDecoders.clear()
-    previewState.clear()
-    for (const d of decoders.values()) d.dispose()
-    decoders.clear()
+    disposeFrames()
     files.clear()
     highlightsByName.clear()
     sources.value = []
@@ -361,12 +357,20 @@ export function useFilmClips(options: {
     }
     return d
   }
-  watch(options.frameSize, () => {
-    for (const d of [...decoders.values(), ...previewDecoders.values()]) d.dispose()
+
+  /** Releases the full-resolution decoders once encoding ends, keeping the preview available. */
+  function disposeExportFrames(): void {
+    for (const d of decoders.values()) d.dispose()
     decoders.clear()
+  }
+
+  function disposeFrames(): void {
+    disposeExportFrames()
+    for (const d of previewDecoders.values()) d.dispose()
     previewDecoders.clear()
     previewState.clear()
-  })
+  }
+  watch(options.frameSize, disposeFrames)
 
   // --- Sound: each used clip's excerpt, placed where the script puts it ---
   const sounds = shallowRef<ClipSound[]>([])
@@ -413,6 +417,7 @@ export function useFilmClips(options: {
     clear,
     previewFrame,
     exportFrames,
+    disposeExportFrames,
     updateSounds,
     lengthOf,
   }

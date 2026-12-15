@@ -1,52 +1,51 @@
-# Sharing, privacy and followers
+# Sharing and privacy
 
-VeloTrace is private by default: new activities are Private until you choose otherwise. There is no public profile page. Other people on your server see only your name, username, city and photo, plus the activities you made visible to them, in the ways described here.
+New activities are **Private** by default. You can make an activity **Public** and, if your administrator enables [public links](#public-links), share it with someone who has no account.
 
 ## Who can see an activity
 
-Every activity has a **visibility**:
+For new activities, choose one of two visibility settings.
 
 | Visibility | Who sees it |
 | ---------- | ----------- |
-| Public | Every signed-in user on this server, including on your profile's activity list and stats, and anyone with a link, even without signing in, when the administrator has enabled public links (see below). |
-| Followers | You and the users whose follow request you accepted. |
-| Private | Only you. |
+| Private | Only you. This is the default for new accounts. |
+| Public | Signed-in users on your server. Anyone with the link can also view it when an administrator enables public links. |
 
-Set the default for new activities in **Settings → My profile → Privacy → Default activity visibility**. It is Private for new accounts. It applies to new activities only. To change the activities you already have, use **Existing activities visibility**, which updates every activity in your account after a confirmation. You can also change one activity from its edit dialog.
+Hidden activities and activities synced through the Strava API stay visible only to you, even if marked Public. Activities you upload from a [Strava bulk export](importing.md#importing-data-from-a-strava-bulk-export-beta) follow the usual visibility settings.
+
+Set the default for new activities in **Settings → My profile → Privacy → Default activity visibility**. This affects only future activities. To change the activities you already have, use **Existing activities visibility**, which updates every activity in your account after a confirmation. You can also change one activity from its edit dialog.
 
 ## Hiding details
 
 For activities that others can see, you can hide individual details: start time, location, map, heart rate, power, cadence, elevation, speed, pace, laps, workout sets and steps, and gear. Set your defaults under **Hide from shared activities** in your privacy settings. New activities, including imported ones, get these defaults. Each activity can override them in its edit dialog under **Hide from others**.
 
-Hidden details are removed from what followers and public viewers receive. Hiding the start time also hides the activity's end time and its created and updated times, which would place the start within minutes. Hiding the location also hides the activity's time zone, so times are then shown in the viewer's own zone. Ids that tie an activity to a provider account (Garmin Connect, Strava) and the record of how it was imported are never shown to others, whatever you hide. You always see your own activities in full.
+VeloTrace removes hidden details before sending an activity to anyone else. Hiding the start time also hides the activity's end time and its created and updated times, which would place the start within minutes. Hiding the location also hides the activity's time zone, so times are then shown in the viewer's own zone. Ids that tie an activity to a provider account (Garmin Connect, Strava) and the record of how it was imported are never shown to others, whatever you hide. You always see your own activities in full.
 
 An activity can also be hidden from everyone with **Hide this activity from everyone**. VeloTrace uses this itself when an import looks like a duplicate (see [Duplicate detection](importing.md#duplicate-detection)); you can switch it off in the activity's edit dialog if the activity is not a duplicate.
 
 ## Finding people
 
-Signed-in users find each other by username in **Search**. A search by part of a username needs at least 3 characters, a lookup of one exact username has no minimum length, and there is no way to list every user without one of the two. It shows one page of matches, sized by the server's records-per-page setting. Switch off **Let others find me in search** in your privacy settings to stay out of the results; it is on by default. Your profile can still be opened from a direct link, and the activities you made visible still follow the table above. Inactive accounts and accounts awaiting approval are never listed or shown.
+On a multi-user server, signed-in users can find each other by username in **Search**. A search by part of a username needs at least 3 characters, a lookup of one exact username has no minimum length, and there is no way to list every user without one of the two. It shows one page of matches, sized by the server's records-per-page setting. Switch off **Let others find me in search** in your privacy settings to stay out of the results; it is on by default. Other signed-in users can still open your profile from a direct link. Public activity links do not make your profile page public. Inactive accounts and accounts awaiting approval are never listed or shown.
 
 ## Public links
 
-Public links are controlled by an administrator in **Settings → Server settings → Public sharing**:
+An administrator controls public links in **Settings → Server settings → Access & security → Public sharing**.
 
-- **Enable public shareable links:** off by default. When on, anyone with the link to a *public* activity can view it without signing in.
-- **Show user info on public links:** when on, the link also shows the owner's name and profile photo.
+- **Enable public shareable links** is off by default. When enabled, share the URL of an eligible Public activity (`/activity/<id>`) to let someone view it without signing in.
+- **Show user info on public links** adds the owner's name and profile photo to the shared page.
 
-An activity is served to anonymous visitors only if all of these hold: public links are enabled, the activity's visibility is public, and the activity is not hidden. Its laps, sets, streams and workout steps are served only if those details are not hidden. For anyone who may not see an activity, VeloTrace answers as if it did not exist, so nobody can find out which activity ids exist. A shared link names the activity by a random id that cannot be guessed.
+Anonymous access requires an active, approved owner, a shareable Public activity that is not hidden, and public links enabled on the server. Viewers can see laps, sets, streams and workout steps only when those details are visible.
+
+Opening `/activity/<id>` directly returns the web app shell with `200 OK`. For anonymous viewers, the page then requests `GET /api/v1/public/activities/{id}/detail` for the activity, visible laps, sets and workout steps, and the owner's profile if enabled. If the activity cannot be shared, the API returns `404` and the page shows a not-found message.
 
 !!! warning
     Anyone who has a public link can open it and pass it on. Treat a public activity as published.
 
 ## Followers
 
-Following is by request:
+PR #11 retired following, follow requests, the user blocking UI and the `/followers` HTTP routes. Followers you accepted before that change can still see activities marked **Followers**. If you previously saved **Followers** as your **Default activity visibility**, newly imported regular activities inherit that setting until you change it.
 
-1. A user requests to follow you. You get a notification.
-2. You accept or reject the request. Until you accept, the request is pending and they see nothing extra.
-3. Accepted followers can see your activities with visibility Followers or Public, with your hidden details removed.
-
-You can block a user from their profile or from **Settings → My profile → Blocked users**: they can no longer ask to follow you, every follow between you is removed and they are not told. After you decline a follow request, the same person cannot ask again for 7 days. You can remove a follower at any time. Your follower and following lists are visible only to you and to your accepted followers, and nobody else can list them.
+To stop sharing with those followers, set **Default activity visibility** to **Private** and change existing **Followers** activities to **Private** too. Use **Existing activities visibility** to update all activities, or edit individual activities. Choosing **Public** for either setting gives all signed-in users access, including those followers.
 
 ## For administrators
 

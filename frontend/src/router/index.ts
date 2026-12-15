@@ -13,11 +13,11 @@ import { useTelemetry } from '@/composables/useTelemetry'
 import { getLoginRedirect } from '@/composables/useRouteQuery'
 import { isAdminUser } from '@/features/auth/composables/useCurrentUser'
 import { useAuthStore } from '@/features/auth/stores/auth'
-import { accessibleSettingsZones } from '@/features/settings/settingsNav'
+import { accessibleSettingsZones, SETTINGS_ZONES } from '@/features/settings/settingsNav'
 import { queryClient } from '@/plugins/vueQuery'
 import { fetchOnboardingStatus } from '@/features/auth/services/onboarding'
 import { queryKeys } from '@/services/queryKeys'
-import { isLocalApp, isLocalMobileMode } from '@/services/runtime'
+import { isDesktopApp, isLocalApp, isLocalMobileMode } from '@/services/runtime'
 import { isChunkLoadError, reloadForStaleChunk } from '@/lib/staleChunkReload'
 
 declare module 'vue-router' {
@@ -429,6 +429,13 @@ export async function authGuard(to: RouteLocationNormalized) {
 
   if (to.meta.accountManagement && isLocalApp()) {
     return { name: 'home' }
+  }
+
+  if (isLocalMobileMode() && !isDesktopApp()) {
+    if (to.name === 'strava-callback') return { name: 'home' }
+    if (SETTINGS_ZONES.some((zone) => zone.name === to.name && zone.requiresServer)) {
+      return { name: 'settings-profile' }
+    }
   }
 
   const requiresAuth = to.meta.requiresAuth !== false

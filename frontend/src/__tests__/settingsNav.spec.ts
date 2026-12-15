@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { isAdminUser } from '@/features/auth/composables/useCurrentUser'
 import { accessibleSettingsZones } from '@/features/settings/settingsNav'
@@ -13,11 +13,19 @@ describe('isAdminUser', () => {
 })
 
 describe('accessibleSettingsZones', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    window.env = undefined
+  })
+
   it('exposes admin-only zones to administrators', () => {
     const zones = accessibleSettingsZones(true)
     expect(zones.some((zone) => zone.name === 'settings-profile')).toBe(true)
     expect(zones.some((zone) => zone.name === 'settings-goals')).toBe(true)
-    expect(zones.some((zone) => zone.name === 'settings-security')).toBe(true)
+    expect(zones.find((zone) => zone.name === 'settings-security')?.labelKey).toBe(
+      'settings.nav.security',
+    )
+    expect(zones.some((zone) => zone.name === 'settings-integrations')).toBe(true)
     expect(zones.some((zone) => zone.name === 'settings-users')).toBe(true)
     expect(zones.some((zone) => zone.name === 'settings-idp')).toBe(true)
     expect(zones.some((zone) => zone.name === 'settings-server')).toBe(true)
@@ -41,12 +49,22 @@ describe('accessibleSettingsZones', () => {
     expect(accessibleSettingsZones(true)[0]?.adminOnly).toBe(true)
   })
 
-  describe('in the desktop app', () => {
-    afterEach(() => {
-      window.env = undefined
-    })
+  it('omits server-only zones and account management on local mobile', () => {
+    vi.stubEnv('VITE_LOCAL_MOBILE', 'true')
+    expect(accessibleSettingsZones(false).map((zone) => zone.name)).toEqual([
+      'settings-profile',
+      'settings-goals',
+      'settings-import',
+    ])
+    const zones = accessibleSettingsZones(true)
+    expect(zones.every((zone) => !zone.accountManagement)).toBe(true)
+    expect(zones.map((zone) => zone.name)).not.toContain('settings-security')
+    expect(zones.map((zone) => zone.name)).not.toContain('settings-integrations')
+  })
 
-    it('leaves out account/IdP management zones while keeping API keys accessible', () => {
+  describe('in the desktop app', () => {
+    it.each(['false', 'true'])('keeps API keys accessible with VITE_LOCAL_MOBILE=%s', (mobile) => {
+      vi.stubEnv('VITE_LOCAL_MOBILE', mobile)
       window.env = { DESKTOP: '1' }
       const zones = accessibleSettingsZones(true)
       const names = zones.map((zone) => zone.name)

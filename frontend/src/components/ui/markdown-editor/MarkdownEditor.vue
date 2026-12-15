@@ -3,8 +3,8 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Eye, Pencil } from '@lucide/vue'
 
-import { SafeHtml } from '@/components/federation'
 import { inputFieldClass } from '@/components/ui/input'
+import { SafeHtml } from '@/components/ui/safe-html'
 
 withDefaults(
   defineProps<{

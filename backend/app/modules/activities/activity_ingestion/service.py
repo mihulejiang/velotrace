@@ -802,7 +802,7 @@ def fail_ingestion_job(
     storage: platform_providers.StorageProvider,
     staged_key: str | None = None,
 ) -> None:
-    """Record a terminal failure on a job and drop its staged upload.
+    """Record a terminal failure and preserve any archive that replaced a server folder.
 
     Separate session because the caller's may be in a failed transaction. A
     database failure is logged, not raised, so it never masks the failure being
@@ -812,16 +812,24 @@ def fail_ingestion_job(
         job_id: The job identifier.
         error_code: Sanitized failure reason.
         storage: The blob-storage provider the staged upload lives in.
-        staged_key: Storage key to discard, when the caller already knows it.
-            Omitted by the dead-letter path, which reads it from the row.
+        staged_key: Key known to the caller, including a folder archive whose attachment rolled back.
+            Only an archive attached in the database owns the folder's originals.
     """
     try:
         with core_database.SessionLocal() as db:
-            if staged_key is None:
+            bulk = activity_ingestion_crud.get_bulk_import_state(job_id, db, for_update=True)
+            is_consumed_folder_archive = bulk is not None and bulk.filename is None and bulk.staged_key is not None
+            if bulk is not None and bulk.staged_key is not None:
+                staged_key = bulk.staged_key
+            elif staged_key is None:
                 work_item = activity_ingestion_crud.get_job_work_item(job_id, db)
                 staged_key = work_item[1] if work_item else None
             failed = activity_ingestion_crud.mark_failed(job_id, error_code, db)
-            db.commit()
+            if failed is not None:
+                db.commit()
+            elif staged_key is None or activity_ingestion_crud.job_exists(job_id, db):
+                # A terminal job may still need its only copy of a consumed folder.
+                return
     except SQLAlchemyError as err:
         # Never mask the original failure with a bookkeeping one.
         logger.error(
@@ -833,10 +841,57 @@ def fail_ingestion_job(
 
     if failed is not None:
         announce_job(failed[0], job_id, failed[1])
-    # After the row is terminal, so a crash in between leaves a readable blob
-    # rather than a job pointing at bytes that are gone.
+        if staged_key is None:
+            return
+        if is_consumed_folder_archive and not _recover_folder_archive(failed[0], job_id, staged_key, storage):
+            return
     if staged_key is not None:
         activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)
+
+
+def _recover_folder_archive(
+    user_id: uuid.UUID, job_id: uuid.UUID, staged_key: str, storage: platform_providers.StorageProvider
+) -> bool:
+    """Copy the folder archive outside a transaction and report whether staging can be discarded."""
+    recovery_key = f"{activity_ingestion_constants.bulk_import_error_prefix(user_id)}{job_id}/_archive.zip"
+    try:
+        storage.copy(
+            activity_ingestion_upload_entry_service.UPLOAD_STAGING_STORAGE_AREA,
+            activity_ingestion_upload_entry_service.upload_staging_storage_key(staged_key),
+            activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA,
+            recovery_key,
+        )
+    except (platform_providers.StorageBackendUnavailableError, OSError) as err:
+        logger.warning(
+            "Could not copy the failed folder archive to the error area, keeping it in staging",
+            exc_info=err,
+            extra=core_logger.context(user_id=user_id, job_id=job_id, storage_key=staged_key),
+        )
+        return False
+
+    try:
+        with core_database.SessionLocal() as db:
+            job_exists = activity_ingestion_crud.release_recovered_archive(job_id, staged_key, db)
+            db.commit()
+    except SQLAlchemyError as err:
+        logger.error(
+            "Could not release the recovered folder archive from staging",
+            exc_info=err,
+            extra=core_logger.context(user_id=user_id, job_id=job_id),
+        )
+        return False
+
+    if not job_exists:
+        # Account erasure may have removed the user's error files before the copy finished.
+        try:
+            storage.delete(activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA, recovery_key)
+        except (platform_providers.StorageBackendUnavailableError, OSError) as err:
+            logger.warning(
+                "Could not remove the recovered folder archive for a deleted job",
+                exc_info=err,
+                extra=core_logger.context(user_id=user_id, job_id=job_id, storage_key=recovery_key),
+            )
+    return True
 
 
 # Single-runner lock name: the deletes are idempotent, but the lock keeps the
@@ -880,6 +935,26 @@ def prune_expired_ingestion_jobs(
         )
     else:
         logger.debug("Ingestion job prune: nothing to delete")
+
+
+def delete_bulk_import_errors(user_id: uuid.UUID, storage: platform_providers.StorageProvider) -> None:
+    """Remove a deleted user's failed imports, including any files written after erasure.
+
+    Args:
+        user_id: The user whose failed bulk-import files to remove.
+        storage: The platform storage provider.
+    """
+    try:
+        storage.delete_prefix(
+            activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA,
+            activity_ingestion_constants.bulk_import_error_prefix(user_id).rstrip("/"),
+        )
+    except platform_providers.StorageBackendUnavailableError as err:
+        logger.warning(
+            "Could not delete a user's failed bulk-import files",
+            exc_info=err,
+            extra=core_logger.context(user_id=user_id),
+        )
 
 
 def sweep_stale_bulk_import_errors(storage: platform_providers.StorageProvider) -> int:

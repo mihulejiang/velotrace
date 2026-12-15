@@ -88,9 +88,16 @@ function applySearch(): void {
 
 /** Saves the current log file to disk. */
 function handleDownload(): void {
+  const onError = () => toasts.error(t('settings.server.logs.downloadError'))
   downloadMutation.mutate(undefined, {
-    onSuccess: (blob) => downloadBlob(blob, 'velotrace-app.log'),
-    onError: () => toasts.error(t('settings.server.logs.downloadError')),
+    onSuccess: async (blob) => {
+      try {
+        await downloadBlob(blob, 'velotrace-app.log')
+      } catch {
+        onError()
+      }
+    },
+    onError,
   })
 }
 

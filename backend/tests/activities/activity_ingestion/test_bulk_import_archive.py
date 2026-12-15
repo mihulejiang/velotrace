@@ -5,6 +5,7 @@ replaced, because what is under test is the orchestration around it: what is sta
 what is counted, where a batch stops, and what survives a crash.
 """
 
+import io
 import logging
 import lzma
 import os
@@ -13,13 +14,16 @@ import uuid
 import zipfile
 import zlib
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import jasil.providers as platform_providers
 import pytest
+from fastapi import UploadFile
 from jasil.backends.storage_local import LocalStorage
 from sqlalchemy.exc import InterfaceError, OperationalError
+from tests._helpers.archives import understated_zip
 from tests._helpers.auth import MOCK_USER_ID, OTHER_USER_ID
 from tests._helpers.db import create_sqlite_session_factory, ensure_user
 
@@ -119,6 +123,36 @@ def pipeline():
 
 
 class TestAcceptArchive:
+    def test_only_the_worker_verifies_entry_data_before_importing(self, factory, storage, pipeline):
+        upload = UploadFile(file=io.BytesIO(understated_zip("ride.fit")), filename="export.zip")
+        with (
+            patch.object(bulk.core_config.settings, "JOBS_ENABLED", True),
+            patch.object(
+                bulk.activity_ingestion_event_publishers.platform_publisher,
+                "publish_committing",
+                side_effect=_commit_through,
+            ),
+            factory() as db,
+        ):
+            with patch.object(zipfile.ZipFile, "open", side_effect=AssertionError("read in request")) as open_member:
+                job = bulk.accept_archive(
+                    _USER,
+                    upload.filename,
+                    partial(core_file_uploads.save_validated_upload_sync, upload),
+                    "generic",
+                    storage,
+                    db,
+                )
+            open_member.assert_not_called()
+            assert _job(factory, job.id).status == "pending"
+            assert bulk.run_bulk_import_job(job.id, storage) is False
+
+        row = _job(factory, job.id)
+        assert (row.status, row.error_code, row.staged_key) == ("failed", "invalid_file", None)
+        assert (row.files_done, row.files_failed) == (0, 0)
+        assert pipeline == []
+        assert storage.list_keys(upload_entry_service.UPLOAD_STAGING_STORAGE_AREA) == []
+
     def test_stages_the_archive_and_records_an_import_over_it(self, tmp_path, factory, storage):
         archive = _zip(tmp_path, {"a.fit": b"x", "nested/b.gpx": b"y", "readme.txt": b"z"})
         with (
@@ -211,6 +245,19 @@ class TestAcceptArchive:
             assert read("bikes.csv") == b"bikes-bytes"
             assert read("media/photo.jpg") == b"jpg-bytes"
             assert read("shoes.csv") is None
+
+    def test_member_reader_enforces_the_actual_size_of_a_wrapped_manifest(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(core_file_uploads, "MAX_READ_MEMBER_BYTES", 128)
+        path = tmp_path / "export.zip"
+        name = "export/activities.csv"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as writer:
+            writer.writestr(name, b"x" * 129)
+        with zipfile.ZipFile(path) as archive:
+            archive.getinfo(name).file_size = 64
+            member = core_file_uploads.ZipMember(name=name, stored_name=name, size=64)
+            read = bulk._member_reader(archive, {name: member})
+            with pytest.raises(core_exceptions.PayloadTooLargeError, match="Archive entry exceeds the allowed size"):
+                read("activities.csv")
 
 
 class TestRunLocally:
@@ -367,6 +414,9 @@ class TestBatches:
             patch.object(bulk.core_config.settings, "JOBS_ENABLED", True),
             patch.object(bulk, "_BATCH_MAX_FILES", 2),
             patch.object(
+                core_file_uploads, "verify_zip_archive_sync", wraps=core_file_uploads.verify_zip_archive_sync
+            ) as verify,
+            patch.object(
                 bulk.activity_ingestion_event_publishers.platform_publisher,
                 "publish_committing",
                 side_effect=_commit_through,
@@ -376,6 +426,7 @@ class TestBatches:
 
         row = _job(factory, job_id)
         assert results == [True, True, False]
+        verify.assert_called_once()
         assert (row.status, row.files_done, row.files_failed) == ("completed", 5, 0)
         # Each file exactly once, in order, however the batches fell.
         assert pipeline == ["a.fit", "b.fit", "c.fit", "d.fit", "e.fit"]
@@ -387,6 +438,30 @@ class TestBatches:
             bulk.run_bulk_import_job(job_id, storage)
             bulk.run_bulk_import_job(job_id, storage)
 
+        assert pipeline == ["a.fit"]
+
+    def test_a_verification_processing_error_leaves_the_archive_for_retry(self, tmp_path, factory, storage, pipeline):
+        job_id = self._accept(tmp_path, factory, storage, {"a.fit": b"x"})
+        staged_key = _job(factory, job_id).staged_key
+        error = core_exceptions.ProcessingError("temporary file unavailable")
+        with patch.object(bulk.core_config.settings, "JOBS_ENABLED", True):
+            with (
+                patch.object(core_file_uploads, "verify_zip_archive_sync", side_effect=error),
+                pytest.raises(core_exceptions.ProcessingError) as exc_info,
+            ):
+                bulk.run_bulk_import_job(job_id, storage)
+
+            assert exc_info.value is error
+            row = _job(factory, job_id)
+            assert (row.status, row.error_code, row.staged_key) == ("pending", None, staged_key)
+            assert storage.exists(
+                upload_entry_service.UPLOAD_STAGING_STORAGE_AREA,
+                upload_entry_service.upload_staging_storage_key(staged_key),
+            )
+            assert pipeline == []
+            assert bulk.run_bulk_import_job(job_id, storage) is False
+
+        assert _job(factory, job_id).status == "completed"
         assert pipeline == ["a.fit"]
 
     def test_a_continuation_that_raises_leaves_the_cursor_for_the_retry(self, tmp_path, factory, storage):

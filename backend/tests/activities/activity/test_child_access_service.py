@@ -67,10 +67,8 @@ def visible_owner():
 
 
 class TestResolveParents:
-    @patch("modules.activities.activity.child_access_service.followers_integration")
-    @patch("modules.activities.activity.child_access_service.server_settings_integration")
     @patch("modules.activities.activity.child_access_service.activity_crud")
-    def test_readable_parent_is_unmasked(self, mock_crud, mock_settings, mock_followers):
+    def test_readable_parent_is_unmasked(self, mock_crud):
         """Streams need the parent's hide_* flags to mask per stream type."""
         from modules.activities.activity import child_access_service
 
@@ -79,11 +77,13 @@ class TestResolveParents:
         mock_crud.get_viewable_activity_by_id_for_user.return_value = activity
 
         assert child_access_service.resolve_readable_parent(_ACTIVITY_ID, _USER_1, db) is activity
+        mock_crud.get_viewable_activity_by_id_for_user.assert_called_once_with(
+            _ACTIVITY_ID, _USER_1, db, followee_ids=[]
+        )
 
-    @patch("modules.activities.activity.child_access_service.followers_integration")
     @patch("modules.activities.activity.child_access_service.server_settings_integration")
     @patch("modules.activities.activity.child_access_service.activity_crud")
-    def test_public_parent_uses_the_public_read(self, mock_crud, mock_settings, mock_followers):
+    def test_public_parent_uses_the_public_read(self, mock_crud, mock_settings):
         from modules.activities.activity import child_access_service
 
         db = MagicMock()

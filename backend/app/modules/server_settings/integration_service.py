@@ -76,6 +76,19 @@ def public_shareable_links_enabled(db: Session) -> bool:
     return bool(settings.public_shareable_links)
 
 
+def public_shareable_links_user_info_enabled(db: Session) -> bool:
+    """Return whether shared activities may expose the owner's profile information.
+
+    Args:
+        db: Database session.
+
+    Returns:
+        True only when both public links and profile sharing are enabled.
+    """
+    settings = server_settings_crud.get_server_settings(db)
+    return bool(settings and settings.public_shareable_links and settings.public_shareable_links_user_info)
+
+
 def get_tile_server_settings(db: Session) -> server_settings_contracts.TileServerSettings:
     """Return the configured map-tile source, with the API key decrypted.
 

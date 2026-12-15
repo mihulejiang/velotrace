@@ -2,22 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://api.github.com; form-action 'self'; frame-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VeloTrace · Turn your rides into cinematic stories</title>
   <meta name="description" content="VeloTrace turns your GPX, FIT and Strava rides into heatmaps, 3D replays, same-route races and year-in-review films. Desktop app for macOS and Windows, or self-host with Docker. Your data stays on your own machine.">
-  <script>
-    // A Chinese browser starts on the Chinese page unless the visitor has picked a language.
-    try {
-      const picked = localStorage.getItem('site-lang')
-      if (picked === 'zh' || (!picked && navigator.language.startsWith('zh'))) location.replace('zh/')
-    } catch { /* Without storage, stay on this page. */ }
-  </script>
+  <script src="assets/lang.js"></script>
   <link rel="alternate" hreflang="en" href="https://mihulejiang.github.io/velotrace/">
   <link rel="alternate" hreflang="zh" href="https://mihulejiang.github.io/velotrace/zh/">
   <link rel="icon" href="assets/favicon.ico" sizes="any">
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
   <script defer src="assets/downloads.js"></script>
-  <script defer src="assets/lang.js"></script>
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>

@@ -148,7 +148,7 @@ class TestPrune:
         crud.delete_gear(recent.id, MOCK_USER_ID, db, if_match="*")
         db.execute(update(models.GearDeletion).where(models.GearDeletion.record_id == old.id).values(deleted_at=OLD))
 
-        removed = service.prune_gear_deletions(datetime.now(UTC).replace(tzinfo=None), db)
+        removed = service.prune_gear_deletions(db, now=datetime.now(UTC).replace(tzinfo=None))
 
         assert removed == 1
         assert [r.record_id for r in db.scalars(select(models.GearDeletion))] == [recent.id]

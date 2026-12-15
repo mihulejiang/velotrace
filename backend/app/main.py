@@ -419,6 +419,10 @@ def create_app() -> FastAPI:
         max_age=600,
     )
 
+    # Reject an untrusted local Host before CORS, with the usual security headers and request ID.
+    if not core_config.settings.DESKTOP_MODE:
+        fastapi_app.add_middleware(core_middleware.LocalHostHeaderMiddleware)
+
     # Add security headers middleware
     fastapi_app.add_middleware(core_middleware.SecurityHeadersMiddleware)
 

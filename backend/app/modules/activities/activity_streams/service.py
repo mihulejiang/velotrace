@@ -39,6 +39,7 @@ import modules.activities.activity_streams.constants as activity_streams_constan
 import modules.activities.activity_streams.crud as activity_streams_crud
 import modules.activities.activity_streams.hr_zones as activity_streams_hr_zones
 import modules.activities.activity_streams.schema as activity_streams_schema
+import modules.server_settings.integration_service as server_settings_integration
 import modules.users.users.integration_service as users_integration
 
 logger = core_logger.get_logger(__name__)
@@ -165,6 +166,8 @@ def _with_zones(
     streams: list[activity_streams_schema.ActivityStreamsRead],
     activity: activity_schema.ActivityRead,
     db: Session,
+    *,
+    is_owner: bool,
 ) -> list[activity_streams_schema.ActivityStreamsRead]:
     """Attach the heart-rate zone breakdown to the HR streams being served.
 
@@ -175,13 +178,14 @@ def _with_zones(
     fresh costs a pass over every stream the user owns. The pass over one
     stream's samples is cheap next to serializing them.
 
-    Only streams the caller may see reach this, and the owner is looked up once,
-    only when one of them is an HR stream.
+    Zone boundaries reveal the owner's profile, so other viewers need
+    permission to see profile information even when the samples are visible.
 
     Args:
         streams: The streams about to be served, already masked.
         activity: The parent activity, for its owner and timer time.
         db: Database session.
+        is_owner: Whether the viewer owns this activity.
 
     Returns:
         The streams, the HR one carrying ``zone_percentages`` when the owner's
@@ -190,6 +194,8 @@ def _with_zones(
     if not any(stream.stream_type == activity_streams_constants.STREAM_TYPE_HR for stream in streams):
         return streams
     if activity.user_id is None:
+        return streams
+    if not is_owner and not server_settings_integration.public_shareable_links_user_info_enabled(db):
         return streams
     max_heart_rate = _max_heart_rate_of(activity.user_id, db)
     if not max_heart_rate:
@@ -241,10 +247,11 @@ def list_activity_streams(
         return _page_of([], page_number, num_records)
 
     streams = activity_streams_crud.get_activity_streams(activity_id, db)
-    if requester_user_id != activity.user_id:
+    is_owner = requester_user_id is not None and requester_user_id == activity.user_id
+    if not is_owner:
         streams = _without_sample_times(_filter_visible_streams(streams, activity), activity)
 
-    return _page_of(_with_zones(streams, activity, db), page_number, num_records)
+    return _page_of(_with_zones(streams, activity, db, is_owner=is_owner), page_number, num_records)
 
 
 def get_activity_stream(
@@ -277,12 +284,13 @@ def get_activity_stream(
     if stream is None:
         raise core_exceptions.NotFoundError("Activity stream not found")
 
-    if requester_user_id != activity.user_id:
+    is_owner = requester_user_id is not None and requester_user_id == activity.user_id
+    if not is_owner:
         if _is_stream_hidden(activity, stream.stream_type):
             raise core_exceptions.NotFoundError("Activity stream not found")
         [stream] = _without_sample_times([stream], activity)
 
-    return _with_zones([stream], activity, db)[0]
+    return _with_zones([stream], activity, db, is_owner=is_owner)[0]
 
 
 def list_public_activity_streams(
@@ -312,11 +320,8 @@ def list_public_activity_streams(
         return _page_of([], page_number, num_records)
 
     streams = activity_streams_crud.get_activity_streams(activity_id, db)
-    return _page_of(
-        _with_zones(_without_sample_times(_filter_visible_streams(streams, activity), activity), activity, db),
-        page_number,
-        num_records,
-    )
+    visible = _without_sample_times(_filter_visible_streams(streams, activity), activity)
+    return _page_of(_with_zones(visible, activity, db, is_owner=False), page_number, num_records)
 
 
 def get_public_activity_stream(
@@ -350,7 +355,7 @@ def get_public_activity_stream(
     if _is_stream_hidden(activity, stream.stream_type):
         raise core_exceptions.NotFoundError("Activity stream not found")
 
-    return _with_zones(_without_sample_times([stream], activity), activity, db)[0]
+    return _with_zones(_without_sample_times([stream], activity), activity, db, is_owner=False)[0]
 
 
 def downsample_series(values: list[float | None], points: int) -> list[int | None]:

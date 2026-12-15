@@ -107,6 +107,7 @@ def apply_visibility_mask(
     if schema.hide_cadence:
         schema.average_cad = None
         schema.max_cad = None
+        schema.total_cycles = None
     if schema.hide_speed:
         schema.average_speed = None
         schema.max_speed = None

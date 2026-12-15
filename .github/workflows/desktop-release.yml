@@ -42,6 +42,23 @@ jobs:
         with:
           version: "0.13.9"
 
+      - name: Check release tag against the project version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          uv run --no-project --python 3.13 python - <<'PY'
+          import os
+          import tomllib
+
+          with open("backend/pyproject.toml", "rb") as source:
+              version = tomllib.load(source)["project"]["version"]
+          tag = os.environ["TAG"]
+          if tag.removeprefix("v") != version:
+              raise SystemExit(f"Release tag {tag} does not match project version {version}")
+          PY
+
       - name: Install libmagic and Inno Setup (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

@@ -7,6 +7,7 @@
  */
 
 import type { ActivityType } from '@/features/activities/types'
+import type { Schemas } from '@/types'
 
 import {
   analyzeExplorerTiles,
@@ -15,16 +16,21 @@ import {
   computeRideLoad,
   DEFAULT_RESTING_HEART_RATE,
   EXPLORER_ZOOM,
-  gpsCoordinates,
+  parseTimestampMs,
   POWER_BEST_DURATIONS_SECONDS,
   PRODUCT_ACTIVITY_TYPES,
   resampleTrackByDistance,
+  resolveMaxHeartRate,
+  resolveRideWallTime,
   sportOfActivityType,
   toLocalDateTimeString,
   TRAINING_LOAD_WARMUP_DAYS,
+  wallClockOffsetMs,
 } from '../compute/metrics'
 import type { SqlRow } from '../db/driver'
+import { imageDimensions } from '../parsers/imageDimensions'
 import type { ActivityRow } from './activities'
+import { trainingLoadWindow } from './dateWindows'
 import {
   addDaysIsoDate,
   asUploadedFile,
@@ -40,6 +46,8 @@ import {
   weekDayIndex,
 } from './httpHelpers'
 import { getLocalProfileRow } from './profile'
+
+const HEATMAP_READ_BATCH_SIZE = 25
 
 interface SummaryMetrics {
   total_distance: number
@@ -87,22 +95,22 @@ function buildTypeBreakdown(
     )
 }
 
-function filterByActivityType(
-  rows: readonly ActivityRow[],
+function filterByActivityType<T extends Pick<ActivityRow, 'activity_type'>>(
+  rows: readonly T[],
   typeParam: string | null,
-): ActivityRow[] {
+): T[] {
   if (typeParam) {
     return rows.filter((r) => r.activity_type === typeParam)
   }
   return rows.filter((r) => PRODUCT_ACTIVITY_TYPES.has(r.activity_type as ActivityType))
 }
 
-function filterByLocalDateWindow(
-  rows: readonly ActivityRow[],
+function filterByLocalDateWindow<T extends Pick<ActivityRow, 'local_date'>>(
+  rows: readonly T[],
   startDate: string | null,
   endDate: string | null,
   endExclusive = false,
-): ActivityRow[] {
+): T[] {
   return rows.filter((r) => {
     if (startDate && r.local_date < startDate) return false
     if (endDate) {
@@ -110,6 +118,78 @@ function filterByLocalDateWindow(
     }
     return true
   })
+}
+
+type HeatmapRow = Pick<
+  ActivityRow,
+  Exclude<keyof Schemas['HeatmapActivityTrack'], 'points'> | 'local_date'
+>
+
+type TrainingRide = Pick<
+  ActivityRow,
+  | 'id'
+  | 'name'
+  | 'activity_type'
+  | 'local_date'
+  | 'total_timer_time'
+  | 'normalized_power'
+  | 'average_hr'
+>
+
+type PhotoRide = Pick<ActivityRow, 'id' | 'activity_type' | 'start_time' | 'timezone'> & {
+  end_time: string
+}
+
+async function photoRides(ctx: LocalEngineContext): Promise<PhotoRide[]> {
+  const rows = await ctx.db.query<PhotoRide>(
+    `SELECT id, activity_type, start_time, end_time, timezone FROM activities
+     WHERE is_hidden = ? AND end_time IS NOT NULL ORDER BY start_time DESC`,
+    [0],
+  )
+  return filterByActivityType(rows, null)
+}
+
+function rideWindow(ride: PhotoRide): Schemas['RideWindow'] & { timezone?: string } {
+  const startLocal = toLocalDateTimeString(ride.start_time, ride.timezone)
+  const endLocal = toLocalDateTimeString(ride.end_time, ride.timezone)
+  const start = parseTimestampMs(ride.start_time)
+  const end = parseTimestampMs(ride.end_time)
+  // The photo picker needs the zone only when the endpoint clocks have different offsets.
+  const offsetChanged =
+    start !== null &&
+    end !== null &&
+    wallClockOffsetMs(startLocal, start) !== wallClockOffsetMs(endLocal, end)
+  return {
+    start_time: ride.start_time,
+    end_time: ride.end_time,
+    start_local: startLocal,
+    end_local: endLocal,
+    ...(offsetChanged ? { timezone: ride.timezone } : {}),
+  }
+}
+
+/** Resolve the capture instant without ever applying the device's current timezone. */
+function matchPhoto(
+  rides: readonly PhotoRide[],
+  takenLocal: string | null | undefined,
+  offset: string | null | undefined,
+): { activityId: string | null; takenAt: string | null } {
+  const wallMs = parseTimestampMs(takenLocal)
+  if (wallMs === null) return { activityId: null, takenAt: null }
+  const instant = offset ? parseTimestampMs(`${takenLocal}${offset}`) : null
+  const takenAt = instant === null ? null : new Date(instant).toISOString()
+  for (const ride of rides) {
+    const start = parseTimestampMs(ride.start_time)
+    const end = parseTimestampMs(ride.end_time)
+    if (start === null || end === null) continue
+    if (instant !== null) {
+      if (start <= instant && instant <= end) return { activityId: ride.id, takenAt }
+      continue
+    }
+    const candidate = resolveRideWallTime(wallMs, start, end, ride.timezone)
+    if (candidate !== null) return { activityId: ride.id, takenAt: candidate }
+  }
+  return { activityId: null, takenAt }
 }
 
 interface FootprintPhotoRow extends SqlRow {
@@ -300,8 +380,10 @@ export async function handleAnalyticsRoutes(
   // Training load (CTL / ATL / TSB)
   if (method === 'GET' && path === '/activities/summaries/training-load') {
     const profile = await getLocalProfileRow(ctx)
-    const endDate = search.get('end_date') || todayLocalDate(profile.timezone)
-    const startDate = search.get('start_date') || addDaysIsoDate(endDate, -89)
+    const window = trainingLoadWindow(search, todayLocalDate(profile.timezone))
+    if (window instanceof Response) return window
+    const { startDate, endDate } = window
+    const maxHr = resolveMaxHeartRate(profile.max_hr, profile.birthdate, profile.timezone)
     const warmupStart = addDaysIsoDate(startDate, -TRAINING_LOAD_WARMUP_DAYS)
     const rhrLookback = addDaysIsoDate(endDate, -90)
 
@@ -313,15 +395,14 @@ export async function handleAnalyticsRoutes(
       sleepRows.find((s) => s.resting_heart_rate !== null)?.resting_heart_rate ?? null
     const restingHr = measuredRhr ?? DEFAULT_RESTING_HEART_RATE
 
-    const rows = filterByLocalDateWindow(
-      filterByActivityType(
-        await ctx.db.query<ActivityRow>(
-          'SELECT * FROM activities WHERE is_hidden = 0 ORDER BY start_time ASC',
-        ),
-        null,
+    const rows = filterByActivityType(
+      await ctx.db.query<TrainingRide>(
+        `SELECT id, name, activity_type, local_date, total_timer_time, normalized_power, average_hr
+         FROM activities WHERE is_hidden = ? AND local_date >= ? AND local_date <= ?
+         ORDER BY start_time ASC`,
+        [0, warmupStart, endDate],
       ),
-      warmupStart,
-      endDate,
+      null,
     )
 
     const loadsByDate = new Map<string, number>()
@@ -338,7 +419,7 @@ export async function handleAnalyticsRoutes(
         },
         {
           ftp: profile.ftp,
-          maxHr: profile.max_hr,
+          maxHr,
           restingHr,
         },
       )
@@ -366,7 +447,7 @@ export async function handleAnalyticsRoutes(
       start_date: startDate,
       end_date: endDate,
       ftp_watts: profile.ftp,
-      max_heart_rate_bpm: profile.max_hr,
+      max_heart_rate_bpm: maxHr,
       resting_heart_rate_bpm: restingHr,
       has_measured_resting_heart_rate: measuredRhr !== null,
       rides_without_load: withoutLoad,
@@ -520,27 +601,15 @@ export async function handleAnalyticsRoutes(
   if (method === 'GET' && path === '/activities/heatmap/photos/ride-windows') {
     const startDate = search.get('start_date')
     const endDate = search.get('end_date')
-    const rows = filterByLocalDateWindow(
-      filterByActivityType(
-        await ctx.db.query<ActivityRow>('SELECT * FROM activities ORDER BY start_time DESC'),
-        null,
-      ),
-      startDate,
-      endDate,
-    )
-    return jsonResponse({
-      windows: rows
-        .filter((r) => r.start_time && r.end_time)
-        .map((r) => {
-          const tz = r.timezone || 'UTC'
-          return {
-            start_time: r.start_time,
-            end_time: r.end_time!,
-            start_local: toLocalDateTimeString(r.start_time, tz),
-            end_local: toLocalDateTimeString(r.end_time!, tz),
-          }
-        }),
-    })
+    const rides = await photoRides(ctx)
+    const windows = rides
+      .map(rideWindow)
+      .filter(
+        (window) =>
+          (!startDate || window.end_local.slice(0, 10) >= startDate) &&
+          (!endDate || window.start_local.slice(0, 10) <= endDate),
+      )
+    return jsonResponse({ windows })
   }
 
   // Footprint photos list & upload
@@ -601,6 +670,7 @@ export async function handleAnalyticsRoutes(
       let duplicates = 0
       const failed: Array<{ index: number; reason: string }> = []
       const nowIso = new Date().toISOString()
+      let rides: PhotoRide[] | undefined
 
       for (let i = 0; i < files.length; i += 1) {
         const file = files[i]!
@@ -609,46 +679,60 @@ export async function handleAnalyticsRoutes(
           failed.push({ index: i, reason: 'invalid_metadata' })
           continue
         }
-        const bytes = new Uint8Array(await file.arrayBuffer())
-        const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg'
-        const stored = await ctx.db.writeMediaFile(bytes, ext)
-        const existing = await ctx.db.queryOne<{ id: string }>(
-          'SELECT id FROM footprint_photos WHERE content_hash = ?',
-          [stored.hash],
-        )
-        if (existing) {
+        const existingSource = () =>
+          meta.source_hash &&
+          ctx.db.queryOne('SELECT id FROM footprint_photos WHERE source_hash = ?', [
+            meta.source_hash,
+          ])
+        if (await existingSource()) {
           duplicates += 1
           continue
         }
-        const seq = await ctx.db.nextSyncSeq()
-        const takenAt =
-          meta.taken_local && meta.offset
-            ? `${meta.taken_local}${meta.offset}`
-            : (meta.taken_local ?? null)
-        await ctx.db.execute(
-          `INSERT INTO footprint_photos (
-            id, activity_id, content_hash, source_hash, mime_type, file_path,
-            latitude, longitude, taken_at, taken_local, width, height,
-            created_at, updated_at, sync_seq
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            ctx.db.newId(),
-            null,
-            stored.hash,
-            meta.source_hash ?? null,
-            file.type || 'image/jpeg',
-            stored.path,
-            meta.latitude,
-            meta.longitude,
-            takenAt,
-            meta.taken_local ?? null,
-            null,
-            null,
-            nowIso,
-            nowIso,
-            seq,
-          ],
-        )
+        rides ??= await photoRides(ctx)
+        const { activityId, takenAt } = matchPhoto(rides, meta.taken_local, meta.offset)
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const { width, height } = imageDimensions(bytes)
+        const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg'
+        const stored = await ctx.db.writeMediaFile(bytes, ext)
+        try {
+          const existing = await ctx.db.queryOne(
+            'SELECT id FROM footprint_photos WHERE content_hash = ?',
+            [stored.hash],
+          )
+          if (existing || (await existingSource())) {
+            duplicates += 1
+            await cleanupUnreferencedMediaFile(ctx, stored.path)
+            continue
+          }
+          const seq = await ctx.db.nextSyncSeq()
+          await ctx.db.execute(
+            `INSERT INTO footprint_photos (
+              id, activity_id, content_hash, source_hash, mime_type, file_path,
+              latitude, longitude, taken_at, taken_local, width, height,
+              created_at, updated_at, sync_seq
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              ctx.db.newId(),
+              activityId,
+              stored.hash,
+              meta.source_hash ?? null,
+              file.type || 'image/jpeg',
+              stored.path,
+              meta.latitude,
+              meta.longitude,
+              takenAt,
+              meta.taken_local ?? null,
+              width,
+              height,
+              nowIso,
+              nowIso,
+              seq,
+            ],
+          )
+        } catch (error) {
+          await cleanupUnreferencedMediaFile(ctx, stored.path)
+          throw error
+        }
         imported += 1
       }
       return jsonResponse({ imported, duplicates, failed }, 201)
@@ -685,8 +769,11 @@ export async function handleAnalyticsRoutes(
       )
     }
 
-    let rows = await ctx.db.query<ActivityRow>(
-      'SELECT * FROM activities WHERE has_gps = 1 AND is_hidden = 0 ORDER BY start_time DESC',
+    let rows = await ctx.db.query<HeatmapRow>(
+      `SELECT id, name, activity_type, start_time, timezone, local_date, distance,
+              elevation_gain, total_timer_time, average_speed, average_hr, average_power
+       FROM activities WHERE has_gps = ? AND is_hidden = ? ORDER BY start_time DESC`,
+      [1, 0],
     )
     if (typeParam) {
       rows = rows.filter((r) => r.activity_type === typeParam)
@@ -705,31 +792,22 @@ export async function handleAnalyticsRoutes(
     let totalDuration = 0
     let totalPoints = 0
 
-    for (const row of selected) {
-      // route_preview_json is a thumbnail. Never use it as the source of a zoomable route.
-      const bundle = await ctx.db.readActivityStreams(row.id)
-      const recorded = gpsCoordinates(bundle?.lat_lon ?? [])
-      if (recorded.length < 2) continue
-      const points = maxPoints === null ? recorded : resampleTrackByDistance(recorded, maxPoints)
-
-      tracks.push({
-        id: row.id,
-        name: row.name,
-        activity_type: row.activity_type,
-        start_time: row.start_time,
-        timezone: row.timezone,
-        distance: row.distance,
-        elevation_gain: row.elevation_gain,
-        total_timer_time: row.total_timer_time,
-        average_speed: row.average_speed,
-        average_hr: row.average_hr,
-        average_power: row.average_power,
-        points,
-      })
-      totalDistance += Number(row.distance ?? 0)
-      totalElevationGain += Number(row.elevation_gain ?? 0)
-      totalDuration += Number(row.total_timer_time ?? 0)
-      totalPoints += points.length
+    for (let from = 0; from < selected.length; from += HEATMAP_READ_BATCH_SIZE) {
+      const batch = selected.slice(from, from + HEATMAP_READ_BATCH_SIZE)
+      const coordinates = await Promise.all(
+        batch.map((row) => ctx.db.readActivityGpsCoordinates(row.id)),
+      )
+      for (const [index, row] of batch.entries()) {
+        const recorded = coordinates[index]
+        if (!recorded || recorded.length < 2) continue
+        const points = maxPoints === null ? recorded : resampleTrackByDistance(recorded, maxPoints)
+        const { local_date: _localDate, ...track } = row
+        tracks.push({ ...track, points })
+        totalDistance += Number(row.distance ?? 0)
+        totalElevationGain += Number(row.elevation_gain ?? 0)
+        totalDuration += Number(row.total_timer_time ?? 0)
+        totalPoints += points.length
+      }
     }
 
     return jsonResponse({

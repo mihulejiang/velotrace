@@ -81,18 +81,16 @@ class TestResolveGearId:
 
 
 class TestEnrichParsedActivity:
-    @patch("modules.activities.activity_ingestion.enrichment_service.users_privacy_settings_integration")
     @patch("modules.activities.activity_ingestion.enrichment_service.users_default_gear_integration")
-    def test_sets_privacy_and_gear_non_garmin(self, mock_users, mock_privacy):
-        mock_privacy.resolve_visibility.return_value = ActivityVisibility.FOLLOWERS
+    def test_sets_privacy_and_gear_non_garmin(self, mock_users):
+        privacy = _privacy_settings()
+        privacy.default_activity_visibility = "followers"
         mock_users.get_default_gear_for_activity_type.return_value = _DEFAULT_GEAR
         activity = SimpleNamespace(activity_type=ActivityType.RIDE)
 
-        enrichment.enrich_parsed_activity(
-            activity, user_id=MOCK_USER_ID, user_privacy_settings=_privacy_settings(), db=MagicMock()
-        )
+        enrichment.enrich_parsed_activity(activity, user_id=MOCK_USER_ID, user_privacy_settings=privacy, db=MagicMock())
 
-        assert activity.visibility is ActivityVisibility.FOLLOWERS
+        assert activity.visibility is ActivityVisibility.PRIVATE
         assert activity.hide_location is True
         assert activity.gear_id == _DEFAULT_GEAR
         # Non-Garmin import leaves the provider ids untouched.

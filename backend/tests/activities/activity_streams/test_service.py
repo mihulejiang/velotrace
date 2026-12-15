@@ -418,18 +418,50 @@ class TestZonesAreComputedWhenServed:
         assert page.items == []
         mock_get_user.assert_not_called()
 
+    @pytest.mark.parametrize("viewer", [None, OTHER_ID, OWNER_ID], ids=["public", "non_owner", "owner"])
+    @pytest.mark.parametrize(
+        ("links", "user_info"),
+        [(True, False), (True, True), (False, True), (None, None)],
+        ids=["private_profile", "shared_profile", "links_disabled", "missing_settings"],
+    )
+    @patch("modules.server_settings.crud.get_server_settings")
     @patch("modules.activities.activity_streams.service.users_integration.get_user")
     @patch("modules.activities.activity_streams.service.activity_streams_crud")
     @patch("modules.activities.activity_streams.service.activity_integration")
-    def test_a_public_viewer_gets_the_owners_zones(self, mock_gate, mock_crud, mock_get_user, parent):
+    def test_hr_zones_require_owner_or_shared_profile(
+        self, mock_gate, mock_crud, mock_get_user, settings, parent, viewer, links, user_info
+    ):
         from modules.activities.activity_streams import service
 
         parent.hide_hr = False
+        parent.hide_start_time = False
         mock_get_user.return_value = MagicMock(max_heart_rate=200, birthdate=None, timezone="UTC")
-        mock_gate.resolve_public_parent.return_value = parent
+        settings.return_value = (
+            MagicMock(public_shareable_links=links, public_shareable_links_user_info=user_info)
+            if links is not None
+            else None
+        )
+        mock_crud.get_activity_streams.return_value = [_hr_stream()]
         mock_crud.get_activity_stream_by_type.return_value = _hr_stream()
+        db = MagicMock()
+        if viewer is None:
+            mock_gate.resolve_public_parent.return_value = parent
+            page = service.list_public_activity_streams(ACTIVITY_ID, db)
+            stream = service.get_public_activity_stream(ACTIVITY_ID, 1, db)
+        else:
+            mock_gate.resolve_readable_parent.return_value = parent
+            page = service.list_activity_streams(ACTIVITY_ID, viewer, db)
+            stream = service.get_activity_stream(ACTIVITY_ID, 1, viewer, db)
 
-        assert service.get_public_activity_stream(ACTIVITY_ID, 1, MagicMock()).zone_percentages is not None
+        if viewer == OWNER_ID:
+            settings.assert_not_called()
+        if viewer == OWNER_ID or (links and user_info):
+            assert stream.zone_percentages is not None
+            assert page.items[0].zone_percentages == stream.zone_percentages
+        else:
+            assert page.items[0].zone_percentages is None
+            assert stream.zone_percentages is None
+            mock_get_user.assert_not_called()
 
 
 class TestDownsampleSeries:

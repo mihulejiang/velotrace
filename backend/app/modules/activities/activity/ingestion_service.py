@@ -16,6 +16,7 @@ import modules.activities.activity.contracts as activity_contracts
 import modules.activities.activity.crud as activity_crud
 import modules.activities.activity.event_publishers as activity_event_publishers
 import modules.activities.activity.schema as activity_schema
+import modules.activities.activity.service as activity_service
 import modules.activities.contributor_registry as activities_contributor_registry
 
 logger = core_logger.get_logger(__name__)
@@ -124,7 +125,8 @@ def store_parsed_activity(
                 )
                 return existing
 
-        created_activity = activity_crud.create_activity(parsed.activity, db, dedup_key=dedup_key)
+        activity = activity_service.normalize_visibility(parsed.activity)
+        created_activity = activity_crud.create_activity(activity, db, dedup_key=dedup_key)
 
         if created_activity is None:
             logger.debug(

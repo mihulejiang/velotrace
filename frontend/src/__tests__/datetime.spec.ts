@@ -132,6 +132,10 @@ describe('formatZonedDateTime', () => {
 })
 
 describe('formatMediumDate', () => {
+  it('accepts a fixed offset when the activity day differs from UTC', () => {
+    expect(formatMediumDate('2026-12-31T19:00:00Z', 'en', 'UTC+05:30')).toBe('Jan 1, 2027')
+  })
+
   it('formats an ISO timestamp as a medium date', () => {
     // Noon UTC stays on the same calendar day across all real timezones.
     expect(formatMediumDate('2026-06-25T12:00:00Z', 'en')).toMatch(/^Jun \d{1,2}, 2026$/)

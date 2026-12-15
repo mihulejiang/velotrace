@@ -29,18 +29,19 @@ class TestBulkVisibilityRequest:
     def states(self):
         return bulk_edit_state_store.ActivityBulkEditStateStore(MemoryState())
 
-    def _request(self, states, db, *, jobs_enabled):
+    def _request(self, states, db, *, jobs_enabled, visibility=2):
         with (
             patch(f"{_JOBS}.core_config.settings", MagicMock(JOBS_ENABLED=jobs_enabled)),
             patch(f"{_JOBS}.activity_event_publishers"),
             patch(f"{_JOBS}._pool"),
         ):
-            return job_service.request_visibility_edit(_USER_4, 2, states, db)
+            return job_service.request_visibility_edit(_USER_4, visibility, states, db)
 
     @pytest.mark.parametrize("jobs_enabled", [True, False])
-    def test_the_request_is_audited_with_the_visibility(self, states, mock_db, jobs_enabled):
+    @pytest.mark.parametrize("visibility", [1, 2])
+    def test_the_request_is_audited_with_the_effective_visibility(self, states, mock_db, jobs_enabled, visibility):
         with jasil_testing.capture_audit() as audit:
-            self._request(states, mock_db, jobs_enabled=jobs_enabled)
+            self._request(states, mock_db, jobs_enabled=jobs_enabled, visibility=visibility)
 
         entry = audit.assert_audited(
             activity_audit_actions.VISIBILITY_BULK_UPDATE.id,
@@ -117,9 +118,9 @@ class TestSingleActivityEdit:
     def test_a_visibility_resent_unchanged_is_not_audited(self, mock_db):
         with jasil_testing.capture_audit() as audit:
             self._edit(
-                activity_schema.ActivityEdit(visibility="followers", hide_map=False),
-                before={"visibility": 1, "hide_map": False},
-                after={"visibility": 1, "hide_map": False},
+                activity_schema.ActivityEdit(visibility="private", hide_map=False),
+                before={"visibility": 2, "hide_map": False},
+                after={"visibility": 2, "hide_map": False},
                 mock_db=mock_db,
             )
 

@@ -19,7 +19,7 @@ const manifest: Record<string, unknown> = JSON.parse(
   readFileSync(join(process.cwd(), 'demo', 'fixtures', 'manifest.json'), 'utf8'),
 )
 
-// A request missing from the recording is answered with another window's data, so the page shows the wrong rides.
+// Keep the standard windows available without recomputing them from individual rides.
 describe('demo training fixtures', () => {
   it('hold every training-load window the training page asks for', async () => {
     for (const days of [90, 180, 365]) {

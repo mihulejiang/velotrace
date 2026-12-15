@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Download, Music, Pause, Play, RotateCcw, Send, X } from '@lucide/vue'
+import { ArrowLeft, Download, Pause, Play, RotateCcw, Send, X } from '@lucide/vue'
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -34,8 +34,10 @@ import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/servic
 import { formatZonedDateTime, rideLocalDay } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
+import FilmMusicPicker from '../components/FilmMusicPicker.vue'
 import VelocutSendDialog from '../components/VelocutSendDialog.vue'
-import { useFilmMusic } from '../composables/useFilmMusic'
+import { useExportedFilm } from '../composables/useExportedFilm'
+import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import { buildCompareFrames, buildCompareScript, type CompareFrame } from '../utils/compareFilm'
 import { drawCompareHud, type CompareHudContent, type CompareHudState } from '../utils/compareHud'
 import { buildRace, gapAt, riderAt, routeOverlap, type RaceClockMode } from '../utils/compareRace'
@@ -418,27 +420,18 @@ const music = useFilmMusic(
   ref(0),
   ref(0.8),
 )
-const musicInput = ref<HTMLInputElement | null>(null)
-async function onMusicFile(event: Event): Promise<void> {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  pause()
-  await music.load(file)
-  if (music.error.value) toasts.error(t('film.music.error'))
-  ;(event.target as HTMLInputElement).value = ''
-}
 
 // --- Export ---
 const exporting = ref(false)
+const prepareMusic = useFilmMusicExport(music, exporting)
 const exportProgress = ref(0)
-/** The last exported compare film, kept so it can also be sent to VeloCut. */
-const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
 let exportAbort: AbortController | null = null
 
 // --- VeloCut bridge ---
 const velocutUrl = useVelocutUrl()
 const velocutInstalled = useVelocutInstalled()
 const canUseVelocut = computed(() => Boolean(velocutUrl.value || velocutInstalled.value))
+const { exportedFilm, clearExportedFilm, downloadFilm } = useExportedFilm(canUseVelocut)
 const launchingVelocut = ref(false)
 const velocutSendOpen = ref(false)
 
@@ -461,9 +454,7 @@ async function openVelocutSend(): Promise<void> {
   }
 }
 
-watch([aId, bId, clockMode, durationS, aspect, basemap, () => music.mixed.value], () => {
-  exportedFilm.value = null
-})
+watch([aId, bId, clockMode, durationS, aspect, basemap, () => music.mixed.value], clearExportedFilm)
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
   if (!exporting.value) return
@@ -504,10 +495,11 @@ async function startExport(): Promise<void> {
   exporting.value = true
   exportProgress.value = 0
   exportAbort = new AbortController()
-  await document.fonts.ready
   const map = compareMap
   const { width, height } = size.value
   try {
+    await document.fonts.ready
+    if (!(await prepareMusic()) || exportAbort.signal.aborted) return
     const result = await exportFilm({
       width,
       height,
@@ -524,16 +516,10 @@ async function startExport(): Promise<void> {
         return complete
       },
     })
-    const url = URL.createObjectURL(result.blob)
-    const link = document.createElement('a')
-    link.href = url
     const day = (a: Activity | null | undefined) =>
       rideLocalDay(a?.startTime ?? null, a?.timezone ?? null)
     const filename = `velotrace-compare-${day(activityA.value)}-vs-${day(activityB.value)}.mp4`
-    exportedFilm.value = { blob: result.blob, filename }
-    link.download = filename
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 5000)
+    await downloadFilm(result.blob, filename, exportAbort.signal)
     if (result.incompleteFrames > 0)
       toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
     else toasts.success(t('film.export.done'))
@@ -618,7 +604,7 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
           <X class="size-4" />
           {{ t('film.export.cancel') }}
         </Button>
-        <Button :disabled="!mapReady || exporting" @click="startExport">
+        <Button :disabled="!mapReady || exporting || music.decoding.value" @click="startExport">
           <Download class="size-4" />
           {{
             exporting
@@ -837,30 +823,7 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
             </button>
           </div>
         </div>
-        <div class="flex flex-col gap-2">
-          <Label>{{ t('film.music.label') }}</Label>
-          <div class="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              :disabled="exporting || music.decoding.value"
-              @click="musicInput?.click()"
-            >
-              <Music class="size-4" />
-              {{ music.fileName.value ? t('film.music.change') : t('film.music.pick') }}
-            </Button>
-            <span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{{
-              music.fileName.value
-            }}</span>
-          </div>
-          <input
-            ref="musicInput"
-            type="file"
-            accept="audio/*"
-            class="hidden"
-            @change="onMusicFile"
-          />
-        </div>
+        <FilmMusicPicker :music="music" :exporting="exporting" @before-load="pause" />
       </Card>
     </div>
     <VelocutSendDialog

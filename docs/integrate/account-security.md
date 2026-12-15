@@ -146,12 +146,12 @@ Failed step-up verifications are tracked per user and session with progressive l
 | 10 failures | 30 minutes |
 | 15 failures | 2 hours, and the session ends |
 
-The per-session count is kept for 30 days after the session's last failure, like the account-wide count, so spacing failures out does not avoid the session end. At the 15th failure the session is ended, as if it had signed out: its access and refresh tokens stop working, so the next request answers `401` and a client signs the user out. The failing request itself is refused like any other failed step-up. The owner gets one email and one in-app notification (`account_security_changed` with the change `step_up_session_ended`), and an `auth.session.step_up_end` audit row that holds only the number of sessions ended.
+The per-session count is kept for 30 days after the session's last failure, like the account-wide count, so spacing failures out does not avoid the session end. At the 15th failure the session is ended, as if it had signed out: its access and refresh tokens stop working, so the next request answers `401` and a client signs the user out. The failing request itself is refused like any other failed step-up. VeloTrace emails the owner if mail is configured and writes an `auth.session.step_up_end` audit row that holds only the number of sessions ended.
 
 Failures also count against the account across all of its sessions. After **100 failed step-ups in a row** for one account, step-up is locked for **30 days** in every session, whatever the credentials sent:
 
 - The count restarts on a successful step-up, a completed password reset or an administrator setting the user's password, and expires after 30 days without a failure. A locked account cannot step up, so only the last two lift the lock before it expires.
-- When the 100th failure locks the account, its owner gets one email and one in-app notification (`account_security_changed` with the change `step_up_locked`) and an `auth.lockout.apply` audit row with the counter `step_up_account`.
+- When the 100th failure locks the account, VeloTrace emails the owner if mail is configured and writes an `auth.lockout.apply` audit row with the counter `step_up_account`.
 - The refusal is the same `429`, with `Retry-After`, as the per-session lockout.
 - When the shared state that holds the counters is unavailable, the request is refused with `503` before any credential is checked.
 
@@ -181,7 +181,7 @@ A locked session can still end the user's other sessions, and the password can s
 
 `POST /profile/username/change` (step-up required, scope `account:security`) changes the account's username, which is the name it signs in with. The body is `{ "username": "...", "revoke_other_sessions": true, "step_up": { ... } }`; the username follows the rules of sign-up (letters, digits, dots, hyphens and underscores, up to 250 characters) and is stored in lower case. It answers `200` with the updated profile and its `ETag`. Another account's username answers `409` with `urn:velotrace:error:conflict`, a failed step-up `403` (counted by the [lockout](#step-up-lockout-policy)) and a username that breaks the rules `422`. Sending the account's current username changes nothing and writes no audit row.
 
-The change writes an `users.username.change` audit row, whose details only say whether the other sessions were ended, and sends the account's email address and its notifications a security notice (`account_security_changed` with the change `username_changed`), which does not name the username. `revoke_other_sessions` defaults to `true`, as for the other changes here. A username is not a credential, so the change leaves the account's security generation alone and a step-up started before it stays valid.
+The change writes a `users.username.change` audit row whose details only say whether the other sessions were ended. If mail is configured, VeloTrace sends the account owner a security email that omits the username. `revoke_other_sessions` defaults to `true`, as for the other changes here. A username is not a credential, so the change leaves the account's security generation alone and a step-up started before it stays valid.
 
 `PATCH /profile` does not accept `username`: a body that carries it is `422`. An administrator edits another user's username with `PATCH /users/{user_id}`, and a profile import never changes the username.
 
@@ -219,7 +219,7 @@ MFA verification failures also count against the account across every address, o
 - The count restarts on a successful MFA sign-in and expires after 30 days without a failure.
 - A sign-in from a **known device** of the account (defined in the password lock below) is not refused by this lock. It still needs the right code and is still held by the tiered MFA lockout of its network above, and its wrong codes still count.
 - The tiered count of a network is cleared by a successful MFA sign-in from that network and otherwise expires after 2 hours without a failure. The account lock and its count are cleared by a successful MFA sign-in, the user turning MFA off or setting it up again from a signed-in session, an administrator resetting the user's MFA, a completed password reset, the user changing their password, or an administrator setting the user's password.
-- When the 100th wrong code locks it, the owner gets one email and one in-app notification (`account_security_changed` with the change `mfa_locked`) and an `auth.lockout.apply` audit row with the counter `mfa_account`. The audit row holds no username.
+- When the 100th wrong code locks it, VeloTrace emails the owner if mail is configured and writes an `auth.lockout.apply` audit row with the counter `mfa_account`. The audit row holds no username.
 - The refusal is the same `429`, with `Retry-After`, as the tiered MFA lockout.
 
 Password login failures also count against the account across every address. After **100 failed sign-ins in a row** for one account the account is locked for **30 days**. The count belongs to the account, not to its username, so changing the username neither drops it nor resets it (the per-client counters above are kept per username, so a rename restarts those). A username that names no account is counted and locked the same way under its own name:
@@ -227,7 +227,7 @@ Password login failures also count against the account across every address. Aft
 - The count restarts on a successful sign-in and expires after 30 days without a failure.
 - A sign-in from a **known device** of the account is not refused by this lock. A device is known when the `velotrace_device` cookie (web) or the `X-Device-Id` header (mobile) holds an id the account has signed in with since its last security change: every security change (a password, email or MFA change, an identity provider unlink, a sign-out everywhere, an administrator setting the password, requiring a password change, ending the sessions or editing the account) advances the account's security generation, and a device registered under an earlier one is unknown until it signs in again, which is announced as a sign-in from a new device. Such a sign-in still needs the right password, MFA and the per-client lockout above, and its wrong passwords still count.
 - The lock and the count are cleared by a successful sign-in, a completed password reset, the user changing their password, or an administrator setting it.
-- When the 100th failure locks the account, its owner gets one email and one in-app notification (`account_security_changed` with the change `account_locked`) and an `auth.lockout.apply` audit row with the counter `login_account`. The audit row holds no username.
+- When the 100th failure locks the account, VeloTrace emails the owner if mail is configured and writes an `auth.lockout.apply` audit row with the counter `login_account`. The audit row holds no username.
 - A locked account and an unknown username are refused with the same `429` answer.
 
 The per-client counters key an IPv6 address by its /64 network and an IPv4 address (or IPv4-mapped IPv6 address) as is.

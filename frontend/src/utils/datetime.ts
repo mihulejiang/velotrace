@@ -155,6 +155,27 @@ export function parseFixedUtcOffsetMinutes(timezone: string | null | undefined):
 }
 
 /**
+ * Reuses one formatter for instants in an IANA zone or a fixed UTC offset.
+ * @param locale - Display locale.
+ * @param options - Date and time fields and the recording timezone.
+ * @returns Formatters accepting epoch milliseconds.
+ * @throws RangeError for invalid Intl options or an unrecognized timezone.
+ */
+export function createZonedDateTimeFormatter(locale: string, options: Intl.DateTimeFormatOptions) {
+  const offset = parseFixedUtcOffsetMinutes(options.timeZone)
+  // Intl does not consistently accept UTC±HH:MM, so read the shifted UTC clock instead.
+  const formatter = new Intl.DateTimeFormat(
+    locale,
+    offset === null ? options : { ...options, timeZone: 'UTC' },
+  )
+  const shift = (offset ?? 0) * 60_000
+  return {
+    format: (ms: number) => formatter.format(ms + shift),
+    formatToParts: (ms: number) => formatter.formatToParts(ms + shift),
+  }
+}
+
+/**
  * Formats a UTC instant for display in an IANA timezone or at a fixed UTC offset.
  *
  * Activities are shown in the timezone they were *recorded* in, so a ride at
@@ -182,27 +203,17 @@ export function formatZonedDateTime(
   if (!iso) {
     return ''
   }
-  const offset = parseFixedUtcOffsetMinutes(timeZone)
-  if (offset !== null) {
-    const ms = rideStartMs(iso)
-    if (ms === null) return ''
-    // Intl does not consistently accept the UTC±HH:MM identifiers used by FIT.
-    return new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' }).format(
-      ms + offset * 60_000,
-    )
-  }
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) {
-    return ''
-  }
+  const ms = parseFixedUtcOffsetMinutes(timeZone) === null ? Date.parse(iso) : rideStartMs(iso)
+  if (ms === null || !Number.isFinite(ms)) return ''
   try {
-    return new Intl.DateTimeFormat(locale, { ...options, timeZone: timeZone ?? undefined }).format(
-      date,
-    )
+    return createZonedDateTimeFormatter(locale, {
+      ...options,
+      timeZone: timeZone ?? undefined,
+    }).format(ms)
   } catch {
     // An unknown/garbage zone name makes Intl throw; showing the viewer's local
     // time is a better outcome than blanking the field.
-    return new Intl.DateTimeFormat(locale, options).format(date)
+    return new Intl.DateTimeFormat(locale, options).format(ms)
   }
 }
 
@@ -267,15 +278,12 @@ export function pastWeekRange(
  *
  * @param iso - The timestamp to format, as an ISO 8601 string.
  * @param locale - BCP-47 locale tag controlling the output language.
- * @param timeZone - IANA time zone to read the date in; pass `'UTC'` for a date-only value
+ * @param timeZone - IANA zone or fixed offset. Pass `'UTC'` for a date-only value
  *   (`yyyy-mm-dd`) so the day never shifts. Defaults to the viewer's zone.
  * @returns The localized date, or an empty string when `iso` is not a valid date.
  */
 export function formatMediumDate(iso: string, locale = 'en', timeZone?: string): string {
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime())
-    ? ''
-    : new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone }).format(date)
+  return formatZonedDateTime(iso, timeZone, locale, { dateStyle: 'medium' })
 }
 
 /**

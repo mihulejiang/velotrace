@@ -5,6 +5,8 @@ import { RouterLink } from 'vue-router'
 import { AnimatePresence, motion } from 'motion-v'
 import { Bike, ChevronLeft, ChevronRight, Trash2, X } from '@lucide/vue'
 
+import { resolveImageSource } from '@/components/ui/image/imageSource'
+
 import type { FootprintPhoto } from '../types'
 
 const props = defineProps<{
@@ -99,7 +101,7 @@ function onDelete(): void {
             class="glass flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl"
           >
             <img
-              :src="current.url"
+              :src="resolveImageSource(current.url)"
               :alt="current.activityName ?? takenLabel"
               class="max-h-[72svh] w-full bg-black/40 object-contain"
             />

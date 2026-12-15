@@ -1,5 +1,5 @@
 import { ref, toValue, type MaybeRefOrGetter } from 'vue'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 
@@ -70,7 +70,7 @@ vi.mock('@/features/activities/composables/useActivities', () => ({
   },
 }))
 
-describe('ActivitiesView gear filter', () => {
+describe('ActivitiesView', () => {
   beforeEach(() => {
     route.query = {}
     capturedFilters.current = null
@@ -78,8 +78,13 @@ describe('ActivitiesView gear filter', () => {
     replaceMock.mockResolvedValue(undefined)
   })
 
-  it('filters and clears gear by id, then sorts by name using the keyboard', async () => {
-    const wrapper = mount(ActivitiesView, {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    window.env = undefined
+  })
+
+  function mountActivities() {
+    return mount(ActivitiesView, {
       attachTo: document.body,
       global: {
         plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]],
@@ -89,6 +94,28 @@ describe('ActivitiesView gear filter', () => {
         },
       },
     })
+  }
+
+  it.each([
+    { platform: 'web', desktop: false, mobile: 'false', connect: true },
+    { platform: 'desktop', desktop: true, mobile: 'false', connect: true },
+    { platform: 'local mobile', desktop: false, mobile: 'true', connect: false },
+  ])(
+    'shows available import actions on $platform when no activities exist',
+    async ({ desktop, mobile, connect }) => {
+      vi.stubEnv('VITE_LOCAL_MOBILE', mobile)
+      if (desktop) window.env = { DESKTOP: '1' }
+      const wrapper = mountActivities()
+      await flushPromises()
+      const links = wrapper.findAll('a').map((link) => link.text())
+      expect(links).toContain(i18n.global.t('activities.list.empty.importAction'))
+      expect(links.includes(i18n.global.t('activities.list.empty.connectAction'))).toBe(connect)
+      wrapper.unmount()
+    },
+  )
+
+  it('filters and clears gear by id, then sorts by name using the keyboard', async () => {
+    const wrapper = mountActivities()
     await flushPromises()
 
     const body = new DOMWrapper(document.body)

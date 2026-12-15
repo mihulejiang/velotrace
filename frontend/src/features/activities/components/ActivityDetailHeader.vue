@@ -8,7 +8,7 @@ import type { Units } from '@/features/activities/utils/format'
 
 import { ActivityTypeBadge } from '@/components/ui/activity-type-badge'
 import { Badge, badgeVariants } from '@/components/ui/badge'
-import { SafeHtml } from '@/components/federation'
+import { SafeHtml } from '@/components/ui/safe-html'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { useToasts } from '@/composables/useToasts'
 import ActivityActionsMenu from '@/features/activities/components/ActivityActionsMenu.vue'

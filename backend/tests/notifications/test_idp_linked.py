@@ -84,7 +84,7 @@ class TestCreateIdpLinkedNotification:
 
 
 class TestNotifyIdpLinkedForEvent:
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_creates_notification_and_pushes(self, mock_notif, mock_db, mock_ws):
@@ -100,7 +100,7 @@ class TestNotifyIdpLinkedForEvent:
         assert mock_notif.create_idp_linked_notification.call_args.args[:3] == (_ID_1, IDP_ID, event.event_id)
         mock_ws.push_to_user.assert_called_once()
 
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_skips_push_for_a_duplicate_event(self, mock_notif, mock_db, mock_ws):
@@ -114,7 +114,7 @@ class TestNotifyIdpLinkedForEvent:
 
         mock_ws.push_to_user.assert_not_called()
 
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_drops_the_event_for_a_missing_user(self, mock_notif, mock_db, mock_ws):

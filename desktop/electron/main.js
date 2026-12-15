@@ -9,6 +9,8 @@ const readline = require('node:readline')
 const isMac = process.platform === 'darwin'
 const isWin = process.platform === 'win32'
 const SHUTDOWN_TIMEOUT_MS = 60_000
+const STARTUP_SHUTDOWN_TIMEOUT_MS = 370_000
+const STARTUP_STDERR_LIMIT = 2048
 const SHUTDOWN_SIGKILL_GRACE_MS = 5_000
 const UPDATE_CHECK_TIMEOUT_MS = 10_000
 const VELOCUT_DEFAULT_PORT = 8765
@@ -62,7 +64,8 @@ function createSplashWindow() {
   const fg = dark ? '#ecece6' : '#181a18'
   const muted = dark ? '#9ca39b' : '#5f6760'
   const label = zh ? '正在启动 VeloTrace…' : 'Starting VeloTrace…'
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+  const html = `<!doctype html><html><head><meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>
     *{box-sizing:border-box}html,body{margin:0;height:100%;background:${bg};color:${fg};font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;user-select:none}
     .wrap{text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px}
     .ring{width:28px;height:28px;border:2.5px solid rgba(16,185,129,.22);border-top-color:#10b981;border-radius:50%;animation:s .8s linear infinite}
@@ -82,7 +85,6 @@ function createSplashWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      preload: path.join(__dirname, 'preload.js'),
     },
   })
   splashWin.on('closed', () => {
@@ -91,9 +93,13 @@ function createSplashWindow() {
   splashWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
 }
 
+function redactSecrets(text) {
+  return text.replace(/([?&](?:ticket|token)=)[^&\s"'<>]+/gi, '$1[REDACTED]')
+}
+
 function fail(message) {
   closeSplash()
-  dialog.showErrorBox('VeloTrace', message)
+  dialog.showErrorBox('VeloTrace', redactSecrets(message))
   app.exit(1)
 }
 
@@ -102,15 +108,26 @@ function startBackend() {
   const { python, launcher } = launcherCommand()
   const winAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
   const defaultLogs = path.join(isWin ? winAppData : app.getPath('appData'), 'VeloTrace', 'logs')
-  const startFailed = `VeloTrace could not start.\n\nSee launcher.log in the log folder (default: ${defaultLogs}).`
+  const logHint = `See launcher.log in the log folder (default: ${defaultLogs}).`
+  let startupError = null
+  let stderrTail = ''
+  function failStartup(detail) {
+    if (startupError !== null) return
+    startupError = redactSecrets(typeof detail === 'string' ? detail.trim() : '') || stderrTail.trim() || logHint
+    fail(`VeloTrace could not start.\n\n${startupError}`)
+  }
   return new Promise((resolve) => {
     backend = spawn(python, ['-I', '-B', launcher, '--shell'], {
       cwd: path.dirname(launcher),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
-    if (app.isPackaged) backend.stderr.resume()
-    else backend.stderr.pipe(process.stderr)
+    backend.stderr.setEncoding('utf8')
+    backend.stderr.on('data', (chunk) => {
+      // Redact before truncating, including values split across successive chunks.
+      if (!ready) stderrTail = redactSecrets(stderrTail + chunk).slice(-STARTUP_STDERR_LIMIT)
+      else if (!app.isPackaged) process.stderr.write(chunk)
+    })
     readline.createInterface({ input: backend.stdout }).on('line', (line) => {
       let message
       try {
@@ -118,7 +135,11 @@ function startBackend() {
       } catch {
         return
       }
+      if (message && message.event === 'error' && !ready) return failStartup(message.message)
       if (message && message.event === 'ready' && !ready) {
+        if (!parseLoopbackHttpUrl(message.url)) return failStartup('Invalid launcher URL.')
+        if (!app.isPackaged && stderrTail) process.stderr.write(stderrTail)
+        stderrTail = ''
         ready = {
           url: message.url,
           data_dir: message.data_dir,
@@ -128,13 +149,11 @@ function startBackend() {
         resolve(ready)
       }
     })
-    backend.on('error', (error) => {
-      console.error(error)
-      fail(startFailed)
-    })
-    backend.on('exit', (code, signal) => {
+    backend.on('error', (error) => failStartup(error.message))
+    // The process can exit while its final JSON line or stderr bytes are still in the pipes.
+    backend.on('close', (code, signal) => {
       if (shuttingDown) return
-      if (!ready) fail(startFailed)
+      if (!ready) failStartup()
       // Exit 0 after ready: the launcher handed over to an already running backend, whose URL the window shows.
       else if (code !== 0) {
         console.error(`launcher exited with code ${code}, signal ${signal}`)
@@ -155,10 +174,24 @@ function registryDir() {
   return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'Velo', 'instances')
 }
 
-// Port of an http URL on 127.0.0.1 or localhost (the two count as the same host), else null.
-function loopbackPort(url) {
-  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname)) return null
-  return url.port || '80'
+// URL discards an explicit :80. Check the raw authority first, then let URL enforce the port range.
+function parseLoopbackHttpUrl(raw) {
+  if (typeof raw !== 'string' || !/^http:\/\/(?:127\.0\.0\.1|localhost):[1-9]\d{0,4}(?=[/?#]|$)/i.test(raw)) return null
+  try {
+    return new URL(raw)
+  } catch {
+    return null
+  }
+}
+
+function peerUrl() {
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(registryDir(), `${PEER}.json`), 'utf8'))
+    if (record?.format !== 'velo.instance' || record.format_version !== 1 || record.app !== PEER) return null
+    return parseLoopbackHttpUrl(record.url)
+  } catch {
+    return null // The peer may be offline.
+  }
 }
 
 // Whether a loopback URL targets VeloCut's port range on a non-API page path for cold-start wakeup.
@@ -180,25 +213,16 @@ function looksLikePeerUrl(target, port) {
 
 // The peer's app link for a URL its desktop backend serves (per its registry record or known VeloCut port), else null.
 function appLinkFor(target) {
-  const port = loopbackPort(target)
-  if (!port || (ready && target.origin === new URL(ready.url).origin)) return null
+  if (
+    target.protocol !== 'http:' ||
+    target.username || target.password ||
+    !['127.0.0.1', 'localhost'].includes(target.hostname) ||
+    (ready && target.origin === new URL(ready.url).origin)
+  ) return null
+  const peer = peerUrl()
+  const port = Number(target.port || 80)
   const peerPath = target.pathname + target.search + target.hash
-  try {
-    const record = JSON.parse(fs.readFileSync(path.join(registryDir(), `${PEER}.json`), 'utf8'))
-    if (
-      record?.format === 'velo.instance' &&
-      record.format_version === 1 &&
-      record.app === PEER &&
-      typeof record.url === 'string' &&
-      /^http:\/\/(127\.0\.0\.1|localhost):/.test(record.url) &&
-      loopbackPort(new URL(record.url)) === port
-    ) {
-      return `${PEER}://open?path=${encodeURIComponent(peerPath)}`
-    }
-  } catch {
-    // Peer may be cold/offline; fall through to known-port wakeup check.
-  }
-  if (looksLikePeerUrl(target, port)) {
+  if ((peer && Number(peer.port || 80) === port) || looksLikePeerUrl(target, port)) {
     return `${PEER}://open?path=${encodeURIComponent(peerPath)}`
   }
   return null
@@ -294,20 +318,14 @@ async function openVelocutPath(peerPath) {
     await shell.openExternal(link)
     return true
   } catch {
+    const peer = peerUrl()
+    if (!peer) return false
     try {
-      const record = JSON.parse(fs.readFileSync(path.join(registryDir(), `${PEER}.json`), 'utf8'))
-      if (
-        record?.format === 'velo.instance' &&
-        record.format_version === 1 &&
-        record.app === PEER &&
-        typeof record.url === 'string' &&
-        /^http:\/\/(127\.0\.0\.1|localhost):/.test(record.url)
-      ) {
-        await shell.openExternal(record.url.replace(/\/+$/, '') + safePath)
-        return true
-      }
-    } catch {}
-    return false
+      await shell.openExternal(peer.origin + safePath)
+      return true
+    } catch {
+      return false
+    }
   }
 }
 
@@ -428,11 +446,18 @@ function createWindow(url = ready.url) {
     openOutside(url, ['http:', 'https:', 'mailto:'])
     return { action: 'deny' }
   })
-  win.webContents.on('will-navigate', (event, url) => {
-    if (new URL(url).origin === origin) return
+  function guardNavigation(event, url) {
+    try {
+      if (new URL(url).origin === origin) return
+    } catch {
+      event.preventDefault()
+      return
+    }
     event.preventDefault()
     openOutside(url, ['http:', 'https:'])
-  })
+  }
+  win.webContents.on('will-navigate', guardNavigation)
+  win.webContents.on('will-redirect', guardNavigation)
   win.loadURL(url)
 }
 
@@ -758,7 +783,7 @@ app.on('before-quit', (event) => {
       } catch {}
       setTimeout(() => app.exit(1), 1_000)
     }, SHUTDOWN_SIGKILL_GRACE_MS)
-  }, SHUTDOWN_TIMEOUT_MS)
+  }, ready ? SHUTDOWN_TIMEOUT_MS : STARTUP_SHUTDOWN_TIMEOUT_MS)
   backend.once('exit', () => {
     clearTimeout(timer)
     if (killTimer) clearTimeout(killTimer)

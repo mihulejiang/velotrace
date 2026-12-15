@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LocalDatabase } from '@/local/db/database'
 import { MemoryLocalSqlDriver } from '@/local/db/driver'
@@ -382,6 +382,46 @@ describe('LocalApiEngine full SQLite DAO & API lifecycle', () => {
     expect(heatmap.data.total_activities).toBe(1)
     const explorer = await apiJson<{ rides: number }>(engine, '/activities/heatmap/explorer')
     expect(explorer.data.rides).toBe(1)
+  })
+
+  it('excludes hidden types, mileage and time from goals, gear and gear components', async () => {
+    const driver = new NodeSqliteDriver()
+    drivers.push(driver)
+    const db = new LocalDatabase(driver)
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-10T12:00:00Z'))
+    try {
+      const post = (path: string, body: object) =>
+        apiJson<{ id: string }>(engine, path, { method: 'POST', body: JSON.stringify(body) })
+      const gear = (await post('/gears', { gear_type: 'bike', nickname: 'Road' })).data.id
+      expect((await post('/gear-components', { gear_id: gear, type: 'chain' })).status).toBe(201)
+      expect((await post('/profile/goals', { goal_distance: 200 })).status).toBe(201)
+      for (const [hidden, type] of [
+        [0, 'ride'],
+        [1, 'gravel_ride'],
+      ] as const) {
+        await db.execute(
+          `INSERT INTO activities (id,user_id,name,activity_type,visibility,is_hidden,
+          gear_id,start_time,timezone,local_date,distance,total_timer_time,privacy_json,created_at,updated_at,field_clocks_json)
+          VALUES (?, 'rider', 'ride', ?, 'private', ?, ?, '2026-11-10T12:00:00Z','UTC','2026-11-10',100,60,'{}','2026-11-10','2026-11-10','{}')`,
+          [type, type, hidden, gear],
+        )
+      }
+      expect.soft((await apiJson(engine, '/activities/types')).data).toEqual({ ride: 'ride' })
+      expect.soft((await apiJson(engine, '/profile/goals/results')).data).toMatchObject({
+        items: [{ total_activities_number: 1, total_distance: 100, total_duration: 60 }],
+      })
+      expect
+        .soft((await apiJson(engine, '/gears/' + gear)).data)
+        .toMatchObject({ total_distance: 100, total_time: 60 })
+      expect
+        .soft((await apiJson(engine, '/gears/' + gear + '/components')).data)
+        .toMatchObject({ items: [{ current_distance: 100, current_time: 60 }] })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('works cleanly with the browser MemoryLocalSqlDriver fallback', async () => {

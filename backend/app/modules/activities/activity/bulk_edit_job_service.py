@@ -27,6 +27,7 @@ import core.logger as core_logger
 import modules.activities.activity.audit_actions as activity_audit_actions
 import modules.activities.activity.bulk_edit_constants as bulk_edit_constants
 import modules.activities.activity.bulk_edit_state_store as bulk_edit_state_store
+import modules.activities.activity.constants as activity_constants
 import modules.activities.activity.crud as activity_crud
 import modules.activities.activity.event_publishers as activity_event_publishers
 import modules.activities.activity.events as activity_events
@@ -54,6 +55,13 @@ def shutdown_pool(*, wait: bool = False) -> None:
         wait: Whether to wait for an edit still running.
     """
     _pool.shutdown(wait=wait)
+
+
+def _effective_visibility(visibility: int) -> int:
+    """Convert the stored followers value to private for new and already queued edits."""
+    if visibility == activity_constants.ActivityVisibility.FOLLOWERS.stored:
+        return activity_constants.ActivityVisibility.PRIVATE.stored
+    return visibility
 
 
 def _stage_visibility_request(user_id: uuid.UUID, visibility: int, db: Session) -> None:
@@ -84,7 +92,7 @@ def request_visibility_edit(
 
     Args:
         user_id: The user whose activities to edit.
-        visibility: The visibility to apply: 0 public, 1 followers, 2 private.
+        visibility: The requested visibility. The legacy followers value is applied as private.
         states: Shared store of the edit's state.
         db: Database session.
 
@@ -95,6 +103,7 @@ def request_visibility_edit(
         JobAlreadyRunningError: When an edit is already pending for the user.
         PoolFullError: When there is no durable worker and the in-process pool is full.
     """
+    visibility = _effective_visibility(visibility)
     durable = core_config.settings.JOBS_ENABLED
     if not durable:
         _pool.require_capacity()
@@ -212,6 +221,7 @@ def _apply(user_id: uuid.UUID, visibility: int) -> int:
     Returns:
         How many activities changed.
     """
+    visibility = _effective_visibility(visibility)
     total = 0
     while True:
         with core_database.SessionLocal() as db:

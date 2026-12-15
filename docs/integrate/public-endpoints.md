@@ -8,7 +8,7 @@ Public endpoints send no `Authorization` or `X-Client-Type` header. They are rat
 
 ## Shared activities
 
-These serve an activity that its owner made public. They work only when an administrator has enabled [public shareable links](../features/sharing-and-privacy.md#public-links). `{activity_id}` and `{media_id}` are UUIDs.
+These endpoints require an administrator to enable [public shareable links](../features/sharing-and-privacy.md#public-links). They serve unhidden Public activities from active, approved accounts. Activities synced through the Strava API remain private to their owner. `{activity_id}` and `{media_id}` are UUIDs.
 
 | Method and path | Returns |
 | --------------- | ------- |
@@ -25,7 +25,7 @@ These serve an activity that its owner made public. They work only when an admin
 flowchart TD
     R[Anonymous request for an activity] --> L{Public links enabled?}
     L -- no --> N[404]
-    L -- yes --> P{Activity is public and not hidden?}
+    L -- yes --> P{Public, visible and eligible to share?}
     P -- no --> N
     P -- yes --> H[Hidden details are removed]
     H --> OK[200]
@@ -139,4 +139,4 @@ What to expect from `POST /public/onboarding`:
 
 ## Not public
 
-For clarity, these are never served without credentials: user lists and profiles beyond the one public projection above, activities that are not public, follower lists, health data, notifications and settings. The WebSocket also needs a ticket; see [Realtime updates](realtime.md).
+User lists, full profiles, private activities, health data and private settings require credentials. The `/followers` and `/notifications` HTTP routes have been retired. The WebSocket requires a ticket. See [Realtime updates](realtime.md).

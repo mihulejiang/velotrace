@@ -1257,6 +1257,7 @@
       "title": "Your data",
       "subtitle": "Export a copy of your data, or import a previous export",
       "note": "Exports don't include your password or security settings. Importing adds data to your account.",
+      "localNote": "Restoring a backup merges rides and events with those on this device. It updates your profile, privacy settings, default gear, goals and health records for matching dates.",
       "export": "Export data",
       "import": "Import data",
       "invalidType": "Please choose a .zip archive.",
@@ -1274,11 +1275,18 @@
         "queued": "Waiting for the export to start…",
         "running": "Preparing your export…",
         "succeeded": "Your export is ready to download. It stays available for two hours.",
+        "localReady": "Your export is ready to download.",
         "failed": "The export didn't complete: {reason}"
       },
       "exportFailure": {
         "timed_out": "it took too long. You can try again.",
         "processing_failed": "something went wrong. You can try again."
+      },
+      "confirmIncoming": {
+        "title": "Restore this backup?",
+        "description": "Restoring “{name}” will update your profile and privacy settings, default gear, health targets and health records for matching dates.",
+        "confirm": "Restore backup",
+        "cancel": "Cancel"
       },
       "importQueued": "Import started. You can leave this page.",
       "importError": "Couldn't start the import. Please check the file and try again.",

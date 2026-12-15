@@ -25,6 +25,7 @@ import {
 } from '@/features/activities/utils/privacy'
 import { withVisibleMetrics } from '@/features/activities/utils/trackSegment'
 import { buildAlignedTrack } from '@/features/activities/utils/trackTelemetry'
+import { downloadBlob } from '@/lib/download'
 import { rideLocalDay } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 import type { PosterMetric } from '../utils/posterRender'
@@ -188,13 +189,8 @@ async function download(index: number): Promise<void> {
   if (!canvas) return
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw new Error('empty image')
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
   const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
-  link.href = url
-  link.download = `velotrace-${day}-share-${index + 1}.png`
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  await downloadBlob(blob, `velotrace-${day}-share-${index + 1}.png`)
 }
 async function downloadAll(): Promise<void> {
   saving.value = true

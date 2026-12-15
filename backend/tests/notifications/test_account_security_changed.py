@@ -94,7 +94,7 @@ class TestCreateAccountSecurityChangedNotification:
 
 
 class TestNotifyAccountSecurityChangedForEvent:
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_creates_notification_and_pushes(self, mock_notif, _db, mock_ws):
@@ -115,7 +115,7 @@ class TestNotifyAccountSecurityChangedForEvent:
         )
         mock_ws.push_to_user.assert_called_once()
 
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_skips_push_for_a_duplicate_event(self, mock_notif, _db, mock_ws):
@@ -129,7 +129,7 @@ class TestNotifyAccountSecurityChangedForEvent:
 
         mock_ws.push_to_user.assert_not_called()
 
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_drops_the_event_for_a_missing_user(self, mock_notif, _db, mock_ws):
@@ -160,7 +160,7 @@ class TestNotifyAccountSecurityChangedForEvent:
 
 
 class TestNotifyPasswordResetCompletedForEvent:
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_creates_the_password_reset_notification(self, mock_notif, _db, mock_ws):
@@ -183,7 +183,7 @@ class TestNotifyPasswordResetCompletedForEvent:
 
     def test_an_outbox_event_published_as_an_account_security_change_is_still_handled(self):
         with (
-            patch("modules.notifications.integration_service.websocket_integration"),
+            patch("modules.notifications.service.websocket_integration"),
             patch("modules.notifications.subscribers.core_database"),
             patch("modules.notifications.subscribers.notifications_service") as mock_notif,
         ):
@@ -211,7 +211,7 @@ class TestNotifyPasswordResetCompletedForEvent:
 
 
 class TestNotifyMfaLockedForEvent:
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_creates_the_mfa_locked_notification(self, mock_notif, _db, mock_ws):
@@ -264,7 +264,7 @@ class TestNotifyStepUpForEvent:
             ),
         ],
     )
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_creates_the_notification_and_is_registered(
@@ -295,7 +295,7 @@ class TestNotifyStepUpForEvent:
 
 
 class TestNotifyAccountLockedForEvent:
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_creates_the_account_locked_notification(self, mock_notif, _db, mock_ws):

@@ -74,10 +74,10 @@ Here is an explanation of what you can set in the `.env`:
 Environment variable  | How to set it |
 | --- | --- |
 | LOCAL_PATH | Root directory for Docker volume mounts (activity files, images, logs, database data). Defaults to `/var/opt/velotrace`. Set to any absolute path. |
-| DB_PASSWORD | Run `openssl rand -hex 32` on a terminal to get a secret, or use the [Secret Generators](../tools.md#secret-generators) tool. Example output is `50d11a3f4e2f3524aa384f4121eb841d8e2d8123129e48d88e539e45d3bacfef`. |
+| DB_PASSWORD | Run `openssl rand -hex 32` and use the output as the database password. |
 | POSTGRES_PASSWORD | Set the same value as DB_PASSWORD.|
-| SECRET_KEY | Run `openssl rand -hex 32` on a terminal to get a secret, or use the [Secret Generators](../tools.md#secret-generators) tool. Example output is `7debb6cca91965085bde0882f5c52c8b6394793715dc65774e114b627645d9ab`. |
-| FERNET_KEY | Run `openssl rand -base64 32` on a terminal to get a secret, or use the base64 tool in the [Secret Generators](../tools.md#secret-generators). Example output is `vr5pH38o1b9UAJdTInbdftdUWkM3s1obSKJtFgWr+Ac=`. |
+| SECRET_KEY | Run `openssl rand -hex 32` again to generate a separate signing key. |
+| FERNET_KEY | Run `openssl rand -base64 32` to generate the encryption key. |
 | TZ | Timezone definition. Insert your timezone. List of available time zones [here](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones). Format `Asia/Shanghai` expected |
 | VELOTRACE_HOST | https://velotrace.yourdomain.com |
 | BEHIND_PROXY | Change to true if behind reverse proxy. Requires `TRUSTED_PROXIES`. |

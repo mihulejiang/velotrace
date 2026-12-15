@@ -112,8 +112,31 @@ describe('profile import composables', () => {
       JSON.stringify((call[0] as { queryKey?: unknown } | undefined)?.queryKey),
     )
     expect(keys).toContain(JSON.stringify(queryKeys.activities.all()))
+    expect(keys).toContain(JSON.stringify(queryKeys.users.all()))
     expect(keys).toContain(JSON.stringify(queryKeys.profile.detail()))
     expect(keys).not.toContain(JSON.stringify(queryKeys.profile.all()))
+  })
+
+  it.each<ProfileImportStatus>([
+    completed,
+    { ...completed, status: 'failed', error_code: 'files_incomplete' },
+  ])('refreshes restored data for an immediate $status import', async (result) => {
+    vi.mocked(listJobs).mockResolvedValue({ items: [], num_records: 0 })
+    vi.mocked(importProfileData).mockResolvedValue(result)
+    const queryClient = new QueryClient()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    const { mutation } = mountComposables(queryClient)
+    await flushPromises()
+    await mutation.mutateAsync(new File(['x'], 'backup.zip'))
+    const keys = invalidate.mock.calls.map(([filters]) =>
+      typeof filters === 'function' ? filters().queryKey : filters?.queryKey,
+    )
+    expect(keys).toContainEqual(queryKeys.profile.detail())
+    expect(keys).toContainEqual(queryKeys.health.all())
+    expect(keys).toContainEqual(queryKeys.goals.all())
+    expect(keys).toContainEqual(queryKeys.gears.all())
+    expect(keys).toContainEqual(queryKeys.activities.all())
+    expect(keys).toContainEqual(queryKeys.users.all())
   })
 
   it('does not refetch anything for an import that was already finished when the page loaded', async () => {

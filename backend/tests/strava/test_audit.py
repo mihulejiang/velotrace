@@ -286,12 +286,7 @@ class TestAccountRevoke:
                 "unlink_strava_tokens_if_refresh_token",
                 return_value=unlinked,
             ),
-            patch.object(
-                strava_client_service.notifications_integration,
-                "create_strava_token_expired_notification",
-                return_value=("n", "ws"),
-            ),
-            patch.object(strava_client_service.notifications_integration, "push_notification"),
+            patch("modules.websocket.integration_service.push_to_user"),
             jasil_testing.capture_audit() as audit,
         ):
             strava_client_service.handle_rejected_token(MOCK_USER_ID, "enc-refresh", ValueError("401"))

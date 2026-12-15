@@ -5,6 +5,7 @@ import { RouterLink } from 'vue-router'
 import { ChevronLeft, ExternalLink, ImagePlus, Images } from '@lucide/vue'
 
 import { Button } from '@/components/ui/button'
+import { resolveImageSource } from '@/components/ui/image/imageSource'
 import { Segmented } from '@/components/ui/segmented'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -88,7 +89,7 @@ function openIn(group: PhotoGroup, photo: FootprintPhoto): void {
       @click="selectedId = selectedId === group.id ? null : group.id"
     >
       <img
-        :src="group.photos[0]!.thumbUrl"
+        :src="resolveImageSource(group.photos[0]!.thumbUrl)"
         alt=""
         loading="lazy"
         class="h-16 w-full rounded-lg bg-muted object-cover"
@@ -129,7 +130,7 @@ function openIn(group: PhotoGroup, photo: FootprintPhoto): void {
           :aria-label="t('activities.heatmap.photos.openPhoto')"
           @click="openIn(selected, photo)"
         >
-          <img :src="photo.thumbUrl" alt="" class="size-full object-cover" />
+          <img :src="resolveImageSource(photo.thumbUrl)" alt="" class="size-full object-cover" />
         </button>
       </div>
       <div class="flex flex-col gap-1">
@@ -201,7 +202,12 @@ function openIn(group: PhotoGroup, photo: FootprintPhoto): void {
             :aria-label="t('activities.heatmap.photos.openPhoto')"
             @click="openIn(selected, photo)"
           >
-            <img :src="photo.thumbUrl" alt="" loading="lazy" class="size-full object-cover" />
+            <img
+              :src="resolveImageSource(photo.thumbUrl)"
+              alt=""
+              loading="lazy"
+              class="size-full object-cover"
+            />
           </button>
         </div>
       </li>
@@ -290,7 +296,7 @@ function openIn(group: PhotoGroup, photo: FootprintPhoto): void {
             <img
               v-for="(photo, i) in group.photos.slice(0, 3)"
               :key="photo.id"
-              :src="photo.thumbUrl"
+              :src="resolveImageSource(photo.thumbUrl)"
               alt=""
               loading="lazy"
               class="size-full bg-muted object-cover"

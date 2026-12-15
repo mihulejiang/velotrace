@@ -1,20 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 
-import type { ProfileImportStatus } from '@/features/profile/types'
+import type { ProfileExportStatus, ProfileImportStatus } from '@/features/profile/types'
 import type { IdpStepUpResume } from '@/features/security/composables/useIdpStepUp'
 
 import i18n from '@/i18n'
 import DataTransferCard from '@/features/profile/components/DataTransferCard.vue'
+import { downloadBlob } from '@/lib/download'
 import { HttpError } from '@/services/http'
 
 const importStatus = ref<ProfileImportStatus | null>(null)
+const exportStatus = ref<ProfileExportStatus | null>(null)
 const exportMutate = vi.fn<(...args: unknown[]) => void>()
+const importMutate = vi.fn<(...args: unknown[]) => void>()
+const downloadMutate =
+  vi.fn<(input: void, callbacks: { onSuccess: (blob: Blob) => void }) => void>()
 const toastError = vi.fn<(message: string) => void>()
 const toastSuccess = vi.fn<(message: string) => void>()
 const challenge = vi.fn<(error: unknown) => boolean>()
 
+vi.mock('@/lib/download', () => ({ downloadBlob: vi.fn<typeof downloadBlob>() }))
 vi.mock('@/composables/useToasts', () => ({
   useToasts: () => ({ success: toastSuccess, error: toastError }),
 }))
@@ -30,11 +36,12 @@ vi.mock('@/features/security/composables/useLinkedAccounts', () => ({
     isError: computed(() => false),
   }),
 }))
-vi.mock('@/features/profile/composables/useDataTransfer', () => ({
+vi.mock('@/features/profile/composables/useDataTransfer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/profile/composables/useDataTransfer')>()),
   useExportProfileMutation: () => ({ mutate: exportMutate, isPending: ref(false) }),
-  useDownloadProfileExportMutation: () => ({ mutate: vi.fn<() => void>(), isPending: ref(false) }),
-  useImportProfileMutation: () => ({ mutate: vi.fn<() => void>(), isPending: ref(false) }),
-  useProfileExportQuery: () => computed(() => null),
+  useDownloadProfileExportMutation: () => ({ mutate: downloadMutate, isPending: ref(false) }),
+  useImportProfileMutation: () => ({ mutate: importMutate, isPending: ref(false) }),
+  useProfileExportQuery: () => computed(() => exportStatus.value),
   useProfileImportQuery: () => computed(() => importStatus.value),
 }))
 
@@ -70,13 +77,75 @@ function mountCard(
 
 afterEach(() => {
   exportMutate.mockReset()
+  importMutate.mockReset()
+  downloadMutate.mockReset()
+  vi.mocked(downloadBlob).mockReset()
+  exportStatus.value = null
   toastError.mockReset()
   toastSuccess.mockReset()
   challenge.mockReset()
   mounted.splice(0).forEach((wrapper) => wrapper.unmount())
 })
 
+async function startDownload() {
+  exportStatus.value = {
+    id: '00000000-0000-4000-8000-0000000000c1',
+    kind: 'profile_export',
+    status: 'succeeded',
+    created_at: '2026-01-01T00:00:00Z',
+  }
+  const zip = new Blob(['archive'], { type: 'application/zip' })
+  downloadMutate.mockImplementationOnce((_, callbacks) => callbacks.onSuccess(zip))
+  const wrapper = mountCard()
+  const button = wrapper.findAll('button').find((b) => b.text() === 'Download export')!
+  await button.trigger('click')
+  return { button, zip }
+}
+
 describe('DataTransferCard', () => {
+  it('imports a ZIP directly in server mode', async () => {
+    const wrapper = mountCard()
+    expect(wrapper.text()).toContain(i18n.global.t('settings.profile.dataTransfer.note'))
+    const input = wrapper.get('input[type="file"]')
+    const archive = new File([], 'server.zip')
+    Object.defineProperty(input.element, 'files', { value: [archive] })
+    await input.trigger('change')
+    expect(importMutate).toHaveBeenCalledExactlyOnceWith(archive, expect.any(Object))
+  })
+
+  it('waits for the file share before reporting download success', async () => {
+    let finish!: () => void
+    const share = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(downloadBlob).mockReturnValueOnce(share)
+    const { button, zip } = await startDownload()
+    expect(downloadBlob).toHaveBeenCalledWith(
+      zip,
+      expect.stringMatching(/^velotrace_user_.+\.zip$/),
+    )
+    expect(toastSuccess).not.toHaveBeenCalled()
+    expect(button.element.disabled).toBe(true)
+    finish()
+    await flushPromises()
+    expect(button.element.disabled).toBe(false)
+    expect(toastSuccess).toHaveBeenCalledWith(
+      i18n.global.t('settings.profile.dataTransfer.downloadSuccess'),
+    )
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
+  it('reports file sharing errors and allows downloading the archive again', async () => {
+    vi.mocked(downloadBlob).mockRejectedValueOnce(new Error('share failed'))
+    const { button } = await startDownload()
+    await flushPromises()
+    expect(button.element.disabled).toBe(false)
+    expect(toastError).toHaveBeenCalledWith(
+      i18n.global.t('settings.profile.dataTransfer.downloadError'),
+    )
+    expect(toastSuccess).not.toHaveBeenCalled()
+  })
+
   it('explains that an archive from a different account was refused', () => {
     importStatus.value = {
       status: 'failed',

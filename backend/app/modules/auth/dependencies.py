@@ -38,6 +38,7 @@ logger = core_logger.get_logger(__name__)
 _MFA_ENROLMENT_AUDIT_WINDOW_SECONDS = 24 * 60 * 60
 
 get_bearer_token = authentication_dependencies.get_bearer_token
+require_scopes = authentication_integration.require_scopes
 header_api_key_scheme = APIKeyHeader(name="X-API-Key", scheme_name="ApiKey", auto_error=False)
 ApiKeyId = core_dependencies.UuidId
 IdentityProviderSlug = Annotated[str, Path(min_length=1)]
@@ -55,18 +56,7 @@ def _require_scopes(granted: Iterable[str], required: SecurityScopes) -> None:
     Raises:
         PermissionDeniedError: When a required scope is missing.
     """
-    missing = set(required.scopes) - set(granted)
-    if missing:
-        logger.warning("Request refused: missing scopes <scopes>", extra=core_logger.context(scopes=sorted(missing)))
-        jasil_audit.record_detached(
-            authentication_audit_actions.SCOPE_DENIED,
-            outcome=jasil_audit.Outcome.DENIED,
-            details=authentication_audit_actions.ScopeDeniedDetails(missing_scopes=sorted(missing)),
-        )
-        error = core_exceptions.PermissionDeniedError(f"Missing permissions: {', '.join(sorted(missing))}")
-        error.headers = {"WWW-Authenticate": f'Bearer error="insufficient_scope", scope="{" ".join(required.scopes)}"'}
-        error.extensions = {"missing_scopes": sorted(missing)}
-        raise error
+    require_scopes(granted, *required.scopes)
 
 
 def _matches_template(template: list[str], segments: list[str]) -> bool:
@@ -225,21 +215,6 @@ CurrentPrincipal = Annotated[auth_contracts.Principal, Depends(get_principal)]
 
 def authenticate(principal: CurrentPrincipal) -> None:
     """Require an authenticated caller, by access token or API key."""
-
-
-def require_scopes(granted: Iterable[str], *scopes: str) -> None:
-    """Refuse a caller that lacks any of the given scopes, with the same 403 a route's scope check sends.
-
-    For a handler that needs a scope only on some inputs, after its route-level check passed.
-
-    Args:
-        granted: Scopes the caller holds.
-        *scopes: Scopes the input requires.
-
-    Raises:
-        PermissionDeniedError: When a required scope is missing.
-    """
-    _require_scopes(granted, SecurityScopes(scopes=list(scopes)))
 
 
 def check_scopes(principal: CurrentPrincipal, security_scopes: SecurityScopes) -> None:

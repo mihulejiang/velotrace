@@ -11,7 +11,9 @@
 - **数据导入**：Strava 导出包（ZIP）一键导入（简体、繁体与英文表头）；重复导入的活动自动隐藏，统计只计一次。
 - **界面语言**：桌面、网页与手机共用语言切换。
 - **手机版（开发中）**：iOS / Android 本机离线引擎与系统「打开方式 / 分享」导入，已在模拟器验证，尚未真机验证。
-- **与 VeloCut 互通**（VeloCut 为独立仓库的骑行 vlog 剪辑工具，两边只经 HTTP 通信）：骑行数据包接口 `ride-package` 与活动页"用这次骑行剪 vlog"入口（[docs/integrate/ride-package.md](docs/integrate/ride-package.md)）；浏览器桥接，骑行实况直接读取 VeloCut 导出的高光片段，并把成片送回 VeloCut（[docs/integrate/velocut-bridge.md](docs/integrate/velocut-bridge.md)）。
+- **活动文件下载**支持所有者通过 `GET /api/v1/activities/{id}/file` 下载保留的 FIT、GPX 或 TCX 原文件。未保留原文件时，可从 GPS 轨迹生成 GPX 1.1。
+- 活动页通过[骑行数据包 `ride-package`](docs/integrate/ride-package.md) 与 **VeloCut** 互通，支持「用这次骑行剪 vlog」。骑行实况还可通过[浏览器桥接](docs/integrate/velocut-bridge.md)读取高光片段，并将成片送回 VeloCut。
+- **桌面版**与 VeloCut 和 VeloRealm 共用 [`Velo/instances` 实例注册表](docs/integrate/velocut-bridge.md#desktop-apps)。桌面版能启动同机的 VeloCut，也能通过 `velorealm://` 打开 VeloRealm，室内复骑自己的 GPS 路线。
 
 ## 不在计划内
 

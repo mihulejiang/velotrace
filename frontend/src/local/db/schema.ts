@@ -7,14 +7,20 @@
  * so M3 bidirectional LAN sync needs no destructive schema migration.
  */
 
-export const LOCAL_SCHEMA_VERSION = 1
+export const LOCAL_SCHEMA_VERSION = 5
 
 export interface SqlMigration {
   version: number
   statements: readonly string[]
 }
 
-export const LOCAL_MIGRATIONS: readonly SqlMigration[] = [
+const weightCompositionColumns = [
+  'physique_rating INTEGER',
+  'visceral_fat REAL',
+  'metabolic_age INTEGER',
+]
+
+const migrations = (fresh: boolean): readonly SqlMigration[] => [
   {
     version: 1,
     statements: [
@@ -256,6 +262,7 @@ export const LOCAL_MIGRATIONS: readonly SqlMigration[] = [
         body_water_percent REAL,
         bone_mass_kg REAL,
         muscle_mass_kg REAL,
+        ${fresh ? weightCompositionColumns.join(', ') + ',' : ''}
         source TEXT,
         updated_at TEXT NOT NULL,
         sync_seq INTEGER NOT NULL DEFAULT 0,
@@ -347,4 +354,97 @@ export const LOCAL_MIGRATIONS: readonly SqlMigration[] = [
       )`,
     ],
   },
+  {
+    version: 2,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS health_fasting (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        fast_start_time TEXT NOT NULL,
+        fast_end_time TEXT,
+        fasting_type TEXT,
+        target_duration_seconds INTEGER,
+        actual_duration_seconds INTEGER,
+        status TEXT NOT NULL,
+        notes TEXT,
+        source TEXT,
+        updated_at TEXT NOT NULL,
+        sync_seq INTEGER NOT NULL DEFAULT 0,
+        field_clocks_json TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_health_fasting_start ON health_fasting (fast_start_time DESC)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_health_fasting_active ON health_fasting (status) WHERE status = 'in_progress'`,
+      `CREATE TABLE IF NOT EXISTS health_poop (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        date_time TEXT NOT NULL,
+        bristol_type INTEGER,
+        color TEXT,
+        notes TEXT,
+        source TEXT,
+        updated_at TEXT NOT NULL,
+        sync_seq INTEGER NOT NULL DEFAULT 0,
+        field_clocks_json TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_health_poop_datetime ON health_poop (date_time DESC)`,
+    ],
+  },
+  {
+    version: 3,
+    statements: ['ALTER TABLE health_sleep ADD COLUMN sleep_extra_json TEXT'],
+  },
+  {
+    version: 4,
+    statements: fresh
+      ? []
+      : weightCompositionColumns.map((column) => `ALTER TABLE health_weight ADD COLUMN ${column}`),
+  },
+  {
+    version: 5,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS activity_exercise_titles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exercise_category INTEGER NOT NULL,
+        exercise_name INTEGER NOT NULL,
+        wkt_step_name TEXT NOT NULL,
+        UNIQUE(exercise_category, exercise_name)
+      )`,
+      `CREATE TABLE IF NOT EXISTS activity_sets (
+        id TEXT PRIMARY KEY,
+        activity_id TEXT NOT NULL,
+        start_time TEXT,
+        duration REAL NOT NULL,
+        repetitions INTEGER,
+        weight REAL,
+        set_type TEXT NOT NULL,
+        category INTEGER,
+        category_subtype INTEGER
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_activity_sets_activity ON activity_sets (activity_id, start_time, id)`,
+      `CREATE TABLE IF NOT EXISTS activity_workout_steps (
+        id TEXT PRIMARY KEY,
+        activity_id TEXT NOT NULL,
+        message_index INTEGER NOT NULL,
+        duration_type TEXT NOT NULL,
+        duration_value REAL,
+        target_type TEXT,
+        target_value INTEGER,
+        intensity TEXT,
+        notes TEXT,
+        exercise_category INTEGER,
+        exercise_name INTEGER,
+        exercise_weight REAL,
+        weight_display_unit TEXT,
+        secondary_target_value TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_activity_workout_steps_activity ON activity_workout_steps (activity_id, message_index, id)`,
+    ],
+  },
 ]
+
+/** Historical migrations for upgrades, including the original v1 weight table. */
+export const LOCAL_MIGRATIONS = migrations(false)
+/** Fresh installations create all weight columns directly. */
+export const INITIAL_MIGRATIONS = migrations(true)

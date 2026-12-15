@@ -25,7 +25,7 @@ The archive does **not** include your password, MFA configuration, or other secu
 Choose **Import data** and select a `.zip` archive created by an export. An archive exported from a different account is refused (`wrong_account`): the archive's username or email must match your account's, and nothing is imported. The import:
 
 - **adds** the data to your current account. It does not replace or delete what you already have.
-- creates new gear and activities, and relinks activities to the imported gear.
+- creates new activities and gear components. It links them to existing gear with the same nickname or creates new gear if needed. Each activity keeps its archived visibility and hidden-detail settings even if your current defaults differ.
 - adds health records. Weight, sleep, steps and water replace your record for the same date; fasting sessions and bowel movements you already have at the same time are skipped.
 - updates your profile fields, goals and privacy settings from the archive.
 - finishes with a count of what was imported. An archive with nothing importable is rejected with an error.
@@ -34,12 +34,22 @@ Because an import cannot be undone, back up your database first if you are unsur
 
 ### Limits
 
-An archive can be at most 500 MB, whatever the machine. The other limits depend on the memory available when the import starts, so a larger machine accepts more activities and has more time.
+Upload validation limits a portable ZIP to **500 MiB** compressed, **2 GiB** uncompressed in total, **500 MiB** uncompressed per entry and **10,000 total entries**. The compression ratio must not exceed **100:1** for any entry or the archive as a whole. VeloTrace **rejects the entire ZIP before import** if it exceeds any of these limits. The importer's internal limit of 100,000 entries does not raise the upload limit.
 
-| Available memory | Maximum activities | Time limit |
-| ---------------- | ------------------ | ---------- |
-| More than 2 GB | 20,000 | 2 hours |
-| More than 1 GB | 10,000 | 1 hour |
-| 1 GB or less | 5,000 | 30 minutes |
+VeloTrace monitors memory use and sets the batch size and limits below based on available memory when the import starts.
 
-An archive over the limit, a corrupt ZIP or a file that is not a VeloTrace export is refused with an explanation. To move more activities than the limit allows, use a [bulk import](importing.md) of the original files instead.
+| Available memory | Maximum JSON entry size | Activities per batch | Maximum activities | Time limit |
+| ---------------- | ----------------------- | -------------------- | ------------------ | ---------- |
+| More than 2 GiB | 256 MiB | 250 | 20,000 | 2 hours |
+| More than 1 GiB up to 2 GiB | 128 MiB | 125 | 10,000 | 1 hour |
+| 1 GiB or less | 64 MiB | 50 | 5,000 | 30 minutes |
+
+VeloTrace also limits **cumulative uncompressed reads to 2 GiB**. It rereads every activity stream JSON file for each batch of up to 250 activities. With a large ride history, even a ZIP under 500 MiB can exceed this limit.
+
+- **Import rolled back (`too_large`).** Exceeding the read limit before commit rolls back all database changes from the import. When stream reads exhaust the limit, VeloTrace can no longer read `data/user_default_gear.json`, which every export includes.
+- **Missing streams after a successful import.** A stream JSON file of up to 500 MiB uncompressed can still exceed the JSON entry limit in the table. If the ZIP passes upload validation and cumulative reads stay within 2 GiB, VeloTrace skips only that file. Affected activities may lack GPS or sensor streams.
+- **Incomplete files (`files_incomplete`).** After the database commit, VeloTrace restores the original activity files, media and profile photo. If it exceeds the read limit, encounters a storage error or times out during this step, the records remain in the database. **Do not re-import the same ZIP into this database.** Doing so can duplicate activities and gear components.
+
+Check the restored routes, sensor streams and files before deleting the originals.
+
+VeloTrace refuses oversized or corrupt ZIPs and files that are not VeloTrace exports. To move more activities than the limit allows, use a [bulk import](importing.md) of the original files instead.

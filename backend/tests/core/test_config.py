@@ -448,6 +448,17 @@ class TestVeloTraceHostValidation:
         assert canonical == core_config.Settings(_env_file=None, VELOTRACE_HOST=host).VELOTRACE_HOST
 
 
+class TestLocalAutoSignInUsername:
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [(None, None), ("", None), ("   ", None), ("\t\n", None), ("  alice  ", "alice")],
+    )
+    def test_normalizes_the_configured_username(self, raw, expected):
+        settings = core_config.Settings(_env_file=None, LOCAL_AUTO_SIGN_IN_USERNAME=raw)
+
+        assert expected == settings.LOCAL_AUTO_SIGN_IN_USERNAME
+
+
 class TestStartupWarnings:
     """warn_unsafe_settings logs what is allowed but unwise, or ignored."""
 
@@ -472,6 +483,43 @@ class TestStartupWarnings:
 
     def test_https_is_silent(self):
         assert self._messages("https://velotrace.example.com") == []
+
+    @pytest.mark.parametrize(
+        ("environment", "host"),
+        [
+            ("production", "http://127.0.0.1:8080"),
+            ("demo", "http://localhost:8080"),
+            ("development", "https://velotrace.example.com"),
+        ],
+    )
+    def test_local_sign_in_warns_outside_loopback_development(self, environment, host, monkeypatch):
+        monkeypatch.setattr(core_config.settings, "ENVIRONMENT", environment)
+        monkeypatch.setattr(core_config.settings, "DESKTOP_MODE", False)
+        monkeypatch.setattr(core_config.settings, "LOCAL_AUTO_SIGN_IN_USERNAME", "alice")
+        messages = self._messages(host)
+
+        assert len(messages) == 1
+        assert "LOCAL_AUTO_SIGN_IN_USERNAME" in messages[0]
+        assert "passwordless sign-in" in messages[0]
+        assert "loopback clients" in messages[0]
+        assert "alice" not in messages[0]
+
+    @pytest.mark.parametrize(
+        ("environment", "host", "desktop", "username"),
+        [
+            ("development", "http://[::1]:8080", False, "alice"),
+            ("production", "https://velotrace.example.com", True, "alice"),
+            ("production", "https://velotrace.example.com", False, None),
+            ("production", "https://velotrace.example.com", False, "  "),
+        ],
+    )
+    def test_local_sign_in_is_silent_on_desktop_loopback_development_or_when_off(
+        self, environment, host, desktop, username, monkeypatch
+    ):
+        monkeypatch.setattr(core_config.settings, "ENVIRONMENT", environment)
+        monkeypatch.setattr(core_config.settings, "DESKTOP_MODE", desktop)
+        monkeypatch.setattr(core_config.settings, "LOCAL_AUTO_SIGN_IN_USERNAME", username)
+        assert self._messages(host) == []
 
     def test_algorithm_variable_warns_that_it_is_ignored(self):
         messages = self._messages("https://velotrace.example.com", {"ALGORITHM": "HS256"})

@@ -23,29 +23,21 @@ from sqlalchemy.orm import Session
 
 import modules.activities.activity.crud as activity_crud
 import modules.activities.activity.schema as activity_schema
-import modules.followers.integration_service as followers_integration
 import modules.server_settings.integration_service as server_settings_integration
 import modules.users.users.integration_service as users_integration
 
 
 def list_visible_followee_ids(requester_user_id: uuid.UUID, db: Session) -> list[uuid.UUID]:
-    """Return the accepted followees of a user whose activities may be shown to them.
-
-    A followee who is inactive or awaiting approval is left out, so the feed and every
-    followers-only read skip that owner's activities.
+    """Exclude historical follows from activity access because owners cannot revoke them.
 
     Args:
         requester_user_id: The authenticated caller.
         db: Database session.
 
     Returns:
-        The requester's accepted-followee ids whose accounts are visible.
+        An empty list for every requester.
     """
-    followee_ids = followers_integration.list_accepted_followee_ids(requester_user_id, db)
-    if not followee_ids:
-        return []
-    visible = users_integration.list_public_profiles(followee_ids, db)
-    return [followee_id for followee_id in followee_ids if followee_id in visible]
+    return []
 
 
 def is_owner_visible_to(owner_id: uuid.UUID | None, requester_user_id: uuid.UUID | None, db: Session) -> bool:

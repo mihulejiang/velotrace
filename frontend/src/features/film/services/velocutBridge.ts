@@ -3,6 +3,8 @@
  * `getVelocutUrl()`), to fetch the highlight clips VeloCut exported for a ride and to hand it the
  * finished film. Nothing goes through the VeloTrace server.
  */
+import { materializeBlob } from '@/lib/download'
+
 import { parseHighlightManifest, type HighlightManifest } from '../utils/filmClips'
 
 /** Bridge protocol version this client speaks. */
@@ -106,11 +108,12 @@ async function callJson(base: string, path: string, init?: RequestInit): Promise
  * Checks that `base` is a VeloCut bridge this client speaks.
  *
  * @param base - VeloCut origin.
+ * @param signal - Cancels the bridge check.
  * @returns Resolves when it is.
  * @throws VelocutBridgeError `unreachable`, `http` or `incompatible`.
  */
-export async function checkBridge(base: string): Promise<void> {
-  const body = await callJson(base, '/api/bridge/status')
+export async function checkBridge(base: string, signal?: AbortSignal): Promise<void> {
+  const body = await callJson(base, '/api/bridge/status', { signal })
   if (body.app !== 'velocut' || body.bridge_version !== BRIDGE_VERSION) {
     throw new VelocutBridgeError('incompatible')
   }
@@ -219,14 +222,16 @@ export async function downloadHighlightFiles(
  *
  * @param base - VeloCut origin.
  * @param activityId - Optional activity id to prioritize matching episodes.
+ * @param signal - Cancels the episode request.
  * @returns The episodes.
  * @throws VelocutBridgeError when VeloCut cannot be reached or answers with an error.
  */
 export async function listEpisodes(
   base: string,
   activityId?: string | null,
+  signal?: AbortSignal,
 ): Promise<VelocutEpisode[]> {
-  const body = await callJson(base, '/api/bridge/episodes')
+  const body = await callJson(base, '/api/bridge/episodes', { signal })
   if (!Array.isArray(body.episodes)) throw new VelocutBridgeError('invalid')
   const id = activityId ? activityId.toLowerCase() : null
   return (body.episodes as unknown[])
@@ -257,19 +262,22 @@ export async function listEpisodes(
  * @param episode - Episode name.
  * @param filename - File name to store the film under.
  * @param film - The MP4.
+ * @param signal - Cancels the upload.
  * @returns Resolves once VeloCut has stored it.
- * @throws VelocutBridgeError when VeloCut cannot be reached or refuses it.
+ * @throws If a native film cannot be read, or VeloCut cannot be reached or refuses it.
  */
 export async function sendFilm(
   base: string,
   episode: string,
   filename: string,
   film: Blob,
+  signal?: AbortSignal,
 ): Promise<void> {
+  const bodyBlob = await materializeBlob(film)
   const body = await callJson(
     base,
     `/api/bridge/episodes/${encodeURIComponent(episode)}/velotrace-film?filename=${encodeURIComponent(filename)}`,
-    { method: 'POST', headers: { 'Content-Type': 'video/mp4' }, body: film },
+    { method: 'POST', headers: { 'Content-Type': 'video/mp4' }, body: bodyBlob, signal },
   )
   if (body.ok !== true) throw new VelocutBridgeError('http', str(body.error))
 }

@@ -116,7 +116,7 @@ class TestPrune:
             .values(deleted_at=OLD)
         )
 
-        removed = service.prune_gear_component_deletions(datetime.now(UTC).replace(tzinfo=None), db)
+        removed = service.prune_gear_component_deletions(db, now=datetime.now(UTC).replace(tzinfo=None))
 
         assert removed == 1
         assert [r.record_id for r in db.scalars(select(models.GearComponentDeletion))] == [recent.id]
