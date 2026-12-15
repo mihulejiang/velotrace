@@ -58,20 +58,29 @@ To import gear separately, choose **More → Import bikes** or **More → Import
 | `bikes.csv` | `Bike Name`, `Bike Brand`, `Bike Model` | `自行车名`, `自行车品牌`, `自行车型号` | `自行車名`, `自行車品牌`, `自行車型號` |
 | `shoes.csv` | `Shoe Name`, `Shoe Brand`, `Shoe Model` | `鞋名`, `鞋品牌`, `鞋型号` | `鞋名`, `鞋品牌`, `鞋型號` |
 
-- The ZIP importer skips gear with the same type and trimmed nickname. It imports new gear as active and skips components and bikes without a name.
-- For unnamed shoes in a ZIP, the importer assigns stable names in CSV order, such as `Unnamed Shoe 1`. It can also recognize an existing unnamed shoe by brand and model.
-- To link an activity, VeloTrace matches its `Activity Gear` value against the nickname or `{brand} {model} {nickname}`, treating `+` in the activity field as a space. If an unnamed shoe is listed by brand and model alone, you may need to select it in the [activity editor](activities.md#changing-an-activity).
+Both importers mark new gear as active and skip components and unnamed bikes.
+
+- The **server** checks for duplicate nicknames across all gear types, ignoring case. A bike named `Road` prevents importing a shoe named `road`. Standalone CSV imports trim surrounding whitespace. They treat `+` as a space when checking for blank shoe names but preserve it in names like `Pegasus+`.
+- The **local mobile importer** compares trimmed nicknames within each gear type (bike or shoe) for gear bundled in a ZIP. The comparison is case-sensitive.
+
+For unnamed shoes in a ZIP, both importers assign names in CSV order, such as `Unnamed Shoe 1` and `Unnamed Shoe 2`. They can also recognize an existing unnamed shoe by brand and model.
+
+VeloTrace matches `Activity Gear` against the nickname or `{brand} {model} {nickname}`, treating `+` in the activity field as a space. If a shoe is listed by brand and model alone, you may need to select it manually. Open the **Gear** tab on the [activity page](activities.md#the-activity-page) and choose **Add gear** or **Change gear**.
 
 ### Activities and photos
 
 On a self-hosted server you can also extract the ZIP into `data/activity_files/strava_import/<your user id>/` and choose **More → Import activities (server folder)**.
 
-For a small test, work on a **copy of the export**. Keep only a few files in `activities/` and leave `activities.csv` and `media/` intact. Trim or omit `bikes.csv` and `shoes.csv` unless you want all new gear created up front. The server commits the gear separately before processing `activities/`, so it stays in your account even if an activity fails to import.
-
 - VeloTrace matches files to `activities.csv` by filename (`Filename`, `文件名` or `檔案名稱`). It applies the name, description and matched gear, and keeps the Strava ID in the server's import record.
 - For a FIT file containing multiple activities, the start time identifies the matching activity. The importer reads localized dates in English and Chinese, including 24-hour times and `AM`/`PM` or `上午`/`下午`, as well as ISO 8601 timestamps.
 - Recognized localized activity types map to their Strava equivalents. For example, both `骑行` and `騎行` map to `Ride`.
 - The optional `Media`, `媒体` or `媒體` column lists photos in `media/`. Identical photos are skipped by content hash within each activity. Videos and media comments are skipped.
+
+For a small test, use a **separate test account** or back up your data first so you can restore it. In a copy of the export, keep only a few files in `activities/`. Leave `activities.csv`, `media/` and any `bikes.csv` and `shoes.csv` intact. Keep all CSV rows in their original order.
+
+- The server imports and commits all new gear from `bikes.csv` and `shoes.csv` before processing `activities/`. The gear stays in your account even if an activity fails.
+- Omitting a gear CSV on your main account leaves test activities without links to the missing gear. A later full import skips duplicate activities and won't add those links.
+- Removing rows from `shoes.csv` can renumber unnamed shoes. A later full import may then skip the wrong shoe if its generated nickname or its brand and model match a shoe from the test.
 
 ### Limitations
 

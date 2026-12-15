@@ -28,7 +28,7 @@ Whatever the source, an activity goes through the same steps, so duplicates are 
 | Heart-rate zones | Time spent in each zone |
 | Laps | A table of laps |
 | Workout sets and steps | Sets, and the steps of a structured workout |
-| Gear | The gear used, linking to its page |
+| Gear | On your own activity, the **Gear** tab links to the [gear](gear.md) you used and offers **Add gear** or **Change gear** for supported activity types |
 | Photos | The activity's gallery |
 
 Elevation is smoothed when the activity is stored, so the chart and the elevation gain agree. See [Importing data](importing.md#notes-on-the-generic-bulk-import).
@@ -46,7 +46,7 @@ Zones are computed when you open the activity, not stored, so changing your maxi
 
 ## Changing an activity
 
-Open the actions menu on your own activity.
+Choose **Edit activity** from the actions menu on your own activity to change its details and privacy settings.
 
 | Field | Notes |
 | ----- | ----- |
@@ -54,8 +54,8 @@ Open the actions menu on your own activity.
 | Description | Visible to whoever can see the activity |
 | Private notes | Visible only to you |
 | Type | Changing it changes how the activity counts in [goals](goals.md) and summaries |
-| Gear | The [gear](gear.md) used |
-| Visibility | Private (the default) or Public |
+| Gear | Choose **Add gear** or **Change gear** on the activity page's **Gear** tab. In the edit dialog, the **Hide gear** checkbox under **Hide from others** controls only visibility. |
+| Visibility | Choose **Private** or **Public**. The edit dialog still shows **[Followers](sharing-and-privacy.md#followers)** for activities saved with that legacy setting, so you can edit other fields without changing visibility. |
 | Hide this activity from everyone | Removes it from lists, feeds and goals |
 | Hide from others | Hides individual details: start time, location, map, heart rate, power, cadence, elevation, speed, pace, laps, workout sets and steps, gear |
 

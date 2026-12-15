@@ -34,12 +34,14 @@ Because an import cannot be undone, back up your database first if you are unsur
 
 ### Limits
 
-An archive can be at most 500 MB, whatever the machine. The other limits depend on the memory available when the import starts, so a larger machine accepts more activities and has more time.
+The ZIP is limited to **500 MiB**, **100,000 entries** and **2 GiB** of uncompressed data. VeloTrace monitors memory use and sets the batch size and limits below based on available memory when the import starts.
 
-| Available memory | Maximum activities | Time limit |
-| ---------------- | ------------------ | ---------- |
-| More than 2 GB | 20,000 | 2 hours |
-| More than 1 GB | 10,000 | 1 hour |
-| 1 GB or less | 5,000 | 30 minutes |
+| Available memory | Maximum JSON entry size | Activities per batch | Maximum activities | Time limit |
+| ---------------- | ----------------------- | -------------------- | ------------------ | ---------- |
+| More than 2 GiB | 256 MiB | 250 | 20,000 | 2 hours |
+| More than 1 GiB up to 2 GiB | 128 MiB | 125 | 10,000 | 1 hour |
+| 1 GiB or less | 64 MiB | 50 | 5,000 | 30 minutes |
 
-An archive over the limit, a corrupt ZIP or a file that is not a VeloTrace export is refused with an explanation. To move more activities than the limit allows, use a [bulk import](importing.md) of the original files instead.
+The importer also limits **cumulative uncompressed reads to 2 GiB**. It rereads every activity stream file for each batch. Even if the ZIP passes the size checks, the importer can skip stream files once it exceeds the read limit. Check restored routes and sensor streams before deleting the originals.
+
+VeloTrace refuses oversized or corrupt ZIPs and files that are not VeloTrace exports. To move more activities than the limit allows, use a [bulk import](importing.md) of the original files instead.

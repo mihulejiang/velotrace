@@ -23,6 +23,7 @@ VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同
   - [裸机网页版](docs/getting-started/bare-metal.md#5-build-the-frontend) 不运行该脚本。仅设置后端环境变量无法传递预设，请在 `frontend/dist/env.js` 的 `window.env` 中加入 `COMMUNITY_HEATMAP_PATH: "/rides/{z}/{x}/{y}.png"`。
   - [桌面版](docs/getting-started/desktop-app.md#community-heatmap) 还接受本机回环地址，如 `http://127.0.0.1:4269/rides/{z}/{x}/{y}.png`，主机也可用 `localhost`。环境变量 `COMMUNITY_HEATMAP_PATH` 优先于 `launcher.json` 中的 `community_heatmap_url`。仅在 `DESKTOP_MODE=true` 时，后端才动态生成 `/env.js`。
   - 预设不接受外部主机。建议用反向代理将远程瓦片映射到同源路径，桌面版也可用 `127.0.0.1` 或 `localhost` 上的本地代理，无需修改源码。内置允许列表中的图源可手动输入 HTTPS 模板。
+  - MapLibre GL 通过浏览器的 `fetch()` 加载栅格瓦片。本机瓦片服务器或代理与桌面版端口不同时，除 CSP 放行瓦片源外，瓦片响应还需包含 CORS 头 `Access-Control-Allow-Origin`，值为桌面版的实际源（含端口）或 `*`。
   - 手动直连列表外的图源时，生产版的后端响应头和 `frontend/dist/index.html` 中的 `<meta>` 都要在内容安全策略（CSP）的 `connect-src` 中放行该源。`[::1]` 虽能通过桌面版预设校验，也受两份策略约束。[`CSP_ADDITIONAL_CONNECT_SRC`](docs/getting-started/advanced-setup.md#supported-environment-variables) 只扩展响应头。非 Docker 部署保留构建时的 `<meta>` 策略，需在 `frontend/vite.config.ts` 中加入该源并重新构建前端。
   - **Docker 配置了 `VELOTRACE_HOST` 时**，`docker/start.sh` 每次启动都会用 `'self'`、`VELOTRACE_HOST` 及其 WebSocket 源、固定列表 `EXTERNAL_CONNECT` 和可选的 `VELOCUT_URL` 源替换 `<meta>` 中的整条 `connect-src`。还需将新源加入脚本的 `EXTERNAL_CONNECT`，否则容器启动时会覆盖前端构建时的改动。
 - **探索格**：`GET /api/v1/activities/heatmap/explorer` 按 14 级地图瓦片统计骑过的格子，给出已探索格数、最大连通区和最大正方形。

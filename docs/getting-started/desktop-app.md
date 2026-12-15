@@ -47,6 +47,10 @@ Choose **File → Back Up Data Folder…**. On Windows, press Alt to show the me
 
     VeloTrace cannot import a ZIP larger than **500 MiB** (500 × 1024 × 1024 bytes). The target account's username or email must match the exported profile. On another computer, the app creates an account using your OS username. If that name differs from the exported username, the email must match.
 
+    Import also enforces [entry, memory, activity-count and time limits](../features/export-import.md#limits) and a **2 GiB limit on cumulative uncompressed reads**. VeloTrace rereads each activity stream file in the ZIP for every batch of up to 250 activities. With a large ride history, it can exceed the read limit and skip stream files even when the ZIP is under 500 MiB.
+
+    If you have a large ride history or plan to migrate or delete your data, **quit VeloTrace and keep a copy of the entire [data folder](#data-folder)**. Test the ZIP by importing it on a separate installation with a matching account. Verify the restored routes and sensor streams before removing the originals.
+
 - **Save Consistent Snapshot…** requires a destination outside the data folder. Use it if the ZIP exceeds the import limit or neither the username nor the email matches. VeloTrace runs `pg_dump -F c` against PostgreSQL on `127.0.0.1` to create `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json`. The snapshot excludes `pgdata/` and `secrets.json`. Back up `secrets.json` separately.
 
     **Avoid importing, editing or deleting rides or photos until the snapshot finishes.** Only `velotrace.dump` captures a single point in time. VeloTrace continues to accept writes, so the files copied from `data/` can differ from the records in the dump.
@@ -70,7 +74,9 @@ Restart the app after editing the file. The environment variable `COMMUNITY_HEAT
 
 In Docker, `docker/start.sh` writes the preset to the runtime copy of `frontend/dist/env.js` only for same-origin paths starting with `/`. It logs and ignores other values. On [bare-metal web servers](bare-metal.md#5-build-the-frontend), add `COMMUNITY_HEATMAP_PATH` to `window.env` in `frontend/dist/env.js` yourself. The backend variable alone has no effect there.
 
-A desktop preset can be a same-origin root-relative path such as `/rides/{z}/{x}/{y}.png` or an HTTP loopback URL on any port of `127.0.0.1` or `localhost`. A URL on `[::1]` also passes the preset check, but the browser loads tiles from it only if both policies below allow that origin. External hosts cannot be presets. To use remote tiles without source changes, serve them through a same-origin reverse proxy or a local HTTP proxy on `127.0.0.1` or `localhost`.
+A desktop preset can be a same-origin root-relative path such as `/rides/{z}/{x}/{y}.png` or an HTTP loopback URL on any port of `127.0.0.1` or `localhost`. A URL on `[::1]` also passes the preset check, but both content security policies (CSPs) must allow the tile origin. External hosts cannot be presets. To use remote tiles without source changes, serve them through a same-origin reverse proxy or a local HTTP proxy on `127.0.0.1` or `localhost`.
+
+MapLibre GL loads raster tiles with the browser's `fetch()`. A loopback tile server or proxy on another port, such as `http://127.0.0.1:4269`, is cross-origin. Even when both CSPs allow it, the server or proxy must return the CORS header `Access-Control-Allow-Origin` set to `*` or the app's actual origin (`http://127.0.0.1:8080` or `http://localhost:8080`, with the next free port if 8080 is taken).
 
 To connect directly to a remote host, enter its HTTPS template manually. For hosts outside the built-in tile allowlist, add the origin to both production `connect-src` directives. [`CSP_ADDITIONAL_CONNECT_SRC`](advanced-setup.md#supported-environment-variables) extends only the backend's `Content-Security-Policy` response header. Update the `<meta>` policy in `frontend/dist/index.html` separately.
 
