@@ -8,34 +8,81 @@ final class AppLinkRouter {
     static let shared = AppLinkRouter()
     private static let base = URL(string: "http://127.0.0.1")!
     private weak var webView: WKWebView?
-    private var delivery: Task<Void, Never>?
+    private var loadingObservation: NSKeyValueObservation?
+    private var pendingPath: String?
+    private var linkGeneration = 0
+
+    private static let deliveryScript = """
+        window.__veloTraceCancelLink?.();
+        return new Promise(resolve => {
+            const observer = new MutationObserver(navigate);
+            function disconnect() {
+                observer.disconnect();
+                document.removeEventListener('DOMContentLoaded', navigate);
+                window.removeEventListener('load', navigate);
+            }
+            function cancel() {
+                disconnect();
+                resolve('failed');
+            }
+            async function navigate() {
+                const router = document.getElementById('app')?.__vue_app__?.config?.globalProperties?.$router;
+                if (!router) return;
+                disconnect();
+                try {
+                    await router.isReady();
+                    if (window.__veloTraceCancelLink !== cancel) return;
+                    const failure = await router.push(targetPath);
+                    resolve(failure == null || failure.type === 16 ? 'delivered' : 'failed');
+                } catch {
+                    resolve('failed');
+                } finally {
+                    if (window.__veloTraceCancelLink === cancel) delete window.__veloTraceCancelLink;
+                }
+            }
+            window.__veloTraceCancelLink = cancel;
+            observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+            document.addEventListener('DOMContentLoaded', navigate);
+            window.addEventListener('load', navigate);
+            navigate();
+        });
+        """
 
     func attach(webView: WKWebView?) {
+        loadingObservation?.invalidate()
+        linkGeneration += 1
         self.webView = webView
+        loadingObservation = webView?.observe(\.isLoading, options: [.initial, .new]) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.deliverPendingLink() }
+        }
     }
 
     func enqueue(url: URL) {
-        guard let pendingPath = Self.appLinkPath(url),
-              let target = try? JSONEncoder().encode(pendingPath) else { return }
-        delivery?.cancel()
-        delivery = Task {
-            let script = """
-                ((targetPath) => {
-                    if (location.protocol === 'about:' || document.readyState === 'loading') return '0';
-                    const root = document.getElementById('app');
-                    const router = root && root.__vue_app__ && root.__vue_app__.config &&
-                        root.__vue_app__.config.globalProperties && root.__vue_app__.config.globalProperties.$router;
-                    if (!router || typeof router.push !== 'function' || typeof router.isReady !== 'function') return '0';
-                    router.isReady().then(() => router.push(targetPath)).catch(() => {});
-                    return '1';
-                })(\(String(decoding: target, as: UTF8.self)))
-                """
-            let deadline = ContinuousClock.now + .seconds(10)
-            while !Task.isCancelled && ContinuousClock.now < deadline {
-                if let webView, let result = try? await webView.evaluateJavaScript(script) as? String, result == "1" {
-                    return
+        guard let path = Self.appLinkPath(url) else { return }
+        pendingPath = path
+        deliverPendingLink()
+    }
+
+    private func deliverPendingLink() {
+        // A new document invalidates a previous acknowledgement even when the path is unchanged.
+        linkGeneration += 1
+        guard let path = pendingPath, let webView, !webView.isLoading else { return }
+        let generation = linkGeneration
+        Task { [weak self, weak webView] in
+            guard let webView, self?.linkGeneration == generation else { return }
+            do {
+                let result = try await webView.callAsyncJavaScript(
+                    Self.deliveryScript, arguments: ["targetPath": path], in: nil, contentWorld: .page
+                )
+                guard let self, self.linkGeneration == generation else { return }
+                if result as? String == "delivered" {
+                    self.pendingPath = nil
+                } else {
+                    NSLog("App link navigation failed")
                 }
-                try? await Task.sleep(for: .milliseconds(50))
+            } catch {
+                guard self?.linkGeneration == generation else { return }
+                NSLog("App link delivery failed: %@", error.localizedDescription)
             }
         }
     }

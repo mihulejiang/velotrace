@@ -519,11 +519,15 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
             popover.permittedArrowDirections = []
         }
         var didComplete = false
-        sheet.completionWithItemsHandler = { _, completed, _, _ in
+        sheet.completionWithItemsHandler = { _, completed, _, activityError in
             guard !didComplete else { return }
             didComplete = true
             Self.removeShareDirectory(shareDir)
-            call.resolve(["shared": completed])
+            if let activityError {
+                call.reject(activityError.localizedDescription, nil, activityError)
+            } else {
+                call.resolve(["shared": completed])
+            }
         }
         presenter.present(sheet, animated: true)
         if sheet.presentingViewController == nil && !didComplete {

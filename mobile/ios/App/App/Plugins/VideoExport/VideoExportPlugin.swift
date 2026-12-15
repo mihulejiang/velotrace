@@ -1,5 +1,6 @@
 import Capacitor
 import Foundation
+import WebKit
 
 /// Owns the encoder and the temporary soundtrack for each export.
 @objc(VideoExportPlugin)
@@ -17,6 +18,7 @@ public final class VideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
         let encoder: FilmEncoder
         let outputRelPath: String
         let soundtrackURL: URL?
+        var finishCall: CAPPluginCall?
 
         func removeSoundtrack() {
             if let soundtrackURL { try? FileManager.default.removeItem(at: soundtrackURL) }
@@ -25,21 +27,46 @@ public final class VideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
         func cancel() {
             encoder.cancel()
             removeSoundtrack()
+            finishCall?.reject("Video export cancelled")
         }
     }
 
     private let queue = DispatchQueue(label: "io.velotrace.videoexport.serial", qos: .userInitiated)
     private var sessions: [String: Session] = [:]
-    // Keep paths reserved while finishWriting runs asynchronously, even after the session is claimed.
     private var reservedFiles: Set<URL> = []
+    private var loadingObservation: NSKeyValueObservation?
 
-    deinit {
-        for session in sessions.values { session.cancel() }
+    override public func load() {
+        loadingObservation = bridge?.webView?.observe(\.isLoading, options: [.new]) { [weak self] _, change in
+            guard let self, change.newValue == true else { return }
+            self.queue.async { self.cancelAllSessions() }
+        }
     }
 
-    private func releaseFiles(_ session: Session) {
+    deinit {
+        loadingObservation?.invalidate()
+        cancelAllSessions()
+    }
+
+    private func cancelAllSessions() {
+        for session in sessions.values { session.cancel() }
+        sessions.removeAll()
+        reservedFiles.removeAll()
+    }
+
+    private func activeSession(for call: CAPPluginCall) -> (String, Session)? {
+        guard let id = call.getString("sessionId"), let session = sessions[id], session.finishCall == nil else {
+            call.reject("Unknown video session")
+            return nil
+        }
+        return (id, session)
+    }
+
+    private func removeSession(_ id: String) -> Session? {
+        guard let session = sessions.removeValue(forKey: id) else { return nil }
         reservedFiles.remove(session.encoder.outputURL)
         if let soundtrackURL = session.soundtrackURL { reservedFiles.remove(soundtrackURL) }
+        return session
     }
 
     @objc public func beginSession(_ call: CAPPluginCall) {
@@ -80,10 +107,7 @@ public final class VideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc public func appendFrame(_ call: CAPPluginCall) {
         queue.async {
-            guard let id = call.getString("sessionId"), let session = self.sessions[id] else {
-                call.reject("Unknown video session")
-                return
-            }
+            guard let (id, session) = self.activeSession(for: call) else { return }
             do {
                 let expectedBytes = session.encoder.width * session.encoder.height * 4
                 guard let index = call.getInt("index"), let encoded = call.getString("rgbaBase64"),
@@ -94,54 +118,43 @@ public final class VideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
                 try data.withUnsafeBytes { try session.encoder.appendFrame(index: index, rgba: $0) }
                 call.resolve()
             } catch {
-                self.sessions.removeValue(forKey: id)
-                session.cancel()
-                self.releaseFiles(session)
+                self.removeSession(id)?.cancel()
                 call.reject(error.localizedDescription)
             }
         }
     }
 
     @objc public func finishSession(_ call: CAPPluginCall) {
-        queue.async {
-            guard let id = call.getString("sessionId"), let session = self.sessions.removeValue(forKey: id) else {
-                call.reject("Unknown video session")
-                return
-            }
-            Task {
-                do {
-                    let fileSize = try await self.finish(session)
-                    call.resolve(["path": session.outputRelPath, "size": fileSize])
-                } catch {
-                    call.reject(error.localizedDescription)
+        queue.async { [self] in
+            guard let (id, session) = activeSession(for: call) else { return }
+            // Keep the session reserved and cancellable until the completion runs on this queue.
+            do {
+                try session.encoder.finishWriting(on: queue) { [weak self] in
+                    self?.publish(id)
                 }
+                sessions[id]?.finishCall = call
+            } catch {
+                removeSession(id)?.cancel()
+                call.reject(error.localizedDescription)
             }
         }
     }
 
-    private func finish(_ session: Session) async throws -> Int {
-        defer {
-            session.removeSoundtrack()
-            queue.sync { releaseFiles(session) }
-        }
+    private func publish(_ id: String) {
+        guard let session = removeSession(id), let call = session.finishCall else { return }
+        session.removeSoundtrack()
         do {
-            let url = try await session.encoder.finish()
-            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
-                throw FilmEncoderError.writerFailed("No MP4 was written")
-            }
-            return size
+            let size = try session.encoder.publish()
+            call.resolve(["path": session.outputRelPath, "size": size])
         } catch {
             session.encoder.cancel()
-            throw error
+            call.reject(error.localizedDescription)
         }
     }
 
     @objc public func cancelSession(_ call: CAPPluginCall) {
         queue.async {
-            if let id = call.getString("sessionId"), let session = self.sessions.removeValue(forKey: id) {
-                session.cancel()
-                self.releaseFiles(session)
-            }
+            if let id = call.getString("sessionId") { self.removeSession(id)?.cancel() }
             call.resolve()
         }
     }

@@ -2,6 +2,7 @@ import Accelerate
 import AVFoundation
 import CoreMedia
 import CoreVideo
+import Darwin
 
 /// Why a film could not be encoded.
 enum FilmEncoderError: LocalizedError, Equatable {
@@ -31,13 +32,14 @@ final class FilmEncoder {
     let height: Int
     let fps: Int
 
+    private let temporaryURL: URL
     private let writer: AVAssetWriter
     private let videoInput: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private let audio: Soundtrack?
     private var nextFrameIndex = 0
 
-    /// Starts writing a film to `outputURL`, replacing any file already there.
+    /// Starts writing a film alongside `outputURL`, leaving the previous export available until publication.
     ///
     /// - Parameters:
     ///   - outputURL: Where the MP4 is written.
@@ -63,19 +65,17 @@ final class FilmEncoder {
 
         let soundtrack = try soundtrackURL.map { try Soundtrack(url: $0) }
         let files = FileManager.default
-        try files.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if files.fileExists(atPath: outputURL.path) {
-            guard try outputURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                throw FilmEncoderError.unsupported("output must be a regular file")
-            }
-            try files.removeItem(at: outputURL)
-        }
+        let directory = outputURL.deletingLastPathComponent()
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Self.validateOutput(outputURL)
+        let temporaryURL = directory.appendingPathComponent(".\(outputURL.lastPathComponent).\(UUID().uuidString).part.mp4")
+        self.temporaryURL = temporaryURL
         var started = false
         defer {
-            if !started { try? files.removeItem(at: outputURL) }
+            if !started { try? files.removeItem(at: temporaryURL) }
         }
         do {
-            writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+            writer = try AVAssetWriter(outputURL: temporaryURL, fileType: .mp4)
         } catch {
             throw FilmEncoderError.writerFailed(error.localizedDescription)
         }
@@ -127,6 +127,17 @@ final class FilmEncoder {
         started = true
     }
 
+    private static func validateOutput(_ url: URL) throws {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else {
+                throw FilmEncoderError.unsupported("output must be a regular file")
+            }
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        }
+    }
+
     /// Encodes the next frame.
     ///
     /// - Parameters:
@@ -162,11 +173,8 @@ final class FilmEncoder {
         nextFrameIndex += 1
     }
 
-    /// Writes the rest of the soundtrack and closes the file.
-    ///
-    /// - Returns: The finished MP4.
-    /// - Throws: `FilmEncoderError.writerFailed` when the writer cannot finish.
-    func finish() async throws -> URL {
+    /// Finish submitting samples on the session queue before starting asynchronous finalization.
+    func finishWriting(on queue: DispatchQueue, completion: @escaping () -> Void) throws {
         guard nextFrameIndex > 0 else {
             throw FilmEncoderError.invalidFrame("cannot finish a film with no frames")
         }
@@ -179,11 +187,23 @@ final class FilmEncoder {
         try audio?.writeRemaining(until: end.seconds, into: writer)
         // Cut anything past the last frame, e.g. a soundtrack a few samples longer than the film.
         writer.endSession(atSourceTime: end)
-        await writer.finishWriting()
+        writer.finishWriting { queue.async { completion() } }
+    }
+
+    /// Publish only after the session queue confirms that the completed export is still wanted.
+    func publish() throws -> Int {
         guard writer.status == .completed else {
             throw FilmEncoderError.writerFailed(writer.error?.localizedDescription ?? "status \(writer.status.rawValue)")
         }
-        return outputURL
+        let info = try temporaryURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard info.isRegularFile == true, let size = info.fileSize, size > 0 else {
+            throw FilmEncoderError.writerFailed("No MP4 was written")
+        }
+        try Self.validateOutput(outputURL)
+        guard rename(temporaryURL.path, outputURL.path) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        return size
     }
 
     /// Stops encoding and deletes the unfinished file.
@@ -191,7 +211,7 @@ final class FilmEncoder {
         if writer.status == .writing {
             writer.cancelWriting()
         }
-        try? FileManager.default.removeItem(at: outputURL)
+        try? FileManager.default.removeItem(at: temporaryURL)
     }
 
     /// Converts RGBA rows into the BGRA pixel buffer the encoder takes, honouring the buffer's row padding.

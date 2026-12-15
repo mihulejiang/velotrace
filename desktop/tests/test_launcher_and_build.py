@@ -154,7 +154,7 @@ class TestDesktop(TestCase):
                 shutil.rmtree(copy.parent)
 
     def test_interrupted_upgrade_retries_preserve_the_pristine_cluster(self):
-        """Keep the original snapshot even after more retries than the retention limit."""
+        """Keep the pre-upgrade snapshot across retries, even when the target build changes."""
         pgdata = self.root / "pgdata"
         pgdata.mkdir()
         (pgdata / "PG_VERSION").write_text("18")
@@ -162,13 +162,22 @@ class TestDesktop(TestCase):
         launcher.record_started_version(self.root, "1.0", migrations_digest="old")
         backups = self.root / "backups"
         marker = backups / ".pending-upgrade.json"
-        with patch.object(launcher, "datetime") as clock:
-            clock.now.return_value.strftime.side_effect = [str(i) for i in range(launcher.BACKUPS_KEPT + 2)]
-            for attempt in range(launcher.BACKUPS_KEPT + 2):
-                launcher.backup_before_upgrade(self.root, pgdata, "2.0", migrations_digest="new")
-                (pgdata / "rows").write_text(f"partial migration {attempt}")
-        original = backups / "pgdata-1.0-0"
-        self.assertEqual(list(backups.glob("pgdata-*")), [original])
+        os.utime(pgdata, (1, 1))
+        previous = [backups / f"pgdata-old-{i}" for i in range(launcher.BACKUPS_KEPT)]
+        for stamp, directory in enumerate(previous, start=2):
+            directory.mkdir(parents=True)
+            os.utime(directory, (stamp, stamp))
+
+        with patch.object(launcher.time, "time", return_value=1_800_000_000):
+            launcher.backup_before_upgrade(self.root, pgdata, "2.0", migrations_digest="new")
+        original = backups / json.loads(marker.read_text())["backup"]
+        self.assertEqual(original.stat().st_mtime, 1_800_000_000)
+        for attempt, (version, digest) in enumerate(
+            (("2.0", "new"), ("2.0", "edited"), ("2.1", "edited"), ("2.2", "latest"))
+        ):
+            (pgdata / "rows").write_text(f"partial migration {attempt}")
+            launcher.backup_before_upgrade(self.root, pgdata, version, migrations_digest=digest)
+            self.assertEqual(set(backups.glob("pgdata-*")), {original, *previous[1:]})
         self.assertEqual((original / "rows").read_text(), "original")
         self.assertEqual(
             json.loads(marker.read_text()),
@@ -182,12 +191,12 @@ class TestDesktop(TestCase):
         )
         state = self.root / "launcher-state.json"
         self.assertEqual(json.loads(state.read_text()), {"version": "1.0", "migrations": "old"})
-        launcher.record_started_version(self.root, "2.0", migrations_digest="new")
-        self.assertEqual(json.loads(state.read_text()), {"version": "2.0", "migrations": "new"})
+        launcher.record_started_version(self.root, "2.2", migrations_digest="latest")
+        self.assertEqual(json.loads(state.read_text()), {"version": "2.2", "migrations": "latest"})
         self.assertFalse(marker.exists())
 
-    def test_pending_backup_requires_matching_migrations_and_existing_cluster(self):
-        """Take a new snapshot if the target changes or the recorded backup is incomplete."""
+    def test_pending_backup_requires_matching_source_and_existing_cluster(self):
+        """A different source or an incomplete backup requires a new snapshot."""
         pgdata = self.root / "pgdata"
         pgdata.mkdir()
         (pgdata / "PG_VERSION").write_text("18")
@@ -206,38 +215,13 @@ class TestDesktop(TestCase):
             return current
 
         first = snapshot("first")
+        os.utime(first, (1, 1))
+        (self.root / "launcher-state.json").write_text('{"version": "1.0", "migrations": "changed"}')
         second = snapshot("second")
         self.assertNotEqual(first, second)
+        self.assertTrue((first / "PG_VERSION").is_file())
         (second / "PG_VERSION").unlink()
         self.assertNotEqual(snapshot("second"), second)
-
-    def test_publish_instance_atomically_replaces_a_foreign_record_without_reading_it(self):
-        """Replace a peer launcher's record in one private write without reading it."""
-        path = self.root / "velotrace.json"
-        path.write_text('{"pid": 1, "url": "http://localhost:8099"}')
-        registry = SimpleNamespace(registry_dir=lambda: self.root)
-        with (
-            patch.object(Path, "open", side_effect=AssertionError("read existing registry entry")),
-            patch.object(os, "replace", wraps=os.replace) as replace,
-        ):
-            published = launcher._publish_instance(
-                registry,
-                url="http://localhost:8081/",
-                health_url="http://localhost:8081/api/v1/desktop/status",
-                version="1.0",
-                started_at="2026-12-14T10:00:00+00:00",
-                data_dir=self.root / "data",
-                pg_port=54321,
-            )
-        self.assertEqual(published, path)
-        replace.assert_called_once_with(ANY, path)
-        self.assertEqual(Path(replace.call_args.args[0]).parent, path.parent)
-        record = json.loads(path.read_text())
-        self.assertEqual(record["url"], "http://localhost:8081")
-        self.assertEqual(record["pid"], os.getpid())
-        self.assertEqual(record["started_at"], "2026-12-14T10:00:00+00:00")
-        if os.name != "nt":
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
     def test_logs_remain_private_and_redacted_across_rotation(self):
         """Redact tokens even when no ticket appears in the same message."""
@@ -268,26 +252,41 @@ class TestDesktop(TestCase):
             run.side_effect = subprocess.TimeoutExpired("pg_ctl", 60)
             pg.stop()
             pg.stop()
-            self.assertEqual([c.args[-1] for c in run.call_args_list], ["start", "stop"])
+            self.assertEqual([c.args[-1] for c in run.call_args_list], ["status", "start", "stop"])
 
     def test_failed_postgres_start_only_stops_a_new_running_cluster(self):
         """Never claim an existing postmaster or stop a cluster that did not start."""
         pg = launcher.Postgres(self.root, "", self.root / "logs")
         pg.pgdata.mkdir()
         pid = pg.pgdata / "postmaster.pid"
-        for existing, running, owns_cluster in ((False, False, False), (False, True, True), (True, True, False)):
-            if existing:
-                pid.touch()
-            with (
-                patch.object(launcher, "pick_port", return_value=54329),
-                patch.object(pg, "_run", side_effect=subprocess.CalledProcessError(1, "pg_ctl")),
-                patch.object(pg, "is_running", return_value=running),
-                patch.object(pg, "_stop_cluster") as stop,
+        for error in (subprocess.CalledProcessError(1, "pg_ctl"), subprocess.TimeoutExpired("pg_ctl", 120)):
+            for before, was_running, after, owns_cluster in (
+                (None, False, None, False),
+                (None, False, 202, True),
+                (101, False, 202, True),  # Stale pid file, slow crash recovery.
+                (101, True, 101, False),  # A foreign postmaster is still alive.
+                (101, True, 202, True),
             ):
-                with pytest.raises(subprocess.CalledProcessError):
-                    pg.start()
-                pg.stop()
-                self.assertEqual(stop.call_count, int(owns_cluster))
+                pid.unlink(missing_ok=True)
+                if before is not None:
+                    pid.write_text(f"{before}\n{pg.pgdata}\n")
+
+                def fail_start(*args, after=after, error=error):
+                    if after is not None:
+                        pid.write_text(f"{after}\n{pg.pgdata}\n")
+                    raise error
+
+                with (
+                    self.subTest(error=error, before=before, was_running=was_running, after=after),
+                    patch.object(launcher, "pick_port", return_value=54329),
+                    patch.object(pg, "_run", side_effect=fail_start),
+                    patch.object(pg, "is_running", side_effect=[was_running, after is not None]),
+                    patch.object(pg, "_stop_cluster") as stop,
+                ):
+                    with pytest.raises(type(error)):
+                        pg.start()
+                    pg.stop()
+                    self.assertEqual(stop.call_count, int(owns_cluster))
 
     def test_postgres_commands_keep_the_same_binary_after_chdir(self):
         """Resolve relative tool overrides before switching to the API working directory."""
@@ -301,7 +300,7 @@ class TestDesktop(TestCase):
             run.return_value.returncode = 3
             self.assertFalse(pg.is_running())
             pg.stop()
-        for invocation, action in zip(run.call_args_list, ["start", "status", "stop"], strict=True):
+        for invocation, action in zip(run.call_args_list, ["status", "start", "status", "stop"], strict=True):
             options = invocation.kwargs
             self.assertEqual(options["args"][:3], [str(executable), "-D", str(pg.pgdata)])
             self.assertEqual(options["args"][-1], action)
@@ -359,11 +358,15 @@ class TestStartup(TestCase):
 
     @pytest.fixture(autouse=True)
     def _startup(self, monkeypatch, tmp_path):
+        monkeypatch.syspath_prepend(str(launcher.BACKEND_APP))
+        import core.instance_registry as registry
+
         self.root = tmp_path
+        self.instances = tmp_path / "instances"
+        monkeypatch.setenv("VELO_REGISTRY_DIR", str(self.instances))
         self.stop = threading.Event()
-        self.registry = Mock()
+        self.registry = Mock(wraps=registry)
         self.registry.read_instance.return_value = None
-        self.registry.registry_dir.return_value = tmp_path
         self.pg = Mock(pgdata=tmp_path / "pgdata", port=54321, bin=tmp_path / "bin")
         self.server = Mock(started=True, should_exit=False)
         self.worker = Mock()
@@ -379,7 +382,6 @@ class TestStartup(TestCase):
         modules["uvicorn"] = Mock(Server=Mock(return_value=self.server))
         for name, module in modules.items():
             monkeypatch.setitem(sys.modules, name, module)
-        monkeypatch.setattr(sys, "path", sys.path.copy())
         monkeypatch.setattr(launcher, "threading", Mock(Event=lambda: self.stop, Thread=Mock(return_value=self.worker)))
         monkeypatch.setattr(launcher, "os", Mock(wraps=os, environ={"VELOTRACE_PORT": "8081"}, chdir=Mock()))
         monkeypatch.setattr(launcher, "Postgres", Mock(return_value=self.pg))
@@ -425,16 +427,11 @@ class TestStartup(TestCase):
             )
         self.pg.start.assert_not_called()
 
-    def _hold_launcher_lock(self):
-        handle = self.enterContext((self.root / "launcher.lock").open("a+b"))
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    def _hold_lock(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = self.enterContext(path.open("a+b"))
+        self.assertTrue(launcher._try_launcher_lock(handle.fileno()))
+        return handle
 
     def _assert_cluster_untouched(self):
         launcher.load_or_create_secrets.assert_not_called()
@@ -443,9 +440,47 @@ class TestStartup(TestCase):
         self.pg.start.assert_not_called()
         self.pg.stop.assert_not_called()
 
+    def test_registry_lock_waits_for_primary_in_another_data_directory(self):
+        """A second launcher waits for publication before touching its own directory lock."""
+        self._hold_lock(self.instances / "velotrace.lock")
+        live = self.root / "other"
+        url = "http://localhost:8181"
+        self.registry.read_instance.side_effect = [
+            None,
+            {"url": url, "pid": 123},  # The core record is visible before its desktop fields.
+            {"url": url, "data_dir": str(live), "pg_port": 54444},
+        ]
+        with patch.object(self.stop, "wait", return_value=False):
+            self.assertEqual(launcher.main(["--shell"]), 0)
+        launcher.announce_ready.assert_called_once_with(
+            sys.stdout, url, live, pg_port=54444, pg_bin=launcher.pg_bin_dir()
+        )
+        self.assertFalse((self.root / "launcher.lock").exists())
+        self._assert_cluster_untouched()
+
+    def test_registry_and_data_locks_share_one_deadline(self):
+        """Time spent waiting for a registry owner also counts against the data lock timeout."""
+        primary = self._hold_lock(self.instances / "velotrace.lock")
+        self._hold_lock(self.root / "launcher.lock")
+        with (
+            patch.object(launcher.time, "monotonic", side_effect=[0, 59.875, 60]),
+            patch.object(self.stop, "wait", side_effect=lambda _timeout: primary.close()) as wait,
+            pytest.raises(RuntimeError, match=r"launcher\.lock"),
+        ):
+            launcher.main([])
+        wait.assert_called_once_with(0.125)
+        self._assert_cluster_untouched()
+
+    def test_registry_lock_timeout_without_handover(self):
+        """Never start a second cluster when a different primary is still starting."""
+        self._hold_lock(self.instances / "velotrace.lock")
+        with patch.object(launcher, "LOCK_WAIT_TIMEOUT", 0.0), pytest.raises(RuntimeError, match=r"velotrace\.lock"):
+            launcher.main([])
+        self._assert_cluster_untouched()
+
     def test_locked_launcher_waits_for_matching_registry_entry(self):
         """Pass the primary's ready message to the shell without touching PostgreSQL."""
-        self._hold_launcher_lock()
+        self._hold_lock(self.root / "launcher.lock")
         url = "http://localhost:80"
         self.registry.read_instance.side_effect = [
             None,
@@ -462,7 +497,7 @@ class TestStartup(TestCase):
 
     def test_locked_launcher_times_out_without_touching_cluster(self):
         """Refuse to run while the owner of this data directory has not registered."""
-        self._hold_launcher_lock()
+        self._hold_lock(self.root / "launcher.lock")
         with patch.object(launcher, "LOCK_WAIT_TIMEOUT", 0.0), pytest.raises(RuntimeError, match=r"launcher\.lock"):
             launcher.main([])
         launcher.webbrowser.open.assert_not_called()
@@ -470,17 +505,17 @@ class TestStartup(TestCase):
 
     def test_locked_launcher_opens_registered_legacy_url(self):
         """Hand over to a registered instance that does not publish its data directory."""
-        self._hold_launcher_lock()
         url = "http://127.0.0.1:8081"
-        self.registry.read_instance.side_effect = [None, {"url": url}]
-        with patch.object(self.stop, "wait", return_value=False):
-            self.assertEqual(launcher.main([]), 0)
-        launcher.webbrowser.open.assert_called_once_with(url)
+        for path in (self.root / "launcher.lock", self.instances / "velotrace.lock"):
+            with self._hold_lock(path), patch.object(self.stop, "wait", return_value=False):
+                self.registry.read_instance.side_effect = [None, {"url": url}]
+                self.assertEqual(launcher.main([]), 0)
+        self.assertEqual(launcher.webbrowser.open.call_args_list, [call(url), call(url)])
         self._assert_cluster_untouched()
 
     def test_stop_while_waiting_for_lock(self):
         """Stop on request without disturbing the primary launcher."""
-        self._hold_launcher_lock()
+        self._hold_lock(self.root / "launcher.lock")
         with patch.object(self.stop, "wait", side_effect=lambda _timeout: self.stop.set()):
             self.assertEqual(launcher.main([]), 0)
         self._assert_cluster_untouched()
@@ -496,7 +531,7 @@ class TestStartup(TestCase):
         self.assertEqual(launcher.main([]), 0)
         launcher.webbrowser.open.assert_not_called()
         self.pg.stop.assert_called_once_with()
-        self.registry.registry_dir.assert_not_called()
+        self.registry.write_instance.assert_not_called()
 
     def test_shell_eof_during_migrations(self):
         """Shut down the worker and PostgreSQL before recording migrations or sending ready."""
@@ -507,7 +542,7 @@ class TestStartup(TestCase):
         self.assertTrue(self.server.should_exit)
         self.worker.join.assert_called_once()
         self.pg.stop.assert_called_once_with()
-        self.registry.registry_dir.assert_not_called()
+        self.registry.write_instance.assert_not_called()
         launcher.record_started_version.assert_not_called()
         launcher.announce_ready.assert_not_called()
 
@@ -534,7 +569,7 @@ class TestStartup(TestCase):
         self.worker.join.assert_called_once_with(timeout=300.0)
         self.assertFalse(self.worker.is_alive())
         self.pg.stop.assert_called_once_with()
-        self.registry.registry_dir.assert_not_called()
+        self.registry.write_instance.assert_not_called()
         launcher.announce_ready.assert_not_called()
 
     def test_hung_worker_still_stops_database_and_reports_failure(self):
@@ -556,38 +591,75 @@ class TestStartup(TestCase):
         self.worker.start.side_effect = self.stop.set
         self.assertEqual(launcher.main([]), 0)
         launcher.webbrowser.open.assert_not_called()
-        self.registry.registry_dir.assert_not_called()
+        self.registry.write_instance.assert_not_called()
         launcher.record_started_version.assert_called_once_with(self.root, "1.0.0", migrations_digest=ANY)
         self.assertTrue(self.server.should_exit)
         self.pg.stop.assert_called_once_with()
 
     def test_failed_registry_update_stops_the_api_and_database(self):
         """Clean up every acquired resource when writing the extended registry fails."""
-        path = self.root / "velotrace.json"
-        path.write_text("{}")
         launcher.os.replace.side_effect = OSError("read-only registry")
         with pytest.raises(OSError, match="read-only registry"):
             launcher.main(["--shell"])
-        self.assertEqual(set(self.root.iterdir()), {path, self.root / "launcher.lock"})
-        self.assertEqual(path.read_text(), "{}")
+        self.assertEqual(set(self.instances.iterdir()), {self.instances / "velotrace.lock"})
         launcher.announce_ready.assert_not_called()
         self.registry.remove_instance.assert_called_once_with("velotrace")
         self.assertTrue(self.server.should_exit)
         self.worker.join.assert_called_once()
         self.pg.stop.assert_called_once_with()
 
+    def test_relative_registry_keeps_publication_beside_the_lock_after_chdir(self):
+        """Keep the same registry for locking, publication and cleanup when the API changes directory."""
+        api = self.root / "api"
+        api.mkdir()
+        launcher.os.chdir.side_effect = lambda _path: os.chdir(api)
+        launcher.announce_ready.side_effect = lambda *_args, **_kwargs: self.stop.set()
+        with (
+            chdir(self.root),
+            patch.dict(os.environ, {"VELO_REGISTRY_DIR": "instances", "VELOTRACE_PORT": "8081"}),
+            patch.object(launcher.os, "environ", os.environ),
+        ):
+            self.assertEqual(launcher.main(["--shell"]), 0)
+            self.assertEqual(launcher.os.replace.call_args.args[1].resolve(), self.instances / "velotrace.json")
+        self.assertEqual(set(self.instances.iterdir()), {self.instances / "velotrace.lock"})
+        self.assertFalse((api / "instances").exists())
+
     def test_ready_writes_private_metadata_and_tracks_migrations(self):
         """Ignore unsafe handovers and publish this launcher's complete record."""
         self.registry.read_instance.return_value = {"url": "http://localhost:8081@example.org:8081"}
-        self.registry.registry_dir.return_value = self.root / "instances"
-        path = self.registry.registry_dir.return_value / "velotrace.json"
-        launcher.announce_ready.side_effect = lambda *_args, **_kwargs: self.stop.set()
+        self.instances.mkdir()
+        path = self.instances / "velotrace.json"
+        path.write_text('{"pid": 1, "url": "http://localhost:8099", "foreign": true}')
+        locks = [self.instances / "velotrace.lock", self.root / "launcher.lock"]
+        record = {}
+
+        def ready(*_args, **_kwargs):
+            record.update(json.loads(path.read_text()))
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.stop.set()
+
+        def check_locks():
+            for lock in locks:
+                with lock.open("a+b") as contender:
+                    self.assertFalse(launcher._try_launcher_lock(contender.fileno()))
+
+        launcher.announce_ready.side_effect = ready
+        self.pg.start.side_effect = check_locks
+        self.pg.stop.side_effect = check_locks
         with patch.object(launcher, "migrations_fingerprint", return_value="digest"):
             self.assertEqual(launcher.main(["--shell"]), 0)
-        self.registry.write_instance.assert_not_called()
+        self.registry.write_instance.assert_called_once_with(
+            "velotrace",
+            url="http://127.0.0.1:8081",
+            health_url="http://127.0.0.1:8081/api/v1/desktop/status",
+            version="1.0.0",
+            started_at=ANY,
+        )
         launcher.os.replace.assert_called_once_with(ANY, path)
+        self.assertEqual(Path(launcher.os.replace.call_args.args[0]).parent, path.parent)
         self.assertEqual(
-            json.loads(path.read_text()),
+            record,
             {
                 "format": "velo.instance",
                 "format_version": 1,
@@ -601,8 +673,9 @@ class TestStartup(TestCase):
                 "pg_port": self.pg.port,
             },
         )
-        if os.name != "nt":
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertFalse(path.exists())
+        for lock in locks:
+            self._hold_lock(lock)
         launcher.backup_before_upgrade.assert_called_once_with(
             self.root, self.pg.pgdata, "1.0.0", migrations_digest="digest"
         )
@@ -717,7 +790,7 @@ async function test() {
   app.removeAllListeners('before-quit')
   createShell().startBackend()
   app.emit('before-quit', {preventDefault() {}})
-  assert.deepEqual(delays.splice(0), [310_000])
+  assert.deepEqual(delays.splice(0), [370_000])
 }
 test().then(() => process.stdout.write('ok')).catch(error => {console.error(error); process.exitCode = 1})
 """

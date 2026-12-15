@@ -55,6 +55,31 @@ public class MobilePluginsTest {
         session.abort();
         assertArrayEquals(invalid, Files.readAllBytes(soundtrack.toPath()));
         assertFalse(output.exists());
+        assertArrayEquals(new File[] {soundtrack}, folder.getRoot().listFiles());
+    }
+
+    @Test
+    public void abortedReexportPreservesPreviousVideoAndRemovesPartialFile() throws IOException {
+        File output = folder.newFile("video.mp4");
+        byte[] original = "previous video".getBytes(StandardCharsets.US_ASCII);
+        Files.write(output.toPath(), original);
+        VideoExportPlugin.Session session = new VideoExportPlugin.Session(output, output.getName(), null, 2, 2, 30);
+        try {
+            // Stand in for MediaMuxer on the local JVM, with an incomplete file already on disk.
+            File[] parts = folder.getRoot().listFiles(
+                (dir, name) -> name.startsWith(".video.mp4.") && name.endsWith(".part.mp4")
+            );
+            assertEquals(1, parts.length);
+            assertTrue(session.uses(output));
+            assertTrue(session.uses(parts[0]));
+            Files.writeString(parts[0].toPath(), "partial");
+            assertArrayEquals(original, Files.readAllBytes(output.toPath()));
+            assertThrows(IOException.class, session::finish);
+        } finally {
+            session.abort();
+        }
+        assertArrayEquals(original, Files.readAllBytes(output.toPath()));
+        assertArrayEquals(new File[] {output}, folder.getRoot().listFiles());
     }
 
     @Test

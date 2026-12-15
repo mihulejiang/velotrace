@@ -1,25 +1,74 @@
 package io.github.mihulejiang.velotrace;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
+import android.util.Log;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
+import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
-import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final URI APP_BASE = URI.create("http://127.0.0.1");
-    private final Handler linkHandler = new Handler(Looper.getMainLooper());
+    private static final String INSTALL_LINK_LISTENER = """
+        (() => {
+            if (window.__veloTraceLinkListener) return true;
+            window.__veloTraceLinkListener = async ({ data: targetPath, ports, source }) => {
+                const port = ports[0];
+                if (source != null || !port || typeof targetPath !== 'string' || !targetPath.startsWith('/')) return;
+                window.__veloTraceCancelLink?.();
+                const result = await new Promise(resolve => {
+                    const observer = new MutationObserver(navigate);
+                    function disconnect() {
+                        observer.disconnect();
+                        document.removeEventListener('DOMContentLoaded', navigate);
+                        window.removeEventListener('load', navigate);
+                    }
+                    function cancel() {
+                        disconnect();
+                        resolve('failed');
+                    }
+                    async function navigate() {
+                        const router = document.getElementById('app')?.__vue_app__?.config?.globalProperties?.$router;
+                        if (!router) return;
+                        disconnect();
+                        try {
+                            await router.isReady();
+                            if (window.__veloTraceCancelLink !== cancel) return;
+                            const failure = await router.push(targetPath);
+                            resolve(failure == null || failure.type === 16 ? 'delivered' : 'failed');
+                        } catch {
+                            resolve('failed');
+                        } finally {
+                            if (window.__veloTraceCancelLink === cancel) delete window.__veloTraceCancelLink;
+                        }
+                    }
+                    window.__veloTraceCancelLink = cancel;
+                    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+                    document.addEventListener('DOMContentLoaded', navigate);
+                    window.addEventListener('load', navigate);
+                    navigate();
+                });
+                port.postMessage(result);
+                port.close();
+            };
+            window.addEventListener('message', window.__veloTraceLinkListener);
+            return true;
+        })()
+        """;
     private boolean created;
+    private boolean pageLoaded;
     private String pendingPath;
-    private long linkDeadline;
+    private WebMessagePort linkPort;
     private int linkGeneration;
 
     @Override
@@ -30,6 +79,30 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(IncomingFilePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        if (getBridge() != null) {
+            getBridge().addWebViewListener(new WebViewListener() {
+                @Override
+                public void onPageStarted(WebView webView) {
+                    pageLoaded = false;
+                    invalidateDelivery();
+                }
+
+                @Override
+                public void onPageLoaded(WebView webView) {
+                    pageLoaded = true;
+                    deliverPendingLink(webView);
+                }
+
+                @Override
+                public boolean onRenderProcessGone(WebView webView, RenderProcessGoneDetail detail) {
+                    pageLoaded = false;
+                    invalidateDelivery();
+                    // BridgeActivity disposes of the unusable WebView on detach. Keep the process alive for cleanup.
+                    if (!isFinishing() && !isDestroyed()) recreate();
+                    return true;
+                }
+            });
+        }
         created = true;
         if (savedInstanceState == null) handleIntent(getIntent());
     }
@@ -45,9 +118,18 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
-        linkGeneration++;
-        linkHandler.removeCallbacksAndMessages(null);
+        created = false;
+        pendingPath = null;
+        invalidateDelivery();
         super.onDestroy();
+    }
+
+    private void invalidateDelivery() {
+        linkGeneration++;
+        if (linkPort != null) {
+            linkPort.close();
+            linkPort = null;
+        }
     }
 
     private void handleIntent(Intent intent) {
@@ -55,30 +137,34 @@ public class MainActivity extends BridgeActivity {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
         String path = appLinkPath(intent.getDataString());
         if (path == null) return;
+        invalidateDelivery();
         pendingPath = path;
-        linkDeadline = SystemClock.elapsedRealtime() + 10_000;
-        linkHandler.removeCallbacksAndMessages(null);
-        drainAppLink(++linkGeneration);
+        if (pageLoaded) deliverPendingLink(bridge.getWebView());
     }
 
-    private void drainAppLink(int generation) {
-        if (generation != linkGeneration) return;
-        if (SystemClock.elapsedRealtime() >= linkDeadline || bridge == null) {
-            pendingPath = null;
-            return;
-        }
-        String script = "((targetPath) => {"
-            + "if (location.protocol === 'about:' || document.readyState === 'loading') return '0';"
-            + "const root = document.getElementById('app');"
-            + "const router = root && root.__vue_app__ && root.__vue_app__.config && "
-            + "root.__vue_app__.config.globalProperties && root.__vue_app__.config.globalProperties.$router;"
-            + "if (!router || typeof router.push !== 'function' || typeof router.isReady !== 'function') return '0';"
-            + "router.isReady().then(() => router.push(targetPath)).catch(() => {});"
-            + "return '1'; })(" + JSONObject.quote(pendingPath) + ")";
-        bridge.getWebView().evaluateJavascript(script, result -> {
+    private void deliverPendingLink(WebView webView) {
+        if (pendingPath == null || linkPort != null) return;
+        int generation = ++linkGeneration;
+        webView.evaluateJavascript(INSTALL_LINK_LISTENER, result -> {
             if (generation != linkGeneration) return;
-            if ("\"1\"".equals(result)) pendingPath = null;
-            else linkHandler.postDelayed(() -> drainAppLink(generation), 50);
+            if (!"true".equals(result)) {
+                Log.w("VeloTrace", "Could not install app link listener");
+                return;
+            }
+            WebMessagePort[] channel = webView.createWebMessageChannel();
+            linkPort = channel[0];
+            linkPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                @Override
+                public void onMessage(WebMessagePort port, WebMessage message) {
+                    if (generation != linkGeneration) return;
+                    invalidateDelivery();
+                    if ("delivered".equals(message.getData())) pendingPath = null;
+                    else Log.w("VeloTrace", "App link navigation failed");
+                }
+            });
+            webView.postWebMessage(
+                new WebMessage(pendingPath, new WebMessagePort[] { channel[1] }), Uri.parse(bridge.getLocalUrl())
+            );
         });
     }
 

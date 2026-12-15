@@ -9,7 +9,7 @@ const readline = require('node:readline')
 const isMac = process.platform === 'darwin'
 const isWin = process.platform === 'win32'
 const SHUTDOWN_TIMEOUT_MS = 60_000
-const STARTUP_SHUTDOWN_TIMEOUT_MS = 310_000
+const STARTUP_SHUTDOWN_TIMEOUT_MS = 370_000
 const SHUTDOWN_SIGKILL_GRACE_MS = 5_000
 const UPDATE_CHECK_TIMEOUT_MS = 10_000
 const VELOCUT_DEFAULT_PORT = 8765

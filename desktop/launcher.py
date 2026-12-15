@@ -278,13 +278,22 @@ class Postgres:
                 "unix_socket_directories = ''\n"
             )
 
+    def _postmaster_pid(self) -> int | None:
+        """Read the postmaster's PID from the first line of its lock file."""
+        try:
+            with (self.pgdata / "postmaster.pid").open(encoding="utf-8") as pid_file:
+                return int(pid_file.readline())
+        except (OSError, ValueError):
+            return None
+
     def start(self) -> None:
         """Start the cluster on an available loopback port and wait for readiness."""
         self.port = pick_port(DEFAULT_PG_PORT)
         self.log_file.parent.mkdir(parents=True, exist_ok=True)
         with self._lock:
             # pg_ctl can time out after spawning postgres, so claim cleanup before waiting.
-            had_pid_file = (self.pgdata / "postmaster.pid").exists()
+            was_running = self.is_running()
+            prior_pid = self._postmaster_pid() if was_running else None
             self._started = True
             try:
                 self._run(
@@ -300,8 +309,10 @@ class Postgres:
                     "60",
                     "start",
                 )
-            except subprocess.CalledProcessError:
-                if had_pid_file or not self.is_running():
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                now_running = self.is_running()
+                current_pid = self._postmaster_pid()
+                if not now_running or (was_running and current_pid == prior_pid):
                     self._started = False
                 raise
 
@@ -403,24 +414,27 @@ def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str, *, migrati
         "to_migrations": migrations_digest,
     }
     # On a retry the live cluster may already contain partially applied migrations.
+    protected = None
     with suppress(FileNotFoundError, ValueError):
         pending = json.loads(marker.read_text(encoding="utf-8"))
-        name = pending.pop("backup", None) if isinstance(pending, dict) else None
-        if (
-            pending == upgrade
-            and isinstance(name, str)
-            and name.startswith("pgdata-")
-            and Path(name).name == name
-            and (backups / name / "PG_VERSION").is_file()
-        ):
-            return
+        name = pending.get("backup") if isinstance(pending, dict) else None
+        if isinstance(name, str) and name.startswith("pgdata-") and Path(name).name == name:
+            protected = backups / name
+            if (
+                pending.get("from_version") == last_version
+                and pending.get("from_migrations") == last_migrations
+                and (protected / "PG_VERSION").is_file()
+            ):
+                return
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     backup = backups / f"pgdata-{last_version}-{stamp}"
     shutil.copytree(pgdata, backup)
     # copytree preserves the source directory's mtime, which can predate every other backup.
+    now = time.time()
+    os.utime(backup, (now, now))
     existing = [p for p in backups.iterdir() if p.name.startswith("pgdata-")]
-    existing.sort(key=lambda p: (p == backup, p.stat().st_mtime))
+    existing.sort(key=lambda p: (p in (backup, protected), p.stat().st_mtime))
     for old in existing[:-BACKUPS_KEPT]:
         shutil.rmtree(old, ignore_errors=True)
     _write_private_json(marker, {**upgrade, "backup": backup.name})
@@ -834,7 +848,7 @@ def _log(message: str) -> None:
 
 
 def _try_launcher_lock(fd: int) -> bool:
-    """Claim the data directory until the lock file is closed, or return False on contention."""
+    """Claim the registry or data directory until the lock file is closed, or return False on contention."""
     try:
         if sys.platform == "win32":
             import msvcrt
@@ -851,38 +865,8 @@ def _try_launcher_lock(fd: int) -> bool:
     return True
 
 
-def _publish_instance(
-    registry_module: Any,
-    *,
-    url: str,
-    health_url: str,
-    version: str,
-    started_at: str,
-    data_dir: Path,
-    pg_port: int,
-) -> Path:
-    """Publish the complete velo.instance v1 record in one replacement across independent data directories."""
-    reg_dir = registry_module.registry_dir()
-    reg_dir.mkdir(parents=True, exist_ok=True)
-    path = reg_dir / "velotrace.json"
-    record = {
-        "format": "velo.instance",
-        "format_version": 1,
-        "app": "velotrace",
-        "version": version,
-        "url": url.rstrip("/"),
-        "health_url": health_url,
-        "pid": os.getpid(),
-        "started_at": started_at,
-        "data_dir": str(data_dir),
-        "pg_port": pg_port,
-    }
-    _write_private_json(path, record)
-    return path
-
-
 def _handover(existing: dict[str, Any] | None, data_dir: Path, shell_stdout: Any, *, waiting: bool) -> bool:
-    """While waiting on a lock, hand over only to the launcher for this directory or a legacy record."""
+    """Restrict handover to the matching directory only when waiting for the data lock."""
     if not existing or not is_strict_loopback_http_url(existing.get("url")):
         return False
     directory = existing.get("data_dir")
@@ -922,24 +906,42 @@ def main(argv: list[str] | None = None) -> int:
         stop_on_stdin_eof(shell_stdin, stop)
     data_dir = resolve_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
+    reg_dir = core_instance_registry.registry_dir()
+    reg_dir.mkdir(parents=True, exist_ok=True)
     with ExitStack() as cleanup:
-        # Keep the same inode for every contender and release the lock only after PostgreSQL stops.
-        lock_path = data_dir / "launcher.lock"
-        lock = cleanup.enter_context(lock_path.open("a+b"))
-        lock.seek(0)
+        # All launchers claim the registry first and release both locks only after PostgreSQL stops.
+        registry_lock = reg_dir / "velotrace.lock"
+        data_lock = data_dir / "launcher.lock"
         deadline = time.monotonic() + LOCK_WAIT_TIMEOUT
-        while not stop.is_set():
-            acquired = _try_launcher_lock(lock.fileno())
-            existing = core_instance_registry.read_instance("velotrace")
-            if stop.is_set() or _handover(existing, data_dir, shell_stdout if shell else None, waiting=not acquired):
+        for lock_path in (registry_lock, data_lock):
+            lock = cleanup.enter_context(lock_path.open("a+b"))
+            lock.seek(0)
+            while not stop.is_set():
+                if _try_launcher_lock(lock.fileno()):
+                    break
+                existing = core_instance_registry.read_instance("velotrace")
+                # Only the shell needs the desktop fields added just after the core record is written.
+                if (
+                    shell
+                    and lock_path == registry_lock
+                    and existing
+                    and "data_dir" not in existing
+                    and "pg_port" not in existing
+                ):
+                    existing = None
+                if stop.is_set() or _handover(
+                    existing, data_dir, shell_stdout if shell else None, waiting=lock_path == data_lock
+                ):
+                    return 0
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError(f"Timed out waiting for {lock_path}")
+                stop.wait(min(0.2, remaining))
+            else:
                 return 0
-            if acquired:
-                break
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise RuntimeError(f"Timed out waiting for {lock_path}")
-            stop.wait(min(0.2, remaining))
-        else:
+
+        existing = core_instance_registry.read_instance("velotrace")
+        if stop.is_set() or _handover(existing, data_dir, shell_stdout if shell else None, waiting=False):
             return 0
 
         log_dir = data_dir / "logs"
@@ -990,6 +992,9 @@ def main(argv: list[str] | None = None) -> int:
 
         import uvicorn
 
+        # Keep a relative registry override pointing at the directory we locked.
+        if not reg_dir.is_absolute():
+            os.environ["VELO_REGISTRY_DIR"] = str(reg_dir.resolve())
         os.chdir(BACKEND_APP)  # alembic.ini and migrations resolve relative to the backend folder
 
         import main as backend_main
@@ -1044,16 +1049,17 @@ def main(argv: list[str] | None = None) -> int:
 
         if stop.is_set():
             return 0
-        cleanup.callback(core_instance_registry.remove_instance, "velotrace")
-        _publish_instance(
-            core_instance_registry,
+        reg_path = core_instance_registry.write_instance(
+            "velotrace",
             url=url,
             health_url=f"{url}/api/v1/desktop/status",
             version=version,
             started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
-            data_dir=data_dir,
-            pg_port=pg.port,
         )
+        cleanup.callback(core_instance_registry.remove_instance, "velotrace")
+        record = json.loads(reg_path.read_text(encoding="utf-8"))
+        record.update(data_dir=str(data_dir), pg_port=pg.port)
+        _write_private_json(reg_path, record)
         if stop.is_set():
             return 0
         if shell:

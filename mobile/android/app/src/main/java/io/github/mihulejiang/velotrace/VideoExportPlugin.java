@@ -7,10 +7,13 @@ import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.os.SystemClock;
 import android.util.Log;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebView;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.WebViewListener;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.IOException;
@@ -18,7 +21,11 @@ import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.HashMap;
@@ -56,14 +63,34 @@ public class VideoExportPlugin extends Plugin {
     }
 
     @Override
+    public void load() {
+        // Bridge.Builder replaces the listener list after loading plugins, so register on the next main-loop turn.
+        getBridge().executeOnMainThread(() -> getBridge().addWebViewListener(new WebViewListener() {
+            @Override
+            public void onPageStarted(WebView webView) {
+                abortSessions();
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView webView, RenderProcessGoneDetail detail) {
+                abortSessions();
+                return false; // Renderer recovery belongs to the WebView host.
+            }
+        }));
+    }
+
+    private synchronized void abortSessions() {
+        if (executor.isShutdown()) return;
+        executor.execute(() -> {
+            for (Session session : sessions.values()) session.abort();
+            sessions.clear();
+        });
+    }
+
+    @Override
     protected synchronized void handleOnDestroy() {
-        if (!executor.isShutdown()) {
-            executor.execute(() -> {
-                for (Session session : sessions.values()) session.abort();
-                sessions.clear();
-            });
-            executor.shutdown();
-        }
+        abortSessions();
+        executor.shutdown();
         super.handleOnDestroy();
     }
 
@@ -91,7 +118,6 @@ public class VideoExportPlugin extends Plugin {
                     throw new IOException("File already in use by a video export");
                 }
             }
-            if (output.exists() && !output.isFile()) throw new IOException("Invalid video output file");
             Files.createDirectories(output.getParentFile().toPath());
             String path = LocalStoragePlugin.getSandboxRoot(getContext()).toPath().relativize(output.toPath()).toString();
             Session session = new Session(output, path, soundtrack, width, height, fps);
@@ -249,6 +275,7 @@ public class VideoExportPlugin extends Plugin {
         private static final long WAIT_US = 10_000;
         private static final long STALL_MS = 15_000;
         final File output;
+        private final Path temporary;
         final String path;
         final File soundtrack;
         final int width;
@@ -267,12 +294,11 @@ public class VideoExportPlugin extends Plugin {
         private Track video;
         private Track audio;
         private MediaMuxer muxer;
-        private boolean outputOwned;
         private boolean soundtrackOwned;
         private boolean muxerStarted;
         private boolean finished;
 
-        Session(File output, String path, File soundtrack, int width, int height, int fps) {
+        Session(File output, String path, File soundtrack, int width, int height, int fps) throws IOException {
             this.output = output;
             this.path = path;
             this.soundtrack = soundtrack;
@@ -280,10 +306,20 @@ public class VideoExportPlugin extends Plugin {
             this.height = height;
             this.fps = fps;
             frameBytes = Math.multiplyExact(Math.multiplyExact(width, height), 4);
+            checkOutput();
+            String name = "." + output.getName() + "." + UUID.randomUUID() + ".part.mp4";
+            temporary = Files.createFile(output.toPath().resolveSibling(name));
+        }
+
+        private void checkOutput() throws IOException {
+            if (Files.exists(output.toPath(), LinkOption.NOFOLLOW_LINKS)
+                && !Files.isRegularFile(output.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Invalid video output file");
+            }
         }
 
         boolean uses(File file) {
-            return file.equals(output) || file.equals(soundtrack);
+            return file.equals(output) || file.equals(soundtrack) || temporary.equals(file.toPath());
         }
 
         void start(int bitrate) throws IOException {
@@ -293,10 +329,7 @@ public class VideoExportPlugin extends Plugin {
                 audio = Track.audio(wave);
             }
             video = Track.video(width, height, fps, bitrate);
-            // Replace the directory entry instead of truncating any existing hard-linked share.
-            Files.deleteIfExists(output.toPath());
-            outputOwned = true;
-            muxer = new MediaMuxer(output.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            muxer = new MediaMuxer(temporary.toString(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             soundtrackOwned = true;
         }
 
@@ -475,7 +508,7 @@ public class VideoExportPlugin extends Plugin {
 
         @Override
         public void close() throws IOException {
-            boolean keepOutput = false;
+            boolean published = false;
             try {
                 try (Track videoTrack = video; Track audioTrack = audio; RandomAccessFile file = input) {
                     if (muxer != null) {
@@ -488,12 +521,21 @@ public class VideoExportPlugin extends Plugin {
                 } finally {
                     if (soundtrackOwned && soundtrack != null) Files.deleteIfExists(soundtrack.toPath());
                 }
-                if (finished && (!output.isFile() || output.length() == 0)) {
+                if (!finished) return;
+                if (!Files.isRegularFile(temporary, LinkOption.NOFOLLOW_LINKS) || Files.size(temporary) == 0) {
                     throw new IOException("Missing MP4 output");
                 }
-                keepOutput = finished;
+                checkOutput();
+                try {
+                    Files.move(
+                        temporary, output.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
+                    );
+                } catch (AtomicMoveNotSupportedException unsupported) {
+                    Files.move(temporary, output.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+                published = true;
             } finally {
-                if (outputOwned && !keepOutput) Files.deleteIfExists(output.toPath());
+                if (!published) Files.deleteIfExists(temporary);
             }
         }
     }
