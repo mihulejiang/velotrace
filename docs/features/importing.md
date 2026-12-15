@@ -7,12 +7,17 @@ VeloTrace lets you upload single files from the web interface. To import many fi
 
 Nike Run Club data can be imported with the generic bulk import after converting it, see [Importing data from a Nike Run Club export](#importing-data-from-a-nike-run-club-export).
 
-Each can be started two ways:
+For both generic and Strava bulk imports, each ZIP entry can be up to **200 MiB** uncompressed. Other limits depend on how you import.
 
-- **Upload a ZIP.** Works everywhere, including a hosted instance where you have no access to the server. The archive is limited to the upload size the server allows (500 MiB) and 20,000 files.
-- **Import from your folder on the server.** For self-hosted installs, and for exports too large to upload. Put the files in your own folder on the server and start the import from the page. The files you put there are packed and staged first, and removed from the folder only once they are safely staged, so a failure leaves them where you left them.
+| Import method | ZIP size | Total uncompressed | Total entries | Files per extension |
+| --- | --- | --- | --- | --- |
+| **Upload a ZIP** to the server | 500 MiB | 2 GiB | 10,000 | 2,000 |
+| **Import from your folder on the server** | — | 8 GiB | 20,000 | No separate limit |
+| Local mobile importer (Open With or Share) | 500 MiB (shown as **500 MB**) | 2 GiB | 20,000 | No separate limit |
 
-Both start a background import and show its progress on the page (files imported, files failed, total). You can leave the page; the import continues. Only one bulk import runs per user at a time.
+You can upload a ZIP even on a hosted instance. If you self-host and your export is too large to upload, put the files in your own folder on the server and start the import from the page. VeloTrace packs the folder directly, so the upload limits don't apply. It removes the files only after staging them successfully.
+
+Both server options start a background import and show its progress on the page (files imported, files failed, total). You can leave the page while the import runs. Only one bulk import runs per user at a time.
 
 ## Duplicate detection
 
@@ -76,11 +81,18 @@ On a self-hosted server you can also extract the ZIP into `data/activity_files/s
 - Recognized localized activity types map to their Strava equivalents. For example, both `骑行` and `騎行` map to `Ride`.
 - The optional `Media`, `媒体` or `媒體` column lists files in `media/`. Identical photos are skipped by content hash within each activity.
 
-The server and the local mobile importer save the activity before reading its media. Both apply a **50 MiB** read limit to each file's uncompressed size before checking its type. They skip videos up to 50 MiB and ignore media comments. If an importer reaches a file over 50 MiB, such as a large video, it counts the activity import as failed. The activity remains saved, but the importer skips any photos listed after that file in the activity's `Media` column.
+Both importers ignore media comments. After saving the activity, they check each referenced `media/` file against a **50 MiB** uncompressed read limit before checking its type. If a file such as a video exceeds that limit, the activity stays saved, but the importer adds one to the failed-file count and skips all remaining items in that activity's `Media` column.
+
+For files up to 50 MiB, a failed image check skips only that file and leaves the failed-file count unchanged.
+
+- The **server** saves only JPEG (`.jpg` or `.jpeg`), PNG (`.png`) and WebP (`.webp`) images up to **20 MiB** and **50 megapixels**. It logs and skips videos, other formats (including HEIC, AVIF and GIF) and images over either limit.
+- The **local mobile importer** checks file headers and accepts JPEG, PNG, WebP, GIF, HEIC and AVIF up to the 50 MiB read limit. It skips videos and other files.
 
 Before importing, remove files over 50 MiB from `media/` in a copy of the export, or remove their paths from the `Media` column in `activities.csv`. Files over 200 MiB must be removed from the ZIP itself because both importers reject them during archive validation.
 
-For a small test, use a **separate test account** or back up your data first so you can restore it. In the prepared copy, keep only a few files in `activities/`. Leave `activities.csv`, `media/` and any `bikes.csv` and `shoes.csv` otherwise intact. Keep all CSV rows in their original order.
+For a small test, use a **separate test account** or back up your data first. In a copy of the export, keep only a few files in `activities/`. Leave `activities.csv` and any `bikes.csv` and `shoes.csv` intact, with all rows in their original order.
+
+For **Upload Strava ZIP** on the server, keep only the `media/` files those activities reference. Even unused media counts toward the limits of **2,000 files per extension** (such as `.jpg`) and **10,000 total entries**.
 
 - The server imports and commits all new gear from `bikes.csv` and `shoes.csv` before processing `activities/`. The gear stays in your account even if an activity fails.
 - Omitting a gear CSV on your main account leaves test activities without links to the missing gear. A later full import skips duplicate activities and won't add those links.

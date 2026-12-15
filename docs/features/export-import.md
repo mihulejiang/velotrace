@@ -34,7 +34,9 @@ Because an import cannot be undone, back up your database first if you are unsur
 
 ### Limits
 
-The ZIP is limited to **500 MiB**, **100,000 entries** and **2 GiB** of uncompressed data. VeloTrace monitors memory use and sets the batch size and limits below based on available memory when the import starts.
+Upload validation limits a portable ZIP to **500 MiB** compressed, **2 GiB** uncompressed and **10,000 total entries**. A ZIP with more entries is rejected before it reaches the importer, which has an internal limit of 100,000 entries.
+
+VeloTrace monitors memory use and sets the batch size and limits below based on available memory when the import starts.
 
 | Available memory | Maximum JSON entry size | Activities per batch | Maximum activities | Time limit |
 | ---------------- | ----------------------- | -------------------- | ------------------ | ---------- |

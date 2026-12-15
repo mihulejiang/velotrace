@@ -41,11 +41,17 @@ Uninstalling keeps the data folder. Before upgrading an older database, the laun
 
 ## Back up while VeloTrace is running
 
-Choose **File → Back Up Data Folder…**. On Windows, press Alt to show the menu. Neither option copies live `pgdata/` files.
+Choose **File → Back Up Data Folder…**. On Windows, press Alt to show the menu. VeloTrace never copies live `pgdata/` files.
+
+The second button is **Save Consistent Snapshot…** only if VeloTrace detects the live database port and finds `pg_dump` (`pg_dump.exe` on Windows) in the active PostgreSQL `bin/` directory. Otherwise you see **Open Backups Folder**, which opens `backups/` without creating a backup.
+
+The default macOS installer bundles only `initdb`, `pg_ctl` and `postgres`, so it shows **Open Backups Folder**. To enable snapshots, launch VeloTrace with `VELOTRACE_PG_DIR` pointing to a PostgreSQL installation that includes `pg_dump`. VeloTrace checks only `<VELOTRACE_PG_DIR>/bin` when set, or the bundled `vendor/pgsql/bin` otherwise. It never searches the system `PATH`.
+
+If the portable archive exceeds the [import limits](../features/export-import.md#limits) or neither the username nor the email matches the target account, **quit VeloTrace and copy the entire [data folder](#data-folder)**. For disaster recovery, this captures `pgdata/`, `data/` and `secrets.json` at the same point in time.
 
 - **Export Portable Archive (Recommended)** opens the privacy tab at `/settings/profile?tab=privacy`. Choose **Export data**, then **Download export** when the ZIP is ready. You can [import the archive](../features/export-import.md#import) to restore rides, media, footprint photos, gear and health records.
 
-    VeloTrace cannot import a ZIP larger than **500 MiB** (500 × 1024 × 1024 bytes). The target account's username or email must match the exported profile. Import also enforces [entry, memory, activity-count and time limits](../features/export-import.md#limits).
+    Upload validation limits the ZIP to **500 MiB** compressed, **2 GiB** uncompressed and **10,000 total entries**. The target account's username or email must match the exported profile. Memory, activity-count and time limits also apply.
 
     VeloTrace rereads every activity stream JSON file for each batch of up to 250 activities. Even a ZIP under 500 MiB can exceed the **2 GiB limit on cumulative uncompressed reads**.
 
@@ -53,11 +59,9 @@ Choose **File → Back Up Data Folder…**. On Windows, press Alt to show the me
     - If reads stay within 2 GiB but one stream file exceeds the JSON entry limit (256, 128 or 64 MiB depending on memory), VeloTrace skips only that file. The import can succeed even if affected activities lack GPS or sensor streams.
     - VeloTrace restores original activity files, media and your profile photo after the database commit. If it exceeds the read limit, encounters a storage error or times out here, it reports `files_incomplete`. **Do not re-import the same ZIP into this database.** The records are already saved, so a second import can duplicate activities and gear components.
 
-- **Save Consistent Snapshot…** requires a destination outside the data folder. Use it if the ZIP exceeds the import limit or neither the username nor the email matches. VeloTrace runs `pg_dump -F c` against PostgreSQL on `127.0.0.1` to create `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json`. The snapshot excludes `pgdata/` and `secrets.json`. Back up `secrets.json` separately.
+- If **Save Consistent Snapshot…** is available and you need to keep VeloTrace running, choose a destination outside the data folder and **back up `secrets.json` separately**. VeloTrace runs `pg_dump -F c` against PostgreSQL on `127.0.0.1` to create `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json`. The snapshot excludes `pgdata/` and `secrets.json`.
 
     **Avoid importing, editing or deleting rides or photos until the snapshot finishes.** Only `velotrace.dump` captures a single point in time. VeloTrace continues to accept writes, so the files copied from `data/` can differ from the records in the dump.
-
-For full disaster recovery, **quit VeloTrace and copy the entire data folder**. This gives you an exact point-in-time copy of `pgdata/`, `data/` and `secrets.json` together. This also works if the launcher shows **Open Backups Folder** because it cannot find `pg_dump` or the live database port.
 
 ### Test a portable archive
 
