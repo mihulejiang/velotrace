@@ -97,7 +97,7 @@ In Docker, `COMMUNITY_HEATMAP_PATH` must be a same-origin path starting with exa
 
 On [bare-metal web servers](bare-metal.md#5-build-the-frontend), add `COMMUNITY_HEATMAP_PATH` to `window.env` in `frontend/dist/env.js` yourself. The backend variable alone has no effect there.
 
-A desktop preset can be a same-origin root-relative path such as `/rides/{z}/{x}/{y}.png` or an HTTP loopback URL on any port of `127.0.0.1` or `localhost`. A URL on `[::1]` also passes the preset check, but both content security policies (CSPs) must allow the tile origin. External hosts cannot be presets. To use remote tiles without source changes, serve them through a same-origin reverse proxy or a local HTTP proxy on `127.0.0.1` or `localhost`.
+A desktop preset can be a same-origin root-relative path such as `/rides/{z}/{x}/{y}.png` or an HTTP loopback URL on any port of `127.0.0.1`, `localhost` or `[::1]` (both desktop Content-Security-Policy directives allow `http://127.0.0.1:*`, `http://localhost:*` and `http://[::1]:*` by default). External hosts cannot be presets. To use remote tiles without source changes, serve them through a same-origin reverse proxy or a local HTTP proxy on `127.0.0.1`, `localhost` or `[::1]`.
 
 MapLibre GL loads raster tiles with the browser's `fetch()`. A loopback tile server or proxy on another port, such as `http://127.0.0.1:4269`, is cross-origin. Even when both CSPs allow it, the server or proxy must return the CORS header `Access-Control-Allow-Origin` set to `*` or the app's actual origin (`http://127.0.0.1:8080` or `http://localhost:8080`, with the next free port if 8080 is taken).
 
@@ -107,13 +107,12 @@ With a valid preset, the layers panel shows only an on/off switch for the commun
 - In **Docker**, unset `COMMUNITY_HEATMAP_PATH`, recreate the container and reload the page.
 - On **bare metal**, remove `COMMUNITY_HEATMAP_PATH` from `frontend/dist/env.js` and reload the page.
 
-Use an HTTPS template to connect directly to a remote host. For hosts outside the built-in tile allowlist, add the origin to both production `connect-src` directives. [`CSP_ADDITIONAL_CONNECT_SRC`](advanced-setup.md#supported-environment-variables) extends only the backend's `Content-Security-Policy` response header. Update the `<meta>` policy in `frontend/dist/index.html` separately.
+Use an HTTPS template to connect directly to a remote host. For hosts outside the built-in tile allowlist, both production `connect-src` directives (the backend `Content-Security-Policy` response header and the `<meta>` tag in `frontend/dist/index.html`) must allow the origin:
 
-- **Desktop and bare-metal builds** keep the `<meta>` policy compiled by `frontend/vite.config.ts`. Add the origin there and rebuild the frontend.
-- In **Docker**, when `VELOTRACE_HOST` uses a hostname or IPv4 address, `docker/start.sh` replaces the entire `<meta>` `connect-src` directive at startup with `'self'`, the API and WebSocket origins from `VELOTRACE_HOST`, the fixed `EXTERNAL_CONNECT` list and the optional `VELOCUT_URL` origin. Add custom origins to `EXTERNAL_CONNECT` or the rewrite will discard them.
-- When `VELOTRACE_HOST` uses a **bracketed IPv6 literal** such as `http://[::1]:8080`, `docker/start.sh` skips the rewrite. Neither `EXTERNAL_CONNECT` nor `VELOCUT_URL` changes the build-time `<meta>` policy. Add custom origins to `frontend/vite.config.ts` and rebuild the frontend.
+- **Desktop and bare-metal builds** keep the `<meta>` policy compiled by `frontend/vite.config.ts`. Setting [`CSP_ADDITIONAL_CONNECT_SRC`](advanced-setup.md#supported-environment-variables) only at server runtime extends the backend response header alone; pass `CSP_ADDITIONAL_CONNECT_SRC` when building the frontend (or add the origin in `frontend/vite.config.ts`) and rebuild the frontend so both policies match.
+- In **Docker**, for a valid HTTP(S) `VELOTRACE_HOST` (including hostnames, IPv4 addresses and bracketed IPv6 literals such as `http://[::1]:8080`), `docker/start.sh` replaces `<meta>` `connect-src` at startup with `'self'`, the API and WebSocket origins from `VELOTRACE_HOST`, the fixed `EXTERNAL_CONNECT` list, the optional `VELOCUT_URL` origin and valid entries from `CSP_ADDITIONAL_CONNECT_SRC`.
 
-On HTTPS or `localhost`, the Service Worker uses Workbox to precache `/index.html` and excludes `/env.js`. If Docker rewrites `<meta>` `connect-src` at startup after a change to `EXTERNAL_CONNECT` or `VELOCUT_URL`, the build-time revision in `sw.js` stays the same. Browsers with an active Service Worker keep the old policy across normal reloads. Rebuild and deploy the frontend with a new precache revision for `/index.html`, or unregister the Service Worker and clear Cache Storage for the VeloTrace origin in each affected browser before reloading.
+On web deployments over HTTPS or `localhost` (desktop builds disable the Service Worker), Workbox precaches `/index.html` and excludes `/env.js`. If Docker rewrites `<meta>` `connect-src` at startup after a change to `CSP_ADDITIONAL_CONNECT_SRC`, `VELOCUT_URL` or `EXTERNAL_CONNECT`, the build-time revision in `sw.js` stays the same. Browsers with an active Service Worker keep the old policy across normal reloads. Rebuild and deploy the frontend with a new precache revision for `/index.html`, or unregister the Service Worker and clear Cache Storage for the VeloTrace origin in each affected browser before reloading.
 
 ## Updates
 
@@ -132,7 +131,7 @@ The launcher sets `DESKTOP_MODE=true`, which only makes sense on a single-user c
 - `POST /api/v1/auth/local-sign-in` signs in the only active account when `LOCAL_AUTO_SIGN_IN_USERNAME` is not set. With more than one active account it falls back to the login page.
 - Auth cookies are sent without `Secure` and without the `__Host-` prefix, since the app is served over plain HTTP on loopback.
 - `GET /env.js` supplies the initial VeloCut address and community heatmap preset when available. `GET /api/v1/desktop/status` answers health checks. Add `?include_peer=1` to refresh VeloCut discovery.
-- The page's Content-Security-Policy allows `connect-src` to any port on `127.0.0.1` and `localhost`.
+- The page's Content-Security-Policy allows `connect-src` (and header `img-src`) to any HTTP port on `127.0.0.1`, `localhost` and `[::1]`.
 - Requests are answered only when their `Host` is `127.0.0.1` or `localhost` (any port); others get 400. This keeps a web page that re-points its own domain at `127.0.0.1` (DNS rebinding) away from the password-less sign-in.
 
 Do not set `DESKTOP_MODE` on a server reachable by others.
