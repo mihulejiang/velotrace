@@ -59,12 +59,14 @@ public class IncomingFilePlugin extends Plugin {
     private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final FileBatches IN_FLIGHT_BATCHES = new FileBatches();
     private static final int MAX_SAVED_BATCHES = 32;
+    private static final String BATCH_MANIFESTS = "velotrace_incoming_manifests";
     private static final String BATCH_PROGRESS = "velotrace_incoming_progress";
     private static volatile WeakReference<IncomingFilePlugin> activeInstance = new WeakReference<>(null);
     /** Files refused since the last `getPending`, reported once so the user learns why nothing was imported. */
     private static final List<JSObject> REJECTED = new ArrayList<>();
     /** A file without a readable payload goes through the JS per-file error handler. */
     private static final List<JSObject> FAILED_STAGING = new ArrayList<>();
+    private final ExecutorService drainExecutor = Executors.newSingleThreadExecutor();
 
     @Override
     public void load() {
@@ -78,12 +80,21 @@ public class IncomingFilePlugin extends Plugin {
     }
 
     @Override
-    protected void handleOnDestroy() {
+    protected synchronized void handleOnDestroy() {
         IncomingFilePlugin current = activeInstance.get();
         if (current == this) {
             activeInstance = new WeakReference<>(null);
         }
+        drainExecutor.shutdown();
         super.handleOnDestroy();
+    }
+
+    private synchronized void submitDrain(PluginCall call, Runnable task) {
+        if (drainExecutor.isShutdown()) {
+            call.reject("Incoming file plugin shut down");
+            return;
+        }
+        drainExecutor.execute(task);
     }
 
     static final class FileBatches {
@@ -102,40 +113,81 @@ public class IncomingFilePlugin extends Plugin {
             return pending.values().stream().anyMatch(files -> !files.isEmpty());
         }
 
-        // Number from the end so consuming the first URI never renumbers the remaining files.
-        private static String uriKey(String id, int remaining) {
-            return id + "/" + remaining;
-        }
-
-        synchronized ArrayList<String> save(SharedPreferences progress) {
-            ArrayList<String> ids = new ArrayList<>();
-            SharedPreferences.Editor editor = progress.edit().clear();
-            for (var batch : pending.entrySet()) {
-                if (batch.getValue().isEmpty()) continue;
-                String id = batch.getKey();
-                int remaining = batch.getValue().size();
-                editor.putInt(id, remaining);
-                for (String uri : batch.getValue()) editor.putString(uriKey(id, remaining--), uri);
-                ids.add(id);
-                if (ids.size() == MAX_SAVED_BATCHES) break;
-            }
-            // Publish all batches together without waiting behind the ZIP copy on IO_EXECUTOR.
-            editor.apply();
+        // Only the first URI of a batch can be published with its cursor still outstanding.
+        // This also covers a drain that runs before the worker reconciles a restored batch.
+        synchronized Set<String> uncommittedFileIds() {
+            Set<String> ids = new HashSet<>();
+            pending.forEach((id, files) -> {
+                if (!files.isEmpty()) ids.add(stagingId(id, files.iterator().next()));
+            });
             return ids;
         }
 
-        synchronized List<String> restore(String id, SharedPreferences progress) {
-            if (id == null || pending.containsKey(id)) return Collections.emptyList();
-            List<String> uris = new ArrayList<>();
-            for (int remaining = progress.getInt(id, 0); remaining > 0; remaining--) {
-                String uri = progress.getString(uriKey(id, remaining), null);
-                if (uri == null) return Collections.emptyList();
-                uris.add(uri);
-            }
-            return register(id, uris);
+        // A length in UTF-16 code units leaves the URI itself intact, including colons and newlines.
+        private static String encodeManifest(Set<String> files) {
+            StringBuilder encoded = new StringBuilder();
+            for (String uri : files) encoded.append(uri.length()).append(':').append(uri);
+            return encoded.toString();
         }
 
-        void finish(String id, String uri, SharedPreferences progress) {
+        private static List<String> decodeManifest(String encoded) {
+            List<String> files = new ArrayList<>();
+            int start = 0;
+            while (start < encoded.length()) {
+                int colon = encoded.indexOf(':', start);
+                if (colon < 0) return Collections.emptyList();
+                long length = 0;
+                for (int i = start; i < colon; i++) {
+                    int digit = encoded.charAt(i) - '0';
+                    if (digit < 0 || digit > 9) return Collections.emptyList();
+                    length = length * 10 + digit;
+                    if (length > encoded.length() - colon - 1) return Collections.emptyList();
+                }
+                if (length == 0) return Collections.emptyList();
+                start = colon + 1 + (int) length;
+                files.add(encoded.substring(colon + 1, start));
+            }
+            return files;
+        }
+
+        synchronized ArrayList<String> save(SharedPreferences manifests, SharedPreferences progress) {
+            ArrayList<String> ids = new ArrayList<>();
+            SharedPreferences.Editor cursors = progress.edit().clear();
+            SharedPreferences.Editor updates = manifests.edit();
+            boolean changed = false;
+            for (String id : manifests.getAll().keySet()) {
+                if (!pending.containsKey(id)) {
+                    updates.remove(id);
+                    changed = true;
+                }
+            }
+            for (var batch : pending.entrySet()) {
+                if (batch.getValue().isEmpty()) continue;
+                String id = batch.getKey();
+                if (!manifests.contains(id)) {
+                    updates.putString(id, encodeManifest(batch.getValue()));
+                    changed = true;
+                }
+                cursors.putInt(id, batch.getValue().size());
+                ids.add(id);
+                if (ids.size() == MAX_SAVED_BATCHES) break;
+            }
+            if (changed) updates.apply();
+            cursors.apply();
+            return ids;
+        }
+
+        synchronized List<String> restore(String id, SharedPreferences manifests, SharedPreferences progress) {
+            if (id == null || pending.containsKey(id)) return Collections.emptyList();
+            int remaining = progress.getInt(id, 0);
+            String manifest = manifests.getString(id, null);
+            if (remaining <= 0 || manifest == null) return Collections.emptyList();
+            List<String> uris = decodeManifest(manifest);
+            if (remaining > uris.size()) return Collections.emptyList();
+            return register(id, uris.subList(uris.size() - remaining, uris.size()));
+        }
+
+        void finish(String id, String uri, SharedPreferences manifests, SharedPreferences progress) {
             int remaining;
             boolean persisted;
             synchronized (this) {
@@ -144,13 +196,13 @@ public class IncomingFilePlugin extends Plugin {
                 remaining = files.size();
                 persisted = progress.contains(id);
             }
-            // Commit on the copy worker before JS can drain the file. Keep the ID registered
-            // until the commit finishes so a concurrent Activity recreation cannot requeue it.
+            // Keep the ID registered until commit so a concurrent Activity recreation cannot requeue it.
             if (persisted) {
-                SharedPreferences.Editor editor = progress.edit().remove(uriKey(id, remaining + 1));
+                SharedPreferences.Editor editor = progress.edit();
                 if (remaining == 0) editor.remove(id);
                 else editor.putInt(id, remaining);
                 if (!editor.commit()) Log.w("IncomingFile", "Could not save incoming file progress");
+                if (remaining == 0) manifests.edit().remove(id).apply();
             }
             if (remaining == 0) {
                 synchronized (this) {
@@ -160,12 +212,16 @@ public class IncomingFilePlugin extends Plugin {
         }
     }
 
+    private static SharedPreferences batchManifests(Context context) {
+        return context.getApplicationContext().getSharedPreferences(BATCH_MANIFESTS, Context.MODE_PRIVATE);
+    }
+
     private static SharedPreferences batchProgress(Context context) {
         return context.getApplicationContext().getSharedPreferences(BATCH_PROGRESS, Context.MODE_PRIVATE);
     }
 
     static ArrayList<String> saveBatchIds(Context context) {
-        return IN_FLIGHT_BATCHES.save(batchProgress(context));
+        return IN_FLIGHT_BATCHES.save(batchManifests(context), batchProgress(context));
     }
 
     static void enqueueFromIntent(Context context, Intent intent, String batchId) {
@@ -173,7 +229,8 @@ public class IncomingFilePlugin extends Plugin {
     }
 
     static void resumeIfProcessRecreated(Context context, Intent intent, String batchId) {
-        enqueue(context, intent, batchId, IN_FLIGHT_BATCHES.restore(batchId, batchProgress(context)), true);
+        List<String> remaining = IN_FLIGHT_BATCHES.restore(batchId, batchManifests(context), batchProgress(context));
+        enqueue(context, intent, batchId, remaining, true);
     }
 
     private static List<String> extractIncomingUris(Intent intent) {
@@ -226,10 +283,11 @@ public class IncomingFilePlugin extends Plugin {
         // Offload ContentResolver streaming copy onto a single background worker to avoid ANR on large ZIPs.
         IO_EXECUTOR.execute(() -> {
             cleanupStaleParts(appContext, false);
+            SharedPreferences manifests = batchManifests(appContext);
             SharedPreferences progress = batchProgress(appContext);
             // A kill between publishing and committing progress can leave the first URI already staged.
             int completed = restored && isPublished(incomingDir(appContext), batchId, uris.get(0)) ? 1 : 0;
-            int stagedCount = 0;
+            int stagedCount = completed;
             for (int i = 0; i < uris.size(); i++) {
                 String uri = uris.get(i);
                 try {
@@ -237,10 +295,11 @@ public class IncomingFilePlugin extends Plugin {
                         stagedCount += 1;
                     }
                 } finally {
-                    IN_FLIGHT_BATCHES.finish(batchId, uri, progress);
+                    synchronized (STORE_LOCK) {
+                        IN_FLIGHT_BATCHES.finish(batchId, uri, manifests, progress);
+                    }
                 }
             }
-            if (completed == uris.size()) return;
 
             // A batch with only refusals or I/O failures still needs a JS drain.
             IncomingFilePlugin plugin = activeInstance.get();
@@ -661,8 +720,10 @@ public class IncomingFilePlugin extends Plugin {
                 dest = new File(dir, id + "__" + sanitizeFilename(displayName, format.extension()));
             }
             // Publish only after both streams close successfully.
-            if (!partFile.renameTo(dest)) {
-                throw new IOException("Unable to finish staging the incoming file");
+            synchronized (STORE_LOCK) {
+                if (!partFile.renameTo(dest)) {
+                    throw new IOException("Unable to finish staging the incoming file");
+                }
             }
             partFile = null;
             return null;
@@ -676,7 +737,7 @@ public class IncomingFilePlugin extends Plugin {
     @PluginMethod
     public void getPending(final PluginCall call) {
         final Context appContext = getContext().getApplicationContext();
-        IO_EXECUTOR.execute(() -> {
+        submitDrain(call, () -> {
             try {
                 JSArray files = new JSArray();
                 JSArray rejected = new JSArray();
@@ -684,6 +745,7 @@ public class IncomingFilePlugin extends Plugin {
                     File dir = incomingDir(appContext);
                     File[] listed = dir.listFiles();
                     if (listed != null) {
+                        Set<String> uncommitted = IN_FLIGHT_BATCHES.uncommittedFileIds();
                         Arrays.sort(listed, Comparator.comparingLong(File::lastModified));
                         for (File file : listed) {
                             if (!file.isFile()) continue;
@@ -695,6 +757,7 @@ public class IncomingFilePlugin extends Plugin {
                             if (size <= 0) continue;
 
                             String id = fileName.substring(0, sep);
+                            if (uncommitted.contains(id)) continue;
                             String originalName = fileName.substring(sep + 2);
                             String ext = extractExtension(originalName);
 
@@ -739,13 +802,13 @@ public class IncomingFilePlugin extends Plugin {
             return;
         }
         final Context appContext = getContext().getApplicationContext();
-        IO_EXECUTOR.execute(() -> {
+        submitDrain(call, () -> {
             try {
                 boolean deleted = false;
                 synchronized (STORE_LOCK) {
                     File dir = incomingDir(appContext);
                     File[] listed = dir.listFiles();
-                    if (listed != null) {
+                    if (listed != null && !IN_FLIGHT_BATCHES.uncommittedFileIds().contains(id)) {
                         for (File file : listed) {
                             if (file.getName().startsWith(id + "__")) {
                                 if (file.delete()) {

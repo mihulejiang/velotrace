@@ -200,27 +200,77 @@ class TestDesktop(TestCase):
             launcher.backup_before_upgrade(self.root, pgdata, version, migrations_digest=digest)
             self.assertEqual(set(backups.glob("pgdata-*")), {original, *previous[1:]})
         self.assertEqual((original / "rows").read_text(), "original")
+        state = self.root / "launcher-state.json"
+        baseline = state.stat()
         self.assertEqual(
             json.loads(marker.read_text()),
             {
                 "from_version": "1.0",
                 "from_migrations": "old",
+                "state_mtime_ns": baseline.st_mtime_ns,
+                "state_ino": baseline.st_ino,
                 "to_version": "2.0",
                 "to_migrations": "new",
                 "backup": original.name,
                 "served": False,
             },
         )
-        state = self.root / "launcher-state.json"
         self.assertEqual(json.loads(state.read_text()), {"version": "1.0", "migrations": "old"})
         launcher.mark_pending_upgrade_served(self.root, "2.2", migrations_digest="latest")
         served = json.loads(marker.read_text())
         self.assertIs(served["served"], True)
         self.assertEqual((served["to_version"], served["to_migrations"]), ("2.2", "latest"))
         self.assertEqual(served["backup"], original.name)
+        self.assertEqual((served["state_mtime_ns"], served["state_ino"]), (baseline.st_mtime_ns, baseline.st_ino))
         launcher.record_started_version(self.root, "2.2", migrations_digest="latest")
         self.assertEqual(json.loads(state.read_text()), {"version": "2.2", "migrations": "latest"})
         self.assertFalse(marker.exists())
+
+    def test_legacy_restart_republishing_the_same_state_protects_new_rides_once(self):
+        """Recognize an in-place rewrite within one clock tick and an atomic replacement with the same mtime."""
+        pgdata = self.root / "pgdata"
+        pgdata.mkdir()
+        (pgdata / "PG_VERSION").write_text("18")
+        (pgdata / "rides").write_text("original")
+        state = self.root / "launcher-state.json"
+        contents = b'{"version": "A"}'
+        state.write_bytes(contents)
+        tick = 1_800_000_000_000_000_000
+        os.utime(state, ns=(tick, tick))
+        backups = self.root / "backups"
+        marker = backups / ".pending-upgrade.json"
+        with patch.object(launcher.time, "time_ns", return_value=tick):
+            launcher.backup_before_upgrade(self.root, pgdata, "B")
+        (original,) = backups.glob("pgdata-A-*")
+        self.assertEqual(state.stat().st_mtime_ns, tick - 1_000_000_000)
+        self.assertEqual(state.read_bytes(), contents)
+
+        for operation in ("rewrite", "replace"):
+            if operation == "rewrite":
+                state.write_bytes(contents)
+                os.utime(state, ns=(tick, tick))
+            else:
+                replacement = state.with_suffix(".tmp")
+                replacement.write_bytes(contents)
+                stamp = state.stat().st_mtime_ns
+                os.utime(replacement, ns=(stamp, stamp))
+                replacement.replace(state)
+            (pgdata / "rides").write_text(operation)
+            before = set(backups.glob("pgdata-A-*"))
+            with patch.object(launcher.time, "time_ns", return_value=tick):
+                launcher.backup_before_upgrade(self.root, pgdata, "B")
+            (latest,) = set(backups.glob("pgdata-A-*")) - before
+            self.assertEqual((latest / "rides").read_text(), operation)
+            self.assertEqual((original / "rides").read_text(), "original")
+            self.assertEqual(state.read_bytes(), contents)
+            pending = json.loads(marker.read_text())
+            self.assertEqual(pending["backup"], original.name)
+            self.assertIs(pending["served"], False)
+            self.assertEqual(pending["state_mtime_ns"], state.stat().st_mtime_ns)
+            self.assertEqual(pending["state_ino"], state.stat().st_ino)
+            (pgdata / "rides").write_text("partial migration")
+            launcher.backup_before_upgrade(self.root, pgdata, "B")
+            self.assertEqual(set(backups.glob("pgdata-*")), before | {latest})
 
     def test_served_pending_upgrade_backs_up_new_rides_only_before_a_different_build(self):
         """A pending data migration can outlive multiple builds that accepted new rides."""
@@ -259,6 +309,8 @@ class TestDesktop(TestCase):
                 {
                     "from_version": "A",
                     "from_migrations": "mA",
+                    "state_mtime_ns": state.stat().st_mtime_ns,
+                    "state_ino": state.stat().st_ino,
                     "to_version": target,
                     "to_migrations": new_digest,
                     "backup": original.name,
@@ -288,6 +340,8 @@ class TestDesktop(TestCase):
                 {
                     "from_version": None,
                     "from_migrations": None,
+                    "state_mtime_ns": None,
+                    "state_ino": None,
                     "to_version": target,
                     "to_migrations": digest,
                     "backup": snapshot.name,
@@ -299,6 +353,30 @@ class TestDesktop(TestCase):
             self.assertEqual(list(backups.glob("pgdata-*")), [snapshot])
             self.assertEqual((snapshot / "rides").read_text(), "first import")
             self.assertFalse((root / "launcher-state.json").exists())
+
+    def test_served_build_without_completed_migrations_outlives_a_deleted_snapshot(self):
+        """Keep recognizing the served build even if the user removed the first snapshot."""
+        pgdata = self.root / "pgdata"
+        pgdata.mkdir()
+        (pgdata / "PG_VERSION").write_text("18")
+        backups = self.root / "backups"
+        marker = backups / ".pending-upgrade.json"
+        launcher.mark_pending_upgrade_served(self.root, "A")
+        launcher.backup_before_upgrade(self.root, pgdata, "B")
+        launcher.mark_pending_upgrade_served(self.root, "B")
+        (pgdata / "rides").write_text("imported during B")
+        shutil.rmtree(backups / json.loads(marker.read_text())["backup"])
+        launcher.backup_before_upgrade(self.root, pgdata, "B")
+        self.assertEqual(list(backups.glob("pgdata-*")), [])
+
+        launcher.backup_before_upgrade(self.root, pgdata, "C")
+        (snapshot,) = backups.glob("pgdata-B-*")
+        self.assertEqual((snapshot / "rides").read_text(), "imported during B")
+        pending = json.loads(marker.read_text())
+        self.assertEqual(pending["backup"], snapshot.name)
+        self.assertEqual(pending["to_version"], "C")
+        self.assertIs(pending["served"], False)
+        self.assertFalse((self.root / "launcher-state.json").exists())
 
     def test_backup_free_marker_requires_a_valid_served_version(self):
         """Only an explicitly served build with a safe version can stand in for the first snapshot."""
@@ -775,6 +853,8 @@ class TestStartup(TestCase):
                 {
                     "from_version": None,
                     "from_migrations": None,
+                    "state_mtime_ns": None,
+                    "state_ino": None,
                     "to_version": "1.0.0",
                     "to_migrations": "digest",
                     "backup": None,

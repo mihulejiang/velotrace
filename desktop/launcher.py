@@ -420,13 +420,33 @@ def _read_pending_upgrade(marker: Path) -> dict[str, Any] | None:
     return pending
 
 
+def _launcher_state_identity(state_file: Path, *, recording: bool = False) -> tuple[int | None, int | None]:
+    """Identify a publication even when an older launcher writes the same version again."""
+    try:
+        info = state_file.stat()
+    except FileNotFoundError:
+        return None, None
+    # A rewrite in the same filesystem clock tick can otherwise retain both the mtime and the inode.
+    if recording and abs(time.time_ns() - info.st_mtime_ns) < 2_000_000_000:
+        os.utime(state_file, ns=(info.st_atime_ns, info.st_mtime_ns - 1_000_000_000))
+        info = state_file.stat()
+    return info.st_mtime_ns, info.st_ino
+
+
 def mark_pending_upgrade_served(data_dir: Path, version: str, *, migrations_digest: str | None = None) -> None:
     """Remember which build can accept new rides while data migrations remain pending."""
     marker = data_dir / "backups" / ".pending-upgrade.json"
     pending = _read_pending_upgrade(marker)
     if pending is None:
         marker.parent.mkdir(parents=True, exist_ok=True)
-        pending = {"from_version": None, "from_migrations": None, "backup": None}
+        mtime_ns, ino = _launcher_state_identity(data_dir / "launcher-state.json", recording=True)
+        pending = {
+            "from_version": None,
+            "from_migrations": None,
+            "state_mtime_ns": mtime_ns,
+            "state_ino": ino,
+            "backup": None,
+        }
     pending.update(served=True, to_version=version, to_migrations=migrations_digest)
     _write_private_json(marker, pending)
 
@@ -449,23 +469,22 @@ def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str, *, migrati
     pending = _read_pending_upgrade(marker)
     protected = backups / pending["backup"] if pending and pending["backup"] is not None else None
     original_backup = None
-    snapshot_version = last_version
-    if pending and (
-        protected is None
-        or (
-            pending.get("from_version") == last_version
-            and pending.get("from_migrations") == last_migrations
-            and (protected / "PG_VERSION").is_file()
+    snapshot_version = last_version if changed else None
+    if pending and pending.get("from_version") == last_version and pending.get("from_migrations") == last_migrations:
+        if protected is not None and (protected / "PG_VERSION").is_file():
+            original_backup = protected.name
+        same_publication = "state_mtime_ns" not in pending or _launcher_state_identity(state_file) == (
+            pending["state_mtime_ns"],
+            pending.get("state_ino"),
         )
-    ):
-        # Interrupted starts can leave a dirty cluster. Only a served build can have new user data.
-        if pending.get("served") is not True or (
-            pending.get("to_version") == version and pending.get("to_migrations") == migrations_digest
-        ):
+        if same_publication and pending.get("served") is True:
+            if pending["to_version"] == version and pending.get("to_migrations") == migrations_digest:
+                return
+            snapshot_version = pending["to_version"]
+        elif same_publication and original_backup:
+            # Interrupted starts can leave a dirty cluster. Keep the clean snapshot across retries.
             return
-        snapshot_version = pending["to_version"]
-        original_backup = pending["backup"]
-    elif not last_version or not changed:
+    if not snapshot_version:
         return
 
     backups.mkdir(parents=True, exist_ok=True)
@@ -479,11 +498,14 @@ def backup_before_upgrade(data_dir: Path, pgdata: Path, version: str, *, migrati
     existing.sort(key=lambda p: (p == backup, p == protected, p.stat().st_mtime))
     for old in existing[:-BACKUPS_KEPT]:
         shutil.rmtree(old, ignore_errors=True)
+    mtime_ns, ino = _launcher_state_identity(state_file, recording=True)
     _write_private_json(
         marker,
         {
             "from_version": last_version,
             "from_migrations": last_migrations,
+            "state_mtime_ns": mtime_ns,
+            "state_ino": ino,
             "to_version": version,
             "to_migrations": migrations_digest,
             "backup": original_backup or backup.name,

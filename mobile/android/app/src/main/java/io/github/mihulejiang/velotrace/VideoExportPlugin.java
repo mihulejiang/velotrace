@@ -38,6 +38,7 @@ import java.util.concurrent.Executors;
 /** Streams RGBA frames and an optional WAV soundtrack into an H.264/AAC MP4. */
 @CapacitorPlugin(name = "VideoExport")
 public class VideoExportPlugin extends Plugin {
+    static final String STAGING_DIRECTORY_NAME = ".video-export-staging";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Object sessionLock = new Object();
     private final Map<String, Session> sessions = new HashMap<>();
@@ -143,7 +144,7 @@ public class VideoExportPlugin extends Plugin {
 
     // Only the executor adds or removes sessions, so the idle check remains valid throughout the sweep.
     Path prepareStagingDirectory(File root) throws IOException {
-        Path staging = root.toPath().resolve(".video-export-staging");
+        Path staging = root.toPath().resolve(STAGING_DIRECTORY_NAME);
         if (Files.isSymbolicLink(staging)) throw new IOException("Invalid video staging directory");
         Files.createDirectories(staging);
         synchronized (sessionLock) {
@@ -162,6 +163,49 @@ public class VideoExportPlugin extends Plugin {
         }
     }
 
+    private static boolean inStagingDirectory(Path staging, File file) {
+        Path relative = staging.getParent().relativize(file.toPath().normalize());
+        return staging.getFileName().toString().equalsIgnoreCase(relative.getName(0).toString());
+    }
+
+    private static void checkOutput(File output) throws IOException {
+        if (!Files.notExists(output.toPath(), LinkOption.NOFOLLOW_LINKS)
+            && !Files.isRegularFile(output.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Invalid video output file");
+        }
+    }
+
+    static void validateSessionPaths(Path staging, File output, File soundtrack, Session... activeSessions)
+        throws IOException {
+        if (inStagingDirectory(staging, output) || (soundtrack != null && inStagingDirectory(staging, soundtrack))) {
+            throw new IOException("Video staging directory is reserved");
+        }
+        checkOutput(output);
+        if (soundtrack != null && (soundtrack.equals(output)
+            || !Files.isRegularFile(soundtrack.toPath(), LinkOption.NOFOLLOW_LINKS))) {
+            throw new IOException("Expected a separate soundtrack file");
+        }
+        for (Session active : activeSessions) {
+            if (active.uses(output) || (soundtrack != null && active.uses(soundtrack))) {
+                throw new IOException("File already in use by a video export");
+            }
+        }
+    }
+
+    Session createSession(File root, String outputPath, String audioPath, int width, int height, int fps)
+        throws IOException {
+        File output = LocalStoragePlugin.resolveSandboxFile(root, outputPath);
+        File soundtrack = audioPath == null || audioPath.isEmpty() ? null
+            : LocalStoragePlugin.resolveSandboxFile(root, audioPath);
+        Session[] active;
+        synchronized (sessionLock) {
+            active = sessions.values().toArray(new Session[0]);
+        }
+        validateSessionPaths(root.toPath().resolve(STAGING_DIRECTORY_NAME), output, soundtrack, active);
+        Path staging = prepareStagingDirectory(root);
+        return new Session(staging, output, soundtrack, width, height, fps);
+    }
+
     @PluginMethod
     public void beginSession(PluginCall call) {
         submit(call, () -> {
@@ -172,19 +216,8 @@ public class VideoExportPlugin extends Plugin {
             if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0 || fps <= 0 || bitrate <= 0) {
                 throw new IOException("Expected positive even dimensions, positive fps and videoBitrate");
             }
-            File output = LocalStoragePlugin.resolveSandboxFile(getContext(), call.getString("outputPath"));
-            String audioPath = call.getString("soundtrackPath");
-            File soundtrack = audioPath == null || audioPath.isEmpty() ? null
-                : LocalStoragePlugin.resolveSandboxFile(getContext(), audioPath);
-            synchronized (sessionLock) {
-                for (Session active : sessions.values()) {
-                    if (active.uses(output) || (soundtrack != null && active.uses(soundtrack))) {
-                        throw new IOException("File already in use by a video export");
-                    }
-                }
-            }
-            Path staging = prepareStagingDirectory(LocalStoragePlugin.getSandboxRoot(getContext()));
-            Session session = new Session(staging, output, soundtrack, width, height, fps);
+            Session session = createSession(LocalStoragePlugin.getSandboxRoot(getContext()),
+                call.getString("outputPath"), call.getString("soundtrackPath"), width, height, fps);
             session.start(bitrate);
             String id = UUID.randomUUID().toString();
             synchronized (sessionLock) {
@@ -309,34 +342,95 @@ public class VideoExportPlugin extends Plugin {
         }
     }
 
-    /** Count the padded YUV420 span, allowing an encoder to omit padding after the final active row. */
+    interface PlaneWriter {
+        // Opening the Image invalidates the original buffer. Return a fresh view after closing it.
+        ByteBuffer write(byte[] markers) throws IOException;
+    }
+
+    /** Locate the three plane origins in the codec's linear input, if both APIs share storage. */
+    static int[] probeImagePlaneOffsets(ByteBuffer raw, PlaneWriter writer) throws IOException {
+        if (raw == null) return null;
+        raw.clear();
+        byte[] zeros = new byte[8192];
+        while (raw.hasRemaining()) raw.put(zeros, 0, Math.min(raw.remaining(), zeros.length));
+        raw.rewind();
+        ByteBuffer view = writer.write(new byte[] {1, 2, 3});
+        if (view == null) return null;
+        view.clear();
+        int[] offsets = {-1, -1, -1};
+        int found = 0;
+        for (int i = 0; i < view.limit(); i++) {
+            int marker = view.get(i);
+            if (marker == 0) continue;
+            if (marker < 1 || marker > 3 || offsets[marker - 1] != -1) return null;
+            view.put(i, (byte) 0);
+            offsets[marker - 1] = i;
+            found++;
+        }
+        return found == 3 ? offsets : null;
+    }
+
+    /** A linear buffer uses the same offsets that the converter binds below. */
     static int yuvInputBufferSize(
         int width, int height, int yRowStride, int sliceHeight, int uRowStride, int vRowStride,
         int chromaPixelStride, int bufferCapacity
+    ) throws IOException {
+        long uOffset = (long) yRowStride * sliceHeight;
+        long vOffset = uOffset + (chromaPixelStride == 1 ? uRowStride * ((sliceHeight + 1L) / 2) : 1);
+        if (sliceHeight < height || uOffset > Integer.MAX_VALUE || vOffset > Integer.MAX_VALUE) {
+            throw new IOException("Invalid YUV plane dimensions");
+        }
+        return yuvImageInputBufferSize(width, height, sliceHeight, 0, yRowStride, (int) uOffset, uRowStride,
+            (int) vOffset, vRowStride, chromaPixelStride, bufferCapacity);
+    }
+
+    /** Count native plane padding, allowing the codec to omit padding after the last active sample. */
+    static int yuvImageInputBufferSize(
+        int width, int height, int formatSliceHeight, int yOffset, int yRowStride,
+        int uOffset, int uRowStride, int vOffset, int vRowStride, int chromaPixelStride, int bufferCapacity
     ) throws IOException {
         if (chromaPixelStride != 1 && chromaPixelStride != 2) {
             throw new IOException("Unsupported YUV chroma pixel stride");
         }
         int activeRowBytes = width / 2 * chromaPixelStride;
-        if (yRowStride < width || sliceHeight < height || uRowStride < activeRowBytes || vRowStride < activeRowBytes) {
+        if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0 || formatSliceHeight < 0
+            || yOffset < 0 || yRowStride < width || uRowStride < activeRowBytes || vRowStride < activeRowBytes) {
             throw new IOException("Invalid YUV plane dimensions");
         }
-        long chromaSliceRows = (sliceHeight + 1L) / 2;
-        long lastPlaneOffset = (long) yRowStride * sliceHeight;
-        // NV12/NV21 share one interleaved plane. I420/YV12 place a full chroma slice before the final plane.
+        long yEnd = yOffset + (height - 1L) * yRowStride + width;
+        long lastChromaSample = (width / 2L - 1) * chromaPixelStride + 1;
+        long uEnd = uOffset + (height / 2L - 1) * uRowStride + lastChromaSample;
+        long vEnd = vOffset + (height / 2L - 1) * vRowStride + lastChromaSample;
+        int chromaOffset = Math.min(uOffset, vOffset);
         boolean planar = chromaPixelStride == 1;
-        if (planar) lastPlaneOffset += uRowStride * chromaSliceRows;
-        int lastRowStride = planar ? vRowStride : Math.max(uRowStride, vRowStride);
-        long minWrittenBytes = lastPlaneOffset + (height / 2L - 1) * lastRowStride + activeRowBytes;
-        long fullPaddedBytes = lastPlaneOffset + chromaSliceRows * lastRowStride;
-        long size = bufferCapacity > 0 ? Math.min(bufferCapacity, fullPaddedBytes) : fullPaddedBytes;
-        if (size < minWrittenBytes || size > Integer.MAX_VALUE) throw new IOException("Video input buffer too small");
+        if (chromaOffset < yEnd || uOffset == vOffset
+            || (planar && (uOffset < vOffset ? uEnd > vOffset : vEnd > uOffset))) {
+            throw new IOException("Overlapping YUV planes");
+        }
+        long minWrittenBytes = Math.max(yEnd, Math.max(uEnd, vEnd));
+        if (bufferCapacity > 0 && bufferCapacity < minWrittenBytes) throw new IOException("Video input buffer too small");
+
+        long slice = Math.max(Math.max(height, formatSliceHeight), (chromaOffset - yOffset) / yRowStride);
+        long chromaRows = (slice + 1) / 2;
+        long chromaStride = Math.max(uRowStride, vRowStride);
+        if (planar) {
+            int firstStride = uOffset < vOffset ? uRowStride : vRowStride;
+            chromaRows = Math.max(chromaRows, Math.abs(vOffset - uOffset) / firstStride);
+            chromaStride = (long) uRowStride + vRowStride;
+        }
+        long fullPaddedBytes = yOffset + slice * yRowStride + chromaRows * chromaStride;
+        long size = Math.max(minWrittenBytes, fullPaddedBytes);
+        if (bufferCapacity > 0) size = Math.min(bufferCapacity, size);
+        if (size > Integer.MAX_VALUE) throw new IOException("Video input buffer too small");
         return (int) size;
     }
 
     static class Session implements AutoCloseable {
         private static final long WAIT_US = 10_000;
         private static final long STALL_MS = 15_000;
+        private record ImageLayout(int width, int height, int formatStride, int formatSlice, int capacity,
+                                   int yStride, int uStride, int vStride, int chromaPixelStride) {}
+
         final File output;
         private final Path temporary;
         final String path;
@@ -349,6 +443,8 @@ public class VideoExportPlugin extends Plugin {
         private final Plane y = new Plane();
         private final Plane u = new Plane();
         private final Plane v = new Plane();
+        private ImageLayout imageLayout;
+        private int imageInputSize;
         private final ArrayDeque<Packet> pending = new ArrayDeque<>();
         private byte[] encoded;
         private byte[] rgba;
@@ -364,13 +460,7 @@ public class VideoExportPlugin extends Plugin {
         private volatile boolean cancelled;
 
         Session(Path staging, File output, File soundtrack, int width, int height, int fps) throws IOException {
-            if (output.toPath().startsWith(staging) || (soundtrack != null && soundtrack.toPath().startsWith(staging))) {
-                throw new IOException("Video staging directory is reserved");
-            }
-            if (soundtrack != null && (soundtrack.equals(output)
-                || !Files.isRegularFile(soundtrack.toPath(), LinkOption.NOFOLLOW_LINKS))) {
-                throw new IOException("Expected a separate soundtrack file");
-            }
+            validateSessionPaths(staging, output, soundtrack);
             this.output = output;
             this.path = staging.getParent().relativize(output.toPath()).toString();
             soundtrackSource = soundtrack;
@@ -379,7 +469,6 @@ public class VideoExportPlugin extends Plugin {
             this.fps = fps;
             frameBytes = Math.multiplyExact(Math.multiplyExact(width, height), 4);
             Files.createDirectories(output.getParentFile().toPath());
-            checkOutput();
             temporary = Files.createFile(staging.resolve(UUID.randomUUID() + ".part.mp4"));
         }
 
@@ -389,13 +478,6 @@ public class VideoExportPlugin extends Plugin {
 
         private void checkCancelled() throws IOException {
             if (cancelled) throw new IOException("Video export cancelled");
-        }
-
-        private void checkOutput() throws IOException {
-            if (Files.exists(output.toPath(), LinkOption.NOFOLLOW_LINKS)
-                && !Files.isRegularFile(output.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-                throw new IOException("Invalid video output file");
-            }
         }
 
         boolean uses(File file) {
@@ -462,25 +544,65 @@ public class VideoExportPlugin extends Plugin {
             MediaFormat format = video.codec.getInputFormat();
             int formatStride = format.containsKey(MediaFormat.KEY_STRIDE) ? format.getInteger(MediaFormat.KEY_STRIDE) : 0;
             int formatSlice = format.containsKey(MediaFormat.KEY_SLICE_HEIGHT) ? format.getInteger(MediaFormat.KEY_SLICE_HEIGHT) : 0;
-            int stride = Math.max(width, formatStride);
-            int slice = Math.max(height, formatSlice);
-            // getInputImage invalidates the previously obtained ByteBuffer for this slot.
+            // Each getInputImage/getInputBuffer invalidates the previous view of this slot.
             ByteBuffer raw = video.codec.getInputBuffer(slot);
             int capacity = raw != null ? raw.capacity() : 0;
+            ImageLayout layout;
             try (Image image = video.codec.getInputImage(slot)) {
-                if (image != null) {
-                    Image.Plane[] planes = image.getPlanes();
-                    int size = yuvInputBufferSize(
-                        width, height, Math.max(stride, planes[0].getRowStride()), slice,
-                        planes[1].getRowStride(), planes[2].getRowStride(), planes[1].getPixelStride(), capacity
-                    );
-                    y.bind(planes[0]);
-                    u.bind(planes[1]);
-                    v.bind(planes[2]);
-                    convert(rgba, width, height, y, u, v);
-                    return size;
+                if (image == null) {
+                    return writeLinearInput(slot, format, Math.max(width, formatStride), Math.max(height, formatSlice));
                 }
+                Image.Plane[] planes = image.getPlanes();
+                if (planes.length != 3 || planes[0].getPixelStride() != 1
+                    || planes[1].getPixelStride() != planes[2].getPixelStride()) {
+                    throw new IOException("Unsupported YUV image layout");
+                }
+                layout = new ImageLayout(image.getWidth(), image.getHeight(), formatStride, formatSlice, capacity,
+                    planes[0].getRowStride(), planes[1].getRowStride(), planes[2].getRowStride(), planes[1].getPixelStride());
+                if (layout.equals(imageLayout)) return writeImage(planes);
             }
+
+            imageInputSize = measureImageInput(slot, layout);
+            imageLayout = layout;
+            try (Image image = video.codec.getInputImage(slot)) {
+                if (image == null) throw new IOException("Missing video input image");
+                return writeImage(image.getPlanes());
+            }
+        }
+
+        private int measureImageInput(int slot, ImageLayout layout) throws IOException {
+            ByteBuffer buffer = layout.capacity == 0 ? null : video.codec.getInputBuffer(slot);
+            int[] offsets = probeImagePlaneOffsets(buffer, markers -> {
+                try (Image image = video.codec.getInputImage(slot)) {
+                    if (image == null) throw new IOException("Missing video input image");
+                    Image.Plane[] planes = image.getPlanes();
+                    for (int i = 0; i < markers.length; i++) {
+                        ByteBuffer plane = planes[i].getBuffer();
+                        plane.put(plane.position(), markers[i]);
+                    }
+                }
+                return video.codec.getInputBuffer(slot);
+            });
+            if (offsets != null) {
+                return yuvImageInputBufferSize(width, height, layout.formatSlice, offsets[0], layout.yStride,
+                    offsets[1], layout.uStride, offsets[2], layout.vStride, layout.chromaPixelStride, layout.capacity);
+            }
+            // Without a shared view or a declared slice, don't truncate a vertically aligned image.
+            int span = yuvInputBufferSize(width, height, Math.max(layout.formatStride, layout.yStride),
+                Math.max(height, layout.formatSlice), layout.uStride, layout.vStride,
+                layout.chromaPixelStride, layout.capacity);
+            return layout.formatSlice == 0 ? Math.max(span, layout.capacity) : span;
+        }
+
+        private int writeImage(Image.Plane[] planes) {
+            y.bind(planes[0]);
+            u.bind(planes[1]);
+            v.bind(planes[2]);
+            convert(rgba, width, height, y, u, v);
+            return imageInputSize;
+        }
+
+        private int writeLinearInput(int slot, MediaFormat format, int stride, int slice) throws IOException {
             ByteBuffer buffer = video.codec.getInputBuffer(slot);
             if (buffer == null) throw new IOException("No video input buffer");
             int color = format.getInteger(MediaFormat.KEY_COLOR_FORMAT);
@@ -638,7 +760,7 @@ public class VideoExportPlugin extends Plugin {
                 if (!Files.isRegularFile(temporary, LinkOption.NOFOLLOW_LINKS) || Files.size(temporary) == 0) {
                     throw new IOException("Missing MP4 output");
                 }
-                checkOutput();
+                checkOutput(output);
                 // Cancellation can still win during muxer.stop(). Only the final check and rename share its lock.
                 synchronized (this) {
                     checkCancelled();

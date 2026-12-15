@@ -148,15 +148,21 @@ public class LocalStoragePlugin extends Plugin {
     }
 
     static File resolveSandboxFile(Context context, String relPath) throws IOException {
+        return resolveSandboxFile(getSandboxRoot(context), relPath);
+    }
+
+    static File resolveSandboxFile(File root, String relPath) throws IOException {
         if (relPath == null || relPath.isEmpty() || relPath.indexOf('\0') >= 0) {
             throw new IOException("Invalid sandbox path");
         }
         String normalized = relPath.replace('\\', '/');
-        File root = getSandboxRoot(context);
         File target = root;
         for (String seg : normalized.split("/", -1)) {
             if (seg.isEmpty() || ".".equals(seg) || "..".equals(seg)) {
                 throw new IOException("Invalid sandbox path segment");
+            }
+            if (target.equals(root) && VideoExportPlugin.STAGING_DIRECTORY_NAME.equalsIgnoreCase(seg)) {
+                throw new IOException("Video staging directory is reserved");
             }
             target = new File(target, seg);
             // A dangling link may survive canonicalization and be followed on the first write.

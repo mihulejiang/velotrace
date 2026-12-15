@@ -25,7 +25,7 @@ public final class VideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private static let stagingDirectoryName = ".video-export-staging"
+    static let stagingDirectoryName = ".video-export-staging"
     private let queue = DispatchQueue(label: "io.velotrace.videoexport.serial", qos: .userInitiated)
     private var sessions: [String: Session] = [:]
     // Only cancellation needs access while the session queue is waiting for a writer input.
@@ -92,9 +92,12 @@ public final class VideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func prepareStagingDirectory() throws -> URL {
-        let directory = try LocalStoragePlugin.resolveSandboxFile(Self.stagingDirectoryName)
+        let directory = try LocalStoragePlugin.rootDirectory().appendingPathComponent(Self.stagingDirectoryName)
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
+            throw FilmEncoderError.unsupported("Invalid video staging directory")
+        }
         // A killed writer can leave both its MP4 and companion files behind.
         if sessions.isEmpty {
             for entry in try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
@@ -102,14 +105,6 @@ public final class VideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
         return directory
-    }
-
-    private static func resolveExportFile(_ path: String, root: URL) throws -> URL {
-        let url = try LocalStoragePlugin.resolveSandboxFile(path)
-        guard url.pathComponents.dropFirst(root.pathComponents.count).first?.lowercased() != stagingDirectoryName else {
-            throw FilmEncoderError.unsupported("Video staging directory is reserved")
-        }
-        return url
     }
 
     @objc public func beginSession(_ call: CAPPluginCall) {
@@ -122,14 +117,18 @@ public final class VideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
                     throw FilmEncoderError.unsupported("Missing output path or video settings")
                 }
                 let root = try LocalStoragePlugin.rootDirectory()
-                let outputURL = try Self.resolveExportFile(path, root: root)
+                let outputURL = try LocalStoragePlugin.resolveSandboxFile(path)
                 let relativePath = outputURL.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
                 guard !self.isReserved(outputURL) else {
                     throw FilmEncoderError.unsupported("Output path is in use")
                 }
+                if FileManager.default.fileExists(atPath: outputURL.path),
+                   try outputURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile != true {
+                    throw FilmEncoderError.unsupported("Output must be a regular file")
+                }
                 var soundtrackURL: URL?
                 if let audioPath = call.getString("soundtrackPath"), !audioPath.isEmpty {
-                    let url = try Self.resolveExportFile(audioPath, root: root)
+                    let url = try LocalStoragePlugin.resolveSandboxFile(audioPath)
                     guard url != outputURL, !self.isReserved(url),
                           try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
                         throw FilmEncoderError.unsupported("Invalid or busy soundtrack path")

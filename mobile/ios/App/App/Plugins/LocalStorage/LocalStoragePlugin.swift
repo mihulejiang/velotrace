@@ -88,7 +88,9 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
     static func resolveSandboxFile(_ relPath: String) throws -> URL {
         let normalized = relPath.replacingOccurrences(of: "\\", with: "/")
         let segments = normalized.split(separator: "/", omittingEmptySubsequences: false)
-        if normalized.isEmpty || normalized.contains("\0") || segments.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) {
+        if normalized.isEmpty || normalized.contains("\0") ||
+            segments.first?.lowercased() == VideoExportPlugin.stagingDirectoryName ||
+            segments.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) {
             throw NSError(domain: "LocalStorage", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid sandbox path"])
         }
         var target = try rootDirectory()
