@@ -45,17 +45,30 @@ Choose **File → Back Up Data Folder…**. On Windows, press Alt to show the me
 
 - **Export Portable Archive (Recommended)** opens the privacy tab at `/settings/profile?tab=privacy`. Choose **Export data**, then **Download export** when the ZIP is ready. You can [import the archive](../features/export-import.md#import) to restore rides, media, footprint photos, gear and health records.
 
-    VeloTrace cannot import a ZIP larger than **500 MiB** (500 × 1024 × 1024 bytes). The target account's username or email must match the exported profile. On another computer, the app creates an account using your OS username. If that name differs from the exported username, the email must match.
+    VeloTrace cannot import a ZIP larger than **500 MiB** (500 × 1024 × 1024 bytes). The target account's username or email must match the exported profile. Import also enforces [entry, memory, activity-count and time limits](../features/export-import.md#limits).
 
-    Import also enforces [entry, memory, activity-count and time limits](../features/export-import.md#limits) and a **2 GiB limit on cumulative uncompressed reads**. VeloTrace rereads each activity stream file in the ZIP for every batch of up to 250 activities. With a large ride history, it can exceed the read limit and skip stream files even when the ZIP is under 500 MiB.
+    VeloTrace rereads every activity stream JSON file for each batch of up to 250 activities. Even a ZIP under 500 MiB can exceed the **2 GiB limit on cumulative uncompressed reads**.
 
-    If you have a large ride history or plan to migrate or delete your data, **quit VeloTrace and keep a copy of the entire [data folder](#data-folder)**. Test the ZIP by importing it on a separate installation with a matching account. Verify the restored routes and sensor streams before removing the originals.
+    - If VeloTrace exceeds the read limit before the database commit, it reports `too_large` and rolls back the entire import.
+    - If reads stay within 2 GiB but one stream file exceeds the JSON entry limit (256, 128 or 64 MiB depending on memory), VeloTrace skips only that file. The import can succeed even if affected activities lack GPS or sensor streams.
+    - VeloTrace restores original activity files, media and your profile photo after the database commit. If it exceeds the read limit, encounters a storage error or times out here, it reports `files_incomplete`. **Do not re-import the same ZIP into this database.** The records are already saved, so a second import can duplicate activities and gear components.
 
 - **Save Consistent Snapshot…** requires a destination outside the data folder. Use it if the ZIP exceeds the import limit or neither the username nor the email matches. VeloTrace runs `pg_dump -F c` against PostgreSQL on `127.0.0.1` to create `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json`. The snapshot excludes `pgdata/` and `secrets.json`. Back up `secrets.json` separately.
 
     **Avoid importing, editing or deleting rides or photos until the snapshot finishes.** Only `velotrace.dump` captures a single point in time. VeloTrace continues to accept writes, so the files copied from `data/` can differ from the records in the dump.
 
 For full disaster recovery, **quit VeloTrace and copy the entire data folder**. This gives you an exact point-in-time copy of `pgdata/`, `data/` and `secrets.json` together. This also works if the launcher shows **Open Backups Folder** because it cannot find `pg_dump` or the live database port.
+
+### Test a portable archive
+
+If you have a large ride history or plan to migrate or delete your data, **quit VeloTrace and keep a copy of the entire [data folder](#data-folder)**.
+
+A second copy of the app can still write to your live database. VeloTrace uses one data folder per OS account by default and reuses a running instance.
+
+- **On another computer**, use a fresh account whose username or email matches the exported profile. VeloTrace takes the initial username from your OS account.
+- **On this computer**, **quit all running VeloTrace instances** first (on macOS, choose **VeloTrace → Quit VeloTrace**; closing the window keeps it running). Launch VeloTrace once with `VELOTRACE_DATA_DIR` set to a **new, empty folder**. Before importing, choose **File → Open Data Folder** and confirm it opens that test folder.
+
+Import the ZIP and verify the restored routes, sensor streams and files before deleting the originals.
 
 ## Community heatmap
 

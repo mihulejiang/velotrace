@@ -25,7 +25,7 @@ The archive does **not** include your password, MFA configuration, or other secu
 Choose **Import data** and select a `.zip` archive created by an export. An archive exported from a different account is refused (`wrong_account`): the archive's username or email must match your account's, and nothing is imported. The import:
 
 - **adds** the data to your current account. It does not replace or delete what you already have.
-- creates new gear and activities, and relinks activities to the imported gear.
+- creates new activities and gear components. It links them to existing gear with the same nickname or creates new gear if needed.
 - adds health records. Weight, sleep, steps and water replace your record for the same date; fasting sessions and bowel movements you already have at the same time are skipped.
 - updates your profile fields, goals and privacy settings from the archive.
 - finishes with a count of what was imported. An archive with nothing importable is rejected with an error.
@@ -42,6 +42,12 @@ The ZIP is limited to **500 MiB**, **100,000 entries** and **2 GiB** of uncompre
 | More than 1 GiB up to 2 GiB | 128 MiB | 125 | 10,000 | 1 hour |
 | 1 GiB or less | 64 MiB | 50 | 5,000 | 30 minutes |
 
-The importer also limits **cumulative uncompressed reads to 2 GiB**. It rereads every activity stream file for each batch. Even if the ZIP passes the size checks, the importer can skip stream files once it exceeds the read limit. Check restored routes and sensor streams before deleting the originals.
+VeloTrace also limits **cumulative uncompressed reads to 2 GiB**. It rereads every activity stream JSON file for each batch of up to 250 activities. With a large ride history, even a ZIP under 500 MiB can exceed this limit.
+
+- **Import rolled back (`too_large`).** Exceeding the read limit before commit rolls back all database changes from the import. When stream reads exhaust the limit, VeloTrace can no longer read `data/user_default_gear.json`, which every export includes.
+- **Missing streams after a successful import.** If one stream file exceeds the JSON entry limit in the table but cumulative reads stay within 2 GiB, VeloTrace skips only that file. Affected activities may lack GPS or sensor streams.
+- **Incomplete files (`files_incomplete`).** After the database commit, VeloTrace restores the original activity files, media and profile photo. If it exceeds the read limit, encounters a storage error or times out during this step, the records remain in the database. **Do not re-import the same ZIP into this database.** Doing so can duplicate activities and gear components.
+
+Check the restored routes, sensor streams and files before deleting the originals.
 
 VeloTrace refuses oversized or corrupt ZIPs and files that are not VeloTrace exports. To move more activities than the limit allows, use a [bulk import](importing.md) of the original files instead.
