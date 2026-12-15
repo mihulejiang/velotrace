@@ -783,14 +783,19 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
                 cursor = name
                 handled += 1
                 if handled % _PROGRESS_EVERY_FILES == 0:
+                    retention.flush_reclaims(storage, state.user_id, job_id)
                     _save_progress(job_id, cursor, done, failed)
 
+    # Both a checkpoint and completion advance past members this batch will never revisit.
+    retention.flush_reclaims(storage, state.user_id, job_id)
     if handled < len(pending):
         _checkpoint(job_id, cursor, done, failed)
         return True
 
     with core_database.SessionLocal() as db:
-        activity_ingestion_crud.mark_bulk_completed(job_id, cursor, done, failed, db)
+        if not activity_ingestion_crud.mark_bulk_completed(job_id, cursor, done, failed, db):
+            # A terminal failure may already own this archive for recovery.
+            return False
         db.commit()
     activity_ingestion_service.announce_job(
         state.user_id, job_id, activity_ingestion_constants.IngestionJobKind.BULK_IMPORT
@@ -930,7 +935,7 @@ class _FailedRetention:
         return len(self.known_sizes) >= MAX_FAILED_RETENTION_FILES_PER_JOB
 
     def initialize(self, storage: platform_providers.StorageProvider, prefix: str) -> None:
-        """Read only this job's manifest on the first failure of a batch."""
+        """Load this job's manifest on the first failure or cursor advance of a batch."""
         raw = storage.get(_FAILED_AREA, f"{prefix}{_RETENTION_MANIFEST}")
         if isinstance(raw, bytes | bytearray) and raw:
             manifest = json.loads(raw)
@@ -954,24 +959,41 @@ class _FailedRetention:
     def reclaim_on_success(
         self, storage: platform_providers.StorageProvider, user_id: uuid.UUID, job_id: uuid.UUID, member_name: str
     ) -> None:
-        """Free a retry's reservation without reading the manifest on an all-success batch."""
+        """Defer a retry's cleanup until the manifest is loaded, then check each success in memory."""
         prefix, target_key = _failed_member_location(user_id, job_id, member_name)
         if not self.initialized:
             self.succeeded_keys.add(target_key)
         elif target_key in self.known_sizes:
-            try:
+            with self._handle_reclaim_outage(user_id, job_id):
                 storage.delete(_FAILED_AREA, target_key)
                 next_sizes = self.known_sizes.copy()
                 del next_sizes[target_key]
                 self.save(storage, prefix, next_sizes)
-            except _OUTAGE_ERRORS as err:
-                if activity_ingestion_dispatch_service.worker_retries():
-                    raise
-                logger.warning(
-                    "Bulk import: could not reclaim a failed file reservation",
-                    exc_info=err,
-                    extra=core_logger.context(console=True, user_id=user_id, job_id=job_id),
-                )
+
+    def flush_reclaims(
+        self, storage: platform_providers.StorageProvider, user_id: uuid.UUID, job_id: uuid.UUID
+    ) -> None:
+        """Reclaim buffered successes before the job cursor can advance past them."""
+        if not self.enforce_cap or not self.succeeded_keys:
+            return
+        prefix = f"{activity_ingestion_constants.bulk_import_error_prefix(user_id)}{job_id}/"
+        with self._handle_reclaim_outage(user_id, job_id):
+            self.initialize(storage, prefix)
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _handle_reclaim_outage(user_id: uuid.UUID, job_id: uuid.UUID) -> Generator[None]:
+        """Keep the cursor retryable on a worker and let a one-shot local import continue."""
+        try:
+            yield
+        except _OUTAGE_ERRORS as err:
+            if activity_ingestion_dispatch_service.worker_retries():
+                raise
+            logger.warning(
+                "Bulk import: could not reclaim a failed file reservation",
+                exc_info=err,
+                extra=core_logger.context(console=True, user_id=user_id, job_id=job_id),
+            )
 
     def _set_sizes(self, sizes: dict[str, int]) -> None:
         """Use the persisted reservations as the batch's budget."""

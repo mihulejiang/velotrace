@@ -363,7 +363,9 @@ def get_active_bulk_import_job_id(user_id: uuid.UUID, db: Session) -> uuid.UUID 
     return db.scalars(stmt).first()
 
 
-def get_bulk_import_state(job_id: uuid.UUID, db: Session) -> activity_ingestion_contracts.BulkImportState | None:
+def get_bulk_import_state(
+    job_id: uuid.UUID, db: Session, *, for_update: bool = False
+) -> activity_ingestion_contracts.BulkImportState | None:
     """Read a bulk-import job's resume state, for the background executor.
 
     Not user-scoped, for the same reason as :func:`get_job_owner`.
@@ -371,11 +373,12 @@ def get_bulk_import_state(job_id: uuid.UUID, db: Session) -> activity_ingestion_
     Args:
         job_id: The job identifier.
         db: Database session.
+        for_update: Keep the archive attachment stable until a terminal transition commits.
 
     Returns:
         The state, or ``None`` when the job is unknown or is not a bulk import.
     """
-    orm_job = db.get(activity_ingestion_models.ActivityIngestionJob, job_id)
+    orm_job = db.get(activity_ingestion_models.ActivityIngestionJob, job_id, with_for_update=for_update)
     if orm_job is None or orm_job.kind != activity_ingestion_constants.IngestionJobKind.BULK_IMPORT.value:
         return None
     return activity_ingestion_contracts.BulkImportState(
@@ -463,7 +466,7 @@ def record_bulk_progress(
     db.flush()
 
 
-def mark_bulk_completed(job_id: uuid.UUID, cursor: str | None, files_done: int, files_failed: int, db: Session) -> None:
+def mark_bulk_completed(job_id: uuid.UUID, cursor: str | None, files_done: int, files_failed: int, db: Session) -> bool:
     """Stage a bulk import as finished (not committed).
 
     A finished import with failed files is still ``completed``: the counters say
@@ -475,10 +478,13 @@ def mark_bulk_completed(job_id: uuid.UUID, cursor: str | None, files_done: int, 
         files_done: Files imported.
         files_failed: Files that could not be imported.
         db: Database session.
+
+    Returns:
+        True if this batch completed the job and can discard its archive after commit.
     """
     orm_job = _get_open_job_for_update(job_id, db)
     if orm_job is None:
-        return
+        return False
     now = datetime.now(UTC)
     orm_job.status = activity_ingestion_constants.IngestionJobStatus.COMPLETED.value
     orm_job.error_code = None
@@ -489,6 +495,7 @@ def mark_bulk_completed(job_id: uuid.UUID, cursor: str | None, files_done: int, 
     orm_job.updated_at = now
     orm_job.completed_at = now
     db.flush()
+    return True
 
 
 def mark_processing(job_id: uuid.UUID, db: Session, *, lease: timedelta) -> bool:
@@ -641,13 +648,18 @@ def _fail(
     orm_job: activity_ingestion_models.ActivityIngestionJob,
     error_code: activity_ingestion_constants.IngestionJobErrorCode,
     now: datetime,
-) -> None:
-    """Move a loaded job row to the failed state."""
+) -> str | None:
+    """Fail a job and return the staged key that can safely be discarded."""
     orm_job.status = activity_ingestion_constants.IngestionJobStatus.FAILED.value
     orm_job.error_code = error_code.value
-    orm_job.staged_key = None
     orm_job.updated_at = now
     orm_job.completed_at = now
+    # A consumed folder's only copy must stay referenced through job retention or until it is recovered.
+    if orm_job.kind == activity_ingestion_constants.IngestionJobKind.BULK_IMPORT.value and orm_job.filename is None:
+        return None
+    staged_key = orm_job.staged_key
+    orm_job.staged_key = None
+    return staged_key
 
 
 def mark_failed(
@@ -674,6 +686,27 @@ def mark_failed(
     return orm_job.user_id, activity_ingestion_constants.IngestionJobKind(orm_job.kind)
 
 
+def release_recovered_archive(job_id: uuid.UUID, staged_key: str, db: Session) -> None:
+    """Clear a failed job's staging reference once its folder archive is safe in the error area.
+
+    Args:
+        job_id: The failed import's identifier.
+        staged_key: The archive that was copied.
+        db: Database session.
+    """
+    model = activity_ingestion_models.ActivityIngestionJob
+    db.execute(
+        update(model)
+        .where(
+            model.id == job_id,
+            model.status == activity_ingestion_constants.IngestionJobStatus.FAILED.value,
+            model.staged_key == staged_key,
+        )
+        .values(staged_key=None)
+    )
+    db.flush()
+
+
 def fail_jobs_idle_since(
     cutoff: datetime,
     error_code: activity_ingestion_constants.IngestionJobErrorCode,
@@ -695,8 +728,7 @@ def fail_jobs_idle_since(
             touches the job while it works, so a quiet one has been lost.
 
     Returns:
-        ``(job id, staged key)`` for each failed job; the key is the staged upload
-        the job still held, or ``None``.
+        ``(job id, staged key)`` for each failed job, with a key only for disposable uploads.
     """
     # A deferred refresh is waiting on purpose, possibly for a day, so it is not idle.
     stmt = select(activity_ingestion_models.ActivityIngestionJob).where(
@@ -722,8 +754,7 @@ def fail_jobs_idle_since(
     now = datetime.now(UTC)
     failed: list[tuple[uuid.UUID, str | None]] = []
     for orm_job in db.scalars(stmt).all():
-        failed.append((orm_job.id, orm_job.staged_key))
-        _fail(orm_job, error_code, now)
+        failed.append((orm_job.id, _fail(orm_job, error_code, now)))
     db.flush()
     return failed
 

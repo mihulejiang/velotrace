@@ -6,11 +6,13 @@ import logging
 import time
 import uuid
 import zipfile
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, call, patch
 
 import jasil.providers as platform_providers
 import pytest
 from jasil.backends.storage_local import LocalStorage
+from jasil.events import Event
 from tests._helpers.auth import MOCK_USER_ID, OTHER_USER_ID
 from tests._helpers.db import create_sqlite_session_factory, ensure_user
 from tests.activities.activity_ingestion.test_bulk_import_archive import _job, _zip
@@ -20,11 +22,15 @@ import core.file_uploads as core_file_uploads
 import modules.activities.activity_ingestion.bulk_import_service as bulk
 import modules.activities.activity_ingestion.constants as activity_ingestion_constants
 import modules.activities.activity_ingestion.crud as ingestion_crud
+import modules.activities.activity_ingestion.events as ingestion_events
 import modules.activities.activity_ingestion.integration_service as ingestion_integration
 import modules.activities.activity_ingestion.service as ingestion_service
+import modules.activities.activity_ingestion.subscribers as ingestion_subscribers
 import modules.activities.activity_ingestion.upload_entry_service as upload_entry_service
 
 _AREA = activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA
+_STAGING = upload_entry_service.UPLOAD_STAGING_STORAGE_AREA
+_FAILED = activity_ingestion_constants.IngestionJobErrorCode.PROCESSING_FAILED
 _DAY = 86400
 _CAP = 100 * 1024 * 1024
 
@@ -68,6 +74,163 @@ def _stage_upload(tmp_path, factory, storage, files, *, filename="export.zip"):
             files_total=len(files),
         )
     return job_id
+
+
+class TestFailedArchiveRecovery:
+    def test_dead_letter_preserves_the_failed_and_unprocessed_folder_members(
+        self, tmp_path, factory, _publish_local_platform, monkeypatch
+    ):
+        storage = _publish_local_platform.storage
+        files = {"bad.fit": b"failed", "next.fit": b"unprocessed"}
+        job_id = _stage_upload(tmp_path, factory, storage, files, filename=None)
+        key = upload_entry_service.upload_staging_storage_key(bulk._archive_key(job_id))
+        original = storage.get(_STAGING, key)
+        assert original is not None
+        recovery = f"{MOCK_USER_ID}/{job_id}/_archive.zip"
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        with (
+            patch.object(
+                bulk.activity_ingestion_pipeline_service,
+                "validate_prepare_and_store_file",
+                side_effect=core_exceptions.InvalidInputError("bad file"),
+            ),
+            patch.object(storage, "save_stream", side_effect=platform_providers.StorageBackendUnavailableError("down")),
+            pytest.raises(platform_providers.StorageBackendUnavailableError),
+        ):
+            bulk.run_bulk_import_job(job_id, storage)
+
+        assert _job(factory, job_id).cursor is None
+        event = Event(
+            event_id="evt-1",
+            event_type=ingestion_events.ACTIVITY_BULK_IMPORT_CONTINUE,
+            source="test",
+            timestamp="2026-12-14T00:00:00+00:00",
+            payload={"job_id": str(job_id)},
+            retry_count=5,
+            max_attempts=5,
+        )
+        with patch.object(storage, "copy", wraps=storage.copy) as copy:
+            ingestion_subscribers.on_bulk_import_dead_letter(event, "down")
+
+        row = _job(factory, job_id)
+        assert (row.status, row.error_code, row.staged_key) == ("failed", _FAILED.value, None)
+        copy.assert_called_once_with(_STAGING, key, _AREA, recovery)
+        assert storage.get(_AREA, recovery) == original
+        assert storage.get(_STAGING, key) is None
+
+    @pytest.mark.parametrize(
+        ("error", "caller_key"),
+        [(platform_providers.StorageBackendUnavailableError("down"), None), (OSError("disk full"), "other.zip")],
+        ids=["dead-letter", "stale-caller-key"],
+    )
+    def test_failed_recovery_copy_keeps_staging_until_job_retention_expires(
+        self, error, caller_key, tmp_path, factory, plain_storage, monkeypatch, caplog
+    ):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"next.fit": b"only copy"}, filename=None)
+        staged_key = bulk._archive_key(job_id)
+        key = upload_entry_service.upload_staging_storage_key(staged_key)
+        original = plain_storage.get(_STAGING, key)
+        assert original is not None
+        with (
+            patch.object(plain_storage, "copy", side_effect=error) as copy,
+            patch.object(
+                upload_entry_service, "discard_staged_upload", wraps=upload_entry_service.discard_staged_upload
+            ) as discard,
+        ):
+            ingestion_service.fail_ingestion_job(job_id, _FAILED, plain_storage, caller_key)
+            # A late worker can still hold the key after the dead-letter callback.
+            ingestion_service.fail_ingestion_job(job_id, _FAILED, plain_storage, staged_key)
+
+        row = _job(factory, job_id)
+        assert (row.status, row.staged_key) == ("failed", staged_key)
+        copy.assert_called_once_with(_STAGING, key, _AREA, f"{MOCK_USER_ID}/{job_id}/_archive.zip")
+        discard.assert_not_called()
+        assert any(
+            record.levelno == logging.WARNING
+            and record.exc_info
+            and record.exc_info[1] is error
+            and record.job_id == job_id
+            and record.user_id == MOCK_USER_ID
+            for record in caplog.records
+        )
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_RETENTION_DAYS", 90)
+        clock = MagicMock()
+        clock.now.return_value = datetime.now(UTC) + timedelta(days=89)
+        assert ingestion_service.sweep_stale_staged_blobs(clock, plain_storage) == 0
+        assert plain_storage.get(_STAGING, key) == original
+        clock.now.return_value += timedelta(days=2)
+        ingestion_service.prune_expired_ingestion_jobs(clock)
+        assert ingestion_service.sweep_stale_staged_blobs(clock, plain_storage) == 1
+        assert plain_storage.get(_STAGING, key) is None
+
+    @pytest.mark.parametrize("closure", ["dead-letter", "stale"])
+    def test_a_late_batch_cannot_discard_the_only_copy_after_terminal_failure(
+        self, closure, tmp_path, factory, plain_storage, monkeypatch
+    ):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"a.fit": b"original"}, filename=None)
+        key = upload_entry_service.upload_staging_storage_key(bulk._archive_key(job_id))
+        original = plain_storage.get(_STAGING, key)
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+
+        def close_during_import(*_args, **_kwargs):
+            if closure == "dead-letter":
+                ingestion_service.fail_ingestion_job(job_id, _FAILED, plain_storage)
+            else:
+                clock = MagicMock()
+                clock.now.return_value = datetime.now(UTC) + timedelta(days=2)
+                ingestion_service.fail_stale_ingestion_jobs(clock, plain_storage)
+            return []
+
+        with (
+            patch.object(plain_storage, "copy", side_effect=platform_providers.StorageBackendUnavailableError("down")),
+            patch.object(
+                bulk.activity_ingestion_pipeline_service,
+                "validate_prepare_and_store_file",
+                side_effect=close_during_import,
+            ),
+        ):
+            assert bulk.run_bulk_import_job(job_id, plain_storage) is False
+
+        assert _job(factory, job_id).status == "failed"
+        assert plain_storage.get(_STAGING, key) == original
+
+    def test_failed_upload_is_discarded_without_a_recovery_copy(self, tmp_path, factory, plain_storage):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"bad.fit": b"bad"}, filename="upload.zip")
+        with patch.object(plain_storage, "copy", wraps=plain_storage.copy) as copy:
+            ingestion_service.fail_ingestion_job(job_id, _FAILED, plain_storage)
+
+        copy.assert_not_called()
+        key = upload_entry_service.upload_staging_storage_key(bulk._archive_key(job_id))
+        assert plain_storage.get(_STAGING, key) is None
+
+    def test_rolled_back_attachment_discards_only_the_uncommitted_archive(self, tmp_path, factory, plain_storage):
+        job_id = uuid.uuid4()
+        with factory.begin() as db:
+            ingestion_crud.create_ingestion_job(
+                job_id,
+                MOCK_USER_ID,
+                activity_ingestion_constants.IngestionJobKind.BULK_IMPORT,
+                db,
+                import_source="generic",
+            )
+        folder = tmp_path / "drop"
+        folder.mkdir()
+        original = folder / "a.fit"
+        original.write_bytes(b"original")
+        with (
+            patch.object(
+                bulk.activity_ingestion_dispatch_service, "commit_or_publish", side_effect=RuntimeError("down")
+            ) as commit,
+            patch.object(plain_storage, "copy", wraps=plain_storage.copy) as copy,
+        ):
+            bulk.feed_archive_from_directory(job_id, MOCK_USER_ID, "generic", str(folder), plain_storage)
+
+        commit.assert_called_once()
+        copy.assert_not_called()
+        assert _job(factory, job_id).status == "failed"
+        assert original.read_bytes() == b"original"
+        key = upload_entry_service.upload_staging_storage_key(bulk._archive_key(job_id))
+        assert plain_storage.get(_STAGING, key) is None
 
 
 class TestFailedMemberRetention:
@@ -397,6 +560,87 @@ class TestFailedMemberRetention:
         assert retained == {"b.fit": 3}
         assert plain_storage.get(_AREA, prefix + "b.fit") == files["b.fit"]
         assert json.loads(plain_storage.get(_AREA, manifest)) == {"files": {prefix + k: v for k, v in retained.items()}}
+
+    def test_success_only_checkpoint_reclaims_a_full_reservation_for_the_next_batch(
+        self, tmp_path, factory, plain_storage, monkeypatch
+    ):
+        files = {"a.fit": b"retry", "b.fit": b"b" * (10 * 1024 * 1024)}
+        job_id = _stage_upload(tmp_path, factory, plain_storage, files)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        manifest = prefix + "_retention.json"
+        # A previous worker reserved the entire budget and stopped before writing the file or cursor.
+        plain_storage.save(_AREA, manifest, json.dumps({"files": {prefix + "a.fit": _CAP}}).encode())
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", 1)
+        with patch.object(
+            bulk.activity_ingestion_pipeline_service,
+            "validate_prepare_and_store_file",
+            side_effect=[[], core_exceptions.InvalidInputError("bad file")],
+        ):
+            assert bulk.run_bulk_import_job(job_id, plain_storage) is True
+            row = _job(factory, job_id)
+            assert (row.status, row.cursor, row.files_done, row.files_failed) == ("pending", "a.fit", 1, 0)
+            assert json.loads(plain_storage.get(_AREA, manifest)) == {"files": {}}
+            assert bulk.run_bulk_import_job(job_id, plain_storage) is False
+
+        assert plain_storage.get(_AREA, prefix + "b.fit") == files["b.fit"]
+        assert json.loads(plain_storage.get(_AREA, manifest)) == {"files": {prefix + "b.fit": len(files["b.fit"])}}
+
+    @pytest.mark.parametrize("boundary", ["progress", "checkpoint", "completion"])
+    def test_reclaim_outage_prevents_a_worker_from_advancing_the_cursor(
+        self, boundary, tmp_path, factory, plain_storage, monkeypatch
+    ):
+        files = {"a.fit": b"retry"}
+        if boundary == "checkpoint":
+            files["b.fit"] = b"next"
+            monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", 1)
+        if boundary == "progress":
+            monkeypatch.setattr(bulk, "_PROGRESS_EVERY_FILES", 1)
+        job_id = _stage_upload(tmp_path, factory, plain_storage, files)
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        with (
+            patch.object(bulk.activity_ingestion_pipeline_service, "validate_prepare_and_store_file", return_value=[]),
+            patch.object(plain_storage, "get", side_effect=platform_providers.StorageBackendUnavailableError("down")),
+            pytest.raises(platform_providers.StorageBackendUnavailableError),
+        ):
+            bulk.run_bulk_import_job(job_id, plain_storage)
+
+        row = _job(factory, job_id)
+        assert (row.status, row.cursor, row.files_done, row.staged_key) == (
+            "pending",
+            None,
+            0,
+            bulk._archive_key(job_id),
+        )
+
+    @pytest.mark.parametrize("filename", [None, "upload.zip"], ids=["server-directory", "upload"])
+    def test_successful_batch_reads_the_manifest_at_most_once_across_progress_saves(
+        self, filename, tmp_path, factory, plain_storage, monkeypatch
+    ):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"a.fit": b"a", "b.fit": b"b"}, filename=filename)
+        monkeypatch.setattr(bulk, "_PROGRESS_EVERY_FILES", 1)
+        with (
+            patch.object(bulk.activity_ingestion_pipeline_service, "validate_prepare_and_store_file", return_value=[]),
+            patch.object(plain_storage, "get", wraps=plain_storage.get) as read,
+        ):
+            assert bulk.run_bulk_import_job(job_id, plain_storage) is False
+
+        expected = [] if filename is None else [call(_AREA, f"{MOCK_USER_ID}/{job_id}/_retention.json")]
+        assert read.call_args_list == expected
+
+    def test_local_reclaim_outage_warns_and_completes_the_import(
+        self, tmp_path, factory, plain_storage, monkeypatch, caplog
+    ):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"a.fit": b"retry"})
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", False)
+        with (
+            patch.object(bulk.activity_ingestion_pipeline_service, "validate_prepare_and_store_file", return_value=[]),
+            patch.object(plain_storage, "get", side_effect=platform_providers.StorageBackendUnavailableError("down")),
+        ):
+            assert bulk.run_bulk_import_job(job_id, plain_storage) is False
+
+        assert "could not reclaim" in caplog.text
+        assert _job(factory, job_id).status == "completed"
 
     @pytest.mark.parametrize("initialized", [False, True])
     def test_success_reclaims_a_previous_failure_only_if_the_manifest_is_loaded(
