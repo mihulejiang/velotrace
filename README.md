@@ -20,8 +20,9 @@ VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同
 - **3D 轨迹**（`mode=lines3d`）：轨迹贴在 3D 地形上，按每段被多少次不同骑行经过着色（紫色到暖白），经过次数较多的路段加发光；次数按当前缩放层级的六边形网格统计，同一次骑行在同一格只计一次。
 - 在图层面板开启**社区热力图叠加**，选择有权使用的 XYZ 栅格图源并调节不透明度。手填地址只在本页使用。
   - Docker / 网页版的 `COMMUNITY_HEATMAP_PATH` 只接受同源、以 `/` 开头的根相对路径，如 `/rides/{z}/{x}/{y}.png`。其他值由 `docker/start.sh` 记录日志并忽略。
-  - [桌面版](docs/getting-started/desktop-app.md#community-heatmap) 还接受本机回环地址，如 `http://127.0.0.1:4269/rides/{z}/{x}/{y}.png`，主机也可用 `localhost` 或 `[::1]`。环境变量 `COMMUNITY_HEATMAP_PATH` 优先于 `launcher.json` 中的 `community_heatmap_url`，由 `/env.js` 传给前端。
-  - 两种部署都不会自动加载外部主机的预设。使用远程图源时，先将其源加入 [`CSP_ADDITIONAL_CONNECT_SRC`](docs/getting-started/advanced-setup.md#supported-environment-variables)，再手动输入 HTTPS 模板。
+  - [桌面版](docs/getting-started/desktop-app.md#community-heatmap) 还接受本机回环地址，如 `http://127.0.0.1:4269/rides/{z}/{x}/{y}.png`，主机也可用 `localhost`。环境变量 `COMMUNITY_HEATMAP_PATH` 优先于 `launcher.json` 中的 `community_heatmap_url`，由 `/env.js` 传给前端。
+  - 网页版和桌面版都不会加载指向外部主机的预设。若远程图源在内置瓦片允许列表中，可手动输入 HTTPS 模板。其他图源建议通过反向代理映射到上述同源路径。桌面版也可通过 `127.0.0.1` 或 `localhost` 上的本地代理访问。
+  - 生产版同时在后端响应头和 `index.html` 的 `<meta>` 标签中声明内容安全策略（CSP）。两份策略的 `connect-src` 都放行该源，浏览器才能加载瓦片。`[::1]` 能通过桌面版预设校验，也受这两份策略约束。[`CSP_ADDITIONAL_CONNECT_SRC`](docs/getting-started/advanced-setup.md#supported-environment-variables) 只扩展响应头。要直连允许列表外的图源，除了设置该变量，还需在 `<meta>` 策略中加入该源并重新构建前端。
 - **探索格**：`GET /api/v1/activities/heatmap/explorer` 按 14 级地图瓦片统计骑过的格子，给出已探索格数、最大连通区和最大正方形。
 - **骑行途中照片**：在浏览器内读取照片 EXIF 的位置与拍摄时间，只保留骑行期间拍的照片，压缩后上传并标在地图上。
 

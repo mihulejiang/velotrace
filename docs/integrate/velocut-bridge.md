@@ -79,7 +79,10 @@ The preload methods `hasVeloCutInstalled()` and `hasVeloRealmInstalled()` check 
 
 The packaged apps use `velotrace://open?path=<encoded path>` and `velocut://open?path=<encoded path>`. Keep this protocol consistent across both repositories. Encode the path, query and fragment together. VeloTrace validates incoming paths and paths passed to `window.velotraceDesktop.openVeloCut`. A path must begin with a single slash. The validator rejects `//` and `/\` prefixes, backslashes, `..` or NUL in the decoded pathname, and `/api` or any path below it.
 
-- **Open a ride.** The activity owner can launch or focus VeloCut at `/?velotrace_activity=<activity_id>` through the app link. When the film editor needs the HTTP bridge and VeloCut is closed, it launches VeloCut and polls `GET /api/v1/desktop/status?include_peer=1` every 500 ms for up to 15 seconds by default, until the bridge comes online.
+- **Open a ride.** The activity owner can launch or focus VeloCut at `/?velotrace_activity=<activity_id>` through the app link. The film editor tries a cold start only when no bridge URL is configured or discovered (`velocut_url` is unset) and `hasVeloCutInstalled()` detects a local installation. It then launches VeloCut through the app link and polls `GET /api/v1/desktop/status?include_peer=1` every 500 ms until the bridge comes online, for up to 15 seconds by default.
+
+    If you set `VELOCUT_URL`, VeloTrace returns that fixed address even when VeloCut is closed. The editor skips the app-link launch and startup polling, so the configured VeloCut instance must already be running.
+
 - **Follow a link.** For HTTP navigation to `127.0.0.1` or `localhost` outside VeloTrace's own origin, Electron rewrites page links on VeloCut's registered port to `velocut://open?path=...`. It also recognizes non-API pages on VeloCut's default port range (`8765`–`8784`) even without a registry entry. If opening the app link fails, Electron tries the original URL in the system browser.
 
 ### VeloRealm

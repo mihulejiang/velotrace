@@ -44,9 +44,14 @@ Uninstalling keeps the data folder. Before upgrading an older database, the laun
 Choose **File → Back Up Data Folder…**. On Windows, press Alt to show the menu. Neither option copies live `pgdata/` files.
 
 - **Export Portable Archive (Recommended)** opens the privacy tab at `/settings/profile?tab=privacy`. Choose **Export data**, then **Download export** when the ZIP is ready. You can [import the archive](../features/export-import.md#import) to restore rides, media, footprint photos, gear and health records.
-- **Save Consistent Snapshot…** asks for a destination outside the data folder. The app refuses the data folder itself and any folder inside it. It runs `pg_dump -F c` against the running PostgreSQL server on `127.0.0.1` and writes `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json` alongside the dump. The snapshot excludes `pgdata/` and `secrets.json`. Keep your keys separately.
 
-If the launcher cannot locate `pg_dump` or the live database port, the second option is **Open Backups Folder**. To copy the entire data folder manually, quit VeloTrace first.
+    VeloTrace cannot import a ZIP larger than **500 MiB** (500 × 1024 × 1024 bytes). The target account's username or email must match the exported profile. On another computer, the app creates an account using your OS username. If that name differs from the exported username, the email must match.
+
+- **Save Consistent Snapshot…** asks for a destination outside the data folder. The app refuses the data folder itself and any folder inside it. It runs `pg_dump -F c` against the running PostgreSQL server on `127.0.0.1` and writes `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json` alongside the dump. The snapshot excludes `pgdata/` and `secrets.json`.
+
+For full disaster recovery, choose **Save Consistent Snapshot…** and back up `secrets.json` separately. Use this option too if your ZIP exceeds the import limit or neither the username nor the email matches.
+
+Alternatively, quit VeloTrace and copy the entire data folder. You can do this even if the launcher shows **Open Backups Folder** instead of the snapshot option because it cannot find `pg_dump` or the live database port.
 
 ## Community heatmap
 
@@ -63,7 +68,11 @@ To offer a preset in the heatmap layers panel, set `community_heatmap_url` in `<
 
 Restart the app after editing the file. The environment variable `COMMUNITY_HEATMAP_PATH` takes precedence. Desktop `/env.js` passes the selected XYZ template to the app as `COMMUNITY_HEATMAP_PATH`.
 
-Use a same-origin root-relative path such as `/rides/{z}/{x}/{y}.png` or a loopback URL on `127.0.0.1`, `localhost` or `[::1]`. The desktop content security policy allows HTTP on any port of `127.0.0.1` and `localhost` by default. An IPv6 loopback template passes the preset check but still needs its origin allowed by the policy. External hosts are never loaded as presets. For a remote tile server, add its origin to [`CSP_ADDITIONAL_CONNECT_SRC`](advanced-setup.md#supported-environment-variables) and enter its HTTPS template manually.
+A preset can be a same-origin root-relative path such as `/rides/{z}/{x}/{y}.png` or an HTTP loopback URL on any port of `127.0.0.1` or `localhost`, which the desktop policies allow by default. A URL on `[::1]` also passes the preset check, but the browser loads tiles from it only if both policies below allow that origin. External hosts are never loaded as presets. To use remote tiles without rebuilding the frontend, serve them through a same-origin reverse proxy or a local HTTP proxy on `127.0.0.1` or `localhost`.
+
+In production builds, the browser enforces both the backend's `Content-Security-Policy` response header and the `<meta http-equiv="Content-Security-Policy">` tag in `index.html`. Both `connect-src` directives must allow the tile origin. [`CSP_ADDITIONAL_CONNECT_SRC`](advanced-setup.md#supported-environment-variables) extends only the header. In Docker, `docker/start.sh` updates the tag only for `VELOTRACE_HOST` and `VELOCUT_URL`.
+
+To connect directly to a host on the built-in tile allowlist, enter its HTTPS template manually. For any other remote origin, first add it to `CSP_ADDITIONAL_CONNECT_SRC` and rebuild the frontend with that origin in the `<meta>` policy.
 
 ## Updates
 

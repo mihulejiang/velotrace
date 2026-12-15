@@ -34,14 +34,18 @@ An administrator controls public links in **Settings → Server settings → Acc
 - **Enable public shareable links** is off by default. When enabled, share the URL of an eligible Public activity (`/activity/<id>`) to let someone view it without signing in.
 - **Show user info on public links** adds the owner's name and profile photo to the shared page.
 
-Anonymous access requires an active, approved owner, a shareable Public activity that is not hidden, and public links enabled on the server. Viewers can see laps, sets, streams and workout steps only when those details are visible. If the activity cannot be shared, the link returns `404`.
+Anonymous access requires an active, approved owner, a shareable Public activity that is not hidden, and public links enabled on the server. Viewers can see laps, sets, streams and workout steps only when those details are visible.
+
+Opening `/activity/<id>` directly returns the web app shell with `200 OK`. For anonymous viewers, the page then requests `GET /api/v1/public/activities/{id}`. If the activity cannot be shared, the API returns `404` and the page shows a not-found message.
 
 !!! warning
     Anyone who has a public link can open it and pass it on. Treat a public activity as published.
 
 ## Followers
 
-PR #11 retired following, follow requests, the user blocking UI and the `/followers` HTTP routes. An older activity or profile default may still show **Followers** if that value was saved previously. Choose **Private** or **Public** when changing it.
+PR #11 retired following, follow requests, the user blocking UI and the `/followers` HTTP routes. Followers you accepted before that change can still see activities marked **Followers**. If you previously saved **Followers** as your **Default activity visibility**, newly imported regular activities inherit that setting until you change it.
+
+To stop sharing with those followers, set **Default activity visibility** to **Private** and change existing **Followers** activities to **Private** too. Use **Existing activities visibility** to update all activities, or edit individual activities. Choosing **Public** for either setting gives all signed-in users access, including those followers.
 
 ## For administrators
 
