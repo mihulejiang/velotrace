@@ -10,14 +10,18 @@ import static org.junit.Assert.assertTrue;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 public class MobilePluginsTest {
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
+    private final VideoExportPlugin exporter = new VideoExportPlugin();
 
     @Test
     public void writingChunksPreservesSharedHardLinks() throws Exception {
@@ -50,12 +54,14 @@ public class MobilePluginsTest {
         byte[] invalid = "not a WAV".getBytes(StandardCharsets.US_ASCII);
         Files.write(soundtrack.toPath(), invalid);
         File output = new File(folder.getRoot(), "video.mp4");
-        VideoExportPlugin.Session session = new VideoExportPlugin.Session(output, output.getName(), soundtrack, 2, 2, 30);
+        Path staging = exporter.prepareStagingDirectory(folder.getRoot());
+        var session = new VideoExportPlugin.Session(staging, output, soundtrack, 2, 2, 30);
         assertThrows(IOException.class, () -> session.start(500_000));
         session.abort();
         assertArrayEquals(invalid, Files.readAllBytes(soundtrack.toPath()));
         assertFalse(output.exists());
-        assertArrayEquals(new File[] {soundtrack}, folder.getRoot().listFiles());
+        assertEquals(Set.of(soundtrack, staging.toFile()), Set.of(folder.getRoot().listFiles()));
+        assertEquals(0, staging.toFile().list().length);
     }
 
     @Test
@@ -63,12 +69,11 @@ public class MobilePluginsTest {
         File output = folder.newFile("video.mp4");
         byte[] original = "previous video".getBytes(StandardCharsets.US_ASCII);
         Files.write(output.toPath(), original);
-        VideoExportPlugin.Session session = new VideoExportPlugin.Session(output, output.getName(), null, 2, 2, 30);
+        Path staging = exporter.prepareStagingDirectory(folder.getRoot());
+        var session = new VideoExportPlugin.Session(staging, output, null, 2, 2, 30);
         try {
             // Stand in for MediaMuxer on the local JVM, with an incomplete file already on disk.
-            File[] parts = folder.getRoot().listFiles(
-                (dir, name) -> name.startsWith(".video.mp4.") && name.endsWith(".part.mp4")
-            );
+            File[] parts = staging.toFile().listFiles((dir, name) -> name.endsWith(".part.mp4"));
             assertEquals(1, parts.length);
             assertTrue(session.uses(output));
             assertTrue(session.uses(parts[0]));
@@ -79,7 +84,83 @@ public class MobilePluginsTest {
             session.abort();
         }
         assertArrayEquals(original, Files.readAllBytes(output.toPath()));
-        assertArrayEquals(new File[] {output}, folder.getRoot().listFiles());
+        assertEquals(Set.of(output, staging.toFile()), Set.of(folder.getRoot().listFiles()));
+        assertEquals(0, staging.toFile().list().length);
+    }
+
+    @Test
+    public void idleExportSweepsOnlyItsStagingDirectory() throws IOException {
+        File output = folder.newFile("video.mp4");
+        Files.writeString(output.toPath(), "previous video");
+        File other = folder.newFile("user.part.mp4");
+        Path staging = folder.newFolder(".video-export-staging").toPath();
+        Path orphan = Files.writeString(staging.resolve("crashed.part.mp4"), "abandoned");
+        Path nested = Files.createDirectories(staging.resolve("nested"));
+        Files.createSymbolicLink(nested.resolve("link"), output.toPath());
+        assertEquals(staging, exporter.prepareStagingDirectory(folder.getRoot()));
+        try (var session = new VideoExportPlugin.Session(staging, output, null, 2, 2, 30)) {
+            assertFalse(Files.exists(orphan));
+            assertFalse(Files.exists(nested));
+            assertTrue(other.isFile());
+            assertEquals("previous video", Files.readString(output.toPath()));
+            File[] parts = staging.toFile().listFiles();
+            assertEquals(1, parts.length);
+            assertTrue(parts[0].getName().endsWith(".part.mp4"));
+            assertTrue(session.uses(parts[0]));
+        }
+        assertEquals(0, staging.toFile().list().length);
+    }
+
+    @Test
+    public void stagingCannotBeRedirectedOrUsedForExportInputsAndOutputs() throws IOException {
+        File userDir = folder.newFolder("user");
+        File output = new File(userDir, "video.mp4");
+        Files.writeString(output.toPath(), "previous video");
+        Path link = Files.createSymbolicLink(folder.getRoot().toPath().resolve(".video-export-staging"), userDir.toPath());
+        assertThrows(IOException.class, () -> exporter.prepareStagingDirectory(folder.getRoot()));
+        assertEquals("previous video", Files.readString(output.toPath()));
+        Files.delete(link);
+        Path staging = exporter.prepareStagingDirectory(folder.getRoot());
+        File reserved = staging.resolve("nested/video.mp4").toFile();
+        assertThrows(IOException.class, () -> new VideoExportPlugin.Session(staging, reserved, null, 2, 2, 30));
+        assertThrows(IOException.class, () -> new VideoExportPlugin.Session(staging, output, reserved, 2, 2, 30));
+        assertEquals(0, staging.toFile().list().length);
+    }
+
+    private static Path simulateFinalDrain(VideoExportPlugin.Session session, Path staging) throws Exception {
+        // Stand in for a drained MediaMuxer on the local JVM.
+        Field finished = VideoExportPlugin.Session.class.getDeclaredField("finished");
+        finished.setAccessible(true);
+        finished.setBoolean(session, true);
+        File[] parts = staging.toFile().listFiles((dir, name) -> name.endsWith(".part.mp4"));
+        assertEquals(1, parts.length);
+        return Files.writeString(parts[0].toPath(), "replacement");
+    }
+
+    @Test
+    public void cancellationAfterFinalDrainPreventsPublication() throws Exception {
+        File output = folder.newFile("video.mp4");
+        Files.writeString(output.toPath(), "previous video");
+        Path staging = exporter.prepareStagingDirectory(folder.getRoot());
+        var session = new VideoExportPlugin.Session(staging, output, null, 2, 2, 30);
+        Path part = simulateFinalDrain(session, staging);
+        session.markCancelled();
+        assertEquals("Video export cancelled", assertThrows(IOException.class, session::close).getMessage());
+        assertFalse(Files.exists(part));
+        assertEquals("previous video", Files.readString(output.toPath()));
+    }
+
+    @Test
+    public void completedExportReplacesNestedOutputFromSandboxStaging() throws Exception {
+        File output = new File(folder.newFolder("rides"), "video.mp4");
+        Files.writeString(output.toPath(), "previous video");
+        Path staging = exporter.prepareStagingDirectory(folder.getRoot());
+        try (var session = new VideoExportPlugin.Session(staging, output, null, 2, 2, 30)) {
+            assertEquals("rides/video.mp4", session.path);
+            simulateFinalDrain(session, staging);
+        }
+        assertEquals("replacement", Files.readString(output.toPath()));
+        assertEquals(0, staging.toFile().list().length);
     }
 
     @Test
@@ -163,6 +244,15 @@ public class MobilePluginsTest {
             "<kml><TrainingCenterDatabase/></kml>", "<1:gpx/>", "<:gpx/>", "<x:y:gpx/>", "<!-- <gpx>",
             "<·:gpx/>", "<\u00a0:gpx/>", "<?style!bad?><gpx/>", "<!DOCTYPE><gpx/>", "<gpx/bad>"}) {
             assertNull(invalid, format(invalid));
+        }
+    }
+
+    @Test
+    public void restoredLinksKeepEscapesAndRejectInvalidPaths() {
+        String saved = "/rides/a%20b?q=a+b&tab=map#lap";
+        assertEquals(saved, MainActivity.normalizeRestoredAppPath(saved));
+        for (String path : new String[] {null, "", "home", "//other", "/%61pi/v1", "/%2e%2e/rides", "/%FF", "/%ZZ"}) {
+            assertNull(MainActivity.normalizeRestoredAppPath(path));
         }
     }
 

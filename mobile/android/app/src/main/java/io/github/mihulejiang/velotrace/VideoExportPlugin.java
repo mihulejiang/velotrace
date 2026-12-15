@@ -22,6 +22,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -38,10 +39,15 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "VideoExport")
 public class VideoExportPlugin extends Plugin {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Object sessionLock = new Object();
     private final Map<String, Session> sessions = new HashMap<>();
 
     private interface Operation {
         JSObject run() throws IOException;
+    }
+
+    private interface SessionOperation {
+        JSObject run(String id, Session session) throws IOException;
     }
 
     // Submission and shutdown share a lock so no new session can follow the final cleanup.
@@ -62,8 +68,42 @@ public class VideoExportPlugin extends Plugin {
         });
     }
 
+    private synchronized void submitSession(PluginCall call, boolean finishing, SessionOperation operation) {
+        String id = call.getString("sessionId");
+        synchronized (sessionLock) {
+            Session session = sessions.get(id);
+            if (session == null || session.finishing || session.cancelled) {
+                call.reject("Unknown or inactive video session");
+                return;
+            }
+            session.finishing = finishing;
+        }
+        submit(call, () -> {
+            // An earlier queued frame can fail and close the session before this operation runs.
+            Session session;
+            synchronized (sessionLock) {
+                session = sessions.get(id);
+            }
+            if (session == null) throw new IOException("Unknown video session");
+            return operation.run(id, session);
+        });
+    }
+
+    private Session removeSession(String id) {
+        synchronized (sessionLock) {
+            return sessions.remove(id);
+        }
+    }
+
     @Override
     public void load() {
+        executor.execute(() -> {
+            try {
+                prepareStagingDirectory(LocalStoragePlugin.getSandboxRoot(getContext()));
+            } catch (IOException e) {
+                Log.w("VideoExport", "Unable to prepare video staging directory", e);
+            }
+        });
         // Bridge.Builder replaces the listener list after loading plugins, so register on the next main-loop turn.
         getBridge().executeOnMainThread(() -> getBridge().addWebViewListener(new WebViewListener() {
             @Override
@@ -81,9 +121,16 @@ public class VideoExportPlugin extends Plugin {
 
     private synchronized void abortSessions() {
         if (executor.isShutdown()) return;
+        synchronized (sessionLock) {
+            for (Session session : sessions.values()) session.markCancelled();
+        }
         executor.execute(() -> {
-            for (Session session : sessions.values()) session.abort();
-            sessions.clear();
+            Session[] remaining;
+            synchronized (sessionLock) {
+                remaining = sessions.values().toArray(new Session[0]);
+                sessions.clear();
+            }
+            for (Session session : remaining) session.abort();
         });
     }
 
@@ -94,9 +141,31 @@ public class VideoExportPlugin extends Plugin {
         super.handleOnDestroy();
     }
 
+    // Only the executor adds or removes sessions, so the idle check remains valid throughout the sweep.
+    Path prepareStagingDirectory(File root) throws IOException {
+        Path staging = root.toPath().resolve(".video-export-staging");
+        if (Files.isSymbolicLink(staging)) throw new IOException("Invalid video staging directory");
+        Files.createDirectories(staging);
+        synchronized (sessionLock) {
+            if (!sessions.isEmpty()) return staging;
+        }
+        clearDirectory(staging);
+        return staging;
+    }
+
+    private static void clearDirectory(Path directory) throws IOException {
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
+            for (Path entry : entries) {
+                if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) clearDirectory(entry);
+                Files.deleteIfExists(entry);
+            }
+        }
+    }
+
     @PluginMethod
     public void beginSession(PluginCall call) {
         submit(call, () -> {
+            Path staging = prepareStagingDirectory(LocalStoragePlugin.getSandboxRoot(getContext()));
             int width = call.getInt("width", 0);
             int height = call.getInt("height", 0);
             int fps = call.getInt("fps", 0);
@@ -113,14 +182,14 @@ public class VideoExportPlugin extends Plugin {
                     throw new IOException("Expected a separate soundtrack file");
                 }
             }
-            for (Session active : sessions.values()) {
-                if (active.uses(output) || (soundtrack != null && active.uses(soundtrack))) {
-                    throw new IOException("File already in use by a video export");
+            synchronized (sessionLock) {
+                for (Session active : sessions.values()) {
+                    if (active.uses(output) || (soundtrack != null && active.uses(soundtrack))) {
+                        throw new IOException("File already in use by a video export");
+                    }
                 }
             }
-            Files.createDirectories(output.getParentFile().toPath());
-            String path = LocalStoragePlugin.getSandboxRoot(getContext()).toPath().relativize(output.toPath()).toString();
-            Session session = new Session(output, path, soundtrack, width, height, fps);
+            Session session = new Session(staging, output, soundtrack, width, height, fps);
             try {
                 session.start(bitrate);
             } catch (IOException | RuntimeException e) {
@@ -128,21 +197,20 @@ public class VideoExportPlugin extends Plugin {
                 throw e;
             }
             String id = UUID.randomUUID().toString();
-            sessions.put(id, session);
+            synchronized (sessionLock) {
+                sessions.put(id, session);
+            }
             return new JSObject().put("sessionId", id);
         });
     }
 
     @PluginMethod
     public void appendFrame(PluginCall call) {
-        submit(call, () -> {
-            String id = call.getString("sessionId");
-            Session session = sessions.get(id);
-            if (session == null) throw new IOException("Unknown video session");
+        submitSession(call, false, (id, session) -> {
             try {
                 session.append(call.getInt("index", -1), call.getString("rgbaBase64"));
             } catch (IOException | RuntimeException e) {
-                sessions.remove(id);
+                removeSession(id);
                 session.abort();
                 throw e;
             }
@@ -152,11 +220,11 @@ public class VideoExportPlugin extends Plugin {
 
     @PluginMethod
     public void finishSession(PluginCall call) {
-        submit(call, () -> {
-            Session session = sessions.remove(call.getString("sessionId"));
-            if (session == null) throw new IOException("Unknown video session");
+        submitSession(call, true, (id, session) -> {
             try (session) {
                 session.finish();
+            } finally {
+                removeSession(id);
             }
             return new JSObject().put("path", session.path).put("size", session.output.length());
         });
@@ -164,8 +232,13 @@ public class VideoExportPlugin extends Plugin {
 
     @PluginMethod
     public void cancelSession(PluginCall call) {
+        String id = call.getString("sessionId");
+        synchronized (sessionLock) {
+            Session session = sessions.get(id);
+            if (session != null) session.markCancelled();
+        }
         submit(call, () -> {
-            Session session = sessions.remove(call.getString("sessionId"));
+            Session session = removeSession(id);
             if (session != null) session.close();
             return null;
         });
@@ -296,19 +369,32 @@ public class VideoExportPlugin extends Plugin {
         private MediaMuxer muxer;
         private boolean soundtrackOwned;
         private boolean muxerStarted;
+        private boolean finishing;
         private boolean finished;
+        private volatile boolean cancelled;
 
-        Session(File output, String path, File soundtrack, int width, int height, int fps) throws IOException {
+        Session(Path staging, File output, File soundtrack, int width, int height, int fps) throws IOException {
+            if (output.toPath().startsWith(staging) || (soundtrack != null && soundtrack.toPath().startsWith(staging))) {
+                throw new IOException("Video staging directory is reserved");
+            }
             this.output = output;
-            this.path = path;
+            this.path = staging.getParent().relativize(output.toPath()).toString();
             this.soundtrack = soundtrack;
             this.width = width;
             this.height = height;
             this.fps = fps;
             frameBytes = Math.multiplyExact(Math.multiplyExact(width, height), 4);
+            Files.createDirectories(output.getParentFile().toPath());
             checkOutput();
-            String name = "." + output.getName() + "." + UUID.randomUUID() + ".part.mp4";
-            temporary = Files.createFile(output.toPath().resolveSibling(name));
+            temporary = Files.createFile(staging.resolve(UUID.randomUUID() + ".part.mp4"));
+        }
+
+        synchronized void markCancelled() {
+            cancelled = true;
+        }
+
+        private void checkCancelled() throws IOException {
+            if (cancelled) throw new IOException("Video export cancelled");
         }
 
         private void checkOutput() throws IOException {
@@ -334,6 +420,7 @@ public class VideoExportPlugin extends Plugin {
         }
 
         void append(int index, String base64) throws IOException {
+            checkCancelled();
             if (index != nextFrameIndex) throw new IOException("Expected frame " + nextFrameIndex);
             if (base64 == null || base64.length() != (frameBytes + 2L) / 3 * 4) {
                 throw new IOException("Incorrect RGBA frame size");
@@ -417,6 +504,7 @@ public class VideoExportPlugin extends Plugin {
         private int acquire(Track track) throws IOException {
             long deadline = SystemClock.elapsedRealtime() + STALL_MS;
             do {
+                checkCancelled();
                 drain(track, false);
                 int slot = track.codec.dequeueInputBuffer(WAIT_US);
                 if (slot >= 0) return slot;
@@ -435,6 +523,7 @@ public class VideoExportPlugin extends Plugin {
             long deadline = SystemClock.elapsedRealtime() + STALL_MS;
             MediaCodec.BufferInfo info = track.info;
             while (!track.outputEnded) {
+                checkCancelled();
                 int slot = track.codec.dequeueOutputBuffer(info, waitForEnd ? WAIT_US : 0);
                 if (slot == MediaCodec.INFO_TRY_AGAIN_LATER) {
                     if (!waitForEnd) return;
@@ -472,18 +561,21 @@ public class VideoExportPlugin extends Plugin {
             muxer.start();
             muxerStarted = true;
             while (!pending.isEmpty()) {
+                checkCancelled();
                 Packet packet = pending.removeFirst();
                 muxer.writeSampleData(packet.track.index, packet.bytes, packet.info);
             }
         }
 
         void finish() throws IOException {
+            checkCancelled();
             if (nextFrameIndex == 0) throw new IOException("No video frames");
             long endUs = nextFrameIndex * 1_000_000L / fps;
             endInput(video, endUs);
             if (audio != null) endInput(audio, wave.timeUs());
             drain(video, true);
             if (audio != null) drain(audio, true);
+            checkCancelled();
             if (!muxerStarted || !video.hasSamples || (audio != null && !audio.hasSamples)) {
                 throw new IOException("Missing encoded track");
             }
@@ -526,14 +618,18 @@ public class VideoExportPlugin extends Plugin {
                     throw new IOException("Missing MP4 output");
                 }
                 checkOutput();
-                try {
-                    Files.move(
-                        temporary, output.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
-                    );
-                } catch (AtomicMoveNotSupportedException unsupported) {
-                    Files.move(temporary, output.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                // Cancellation can still win during muxer.stop(). Only the final check and rename share its lock.
+                synchronized (this) {
+                    checkCancelled();
+                    try {
+                        Files.move(
+                            temporary, output.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
+                        );
+                    } catch (AtomicMoveNotSupportedException unsupported) {
+                        Files.move(temporary, output.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    published = true;
                 }
-                published = true;
             } finally {
                 if (!published) Files.deleteIfExists(temporary);
             }

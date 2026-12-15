@@ -31,12 +31,20 @@ public final class VideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    private static let stagingDirectoryName = ".video-export-staging"
     private let queue = DispatchQueue(label: "io.velotrace.videoexport.serial", qos: .userInitiated)
     private var sessions: [String: Session] = [:]
     private var reservedFiles: Set<URL> = []
     private var loadingObservation: NSKeyValueObservation?
 
     override public func load() {
+        queue.async {
+            do {
+                _ = try self.prepareStagingDirectory()
+            } catch {
+                NSLog("VideoExport: could not prepare staging directory: %@", error.localizedDescription)
+            }
+        }
         loadingObservation = bridge?.webView?.observe(\.isLoading, options: [.new]) { [weak self] _, change in
             guard let self, change.newValue == true else { return }
             self.queue.async { self.cancelAllSessions() }
@@ -69,31 +77,53 @@ public final class VideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
         return session
     }
 
+    private func prepareStagingDirectory() throws -> URL {
+        let directory = try LocalStoragePlugin.resolveSandboxFile(Self.stagingDirectoryName)
+        let files = FileManager.default
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        // A killed writer can leave both its MP4 and companion files behind.
+        if sessions.isEmpty && reservedFiles.isEmpty {
+            for entry in try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+                try files.removeItem(at: entry)
+            }
+        }
+        return directory
+    }
+
+    private static func resolveExportFile(_ path: String, root: URL) throws -> URL {
+        let url = try LocalStoragePlugin.resolveSandboxFile(path)
+        guard url.pathComponents.dropFirst(root.pathComponents.count).first?.lowercased() != stagingDirectoryName else {
+            throw FilmEncoderError.unsupported("Video staging directory is reserved")
+        }
+        return url
+    }
+
     @objc public func beginSession(_ call: CAPPluginCall) {
         queue.async {
             do {
+                let staging = try self.prepareStagingDirectory()
                 guard let path = call.getString("outputPath"),
                       let width = call.getInt("width"), let height = call.getInt("height"),
                       let fps = call.getInt("fps"), let bitrate = call.getInt("videoBitrate") else {
                     throw FilmEncoderError.unsupported("Missing output path or video settings")
                 }
-                let outputURL = try LocalStoragePlugin.resolveSandboxFile(path)
                 let root = try LocalStoragePlugin.rootDirectory()
+                let outputURL = try Self.resolveExportFile(path, root: root)
                 let relativePath = outputURL.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
                 guard !self.reservedFiles.contains(outputURL) else {
                     throw FilmEncoderError.unsupported("Output path is in use")
                 }
                 var soundtrackURL: URL?
                 if let audioPath = call.getString("soundtrackPath"), !audioPath.isEmpty {
-                    let url = try LocalStoragePlugin.resolveSandboxFile(audioPath)
+                    let url = try Self.resolveExportFile(audioPath, root: root)
                     guard url != outputURL, !self.reservedFiles.contains(url),
                           try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
                         throw FilmEncoderError.unsupported("Invalid or busy soundtrack path")
                     }
                     soundtrackURL = url
                 }
-                let encoder = try FilmEncoder(outputURL: outputURL, width: width, height: height,
-                                              fps: fps, bitrate: bitrate, soundtrackURL: soundtrackURL)
+                let encoder = try FilmEncoder(outputURL: outputURL, stagingDirectory: staging, width: width,
+                                              height: height, fps: fps, bitrate: bitrate, soundtrackURL: soundtrackURL)
                 let id = UUID().uuidString
                 self.sessions[id] = Session(encoder: encoder, outputRelPath: relativePath, soundtrackURL: soundtrackURL)
                 self.reservedFiles.insert(outputURL)

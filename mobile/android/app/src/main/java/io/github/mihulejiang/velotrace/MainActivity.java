@@ -19,6 +19,7 @@ import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
     private static final URI APP_BASE = URI.create("http://127.0.0.1");
+    private static final String PENDING_APP_LINK = "velotrace_pending_app_link";
     private static final String INSTALL_LINK_LISTENER = """
         (() => {
             if (window.__veloTraceLinkListener) return true;
@@ -105,6 +106,13 @@ public class MainActivity extends BridgeActivity {
         }
         created = true;
         if (savedInstanceState == null) handleIntent(getIntent());
+        else pendingPath = normalizeRestoredAppPath(savedInstanceState.getString(PENDING_APP_LINK));
+    }
+
+    @Override
+    public void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (pendingPath != null) outState.putString(PENDING_APP_LINK, pendingPath);
     }
 
     @Override
@@ -166,6 +174,15 @@ public class MainActivity extends BridgeActivity {
                 new WebMessage(pendingPath, new WebMessagePort[] { channel[1] }), Uri.parse(bridge.getLocalUrl())
             );
         });
+    }
+
+    static String normalizeRestoredAppPath(String saved) {
+        if (saved == null) return null;
+        try {
+            return normalizeAppPath(saved);
+        } catch (IllegalArgumentException | CharacterCodingException invalidPath) {
+            return null;
+        }
     }
 
     static String appLinkPath(String link) {

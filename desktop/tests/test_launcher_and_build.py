@@ -3,6 +3,7 @@
 import hashlib
 import importlib.metadata
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -11,7 +12,7 @@ import subprocess
 import sys
 import threading
 import zipfile
-from contextlib import chdir
+from contextlib import chdir, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
@@ -130,6 +131,26 @@ class TestDesktop(TestCase):
             patch.object(importlib.metadata, "version", side_effect=["1.0", "1.1"]),
         ):
             self.assertNotEqual(launcher.migrations_fingerprint(), launcher.migrations_fingerprint())
+
+    def test_only_executable_migrations_block_startup_record(self):
+        """Ignore historical migration IDs with no registered handler."""
+        db = object()
+        database = SimpleNamespace(SessionLocal=lambda: nullcontext(db))
+        pending = [SimpleNamespace(id=1)]
+        crud = SimpleNamespace(get_migrations_not_executed=Mock(return_value=pending))
+        utils = SimpleNamespace(_SYNC_MIGRATIONS={16: object()})
+        modules = {
+            "core": SimpleNamespace(database=database),
+            "core.database": database,
+            "migrations": SimpleNamespace(crud=crud, utils=utils),
+            "migrations.crud": crud,
+            "migrations.utils": utils,
+        }
+        with patch.dict(sys.modules, modules):
+            self.assertTrue(launcher.data_migrations_complete())
+            crud.get_migrations_not_executed.assert_called_once_with(db)
+            pending.append(SimpleNamespace(id=16))
+            self.assertFalse(launcher.data_migrations_complete())
 
     def test_backup_when_migrations_change_even_at_same_version(self):
         """Back up a closed existing cluster once per change, including a legacy state upgrade."""
@@ -387,6 +408,7 @@ class TestStartup(TestCase):
         monkeypatch.setattr(launcher, "Postgres", Mock(return_value=self.pg))
         monkeypatch.setattr(launcher, "resolve_data_dir", lambda: tmp_path)
         monkeypatch.setattr(launcher, "app_version", lambda: "1.0.0")
+        monkeypatch.setattr(launcher, "data_migrations_complete", Mock(return_value=True))
         monkeypatch.setattr(launcher, "webbrowser", Mock())
         monkeypatch.setattr(launcher, "pick_port", lambda port: port)
         for name in (
@@ -440,6 +462,34 @@ class TestStartup(TestCase):
         self.pg.start.assert_not_called()
         self.pg.stop.assert_not_called()
 
+    def test_handover_precedes_creating_the_configured_data_directory(self):
+        """An unusable local data path must not prevent either kind of registry handover."""
+        invalid = self.root / "regular-file"
+        invalid.touch()
+        live = self.root / "primary"
+        url = "http://localhost:8181"
+        self.registry.read_instance.return_value = {"url": url, "data_dir": str(live), "pg_port": 54321}
+        with patch.object(launcher, "resolve_data_dir", return_value=invalid):
+            self.assertEqual(launcher.main(["--shell"]), 0)
+            self._hold_lock(self.instances / "velotrace.lock")
+            self.assertEqual(launcher.main(["--shell"]), 0)
+        self.assertEqual(
+            launcher.announce_ready.call_args_list,
+            [call(sys.stdout, url, live, pg_port=54321, pg_bin=launcher.pg_bin_dir())] * 2,
+        )
+        self._assert_cluster_untouched()
+
+    def test_crashed_registry_entry_is_removed_before_database_start(self):
+        """A reused HTTP port must never revive the previous launcher's metadata."""
+        self.instances.mkdir()
+        record = self.instances / "velotrace.json"
+        record.write_text('{"url":"http://127.0.0.1:8081","data_dir":"old","pg_port":54329}')
+        self.pg.stop_stale.side_effect = lambda: self.assertFalse(record.exists())
+        self.worker.start.side_effect = lambda: self.assertFalse(record.exists())
+        launcher.announce_ready.side_effect = lambda *_args, **_kwargs: self.stop.set()
+        self.assertEqual(launcher.main(["--shell"]), 0)
+        launcher.announce_ready.assert_called_once()
+
     def test_registry_lock_waits_for_primary_in_another_data_directory(self):
         """A second launcher waits for publication before touching its own directory lock."""
         self._hold_lock(self.instances / "velotrace.lock")
@@ -477,6 +527,49 @@ class TestStartup(TestCase):
         with patch.object(launcher, "LOCK_WAIT_TIMEOUT", 0.0), pytest.raises(RuntimeError, match=r"velotrace\.lock"):
             launcher.main([])
         self._assert_cluster_untouched()
+
+    def test_shell_reports_lock_timeouts_before_log_redirection(self):
+        """Identify the blocking lock on the shell's original stdout."""
+        for path in (self.instances / "velotrace.lock", self.root / "launcher.lock"):
+            stdout = io.StringIO()
+            with (
+                self._hold_lock(path),
+                patch.object(launcher, "LOCK_WAIT_TIMEOUT", 0.0),
+                patch.object(sys, "stdout", stdout),
+                pytest.raises(RuntimeError, match=path.name),
+            ):
+                launcher.main(["--shell"])
+            self.assertEqual(
+                json.loads(stdout.getvalue()), {"event": "error", "message": f"Timed out waiting for {path}"}
+            )
+            self.assertTrue(stdout.getvalue().endswith("\n"))
+        launcher.redirect_output.assert_not_called()
+        self._assert_cluster_untouched()
+
+    def test_shell_reports_one_redacted_startup_error(self):
+        """An error before registry setup is flushed as a single JSON line."""
+        stdout = Mock()
+        error = OSError("offline\n/path?ticket=abc&Token=def")
+        with (
+            patch.object(sys, "stdout", stdout),
+            patch.object(launcher, "resolve_data_dir", side_effect=error),
+            pytest.raises(OSError, match="offline"),
+        ):
+            launcher.main(["--shell"])
+        stdout.write.assert_called_once_with(
+            json.dumps({"event": "error", "message": "offline\n/path?ticket=[REDACTED]&Token=[REDACTED]"}) + "\n"
+        )
+        stdout.flush.assert_called_once_with()
+
+    def test_shell_does_not_announce_startup_errors_after_ready(self):
+        """An error stopping an already announced backend is a runtime failure."""
+        launcher.announce_ready.side_effect = lambda *_args, **_kwargs: self.stop.set()
+        self.pg.stop.side_effect = RuntimeError("shutdown failed")
+        stdout = io.StringIO()
+        with patch.object(sys, "stdout", stdout), pytest.raises(RuntimeError, match="shutdown failed"):
+            launcher.main(["--shell"])
+        launcher.announce_ready.assert_called_once()
+        self.assertNotIn('"event": "error"', stdout.getvalue())
 
     def test_locked_launcher_waits_for_matching_registry_entry(self):
         """Pass the primary's ready message to the shell without touching PostgreSQL."""
@@ -571,6 +664,37 @@ class TestStartup(TestCase):
         self.pg.stop.assert_called_once_with()
         self.registry.write_instance.assert_not_called()
         launcher.announce_ready.assert_not_called()
+
+    def test_pending_data_migrations_preserve_upgrade_protection(self):
+        """A running API can still have migrations awaiting a retry."""
+        launcher.data_migrations_complete.return_value = False
+        launcher.announce_ready.side_effect = lambda *_args, **_kwargs: self.stop.set()
+        self.assertEqual(launcher.main(["--shell"]), 0)
+        launcher.announce_ready.assert_called_once()
+        launcher.data_migrations_complete.assert_called_once_with()
+        launcher.record_started_version.assert_not_called()
+
+    def test_pending_data_migrations_during_interrupted_startup(self):
+        """Check migrations even when the worker finishes starting during shutdown."""
+        self.server.started = False
+        self.worker.start.side_effect = self.stop.set
+        self.worker.join.side_effect = lambda timeout: setattr(self.server, "started", True)
+        launcher.data_migrations_complete.return_value = False
+        self.assertEqual(launcher.main(["--shell"]), 0)
+        launcher.data_migrations_complete.assert_called_once_with()
+        launcher.record_started_version.assert_not_called()
+        launcher.announce_ready.assert_not_called()
+        self.pg.stop.assert_called_once_with()
+
+    def test_unreadable_migration_status_preserves_upgrade_protection(self):
+        """A failed status query leaves the snapshot protected without stopping the API."""
+        launcher.data_migrations_complete.side_effect = RuntimeError("status unavailable")
+        launcher.announce_ready.side_effect = lambda *_args, **_kwargs: self.stop.set()
+        with patch.object(launcher, "_log") as log:
+            self.assertEqual(launcher.main(["--shell"]), 0)
+        self.assertIn("status unavailable", str(log.call_args_list))
+        launcher.announce_ready.assert_called_once()
+        launcher.record_started_version.assert_not_called()
 
     def test_hung_worker_still_stops_database_and_reports_failure(self):
         """Report an error when the API worker survives either shutdown timeout."""
@@ -690,10 +814,11 @@ def test_electron_shell():
     script = r"""
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
+const { PassThrough } = require('node:stream')
 const { runInNewContext } = require('node:vm')
 const source = require('node:fs').readFileSync('main.js', 'utf8')
-const windows = [], opened = [], exits = [], delays = []
-const lines = new EventEmitter()
+const windows = [], opened = [], exits = [], delays = [], errors = []
+let child
 const app = Object.assign(new EventEmitter(), {
   setPath() {}, getPath: () => '.', getLocale: () => 'en', requestSingleInstanceLock: () => false,
   quit() {}, exit: code => exits.push(code),
@@ -718,16 +843,19 @@ const shell = {
   },
 }
 const modules = {
-  electron: { app, BrowserWindow, nativeTheme: {}, dialog: { showErrorBox() {} }, shell },
+  electron: { app, BrowserWindow, nativeTheme: {}, dialog: { showErrorBox: (_, error) => errors.push(error) }, shell },
   'node:fs': { readFileSync: () => JSON.stringify(peer) },
-  'node:child_process': { spawn: () => Object.assign(new EventEmitter(), {
-    exitCode: null, signalCode: null, stderr: { pipe() {} }, stdin: { end() {} },
-  }) },
-  'node:readline': { createInterface: () => lines },
+  'node:child_process': { spawn() {
+    child = Object.assign(new EventEmitter(), {
+      exitCode: null, signalCode: null, stderr: new PassThrough(), stdout: new PassThrough(), stdin: { end() {} },
+    })
+    return child
+  } },
 }
 const methods = '({startBackend, createWindow, createSplashWindow, parseLoopbackHttpUrl, appLinkFor, openVelocutPath})'
 const createShell = () => runInNewContext(source + '\n;' + methods, {
-  URL, process, __dirname: '.', require: name => modules[name] || require(name),
+  URL, process: {platform: process.platform, env: process.env, resourcesPath: '.', stderr: process.stderr},
+  __dirname: '.', require: name => modules[name] || require(name),
   setTimeout: (_, delay) => delays.push(delay),
 })
 async function test() {
@@ -736,8 +864,8 @@ async function test() {
   assert.equal(windows[0].options.webPreferences.preload, undefined)
   const csp = `http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"`
   assert.ok(decodeURIComponent(windows[0].url).includes(csp))
-  const ready = api.startBackend()
-  const announce = url => lines.emit('line', JSON.stringify({event:'ready', url}))
+  const send = message => child.stdout.write(JSON.stringify(message) + '\n')
+  const announce = url => send({event:'ready', url})
   const invalid = [null, 'http://localhost:9020@external.example:9020', 'http://user@localhost:9020',
     'http://127.0.0.1:9020@localhost:9020', 'https://localhost:9020', 'http://localhost',
     'http://127.0.0.1', 'http://localhost/path', 'http://localhost:080', 'http://localhost:0',
@@ -746,11 +874,15 @@ async function test() {
   assert.equal(api.parseLoopbackHttpUrl('http://localhost:80/home').pathname, '/home')
   for (const url of invalid) {
     assert.equal(api.parseLoopbackHttpUrl(url), null, String(url))
+    api.startBackend()
     announce(url)
     assert.equal(exits.pop(), 1, String(url))
   }
+  const ready = api.startBackend()
   announce('http://127.0.0.1:8080/onboarding?token=x')
   assert.equal((await ready).url, 'http://127.0.0.1:8080/onboarding?token=x')
+  send({event: 'error', message: 'too late'})
+  assert.deepEqual(exits, [])
   api.createWindow()
   const win = windows[1]
   assert.ok(win.options.webPreferences.preload.endsWith('preload.js'))
@@ -791,6 +923,32 @@ async function test() {
   createShell().startBackend()
   app.emit('before-quit', {preventDefault() {}})
   assert.deepEqual(delays.splice(0), [370_000])
+
+  app.isPackaged = true
+  errors.length = 0
+  createShell().startBackend()
+  child.stderr.write('unrelated stderr')
+  send({event: 'error', message: 'Timed out waiting for velotrace.lock ?ticket=abc&TOKEN=def'})
+  assert.match(errors[0], /velotrace\.lock \?ticket=\[REDACTED\]&TOKEN=\[REDACTED\]/)
+  child.emit('exit', 1)
+  child.emit('close', 1)
+  assert.deepEqual(exits.splice(0), [1])
+  assert.equal(errors.length, 1)
+  assert.doesNotMatch(errors.pop(), /unrelated stderr|abc|def\b/)
+
+  createShell().startBackend()
+  child.stderr.write('old text' + 'x'.repeat(10_000) + '?tick')
+  child.stderr.write('et=secret' + 'y'.repeat(5000))
+  child.emit('exit', 1)
+  child.stderr.write('sensitive&token=split')
+  child.stderr.write('value\nPermission denied: launcher.lock')
+  child.emit('close', 1)
+  assert.deepEqual(exits.splice(0), [1])
+  assert.equal(errors.length, 1)
+  assert.match(errors[0], /Permission denied: launcher\.lock/)
+  assert.match(errors[0], /ticket=\[REDACTED\]&token=\[REDACTED\]/)
+  assert.doesNotMatch(errors[0], /old text|secret|yyyy|sensitive|split|value/)
+  assert.ok(errors[0].length < 2400)
 }
 test().then(() => process.stdout.write('ok')).catch(error => {console.error(error); process.exitCode = 1})
 """

@@ -10,6 +10,7 @@ const isMac = process.platform === 'darwin'
 const isWin = process.platform === 'win32'
 const SHUTDOWN_TIMEOUT_MS = 60_000
 const STARTUP_SHUTDOWN_TIMEOUT_MS = 370_000
+const STARTUP_STDERR_LIMIT = 2048
 const SHUTDOWN_SIGKILL_GRACE_MS = 5_000
 const UPDATE_CHECK_TIMEOUT_MS = 10_000
 const VELOCUT_DEFAULT_PORT = 8765
@@ -92,9 +93,13 @@ function createSplashWindow() {
   splashWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
 }
 
+function redactSecrets(text) {
+  return text.replace(/([?&](?:ticket|token)=)[^&\s"'<>]+/gi, '$1[REDACTED]')
+}
+
 function fail(message) {
   closeSplash()
-  dialog.showErrorBox('VeloTrace', message)
+  dialog.showErrorBox('VeloTrace', redactSecrets(message))
   app.exit(1)
 }
 
@@ -103,15 +108,26 @@ function startBackend() {
   const { python, launcher } = launcherCommand()
   const winAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')
   const defaultLogs = path.join(isWin ? winAppData : app.getPath('appData'), 'VeloTrace', 'logs')
-  const startFailed = `VeloTrace could not start.\n\nSee launcher.log in the log folder (default: ${defaultLogs}).`
+  const logHint = `See launcher.log in the log folder (default: ${defaultLogs}).`
+  let startupError = null
+  let stderrTail = ''
+  function failStartup(detail) {
+    if (startupError !== null) return
+    startupError = redactSecrets(typeof detail === 'string' ? detail.trim() : '') || stderrTail.trim() || logHint
+    fail(`VeloTrace could not start.\n\n${startupError}`)
+  }
   return new Promise((resolve) => {
     backend = spawn(python, ['-I', '-B', launcher, '--shell'], {
       cwd: path.dirname(launcher),
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
-    if (app.isPackaged) backend.stderr.resume()
-    else backend.stderr.pipe(process.stderr)
+    backend.stderr.setEncoding('utf8')
+    backend.stderr.on('data', (chunk) => {
+      // Redact before truncating, including values split across successive chunks.
+      if (!ready) stderrTail = redactSecrets(stderrTail + chunk).slice(-STARTUP_STDERR_LIMIT)
+      else if (!app.isPackaged) process.stderr.write(chunk)
+    })
     readline.createInterface({ input: backend.stdout }).on('line', (line) => {
       let message
       try {
@@ -119,8 +135,11 @@ function startBackend() {
       } catch {
         return
       }
+      if (message && message.event === 'error' && !ready) return failStartup(message.message)
       if (message && message.event === 'ready' && !ready) {
-        if (!parseLoopbackHttpUrl(message.url)) return fail(startFailed)
+        if (!parseLoopbackHttpUrl(message.url)) return failStartup('Invalid launcher URL.')
+        if (!app.isPackaged && stderrTail) process.stderr.write(stderrTail)
+        stderrTail = ''
         ready = {
           url: message.url,
           data_dir: message.data_dir,
@@ -130,13 +149,11 @@ function startBackend() {
         resolve(ready)
       }
     })
-    backend.on('error', (error) => {
-      console.error(error)
-      fail(startFailed)
-    })
-    backend.on('exit', (code, signal) => {
+    backend.on('error', (error) => failStartup(error.message))
+    // The process can exit while its final JSON line or stderr bytes are still in the pipes.
+    backend.on('close', (code, signal) => {
       if (shuttingDown) return
-      if (!ready) fail(startFailed)
+      if (!ready) failStartup()
       // Exit 0 after ready: the launcher handed over to an already running backend, whose URL the window shows.
       else if (code !== 0) {
         console.error(`launcher exited with code ${code}, signal ${signal}`)

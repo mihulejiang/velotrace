@@ -39,10 +39,11 @@ final class FilmEncoder {
     private let audio: Soundtrack?
     private var nextFrameIndex = 0
 
-    /// Starts writing a film alongside `outputURL`, leaving the previous export available until publication.
+    /// Starts writing a film in staging, leaving the previous export available until publication.
     ///
     /// - Parameters:
     ///   - outputURL: Where the MP4 is written.
+    ///   - stagingDirectory: A private directory on the same filesystem as the output.
     ///   - width: Frame width in pixels; even, as H.264 needs.
     ///   - height: Frame height in pixels; even, as H.264 needs.
     ///   - fps: Whole frames per second.
@@ -50,7 +51,7 @@ final class FilmEncoder {
     ///   - soundtrackURL: A PCM audio file (WAV, CAF or AIFF), mono or stereo, or `nil` for a silent film.
     /// - Throws: `FilmEncoderError.unsupported` for a size, rate or soundtrack the encoders cannot take,
     ///   `FilmEncoderError.writerFailed` when the writer cannot start.
-    init(outputURL: URL, width: Int, height: Int, fps: Int, bitrate: Int, soundtrackURL: URL?) throws {
+    init(outputURL: URL, stagingDirectory: URL, width: Int, height: Int, fps: Int, bitrate: Int, soundtrackURL: URL?) throws {
         guard width > 0, height > 0, width % 2 == 0, height % 2 == 0,
               width <= Int(Int32.max) / height / 4 else {
             throw FilmEncoderError.unsupported("invalid RGBA frame size \(width)x\(height)")
@@ -68,7 +69,7 @@ final class FilmEncoder {
         let directory = outputURL.deletingLastPathComponent()
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         try Self.validateOutput(outputURL)
-        let temporaryURL = directory.appendingPathComponent(".\(outputURL.lastPathComponent).\(UUID().uuidString).part.mp4")
+        let temporaryURL = stagingDirectory.appendingPathComponent("\(UUID().uuidString).part.mp4")
         self.temporaryURL = temporaryURL
         var started = false
         defer {

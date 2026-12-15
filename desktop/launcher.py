@@ -2,7 +2,7 @@
 
 By default it opens the browser and runs until SIGINT / SIGTERM. With ``--shell`` (started by the Electron shell) it
 opens no browser, writes one JSON line ``{"event": "ready", "url": ..., "data_dir": ...}`` to stdout once the API
-serves, and stops when its stdin reaches EOF (or on SIGINT / SIGTERM).
+serves or an error line if startup fails, and stops when its stdin reaches EOF (or on SIGINT / SIGTERM).
 
 Source run (after a frontend build with ``VELOTRACE_DESKTOP=1``; PostgreSQL and libmagic come from
 ``desktop/vendor/`` or from ``VELOTRACE_PG_DIR`` / ``VELOTRACE_LIBMAGIC_DIR``)::
@@ -41,6 +41,7 @@ import threading
 import time
 import urllib.parse
 import webbrowser
+from collections.abc import Callable
 from contextlib import ExitStack, suppress
 from datetime import datetime
 from pathlib import Path
@@ -449,6 +450,17 @@ def _write_private_json(path: Path, data: dict[str, Any]) -> None:
         os.replace(tmp, path)
     finally:
         Path(tmp).unlink(missing_ok=True)
+
+
+def data_migrations_complete() -> bool:
+    """Return True only when no executable data migration remains pending."""
+    import core.database as core_database
+    import migrations.crud as migrations_crud
+    import migrations.utils as migrations_utils
+
+    with core_database.SessionLocal() as db:
+        pending = migrations_crud.get_migrations_not_executed(db)
+        return not any(item.id in migrations_utils._SYNC_MIGRATIONS for item in pending)
 
 
 def record_started_version(data_dir: Path, version: str, *, migrations_digest: str | None = None) -> None:
@@ -865,7 +877,12 @@ def _try_launcher_lock(fd: int) -> bool:
     return True
 
 
-def _handover(existing: dict[str, Any] | None, data_dir: Path, shell_stdout: Any, *, waiting: bool) -> bool:
+ShellReady = Callable[[str, Path, int | None, Path], None]
+
+
+def _handover(
+    existing: dict[str, Any] | None, data_dir: Path, shell_ready: ShellReady | None, *, waiting: bool
+) -> bool:
     """Restrict handover to the matching directory only when waiting for the data lock."""
     if not existing or not is_strict_loopback_http_url(existing.get("url")):
         return False
@@ -881,10 +898,10 @@ def _handover(existing: dict[str, Any] | None, data_dir: Path, shell_stdout: Any
         return False
     else:
         existing_dir = data_dir
-    if shell_stdout is not None:
+    if shell_ready is not None:
         port = existing.get("pg_port")
         pg_port = port if isinstance(port, int) and not isinstance(port, bool) and port > 0 else None
-        announce_ready(shell_stdout, existing["url"], existing_dir, pg_port=pg_port, pg_bin=pg_bin_dir())
+        shell_ready(existing["url"], existing_dir, pg_port, pg_bin_dir())
     else:
         webbrowser.open(existing["url"])
     return True
@@ -893,19 +910,37 @@ def _handover(existing: dict[str, Any] | None, data_dir: Path, shell_stdout: Any
 def main(argv: list[str] | None = None) -> int:
     """Hand over to a running instance or manage a private database and API until shutdown."""
     args = list(sys.argv[1:] if argv is None else argv)
-    shell = "--shell" in args
-    # Captured before redirect_output: the shell reads the ready line from stdout and closes stdin to stop us.
-    shell_stdin, shell_stdout = sys.stdin, sys.stdout
+    if "--shell" not in args:
+        return _run(None)
 
+    # Keep the original pipe even when startup redirects logging to a file.
+    shell_stdout = sys.stdout
+    ready_announced = False
+
+    def shell_ready(url: str, data_dir: Path, pg_port: int | None, pg_bin: Path) -> None:
+        nonlocal ready_announced
+        announce_ready(shell_stdout, url, data_dir, pg_port=pg_port, pg_bin=pg_bin)
+        ready_announced = True
+
+    try:
+        return _run(shell_ready)
+    except Exception as err:
+        if not ready_announced:
+            message = _URL_SECRET_RE.sub(r"\1[REDACTED]", str(err))
+            shell_stdout.write(json.dumps({"event": "error", "message": message}) + "\n")
+            shell_stdout.flush()
+        raise
+
+
+def _run(shell_ready: ShellReady | None) -> int:
     sys.path.insert(0, str(BACKEND_APP))
     import core.instance_registry as core_instance_registry  # reads no settings: env is not ready yet
 
     stop = threading.Event()
     install_signal_handlers(stop)
-    if shell:
-        stop_on_stdin_eof(shell_stdin, stop)
+    if shell_ready is not None:
+        stop_on_stdin_eof(sys.stdin, stop)
     data_dir = resolve_data_dir()
-    data_dir.mkdir(parents=True, exist_ok=True)
     reg_dir = core_instance_registry.registry_dir()
     reg_dir.mkdir(parents=True, exist_ok=True)
     with ExitStack() as cleanup:
@@ -922,16 +957,14 @@ def main(argv: list[str] | None = None) -> int:
                 existing = core_instance_registry.read_instance("velotrace")
                 # Only the shell needs the desktop fields added just after the core record is written.
                 if (
-                    shell
+                    shell_ready is not None
                     and lock_path == registry_lock
                     and existing
                     and "data_dir" not in existing
                     and "pg_port" not in existing
                 ):
                     existing = None
-                if stop.is_set() or _handover(
-                    existing, data_dir, shell_stdout if shell else None, waiting=lock_path == data_lock
-                ):
+                if stop.is_set() or _handover(existing, data_dir, shell_ready, waiting=lock_path == data_lock):
                     return 0
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -940,9 +973,14 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 return 0
 
-        existing = core_instance_registry.read_instance("velotrace")
-        if stop.is_set() or _handover(existing, data_dir, shell_stdout if shell else None, waiting=False):
-            return 0
+            if lock_path == registry_lock:
+                existing = core_instance_registry.read_instance("velotrace")
+                if stop.is_set() or _handover(existing, data_dir, shell_ready, waiting=False):
+                    return 0
+                # Reusing the old HTTP port would make a crashed launcher's record appear healthy again.
+                if existing is None:
+                    (reg_dir / "velotrace.json").unlink(missing_ok=True)
+                data_dir.mkdir(parents=True, exist_ok=True)
 
         log_dir = data_dir / "logs"
         redirect_output(log_dir)
@@ -1006,7 +1044,19 @@ def main(argv: list[str] | None = None) -> int:
         )
         worker = threading.Thread(target=server.run, name="velotrace-api", daemon=True)
         worker.start()
-        version_recorded = False
+        version_checked = False
+
+        def record_version_if_migrated() -> None:
+            # A migration may return normally after a partial failure and retry at the next startup.
+            try:
+                complete = data_migrations_complete()
+            except Exception as err:
+                _log(f"Could not verify data migrations ({err}). Keeping the pre-upgrade backup protected.")
+                return
+            if not complete:
+                _log("Data migrations remain pending. Keeping the pre-upgrade backup protected.")
+                return
+            record_started_version(data_dir, version, migrations_digest=migrations_digest)
 
         @cleanup.callback
         def stop_api() -> None:
@@ -1014,8 +1064,8 @@ def main(argv: list[str] | None = None) -> int:
             worker.join(timeout=WORKER_STOP_TIMEOUT if server.started else STARTUP_STOP_TIMEOUT)
             if worker.is_alive():
                 raise RuntimeError("VeloTrace API worker did not stop before database shutdown")
-            if server.started and not version_recorded:
-                record_started_version(data_dir, version, migrations_digest=migrations_digest)
+            if server.started and not version_checked:
+                record_version_if_migrated()
 
         while not server.started:
             if stop.is_set():
@@ -1027,8 +1077,8 @@ def main(argv: list[str] | None = None) -> int:
         if stop.is_set():
             return 0
 
-        record_started_version(data_dir, version, migrations_digest=migrations_digest)
-        version_recorded = True
+        record_version_if_migrated()
+        version_checked = True
         _log(f"VeloTrace {version} listening on {url} (data: {data_dir})")
         import modules.auth.onboarding.scheduled_jobs as onboarding_scheduled_jobs
 
@@ -1062,8 +1112,8 @@ def main(argv: list[str] | None = None) -> int:
         _write_private_json(reg_path, record)
         if stop.is_set():
             return 0
-        if shell:
-            announce_ready(shell_stdout, start_url, data_dir, pg_port=pg.port, pg_bin=pg.bin)
+        if shell_ready is not None:
+            shell_ready(start_url, data_dir, pg.port, pg.bin)
         else:
             webbrowser.open(start_url)
         while not stop.wait(0.5) and worker.is_alive():
