@@ -8,16 +8,23 @@ from unittest.mock import MagicMock, patch
 
 import jasil.testing as jasil_testing
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 import core.cryptography as core_cryptography
+import core.database as core_database
 import core.exceptions as core_exceptions
 import core.sync as core_sync
 import modules.activities.activity.models as activity_models
+import modules.activities.activity.scheduled_jobs as activity_jobs
+import modules.gears.gear.models as gear_models
+import modules.gears.gear.scheduled_jobs as gear_jobs
+import modules.gears.gear_components.models as component_models
+import modules.gears.gear_components.scheduled_jobs as component_jobs
 import modules.health.health_steps.models as steps_models
 import modules.health.health_weight.integration_service as health_weight_integration
 import modules.health.health_weight.models as weight_models
 import modules.health.models as health_models
+import modules.health.scheduled_jobs as health_jobs
 import modules.sync.schema as sync_schema
 import modules.sync.service as sync_service
 from tests._helpers.db import create_sqlite_session
@@ -163,6 +170,32 @@ def test_database_clock_drives_settling_and_cursor_expiry(db):
         pytest.raises(core_exceptions.SyncExpiredError),
     ):
         _sync(db, first.next_cursor, now=None)
+
+
+@pytest.mark.parametrize(
+    ("prune", "model", "fields"),
+    [
+        (activity_jobs.prune_activity_deletions, activity_models.ActivityDeletion, {}),
+        (gear_jobs.prune_gear_deletions, gear_models.GearDeletion, {}),
+        (component_jobs.prune_gear_component_deletions, component_models.GearComponentDeletion, {}),
+        (health_jobs.prune_record_deletions, health_models.HealthRecordDeletion, {"record_type": "health_weight"}),
+    ],
+)
+def test_scheduled_pruning_uses_the_database_clock_and_keeps_the_cutoff(db, prune, model, fields):
+    cutoff = NOW - core_sync.TOMBSTONE_RETENTION
+    keep_id = uuid.uuid4()
+    db.add(model(user_id=USER, record_id=uuid.uuid4(), deleted_at=cutoff - timedelta(microseconds=1), **fields))
+    db.add(model(user_id=USER, record_id=keep_id, deleted_at=cutoff, **fields))
+    db.commit()
+
+    with (
+        patch.object(core_database, "SessionLocal", return_value=db),
+        patch.object(core_sync, "current_database_time", return_value=NOW) as clock,
+    ):
+        prune()
+
+    clock.assert_called_once_with(db)
+    assert db.scalars(select(model.record_id)).all() == [keep_id]
 
 
 def test_an_empty_page_keeps_the_position_and_renews_the_cursor(db):

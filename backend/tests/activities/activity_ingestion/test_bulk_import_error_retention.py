@@ -1,6 +1,7 @@
 """Retention and erasure of the failed bulk-import files kept in the ``bulk_import_errors`` storage area."""
 
 import hashlib
+import json
 import time
 import uuid
 import zipfile
@@ -9,7 +10,7 @@ from unittest.mock import MagicMock, call, patch
 import jasil.providers as platform_providers
 import pytest
 from jasil.backends.storage_local import LocalStorage
-from tests._helpers.auth import MOCK_USER_ID
+from tests._helpers.auth import MOCK_USER_ID, OTHER_USER_ID
 from tests._helpers.db import create_sqlite_session_factory, ensure_user
 from tests.activities.activity_ingestion.test_bulk_import_archive import _job, _zip
 
@@ -43,7 +44,7 @@ def plain_storage(tmp_path) -> LocalStorage:
 
 def _expected_hashed_key(prefix, name, basename):
     digest = hashlib.sha256(name.encode("utf-8", errors="surrogatepass")).hexdigest()[:16]
-    return f"{prefix}{digest}-{basename}"
+    return f"{prefix}_hashed/{digest}-{basename}"
 
 
 def _stage_upload(tmp_path, factory, storage, files, *, filename="export.zip"):
@@ -69,6 +70,25 @@ def _stage_upload(tmp_path, factory, storage, files, *, filename="export.zip"):
 
 
 class TestFailedMemberRetention:
+    @pytest.mark.parametrize("filename", [None, "import.zip"], ids=["server-directory", "upload"])
+    def test_a_flat_digest_filename_cannot_overwrite_a_nested_member(self, filename, tmp_path, factory, plain_storage):
+        nested = "2025/bad.fit"
+        digest = hashlib.sha256(nested.encode()).hexdigest()[:16]
+        flat = f"{digest}-bad.fit"
+        files = {nested: b"nested", flat: b"flat"}
+        job_id = _stage_upload(tmp_path, factory, plain_storage, files, filename=filename)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        with patch.object(
+            bulk.activity_ingestion_pipeline_service,
+            "validate_prepare_and_store_file",
+            side_effect=core_exceptions.InvalidInputError("bad file"),
+        ):
+            assert bulk.run_bulk_import_job(job_id, plain_storage) is False
+
+        assert _job(factory, job_id).files_failed == 2
+        assert plain_storage.get(_AREA, prefix + flat) == files[flat]
+        assert plain_storage.get(_AREA, prefix + "_hashed/" + flat) == files[nested]
+
     @pytest.mark.parametrize(
         ("name", "basename"),
         [
@@ -134,7 +154,8 @@ class TestFailedMemberRetention:
         long_name = "山/" * 108 + "a" + "路" * 50 + "." + "骑" * 20
         key = bulk._failed_member_key(prefix, long_name)
         assert key == _expected_hashed_key(prefix, long_name, "a" + "路" * 39 + "." + "骑" * 10)
-        assert len(key.removeprefix(prefix).encode("utf-8")) < 175
+        assert all(len(segment.encode("utf-8")) < 175 for segment in key.split("/"))
+        assert len(key.encode("utf-8")) < 255
 
     @pytest.mark.parametrize(
         ("name", "basename"),
@@ -142,6 +163,8 @@ class TestFailedMemberRetention:
             ("", "member"),
             (".", "member"),
             ("..", "member"),
+            ("_hashed", "_hashed"),
+            ("_retention.json", "_retention.json"),
             (".hidden.fit", "hidden.fit"),
             ("dir\\..bad..", "bad"),
             ("a\tb\x7f\ufffe\uffff.fit", "a_b___.fit"),
@@ -162,25 +185,18 @@ class TestFailedMemberRetention:
         job_id = _stage_upload(tmp_path, factory, storage, files)
         prefix = f"{MOCK_USER_ID}/{job_id}/"
         prior = prefix + "prior.fit"
+        manifest = prefix + "_retention.json"
         storage.save(_AREA, prior, b"prior")
         storage.save(_AREA, f"{MOCK_USER_ID}/{uuid.uuid4()}/other.fit", b"unrelated")
         # Represent a nearly full job without allocating 100 MiB of test data.
-        real_stat = storage.stat
-
-        def stat(area, key):
-            if area == _AREA and key == prior:
-                return platform_providers.ObjectStat(size=_CAP - 6, modified_epoch=time.time())
-            return real_stat(area, key)
+        storage.save(_AREA, manifest, json.dumps({"files": {prior: _CAP - 6}}).encode())
 
         monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
         monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", batch_size)
         failures = [core_exceptions.InvalidInputError("bad file") for _ in range(5)]
-        with (
-            patch.object(storage, "stat", side_effect=stat),
-            patch.object(
-                bulk.activity_ingestion_pipeline_service, "validate_prepare_and_store_file", side_effect=[*failures, []]
-            ) as process,
-        ):
+        with patch.object(
+            bulk.activity_ingestion_pipeline_service, "validate_prepare_and_store_file", side_effect=[*failures, []]
+        ) as process:
             for offset in range(0, len(files), batch_size):
                 assert bulk.run_bulk_import_job(job_id, storage) is (offset + batch_size < len(files))
 
@@ -188,7 +204,9 @@ class TestFailedMemberRetention:
         assert (row.status, row.files_failed, row.files_done) == ("completed", 5, 1)
         assert process.call_count == len(files)
         assert process.call_args.args[1].endswith("good.fit")
-        assert storage.list_keys(_AREA, prefix) == [prefix + "bad0.fit", prefix + "bad2.fit", prior]
+        expected = {prior: _CAP - 6, prefix + "bad0.fit": 3, prefix + "bad2.fit": 3}
+        assert storage.list_keys(_AREA, prefix) == sorted([manifest, *expected])
+        assert json.loads(storage.get(_AREA, manifest)) == {"files": expected}
         assert "retention limit" in caplog.text
 
     def test_consumed_folder_keeps_all_failures_even_beyond_both_upload_limits(
@@ -223,6 +241,7 @@ class TestFailedMemberRetention:
         assert (row.filename, row.status, row.files_failed, row.staged_key) == (None, "completed", 3, None)
         listing.assert_not_called()
         prefix = f"{MOCK_USER_ID}/{job.id}/"
+        assert plain_storage.get(_AREA, prefix + "_retention.json") is None
         for name, data in files.items():
             assert not (folder / name).exists()
             key = prefix + "bad.fit" if name == "bad.fit" else _expected_hashed_key(prefix, name, "bad.fit")
@@ -255,20 +274,80 @@ class TestFailedMemberRetention:
             assert storage.get(_AREA, prefix + "a.fit") == files["a.fit"]
             assert bulk.run_bulk_import_job(job_id, storage) is False
 
-        assert storage.list_keys(_AREA, prefix) == [prefix + "a.fit", prefix + "b.fit"]
-        assert listing.call_args_list == [call(_AREA, prefix)] * 2
+        manifest = prefix + "_retention.json"
+        assert storage.list_keys(_AREA, prefix) == [manifest, prefix + "a.fit", prefix + "b.fit"]
+        assert json.loads(storage.get(_AREA, manifest)) == {"files": {prefix + "a.fit": 4, prefix + "b.fit": 6}}
+        listing.assert_not_called()
         stat.assert_not_called()
         assert _job(factory, job_id).files_failed == 3
 
+    def test_retry_records_a_file_saved_just_before_a_crash(self, tmp_path, factory, plain_storage, monkeypatch):
+        files = {"a.fit": b"aaaa", "b.fit": b"bb", "c.fit": b"c"}
+        job_id = _stage_upload(tmp_path, factory, plain_storage, files)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        manifest = prefix + "_retention.json"
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        monkeypatch.setattr(bulk, "MAX_FAILED_RETENTION_BYTES_PER_JOB", 6)
+        outage = platform_providers.StorageBackendUnavailableError("down")
+        with patch.object(
+            bulk.activity_ingestion_pipeline_service,
+            "validate_prepare_and_store_file",
+            side_effect=core_exceptions.InvalidInputError("bad file"),
+        ):
+            with (
+                patch.object(plain_storage, "save", side_effect=outage),
+                pytest.raises(platform_providers.StorageBackendUnavailableError),
+            ):
+                bulk.run_bulk_import_job(job_id, plain_storage)
+
+            row = _job(factory, job_id)
+            assert (row.status, row.cursor) == ("pending", None)
+            assert plain_storage.get(_AREA, prefix + "a.fit") == files["a.fit"]
+            assert plain_storage.get(_AREA, manifest) is None
+            with (
+                patch.object(plain_storage, "exists", wraps=plain_storage.exists) as exists,
+                patch.object(plain_storage, "stat", wraps=plain_storage.stat) as stat,
+                patch.object(plain_storage, "save_stream", wraps=plain_storage.save_stream) as write,
+            ):
+                assert bulk.run_bulk_import_job(job_id, plain_storage) is False
+
+        exists.assert_any_call(_AREA, prefix + "a.fit")
+        stat.assert_not_called()
+        assert [c.args[1] for c in write.call_args_list] == [prefix + "b.fit"]
+        assert json.loads(plain_storage.get(_AREA, manifest)) == {"files": {prefix + "a.fit": 4, prefix + "b.fit": 2}}
+        assert plain_storage.get(_AREA, prefix + "b.fit") == files["b.fit"]
+        assert plain_storage.get(_AREA, prefix + "c.fit") is None
+
+    def test_local_pass_keeps_its_budget_when_the_manifest_cannot_be_saved(self, tmp_path, plain_storage, monkeypatch):
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", False)
+        job_id = uuid.uuid4()
+        retention = bulk._FailedRetention()
+        member = core_file_uploads.ZipMember(name="bad.fit", size=3, stored_name="bad.fit")
+        outage = platform_providers.StorageBackendUnavailableError("down")
+        with (
+            zipfile.ZipFile(_zip(tmp_path, {"bad.fit": b"bad"})) as archive,
+            patch.object(plain_storage, "save", side_effect=outage),
+        ):
+            bulk._keep_failed_member(archive, member, MOCK_USER_ID, job_id, plain_storage, retention)
+
+        assert retention.remaining_bytes == _CAP - 3
+        assert plain_storage.get(_AREA, f"{MOCK_USER_ID}/{job_id}/bad.fit") == b"bad"
+
     @pytest.mark.parametrize(("retained", "member_size"), [(100, 1), (80, _CAP // 80)], ids=["file-cap", "byte-cap"])
-    def test_full_cap_needs_one_listing_and_no_stats_per_batch(
-        self, retained, member_size, tmp_path, factory, _publish_local_platform, monkeypatch
+    def test_full_cap_needs_one_manifest_read_and_no_area_scan_per_batch(
+        self, retained, member_size, tmp_path, factory, plain_storage, monkeypatch
     ):
-        storage = _publish_local_platform.storage
+        storage = plain_storage
+        unrelated = tmp_path / _AREA / str(OTHER_USER_ID) / str(uuid.uuid4())
+        unrelated.mkdir(parents=True)
+        for i in range(2000):
+            (unrelated / f"{i}.fit").touch()
+
         data = b"x" * member_size
         files = {f"{i:03}.fit": data if i < retained else b"x" for i in range(retained + 4)}
         job_id = _stage_upload(tmp_path, factory, storage, files)
         prefix = f"{MOCK_USER_ID}/{job_id}/"
+        manifest = prefix + "_retention.json"
         monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
         monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", retained + 2)
         with (
@@ -277,28 +356,60 @@ class TestFailedMemberRetention:
                 "validate_prepare_and_store_file",
                 side_effect=core_exceptions.InvalidInputError("bad file"),
             ),
+            patch.object(storage, "get", wraps=storage.get) as read,
             patch.object(storage, "list_keys", wraps=storage.list_keys) as listing,
+            patch.object(storage, "iter_objects", wraps=storage.iter_objects) as iteration,
             patch.object(storage, "stat", wraps=storage.stat) as stat,
         ):
             assert bulk.run_bulk_import_job(job_id, storage) is True
             assert bulk.run_bulk_import_job(job_id, storage) is False
 
-        assert storage.list_keys(_AREA, prefix) == [prefix + f"{i:03}.fit" for i in range(retained)]
-        assert listing.call_args_list == [call(_AREA, prefix)] * 2
+        assert read.call_args_list == [call(_AREA, manifest)] * 2
+        listing.assert_not_called()
+        iteration.assert_not_called()
         stat.assert_not_called()
+        expected = {prefix + f"{i:03}.fit": member_size for i in range(retained)}
+        assert json.loads(storage.get(_AREA, manifest)) == {"files": expected}
+        assert {prefix + p.name for p in (tmp_path / _AREA / prefix).iterdir()} == {manifest, *expected}
         assert _job(factory, job_id).files_failed == len(files)
 
     def test_an_understated_member_cannot_overrun_the_remaining_space(self, tmp_path):
         storage = MagicMock()
         job_id = uuid.uuid4()
-        storage.list_keys.return_value = [f"{MOCK_USER_ID}/{job_id}/prior.fit"]
-        storage.stat.return_value = platform_providers.ObjectStat(size=_CAP - 1, modified_epoch=time.time())
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        storage.get.return_value = json.dumps({"files": {prefix + "prior.fit": _CAP - 1}}).encode()
         member = core_file_uploads.ZipMember(name="bad.fit", size=1, stored_name="bad.fit")
         with zipfile.ZipFile(_zip(tmp_path, {"bad.fit": b"two"})) as archive:
             bulk._keep_failed_member(archive, member, MOCK_USER_ID, job_id, storage)
 
-        storage.stat.assert_called_once_with(_AREA, f"{MOCK_USER_ID}/{job_id}/prior.fit")
+        storage.get.assert_called_once_with(_AREA, prefix + "_retention.json")
+        storage.stat.assert_not_called()
         storage.save_stream.assert_not_called()
+
+    @pytest.mark.parametrize("files", [[], {"job/a.fit": -1}, {"job/a.fit": True}, {"job/a.fit": "1"}])
+    def test_invalid_manifest_sizes_cannot_reset_the_budget(self, files):
+        storage = MagicMock()
+        storage.get.return_value = json.dumps({"files": files}).encode()
+        retention = bulk._FailedRetention()
+
+        with pytest.raises(ValueError):
+            retention.initialize(storage, "job/")
+
+    def test_first_failure_saves_only_the_actual_file_size_in_the_manifest(self, tmp_path):
+        storage = MagicMock()
+        job_id = uuid.uuid4()
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        member = core_file_uploads.ZipMember(name="bad.fit", size=1, stored_name="bad.fit")
+        with zipfile.ZipFile(_zip(tmp_path, {"bad.fit": b"two"})) as archive:
+            bulk._keep_failed_member(archive, member, MOCK_USER_ID, job_id, storage)
+
+        storage.save_stream.assert_called_once()
+        storage.save.assert_called_once_with(
+            _AREA,
+            prefix + "_retention.json",
+            json.dumps({"files": {prefix + "bad.fit": 3}}, separators=(",", ":")).encode(),
+            content_type="application/json",
+        )
 
 
 class TestSweepStaleBulkImportErrors:

@@ -1,7 +1,5 @@
 """Scheduled work owned by the activity package."""
 
-from datetime import UTC, datetime
-
 import jasil.runtime as platform_runtime
 
 import core.database as core_database
@@ -19,7 +17,7 @@ def prune_activity_deletions() -> None:
     Scheduler-invoked, so it opens its own session; the scheduler's lock keeps it to one replica.
     """
     with core_database.SessionLocal() as db:
-        activity_service.prune_activity_deletions(datetime.now(UTC), db)
+        activity_service.prune_activity_deletions(db=db)
 
 
 def sweep_unreferenced_footprint_photos() -> None:

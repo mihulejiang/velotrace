@@ -440,6 +440,30 @@ class TestBatches:
 
         assert pipeline == ["a.fit"]
 
+    def test_a_verification_processing_error_leaves_the_archive_for_retry(self, tmp_path, factory, storage, pipeline):
+        job_id = self._accept(tmp_path, factory, storage, {"a.fit": b"x"})
+        staged_key = _job(factory, job_id).staged_key
+        error = core_exceptions.ProcessingError("temporary file unavailable")
+        with patch.object(bulk.core_config.settings, "JOBS_ENABLED", True):
+            with (
+                patch.object(core_file_uploads, "verify_zip_archive_sync", side_effect=error),
+                pytest.raises(core_exceptions.ProcessingError) as exc_info,
+            ):
+                bulk.run_bulk_import_job(job_id, storage)
+
+            assert exc_info.value is error
+            row = _job(factory, job_id)
+            assert (row.status, row.error_code, row.staged_key) == ("pending", None, staged_key)
+            assert storage.exists(
+                upload_entry_service.UPLOAD_STAGING_STORAGE_AREA,
+                upload_entry_service.upload_staging_storage_key(staged_key),
+            )
+            assert pipeline == []
+            assert bulk.run_bulk_import_job(job_id, storage) is False
+
+        assert _job(factory, job_id).status == "completed"
+        assert pipeline == ["a.fit"]
+
     def test_a_continuation_that_raises_leaves_the_cursor_for_the_retry(self, tmp_path, factory, storage):
         job_id = self._accept(tmp_path, factory, storage, {"a.fit": b"x"})
         with (

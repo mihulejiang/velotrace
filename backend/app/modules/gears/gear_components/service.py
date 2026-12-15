@@ -359,17 +359,18 @@ def delete_gear_component(user_id: uuid.UUID, gear_component_id: uuid.UUID, db: 
     )
 
 
-def prune_gear_component_deletions(now: datetime, db: Session) -> int:
+def prune_gear_component_deletions(db: Session, *, now: datetime | None = None) -> int:
     """Delete the gear component deletion records older than the retention period.
 
     Args:
-        now: The current time.
         db: Database session.
+        now: The current instant, defaulting to the database clock.
 
     Returns:
         How many records were removed.
     """
-    removed = gear_components_crud.prune_gear_component_deletions(now - core_sync.TOMBSTONE_RETENTION, db)
+    resolved_now = core_sync.current_database_time(db) if now is None else now
+    removed = gear_components_crud.prune_gear_component_deletions(resolved_now - core_sync.TOMBSTONE_RETENTION, db)
     db.commit()
     logger.info("Pruned gear component deletion records", extra=core_logger.context(count=removed))
     return removed

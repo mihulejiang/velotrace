@@ -402,17 +402,18 @@ def require_owned_gears(user_id: uuid.UUID, gear_ids: Iterable[uuid.UUID | None]
             raise core_exceptions.NotFoundError("Gear not found")
 
 
-def prune_gear_deletions(now: datetime, db: Session) -> int:
+def prune_gear_deletions(db: Session, *, now: datetime | None = None) -> int:
     """Delete the gear deletion records older than the retention period.
 
     Args:
-        now: The current time.
         db: Database session.
+        now: The current instant, defaulting to the database clock.
 
     Returns:
         How many records were removed.
     """
-    removed = gears_crud.prune_gear_deletions(now - core_sync.TOMBSTONE_RETENTION, db)
+    resolved_now = core_sync.current_database_time(db) if now is None else now
+    removed = gears_crud.prune_gear_deletions(resolved_now - core_sync.TOMBSTONE_RETENTION, db)
     db.commit()
     logger.info("Pruned gear deletion records", extra=core_logger.context(count=removed))
     return removed

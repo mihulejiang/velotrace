@@ -1011,17 +1011,18 @@ def owns_activity(activity_id: uuid.UUID, user_id: uuid.UUID, db: Session) -> bo
     return activity_crud.get_activity_by_id_from_user_id(activity_id, user_id, db) is not None
 
 
-def prune_activity_deletions(now: datetime, db: Session) -> int:
+def prune_activity_deletions(db: Session, *, now: datetime | None = None) -> int:
     """Remove the activity tombstones older than the retention, and commit.
 
     Args:
-        now: The current instant.
         db: Database session.
+        now: The current instant, defaulting to the database clock.
 
     Returns:
         How many tombstones were removed.
     """
-    removed = activity_crud.prune_activity_deletions(now - core_sync.TOMBSTONE_RETENTION, db)
+    resolved_now = core_sync.current_database_time(db) if now is None else now
+    removed = activity_crud.prune_activity_deletions(resolved_now - core_sync.TOMBSTONE_RETENTION, db)
     db.commit()
     if removed:
         logger.info("Pruned activity deletion tombstones", extra=core_logger.context(removed=removed))
