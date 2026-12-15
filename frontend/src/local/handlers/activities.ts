@@ -5,16 +5,18 @@
  */
 
 import type { ActivityType } from '@/features/activities/types'
+import type { Schemas } from '@/types'
 
 import {
   computeHrZoneBreakdown,
   downsampleSeries,
   EFFORT_PREVIEW_POINTS,
   PRODUCT_ACTIVITY_TYPES,
+  resolveMaxHeartRate,
   RUNNING_CADENCE_TYPES,
   toLocalDateString,
 } from '../compute/metrics'
-import { LOCAL_USER_ID } from '../db/database'
+import { type ActivityStreamsBundle, LOCAL_USER_ID } from '../db/database'
 import type { SqlRow, SqlStatement } from '../db/driver'
 import { parseFieldClocks, serializeFieldClocks, stampFieldClocks } from '../db/hlc'
 import { ActivityParseError, type ParsedActivityPayload } from '../parsers/activityParsers'
@@ -35,6 +37,7 @@ import {
   readJsonBody,
   resolveLocalMediaUrl,
   versionedJsonResponse,
+  withLocalWrite,
 } from './httpHelpers'
 import { buildPublicUserDto, getLocalProfileRow } from './profile'
 
@@ -132,6 +135,21 @@ interface ActivityMediaRow extends SqlRow {
   created_at: string
 }
 
+const PRIVACY_KEYS = [
+  'hide_start_time',
+  'hide_location',
+  'hide_map',
+  'hide_hr',
+  'hide_power',
+  'hide_cadence',
+  'hide_elevation',
+  'hide_speed',
+  'hide_pace',
+  'hide_laps',
+  'hide_workout_sets_steps',
+  'hide_gear',
+] as const satisfies readonly (keyof Schemas['ActivityRead'])[]
+
 function parsePrivacyFlags(json: string | null): Record<string, boolean> {
   if (!json) return {}
   try {
@@ -162,9 +180,11 @@ async function listMediaDtosForActivity(
 export async function buildActivityDto(
   ctx: LocalEngineContext,
   row: ActivityRow,
-  includePrivate: boolean,
+  audience: 'owner' | 'public' | 'list',
 ): Promise<Record<string, unknown>> {
   const privacy = parsePrivacyFlags(row.privacy_json)
+  const isPublic = audience === 'public'
+  const mask: Record<string, boolean> = isPublic ? privacy : {}
   const media = await listMediaDtosForActivity(ctx, row.id)
   const base: Record<string, unknown> = {
     id: row.id,
@@ -175,89 +195,130 @@ export async function buildActivityDto(
     activity_type: row.activity_type,
     visibility: row.visibility,
     is_hidden: Boolean(row.is_hidden),
-    gear_id: row.gear_id,
-    start_time: row.start_time,
-    end_time: row.end_time,
-    timezone: row.timezone,
-    city: row.city,
-    town: row.town,
-    country: row.country,
+    gear_id: mask.hide_gear ? null : row.gear_id,
+    start_time: mask.hide_start_time ? null : row.start_time,
+    end_time: mask.hide_start_time ? null : row.end_time,
+    timezone: mask.hide_location ? null : row.timezone,
+    city: mask.hide_location ? null : row.city,
+    town: mask.hide_location ? null : row.town,
+    country: mask.hide_location ? null : row.country,
     distance: row.distance,
     total_elapsed_time: row.total_elapsed_time,
     total_timer_time: row.total_timer_time,
-    elevation_gain: row.elevation_gain,
-    elevation_loss: row.elevation_loss,
-    pace: row.pace,
-    average_speed: row.average_speed,
-    max_speed: row.max_speed,
-    average_hr: row.average_hr,
-    max_hr: row.max_hr,
-    average_power: row.average_power,
-    max_power: row.max_power,
-    normalized_power: row.normalized_power,
-    average_cad: row.average_cad,
-    max_cad: row.max_cad,
+    elevation_gain: mask.hide_elevation ? null : row.elevation_gain,
+    elevation_loss: mask.hide_elevation ? null : row.elevation_loss,
+    pace: mask.hide_pace ? null : row.pace,
+    average_speed: mask.hide_speed ? null : row.average_speed,
+    max_speed: mask.hide_speed ? null : row.max_speed,
+    average_hr: mask.hide_hr ? null : row.average_hr,
+    max_hr: mask.hide_hr ? null : row.max_hr,
+    average_power: mask.hide_power ? null : row.average_power,
+    max_power: mask.hide_power ? null : row.max_power,
+    normalized_power: mask.hide_power ? null : row.normalized_power,
+    average_cad: mask.hide_cadence ? null : row.average_cad,
+    max_cad: mask.hide_cadence ? null : row.max_cad,
     calories: row.calories,
-    total_cycles: row.total_cycles,
+    total_cycles: mask.hide_cadence ? null : row.total_cycles,
     workout_feeling: row.workout_feeling,
     workout_rpe: row.workout_rpe,
-    strava_activity_id: row.strava_activity_id,
-    garminconnect_activity_id: row.garminconnect_activity_id,
+    strava_activity_id:
+      isPublic || row.strava_activity_id === null ? null : Number(row.strava_activity_id),
+    strava_gear_id: null,
+    garminconnect_activity_id: isPublic ? null : row.garminconnect_activity_id,
     garminconnect_gear_id: null,
     tracker_manufacturer: row.tracker_manufacturer,
     tracker_model: row.tracker_model,
     map_thumbnail_url: null,
     media,
-    created_at: row.created_at,
-    hide_start_time: Boolean(privacy.hide_start_time ?? false),
-    hide_location: Boolean(privacy.hide_location ?? false),
-    hide_map: Boolean(privacy.hide_map ?? false),
-    hide_hr: Boolean(privacy.hide_hr ?? false),
-    hide_power: Boolean(privacy.hide_power ?? false),
-    hide_cadence: Boolean(privacy.hide_cadence ?? false),
-    hide_elevation: Boolean(privacy.hide_elevation ?? false),
-    hide_speed: Boolean(privacy.hide_speed ?? false),
-    hide_pace: Boolean(privacy.hide_pace ?? false),
-    hide_laps: Boolean(privacy.hide_laps ?? false),
-    hide_workout_sets_steps: Boolean(privacy.hide_workout_sets_steps ?? false),
-    hide_gear: Boolean(privacy.hide_gear ?? false),
+    created_at: mask.hide_start_time ? null : row.created_at,
+    updated_at: mask.hide_start_time ? null : row.updated_at,
+    ...Object.fromEntries(PRIVACY_KEYS.map((key) => [key, Boolean(privacy[key])])),
   }
-  if (includePrivate) {
+  if (audience === 'owner') {
     base.private_notes = row.private_notes
     base.import_info = null
   }
   return base
 }
 
-function mapLapDto(row: ActivityLapRow): Record<string, unknown> {
+function mapLapDto(row: ActivityLapRow, mask: Record<string, boolean>): Record<string, unknown> {
   return {
     id: row.id,
     activity_id: row.activity_id,
-    start_time: row.start_time,
-    start_position_lat: row.start_position_lat,
-    start_position_long: row.start_position_long,
-    end_position_lat: row.end_position_lat,
-    end_position_long: row.end_position_long,
+    start_time: mask.hide_start_time ? null : row.start_time,
+    start_position_lat: mask.hide_map ? null : row.start_position_lat,
+    start_position_long: mask.hide_map ? null : row.start_position_long,
+    end_position_lat: mask.hide_map ? null : row.end_position_lat,
+    end_position_long: mask.hide_map ? null : row.end_position_long,
     total_elapsed_time: row.total_elapsed_time,
     total_timer_time: row.total_timer_time,
     total_distance: row.total_distance,
     total_calories: row.total_calories,
-    total_cycles: row.total_cycles,
-    avg_heart_rate: row.avg_heart_rate,
-    max_heart_rate: row.max_heart_rate,
-    avg_cadence: row.avg_cadence,
-    max_cadence: row.max_cadence,
-    avg_power: row.avg_power,
-    max_power: row.max_power,
-    normalized_power: row.normalized_power,
-    total_ascent: row.total_ascent,
-    total_descent: row.total_descent,
-    enhanced_avg_pace: row.enhanced_avg_pace,
-    enhanced_avg_speed: row.enhanced_avg_speed,
-    enhanced_max_pace: row.enhanced_max_pace,
-    enhanced_max_speed: row.enhanced_max_speed,
+    total_cycles: mask.hide_cadence ? null : row.total_cycles,
+    avg_heart_rate: mask.hide_hr ? null : row.avg_heart_rate,
+    max_heart_rate: mask.hide_hr ? null : row.max_heart_rate,
+    avg_cadence: mask.hide_cadence ? null : row.avg_cadence,
+    max_cadence: mask.hide_cadence ? null : row.max_cadence,
+    avg_power: mask.hide_power ? null : row.avg_power,
+    max_power: mask.hide_power ? null : row.max_power,
+    normalized_power: mask.hide_power ? null : row.normalized_power,
+    total_ascent: mask.hide_elevation ? null : row.total_ascent,
+    total_descent: mask.hide_elevation ? null : row.total_descent,
+    enhanced_avg_pace: mask.hide_pace ? null : row.enhanced_avg_pace,
+    enhanced_avg_speed: mask.hide_speed ? null : row.enhanced_avg_speed,
+    enhanced_max_pace: mask.hide_pace ? null : row.enhanced_max_pace,
+    enhanced_max_speed: mask.hide_speed ? null : row.enhanced_max_speed,
     intensity: row.intensity,
   }
+}
+
+const STREAMS: Array<
+  [keyof ActivityStreamsBundle, Schemas['ActivityStreamType'], (typeof PRIVACY_KEYS)[number] | null]
+> = [
+  ['lat_lon', 'map', 'hide_map'],
+  ['elevation', 'elevation', 'hide_elevation'],
+  ['heart_rate', 'heart_rate', 'hide_hr'],
+  ['power', 'power', 'hide_power'],
+  ['cadence', 'cadence', 'hide_cadence'],
+  ['speed', 'speed', 'hide_speed'],
+  ['pace', 'pace', 'hide_pace'],
+  ['temperature', 'temperature', null],
+]
+
+async function activityStreams(
+  ctx: LocalEngineContext,
+  row: ActivityRow,
+  mask: Record<string, boolean>,
+  requestedType?: string,
+) {
+  const visible = STREAMS.filter(
+    ([, type, flag]) => (!requestedType || requestedType === type) && (!flag || !mask[flag]),
+  )
+  if (!visible.length) return []
+  const bundle = await ctx.db.readActivityStreams(row.id)
+  if (!bundle) return []
+  const items = []
+  for (const [key, streamType] of visible) {
+    const waypoints = bundle[key]
+    if (!waypoints?.length) continue
+    let zones = null
+    if (key === 'heart_rate' && bundle.heart_rate) {
+      const profile = await getLocalProfileRow(ctx)
+      const maxHr = resolveMaxHeartRate(profile.max_hr, profile.birthdate, profile.timezone)
+      const hr = computeHrZoneBreakdown(bundle.heart_rate, maxHr, row.total_timer_time)
+      if (hr) zones = { hr }
+    }
+    items.push({
+      id: row.id + ':' + streamType,
+      activity_id: row.id,
+      stream_type: streamType,
+      stream_waypoints: mask.hide_start_time
+        ? waypoints.map(({ time: _time, ...sample }) => sample)
+        : waypoints,
+      zone_percentages: zones,
+    })
+  }
+  return items
 }
 
 function defaultGearForActivityType(
@@ -277,6 +338,12 @@ function defaultGearForActivityType(
       virtual_run: 'virtual_run_gear_id',
       walk: 'walk_gear_id',
       hike: 'hike_gear_id',
+      open_water_swimming: 'ows_gear_id',
+      tennis: 'tennis_gear_id',
+      alpine_ski: 'alpine_ski_gear_id',
+      nordic_ski: 'nordic_ski_gear_id',
+      snowboard: 'snowboard_gear_id',
+      windsurf: 'windsurf_gear_id',
     }
     const key = keyMap[activityType]
     return key ? (dg[key] ?? null) : null
@@ -291,6 +358,8 @@ export interface IngestFileResult {
 }
 
 export interface IngestActivityOptions {
+  transferBytes?: boolean
+  stravaActivityId?: string | null
   nameOverride?: string | null
   descriptionOverride?: string | null
   activityTypeOverride?: ActivityType | null
@@ -323,72 +392,82 @@ export async function ingestActivityFileBytes(
   filename: string,
   options?: IngestActivityOptions,
 ): Promise<IngestFileResult> {
-  const profile = await getLocalProfileRow(ctx)
-  const parsed = await parseActivityFileInWorker(rawBytes, filename, {
-    defaultTimezone: profile.timezone || 'UTC',
+  return withLocalWrite(ctx, async () => {
+    const profile = await getLocalProfileRow(ctx)
+    const parsed = await parseActivityFileInWorker(rawBytes, filename, {
+      defaultTimezone: profile.timezone || 'UTC',
+      transferBytes: options?.transferBytes,
+    })
+
+    const storedRaw = await ctx.db.writeRawFile(parsed.decompressedBytes, parsed.fileExt)
+    const privacyObj = (() => {
+      try {
+        return JSON.parse(profile.privacy_json) as Record<string, unknown>
+      } catch {
+        return {}
+      }
+    })()
+    const defaultVisibility =
+      typeof privacyObj.default_activity_visibility === 'string'
+        ? privacyObj.default_activity_visibility
+        : 'private'
+
+    const privacy = Object.fromEntries(
+      PRIVACY_KEYS.map((key) => [key, Boolean(privacyObj[key.replace('hide_', 'hide_activity_')])]),
+    )
+
+    const activityIds: string[] = []
+    const duplicateIds: string[] = []
+
+    for (const payload of parsed.payloads) {
+      if (options?.shouldImport && !options.shouldImport(payload, parsed.payloads.length)) {
+        continue
+      }
+
+      const existing = await ctx.db.queryOne<{ id: string }>(
+        'SELECT id FROM activities WHERE dedup_key = ?',
+        [payload.dedupKey],
+      )
+      if (existing) {
+        duplicateIds.push(existing.id)
+        continue
+      }
+
+      const resolvedType = resolveActivityTypeWithOverride(
+        payload.activity.activity_type,
+        options?.activityTypeOverride,
+      )
+      const enrichedPayload: ParsedActivityPayload = {
+        ...payload,
+        activity: {
+          ...payload.activity,
+          name: options?.nameOverride?.trim() ? options.nameOverride.trim() : payload.activity.name,
+          description: options?.descriptionOverride?.trim()
+            ? options.descriptionOverride.trim()
+            : payload.activity.description,
+          activity_type: resolvedType,
+        },
+      }
+      const gearId =
+        options?.gearIdOverride ??
+        defaultGearForActivityType(profile.default_gear_json, resolvedType)
+
+      const activityId = await persistParsedActivity(
+        ctx,
+        enrichedPayload,
+        storedRaw.hash,
+        parsed.fileExt,
+        filename,
+        defaultVisibility,
+        gearId,
+        privacy,
+        options?.stravaActivityId ?? null,
+      )
+      activityIds.push(activityId)
+    }
+
+    return { activityIds, duplicateIds }
   })
-
-  const storedRaw = await ctx.db.writeRawFile(parsed.decompressedBytes, parsed.fileExt)
-  const privacyObj = (() => {
-    try {
-      return JSON.parse(profile.privacy_json) as Record<string, unknown>
-    } catch {
-      return {}
-    }
-  })()
-  const defaultVisibility =
-    typeof privacyObj.default_activity_visibility === 'string'
-      ? privacyObj.default_activity_visibility
-      : 'private'
-
-  const activityIds: string[] = []
-  const duplicateIds: string[] = []
-
-  for (const payload of parsed.payloads) {
-    if (options?.shouldImport && !options.shouldImport(payload, parsed.payloads.length)) {
-      continue
-    }
-
-    const existing = await ctx.db.queryOne<{ id: string }>(
-      'SELECT id FROM activities WHERE dedup_key = ?',
-      [payload.dedupKey],
-    )
-    if (existing) {
-      duplicateIds.push(existing.id)
-      continue
-    }
-
-    const resolvedType = resolveActivityTypeWithOverride(
-      payload.activity.activity_type,
-      options?.activityTypeOverride,
-    )
-    const enrichedPayload: ParsedActivityPayload = {
-      ...payload,
-      activity: {
-        ...payload.activity,
-        name: options?.nameOverride?.trim() ? options.nameOverride.trim() : payload.activity.name,
-        description: options?.descriptionOverride?.trim()
-          ? options.descriptionOverride.trim()
-          : payload.activity.description,
-        activity_type: resolvedType,
-      },
-    }
-    const gearId =
-      options?.gearIdOverride ?? defaultGearForActivityType(profile.default_gear_json, resolvedType)
-
-    const activityId = await persistParsedActivity(
-      ctx,
-      enrichedPayload,
-      storedRaw.hash,
-      parsed.fileExt,
-      filename,
-      defaultVisibility,
-      gearId,
-    )
-    activityIds.push(activityId)
-  }
-
-  return { activityIds, duplicateIds }
 }
 
 function detectImageFormat(
@@ -473,38 +552,40 @@ export async function attachLocalActivityMediaBytes(
   const detected = detectImageFormat(bytes, filename)
   if (!detected) return false
 
-  const stored = await ctx.db.writeMediaFile(bytes, detected.ext)
-  const existing = await ctx.db.queryOne<{ id: string }>(
-    'SELECT id FROM activity_media WHERE activity_id = ? AND content_hash = ?',
-    [activityId, stored.hash],
-  )
-  if (existing) return false
+  return withLocalWrite(ctx, async () => {
+    const stored = await ctx.db.writeMediaFile(bytes, detected.ext)
+    const existing = await ctx.db.queryOne<{ id: string }>(
+      'SELECT id FROM activity_media WHERE activity_id = ? AND content_hash = ?',
+      [activityId, stored.hash],
+    )
+    if (existing) return false
 
-  const mediaId = ctx.db.newId()
-  const seq = await ctx.db.nextSyncSeq()
-  const nowIso = new Date().toISOString()
-  await ctx.db.execute(
-    `INSERT INTO activity_media (
+    const mediaId = ctx.db.newId()
+    const seq = await ctx.db.nextSyncSeq()
+    const nowIso = new Date().toISOString()
+    await ctx.db.execute(
+      `INSERT INTO activity_media (
       id, activity_id, content_hash, mime_type, file_path,
       taken_at, lat, lon, width, height, created_at, updated_at, sync_seq
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      mediaId,
-      activityId,
-      stored.hash,
-      detected.mimeType,
-      stored.path,
-      null,
-      null,
-      null,
-      null,
-      null,
-      nowIso,
-      nowIso,
-      seq,
-    ],
-  )
-  return true
+      [
+        mediaId,
+        activityId,
+        stored.hash,
+        detected.mimeType,
+        stored.path,
+        null,
+        null,
+        null,
+        null,
+        null,
+        nowIso,
+        nowIso,
+        seq,
+      ],
+    )
+    return true
+  })
 }
 
 async function persistParsedActivity(
@@ -515,6 +596,8 @@ async function persistParsedActivity(
   rawFileName: string,
   visibility: string,
   defaultGearId: string | null,
+  privacy: Record<string, boolean>,
+  stravaActivityId: string | null,
 ): Promise<string> {
   const activityId = ctx.db.newId()
   const streamMeta = await ctx.db.writeActivityStreams(activityId, payload.streams)
@@ -524,7 +607,16 @@ async function persistParsedActivity(
 
   const clocks = stampFieldClocks(
     {},
-    ['name', 'description', 'activity_type', 'visibility', 'is_hidden', 'gear_id'],
+    [
+      'name',
+      'description',
+      'activity_type',
+      'visibility',
+      'is_hidden',
+      'gear_id',
+      ...PRIVACY_KEYS,
+      ...(stravaActivityId ? ['strava_activity_id'] : []),
+    ],
     stamp,
   )
 
@@ -592,9 +684,9 @@ async function persistParsedActivity(
         a.workout_rpe,
         a.tracker_manufacturer,
         a.tracker_model,
+        stravaActivityId,
         null,
-        null,
-        '{}',
+        JSON.stringify(privacy),
         rawFileHash,
         rawFileExt,
         rawFileName,
@@ -800,10 +892,11 @@ export async function handleActivityRoutes(
     const status = search.get('status')
     const numRecords = parseIntParam(search, 'num_records', 50)
     const items = Array.from(ctx.jobs.values())
+      .reverse()
       .filter((j) => (!kind || j.kind === kind) && (!status || j.status === status))
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .slice(0, Math.max(1, numRecords))
-    return jsonResponse({ items, next_cursor: null })
+    return jsonResponse({ items, num_records: items.length, next_cursor: null })
   }
 
   // Activity upload (local ingestion)
@@ -823,7 +916,9 @@ export async function handleActivityRoutes(
     const jobId = ctx.db.newId()
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
-      const { activityIds, duplicateIds } = await ingestActivityFileBytes(ctx, bytes, file.name)
+      const { activityIds, duplicateIds } = await ingestActivityFileBytes(ctx, bytes, file.name, {
+        transferBytes: true,
+      })
       const finishedIso = new Date().toISOString()
       const job: LocalJobRecord = {
         id: jobId,
@@ -894,7 +989,7 @@ export async function handleActivityRoutes(
       startIdx + numRecords < cyclingRows.length ? (slice[slice.length - 1]?.id ?? null) : null
 
     const profile = await getLocalProfileRow(ctx)
-    const items = await Promise.all(slice.map((row) => buildActivityDto(ctx, row, false)))
+    const items = await Promise.all(slice.map((row) => buildActivityDto(ctx, row, 'list')))
     return jsonResponse({
       items,
       next_cursor: nextCursor,
@@ -905,7 +1000,8 @@ export async function handleActivityRoutes(
   // Recorded activity types map
   if (method === 'GET' && path === '/activities/types') {
     const rows = await ctx.db.query<{ activity_type: string }>(
-      'SELECT activity_type FROM activities',
+      'SELECT activity_type FROM activities WHERE is_hidden = ?',
+      [0],
     )
     const map: Record<string, string> = {}
     for (const row of rows) {
@@ -934,7 +1030,7 @@ export async function handleActivityRoutes(
     const pageNumber = parseIntParam(search, 'page_number', 1)
     const numRecords = parseIntParam(search, 'num_records', 25)
     const page = buildPage(filtered, pageNumber, numRecords)
-    const items = await Promise.all(page.items.map((row) => buildActivityDto(ctx, row, false)))
+    const items = await Promise.all(page.items.map((row) => buildActivityDto(ctx, row, 'list')))
     return jsonResponse({ ...page, items })
   }
 
@@ -993,76 +1089,69 @@ export async function handleActivityRoutes(
     return jsonResponse(job, 202)
   }
 
-  // Per-activity sub-routes
-  const detailMatch = /^(?:\/public)?\/activities\/([^/]+)\/detail$/.exec(path)
-  if (method === 'GET' && detailMatch) {
-    const id = decodeURIComponent(detailMatch[1]!)
+  // Resolve the parent once, before reading media, laps or samples.
+  const readMatch =
+    /^(\/public)?\/activities\/([^/]+)(?:\/(detail|laps|sets|workout-steps|streams(?:\/([^/]+))?))?$/.exec(
+      path,
+    )
+  if (method === 'GET' && readMatch) {
+    const isPublic = Boolean(readMatch[1])
+    const id = decodeURIComponent(readMatch[2]!)
+    const child = readMatch[3]
+    const streamType = readMatch[4]
+    const paged = child && child !== 'detail' && !streamType
+    const pageNumber = parseIntParam(search, 'page_number', 1)
+    const numRecords = parseIntParam(search, 'num_records', 200)
     const row = await ctx.db.queryOne<ActivityRow>('SELECT * FROM activities WHERE id = ?', [id])
-    if (!row) return problemResponse(404, 'not-found', 'Activity not found')
+    if (!row || (isPublic && (row.visibility !== 'public' || row.is_hidden !== 0))) {
+      if (paged) return jsonResponse(buildPage([], pageNumber, numRecords))
+      return problemResponse(
+        404,
+        'not-found',
+        streamType ? 'Activity stream not found' : 'Activity not found',
+      )
+    }
 
-    const [profile, lapRows] = await Promise.all([
-      getLocalProfileRow(ctx),
-      ctx.db.query<ActivityLapRow>(
-        'SELECT * FROM activity_laps WHERE activity_id = ? ORDER BY lap_index ASC',
-        [id],
-      ),
-    ])
+    const audience = isPublic ? 'public' : 'owner'
+    if (!child)
+      return versionedJsonResponse(await buildActivityDto(ctx, row, audience), row.version)
+    const mask: Record<string, boolean> = isPublic ? parsePrivacyFlags(row.privacy_json) : {}
+    if (child === 'streams' || streamType) {
+      const items = await activityStreams(ctx, row, mask, streamType)
+      if (streamType)
+        return items.length
+          ? jsonResponse(items[0])
+          : problemResponse(404, 'not-found', 'Activity stream not found')
+      return jsonResponse(buildPage(items, pageNumber, numRecords))
+    }
+    // Local activities have no stored workout sets or steps.
+    if (child === 'sets' || child === 'workout-steps') {
+      return jsonResponse(buildPage([], pageNumber, numRecords))
+    }
+    const laps = mask.hide_laps
+      ? []
+      : await ctx.db.query<ActivityLapRow>(
+          'SELECT * FROM activity_laps WHERE activity_id = ? ORDER BY lap_index ASC',
+          [id],
+        )
+    const lapPage = buildPage(
+      laps,
+      child === 'detail' ? 1 : pageNumber,
+      child === 'detail' ? 200 : numRecords,
+    )
+    const lapDtos = { ...lapPage, items: lapPage.items.map((lap) => mapLapDto(lap, mask)) }
+    if (child === 'laps') return jsonResponse(lapDtos)
+    const profile = await getLocalProfileRow(ctx)
     return versionedJsonResponse(
       {
-        activity: await buildActivityDto(ctx, row, true),
+        activity: await buildActivityDto(ctx, row, audience),
         owner: await buildPublicUserDto(ctx, profile),
-        laps: buildPage(lapRows.map(mapLapDto), 1, 200),
+        laps: lapDtos,
         sets: buildPage([], 1, 200),
         workout_steps: buildPage([], 1, 200),
       },
       row.version,
     )
-  }
-
-  const streamsMatch = /^(?:\/public)?\/activities\/([^/]+)\/streams$/.exec(path)
-  if (method === 'GET' && streamsMatch) {
-    const id = decodeURIComponent(streamsMatch[1]!)
-    const row = await ctx.db.queryOne<ActivityRow>('SELECT * FROM activities WHERE id = ?', [id])
-    if (!row) return problemResponse(404, 'not-found', 'Activity not found')
-
-    const bundle = await ctx.db.readActivityStreams(id)
-    const profile = await getLocalProfileRow(ctx)
-    const items: Array<Record<string, unknown>> = []
-    if (bundle) {
-      const mapping: Array<[keyof typeof bundle, string]> = [
-        ['lat_lon', 'map'],
-        ['elevation', 'elevation'],
-        ['heart_rate', 'heart_rate'],
-        ['power', 'power'],
-        ['cadence', 'cadence'],
-        ['speed', 'speed'],
-        ['pace', 'pace'],
-        ['temperature', 'temperature'],
-      ]
-      for (const [key, streamType] of mapping) {
-        const wps = bundle[key]
-        if (!wps || wps.length === 0) continue
-        const zonePercentages =
-          streamType === 'heart_rate' && profile.max_hr
-            ? (() => {
-                const hr = computeHrZoneBreakdown(
-                  wps as Array<{ hr?: number | null }>,
-                  profile.max_hr,
-                  row.total_timer_time,
-                )
-                return hr ? { hr } : null
-              })()
-            : null
-        items.push({
-          id: `${id}:${streamType}`,
-          activity_id: id,
-          stream_type: streamType,
-          stream_waypoints: wps,
-          zone_percentages: zonePercentages,
-        })
-      }
-    }
-    return jsonResponse(buildPage(items, 1, 200))
   }
 
   // Power and heart-rate outline for an owner's card without a route to draw.
@@ -1079,21 +1168,6 @@ export async function handleActivityRoutes(
       power: downsampleSeries(readings(bundle?.power, 'power'), EFFORT_PREVIEW_POINTS),
       heart_rate: downsampleSeries(readings(bundle?.heart_rate, 'hr'), EFFORT_PREVIEW_POINTS),
     })
-  }
-
-  const lapsMatch = /^(?:\/public)?\/activities\/([^/]+)\/laps$/.exec(path)
-  if (method === 'GET' && lapsMatch) {
-    const id = decodeURIComponent(lapsMatch[1]!)
-    const lapRows = await ctx.db.query<ActivityLapRow>(
-      'SELECT * FROM activity_laps WHERE activity_id = ? ORDER BY lap_index ASC',
-      [id],
-    )
-    return jsonResponse(buildPage(lapRows.map(mapLapDto), 1, 200))
-  }
-
-  const setsOrStepsMatch = /^(?:\/public)?\/activities\/([^/]+)\/(?:sets|workout-steps)$/.exec(path)
-  if (method === 'GET' && setsOrStepsMatch) {
-    return jsonResponse(buildPage([], 1, 200))
   }
 
   const powerCurveMatch = /^\/activities\/([^/]+)\/power-curve$/.exec(path)
@@ -1224,16 +1298,12 @@ export async function handleActivityRoutes(
     return new Response(null, { status: 204 })
   }
 
-  // Single activity read / edit / delete
+  // Single activity edit / delete
   const singleMatch = /^\/activities\/([^/]+)$/.exec(path)
   if (singleMatch) {
     const id = decodeURIComponent(singleMatch[1]!)
     const row = await ctx.db.queryOne<ActivityRow>('SELECT * FROM activities WHERE id = ?', [id])
     if (!row) return problemResponse(404, 'not-found', 'Activity not found')
-
-    if (method === 'GET') {
-      return versionedJsonResponse(await buildActivityDto(ctx, row, true), row.version)
-    }
 
     if (method === 'PATCH') {
       const stale = checkIfMatch(request.headers, row.version)
@@ -1242,21 +1312,7 @@ export async function handleActivityRoutes(
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
       const editedFields: string[] = []
       const privacy = parsePrivacyFlags(row.privacy_json)
-      const privacyKeys = [
-        'hide_start_time',
-        'hide_location',
-        'hide_map',
-        'hide_hr',
-        'hide_power',
-        'hide_cadence',
-        'hide_elevation',
-        'hide_speed',
-        'hide_pace',
-        'hide_laps',
-        'hide_workout_sets_steps',
-        'hide_gear',
-      ]
-      for (const pk of privacyKeys) {
+      for (const pk of PRIVACY_KEYS) {
         if (pk in body && typeof body[pk] === 'boolean') {
           privacy[pk] = body[pk]
           editedFields.push(pk)
@@ -1316,7 +1372,7 @@ export async function handleActivityRoutes(
       const updated = (await ctx.db.queryOne<ActivityRow>('SELECT * FROM activities WHERE id = ?', [
         id,
       ]))!
-      return versionedJsonResponse(await buildActivityDto(ctx, updated, true), updated.version)
+      return versionedJsonResponse(await buildActivityDto(ctx, updated, 'owner'), updated.version)
     }
 
     if (method === 'DELETE') {

@@ -399,6 +399,7 @@
       "opacity": "Community opacity",
       "hint": "Use an authorized 256 px source or its 2× version. Omit secrets. The provider sees the area in view. The URL stays on this page.",
       "invalid": "Enter an HTTPS URL or local path with all three XYZ placeholders.",
+      "blockedByCsp": "This page’s Content Security Policy blocks the tile host. Ask the administrator to add its origin to CSP_ADDITIONAL_CONNECT_SRC.",
       "loading": "Loading heatmap tiles…",
       "empty": "No heatmap tiles here. Move the map or check the URL.",
       "error": "Heatmap tiles failed."

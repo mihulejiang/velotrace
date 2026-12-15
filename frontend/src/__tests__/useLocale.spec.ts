@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { defineComponent, h, ref } from 'vue'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
-import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { QueryClient, QueryObserver, VueQueryPlugin } from '@tanstack/vue-query'
 
 import type { ProfileDetails } from '@/features/profile/types'
 
 import { useLocale } from '@/composables/useLocale'
+import { localizeDemoBody } from '@/demo/install'
+import { queryKeys } from '@/services/queryKeys'
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import { fetchProfile, updateProfile } from '@/features/profile/services/profile'
 import { loadLocaleMessages, setI18nLocale } from '@/i18n'
@@ -39,7 +41,7 @@ vi.mock('@/features/profile/services/profile', async (importOriginal) => ({
 
 let wrapper: ReturnType<typeof mount> | undefined
 
-function mountLocale(): ReturnType<typeof useLocale> {
+function mountLocale(queryClient = new QueryClient()): ReturnType<typeof useLocale> {
   let locale: ReturnType<typeof useLocale> | undefined
   const TestComponent = defineComponent({
     setup() {
@@ -48,7 +50,7 @@ function mountLocale(): ReturnType<typeof useLocale> {
     },
   })
   wrapper = mount(TestComponent, {
-    global: { plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]] },
+    global: { plugins: [i18n, [VueQueryPlugin, { queryClient }]] },
   })
   return locale!
 }
@@ -92,6 +94,52 @@ describe('useLocale setLocale', () => {
     expect(setI18nLocale).toHaveBeenCalledWith('zh-Hans')
     expect(fetchProfile).not.toHaveBeenCalled()
     expect(updateProfile).not.toHaveBeenCalled()
+  })
+
+  it('refreshes mounted demo responses after switching language and invalidates inactive data', async () => {
+    vi.stubEnv('VITE_DEMO', 'true')
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    const { setLocale } = mountLocale(client)
+    let language = 'en'
+    const switchLanguage = (next: string) => {
+      language = next
+    }
+    vi.mocked(setI18nLocale)
+      .mockImplementationOnce(switchLanguage)
+      .mockImplementationOnce(switchLanguage)
+    const recorded = JSON.stringify({
+      name: '骑手',
+      city: '北京',
+      ride: '雁栖湖环湖',
+      gear: '通勤车',
+    })
+    const key = queryKeys.currentUser()
+    const observer = new QueryObserver(client, {
+      queryKey: key,
+      queryFn: async () => localizeDemoBody(recorded, language),
+    })
+    const unsubscribe = observer.subscribe(() => {})
+    try {
+      await flushPromises()
+      const english = JSON.stringify({
+        name: 'Rider',
+        city: 'Beijing',
+        ride: 'Yanqi Lake Loop',
+        gear: 'Commuter Bike',
+      })
+      expect(client.getQueryData(key)).toBe(english)
+      client.setQueryData(queryKeys.gears.all(), 'Commuter Bike')
+      await setLocale('zh-Hans')
+      expect(client.getQueryData(key)).toBe(recorded)
+      expect(client.getQueryState(queryKeys.gears.all())?.isInvalidated).toBe(true)
+      await setLocale('en')
+      expect(client.getQueryData(key)).toBe(english)
+      expect(toastError).not.toHaveBeenCalled()
+    } finally {
+      unsubscribe()
+      client.clear()
+      vi.mocked(setI18nLocale).mockReset()
+    }
   })
 
   it('leaves the current language intact and reports a failed message download', async () => {

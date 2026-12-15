@@ -1276,6 +1276,7 @@
         "queued": "正在等待导出开始…",
         "running": "正在准备您的导出…",
         "succeeded": "您的导出文件已可下载，将保留两小时。",
+        "localReady": "您的导出文件已可下载。",
         "failed": "导出未完成：{reason}"
       },
       "exportFailure": {

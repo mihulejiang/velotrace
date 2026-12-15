@@ -1,0 +1,413 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { gpsCoordinates, isValidGpsPoint, resolveMaxHeartRate } from '@/local/compute/metrics'
+import { LocalDatabase, LOCAL_USER_ID } from '@/local/db/database'
+import { MemoryLocalSqlDriver } from '@/local/db/driver'
+import { buildLocalRequest } from '@/local/handlers/httpHelpers'
+import { LocalApiEngine } from '@/local/router'
+import type { Schemas } from '@/types'
+
+import { NodeSqliteDriver } from './nodeSqliteDriver'
+
+describe('local GPS and max heart rate calculations', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('excludes invalid fixes from the GPS file including legacy streams with Null Island', () => {
+    const samples = [
+      { lat: 0, lon: 0 },
+      { lat: 0.0000009, lon: -0.0000009 },
+      { lat: -90, lon: 180 },
+      { lat: 90, lon: -180 },
+      { lat: 0, lon: 0.000001 },
+      { lat: Infinity, lon: 45 },
+      { lat: 5, lon: NaN },
+      { lat: -91, lon: 100 },
+      { lat: 62, lon: 181 },
+    ]
+    expect(gpsCoordinates(samples)).toEqual([
+      [180, -90],
+      [-180, 90],
+      [0.000001, 0],
+    ])
+    expect(isValidGpsPoint(null, 90)).toBe(false)
+    expect(isValidGpsPoint(55, null)).toBe(false)
+  })
+
+  it('prefers a stored maximum, otherwise counts birthdays in the profile timezone', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-05-31T20:00:00Z'))
+    expect(resolveMaxHeartRate(182, '1986-06-01', 'UTC')).toBe(182)
+    expect(resolveMaxHeartRate(null, null, 'UTC')).toBeNull()
+    expect(resolveMaxHeartRate(null, '1986-06-01', 'UTC')).toBe(181)
+    expect(resolveMaxHeartRate(null, '1986-06-01', 'UTC+05:30')).toBe(180)
+    expect(resolveMaxHeartRate(null, '1986-06-01', 'Asia/Shanghai')).toBe(180)
+    expect(resolveMaxHeartRate(0, '1986-06-01', 'America/Los_Angeles')).toBe(181)
+  })
+})
+
+const photosPath = '/activities/heatmap/photos'
+const trainingPath = '/activities/summaries/training-load'
+const png = [
+  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 2, 128, 0, 0, 1, 224,
+]
+const webp = [82, 73, 70, 70, 22, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56]
+
+describe('local analytics endpoints', () => {
+  let driver: NodeSqliteDriver
+  let db: LocalDatabase
+  let engine: LocalApiEngine
+
+  beforeEach(async () => {
+    driver = new NodeSqliteDriver()
+    db = new LocalDatabase(driver)
+    await db.init()
+    engine = new LocalApiEngine(db)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    driver.cleanup()
+  })
+
+  function request(path: string, init?: RequestInit) {
+    return engine.handleRequest(buildLocalRequest('http://local.velotrace/api/v1' + path, init))
+  }
+
+  async function ride(
+    id: string,
+    start = '2026-06-01T18:00:00Z',
+    end = '2026-06-01T19:00:00Z',
+    { hidden = false, timezone = 'UTC+05:30', type = 'ride' } = {},
+  ) {
+    await db.execute(
+      `INSERT INTO activities (
+        id, user_id, name, activity_type, visibility, is_hidden, start_time, end_time, timezone,
+        local_date, privacy_json, created_at, updated_at, field_clocks_json, has_gps,
+        distance, elevation_gain, total_timer_time, average_hr
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        LOCAL_USER_ID,
+        id,
+        type,
+        'private',
+        hidden ? 1 : 0,
+        start,
+        end,
+        timezone,
+        start.slice(0, 10),
+        '{}',
+        start,
+        start,
+        '{}',
+        1,
+        125,
+        20,
+        3600,
+        162,
+      ],
+    )
+  }
+
+  async function uploadPhoto(bytes: number[], meta: object = {}, name = 'shot.jpg') {
+    const form = new FormData()
+    form.append('files', new File([new Uint8Array(bytes)], name))
+    form.append(
+      'metadata',
+      JSON.stringify([
+        { latitude: 31, longitude: 121, taken_local: '2026-06-02T00:00:00', ...meta },
+      ]),
+    )
+    const response = await request(photosPath, { method: 'POST', body: form })
+    expect(response.status).toBe(201)
+    return response.json() as Promise<Schemas['FootprintPhotoImportResult']>
+  }
+
+  it('reads only the compact GPS files in bounded batches with a narrow metadata projection', async () => {
+    const bundle = {
+      lat_lon: [
+        { time: '2026-06-01T18:00:00Z', lon: 121, lat: 31 },
+        { time: '2026-06-01T18:00:01Z', lon: 122, lat: 32 },
+      ],
+      power: [{ time: '2026-06-01T18:00:00Z', power: 195 }],
+    }
+    for (let i = 0; i < 27; i++) {
+      const id = 'ride-' + i
+      const start = new Date(Date.UTC(2026, 5, 1, 18, i)).toISOString()
+      await ride(id, start)
+      await db.writeActivityStreams(id, bundle)
+    }
+    await ride('hidden', undefined, undefined, { hidden: true })
+    await ride('run', undefined, undefined, { type: 'run' })
+    const query = vi.spyOn(db, 'query')
+    const full = vi.spyOn(db, 'readActivityStreams')
+    const read = driver.readFile.bind(driver)
+    let active = 0
+    let peak = 0
+    const files = vi.spyOn(driver, 'readFile').mockImplementation(async (path) => {
+      peak = Math.max(peak, ++active)
+      const bytes = await read(path)
+      active--
+      return bytes
+    })
+    const response = await request('/activities/heatmap?limit=26&start_date=2026-06-01&sport=bike')
+    expect(response.status).toBe(200)
+    const body: Schemas['HeatmapResponse'] = await response.json()
+    expect(body).toMatchObject({
+      truncated: true,
+      total_activities: 26,
+      total_points: 52,
+      total_distance: 3250,
+      total_elevation_gain: 520,
+      total_duration: 93600,
+    })
+    expect(body.tracks?.[0]).toMatchObject({
+      id: 'ride-26',
+      average_hr: 162,
+      points: [
+        [121, 31],
+        [122, 32],
+      ],
+    })
+    expect(body.tracks?.[body.tracks.length - 1]?.id).toBe('ride-1')
+    expect(full).not.toHaveBeenCalled()
+    expect(files).toHaveBeenCalledTimes(26)
+    expect(files.mock.calls.every(([path]) => path.endsWith('.gps.json.gz'))).toBe(true)
+    expect(peak).toBeLessThanOrEqual(25)
+    const metadata = query.mock.calls.find(([sql]) => sql.includes('FROM activities'))?.[0]
+    expect(metadata).toBeDefined()
+    expect(metadata).not.toMatch(
+      /\*|route_preview_json|privacy_json|field_clocks_json|description|private_notes/,
+    )
+  })
+
+  it('includes only visible overlapping rides even on the day after a midnight crossing', async () => {
+    await ride('midnight')
+    await ride('hidden', '2026-06-02T01:00:00Z', '2026-06-02T02:00:00Z', { hidden: true })
+    await ride('other', '2026-06-02T01:00:00Z', '2026-06-02T02:00:00Z', { type: 'run' })
+    await ride('after', '2026-06-02T22:00:00Z', '2026-06-02T23:00:00Z')
+    await ride('before', '2026-06-01T15:00:00Z', '2026-06-01T16:00:00Z')
+    const windowsPath = photosPath + '/ride-windows'
+    const response = await request(windowsPath + '?start_date=2026-06-02&end_date=2026-06-02')
+    expect(await response.json()).toEqual({
+      windows: [
+        {
+          start_time: '2026-06-01T18:00:00Z',
+          end_time: '2026-06-01T19:00:00Z',
+          start_local: '2026-06-01T23:30:00',
+          end_local: '2026-06-02T00:30:00',
+        },
+      ],
+    })
+    const all: Schemas['RideWindowList'] = await (await request(windowsPath)).json()
+    expect(all.windows).toHaveLength(3)
+  })
+
+  it('matches exact instants to the latest visible ride and resolves wall times in the ride zone', async () => {
+    await ride('first')
+    await ride('later', '2026-06-01T18:30:00Z', '2026-06-01T18:45:00Z', {
+      timezone: 'Asia/Shanghai',
+    })
+    await ride('hidden', '2026-06-01T18:31:00Z', undefined, { hidden: true })
+    await ride('run', '2026-06-01T18:32:00Z', undefined, { type: 'run' })
+    await uploadPhoto(png, { taken_local: '2026-06-01T14:45:00', offset: '-0400' })
+    await uploadPhoto([1], { taken_local: '2026-06-02T02:30:00' })
+    await uploadPhoto([2], { taken_local: '2026-06-02T00:30:00' })
+    await uploadPhoto([3], { taken_local: '2026-06-02T00:00:00', offset: '+03:00' })
+    const result: Schemas['FootprintPhotoList'] = await (await request(photosPath)).json()
+    expect(result.photos).toMatchObject([
+      { activity_id: 'later', taken_at: '2026-06-01T18:30:00.000Z' },
+      { activity_id: 'first', taken_at: '2026-06-01T19:00:00.000Z' },
+      { activity_id: null, taken_at: '2026-06-01T21:00:00.000Z' },
+      {
+        activity_id: 'later',
+        activity_name: 'later',
+        taken_at: '2026-06-01T18:45:00.000Z',
+        width: 640,
+        height: 480,
+      },
+    ])
+  })
+
+  it('uses the correct UTC offset after a DST change and preserves capture milliseconds', async () => {
+    await ride('spring', '2026-03-08T09:00:00.100Z', '2026-03-08T11:00:00.400Z', {
+      timezone: 'America/Los_Angeles',
+    })
+    await uploadPhoto([1], { taken_local: '2026-03-08T03:15:00.125' })
+    await uploadPhoto([2], { taken_local: '2026-03-08T02:15:00' })
+    expect(
+      await db.query(
+        'SELECT activity_id, taken_at FROM footprint_photos ORDER BY taken_local DESC',
+      ),
+    ).toEqual([
+      { activity_id: 'spring', taken_at: '2026-03-08T10:15:00.125Z' },
+      { activity_id: null, taken_at: null },
+    ])
+  })
+
+  it('keeps one media file for concurrent uploads sharing a source hash', async () => {
+    await ride('ride')
+    const write = vi.spyOn(db, 'writeMediaFile')
+    const source = { source_hash: 'a'.repeat(64) }
+    const result = await Promise.all([uploadPhoto([1], source), uploadPhoto([2], source)])
+    expect(result).toMatchObject([
+      { imported: 1, duplicates: 0 },
+      { imported: 0, duplicates: 1 },
+    ])
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks source hashes before writing and removes only unreferenced files on a content match', async () => {
+    await ride('first')
+    const write = vi.spyOn(db, 'writeMediaFile')
+    const source = { source_hash: 'a'.repeat(64) }
+    expect(await uploadPhoto(png, source, 'a.png')).toEqual({
+      imported: 1,
+      duplicates: 0,
+      failed: [],
+    })
+    expect(await uploadPhoto([1], source)).toEqual({ imported: 0, duplicates: 1, failed: [] })
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(await uploadPhoto(png, { source_hash: 'b'.repeat(64) }, 'copy.jpg')).toEqual({
+      imported: 0,
+      duplicates: 1,
+      failed: [],
+    })
+    expect(await uploadPhoto(png, {}, 'copy.png')).toEqual({
+      imported: 0,
+      duplicates: 1,
+      failed: [],
+    })
+    const rows = await db.query<{ file_path: string }>('SELECT file_path FROM footprint_photos')
+    expect(rows).toHaveLength(1)
+    const path = rows[0]!.file_path
+    expect(await driver.existsFile(path)).toBe(true)
+    expect(await driver.existsFile(path.replace('.png', '.jpg'))).toBe(false)
+  })
+
+  it.each([
+    ['png', png],
+    ['jpeg', [255, 216, 255, 224, 0, 4, 1, 2, 255, 192, 0, 11, 8, 1, 224, 2, 128, 1, 1, 17, 0]],
+    ['progressive jpeg', [255, 216, 255, 194, 0, 11, 8, 1, 224, 2, 128, 1, 1, 17, 0]],
+    ['gif', [71, 73, 70, 56, 57, 97, 128, 2, 224, 1]],
+    ['WebP VP8X', [...webp, 88, 10, 0, 0, 0, 0, 0, 0, 0, 127, 2, 0, 223, 1, 0]],
+    ['WebP VP8L', [...webp, 76, 5, 0, 0, 0, 47, 127, 194, 119, 0]],
+    ['WebP VP8', [...webp, 32, 10, 0, 0, 0, 0, 0, 0, 157, 1, 42, 128, 2, 224, 1]],
+  ] as const)('reads %s dimensions directly from the uploaded bytes', async (_name, bytes) => {
+    await ride('ride')
+    expect((await uploadPhoto([...bytes])).imported).toBe(1)
+    expect(await db.queryOne('SELECT width, height FROM footprint_photos')).toEqual({
+      width: 640,
+      height: 480,
+    })
+  })
+
+  it('accepts unrecognized and truncated headers with unknown dimensions', async () => {
+    await ride('ride')
+    await uploadPhoto([1, 2, 3])
+    await uploadPhoto([255, 216, 255, 192, 0, 23, 8])
+    await uploadPhoto(png.slice(0, 20))
+    await uploadPhoto([...webp, 88])
+    const rows = await db.query('SELECT width, height FROM footprint_photos')
+    expect(rows).toEqual(Array(4).fill({ width: null, height: null }))
+  })
+
+  it('uses the profile-local 220 − age fallback for both HR load and the reported maximum', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-06-01T20:00:00Z'))
+    await db.execute('UPDATE user_profile SET birthdate = ?, timezone = ?', [
+      '1986-06-02',
+      'UTC+05:30',
+    ])
+    await ride('threshold')
+    const response = await request(trainingPath + '?start_date=2026-06-01&end_date=2026-06-01')
+    expect(await response.json()).toMatchObject({
+      max_heart_rate_bpm: 180,
+      rides_without_load: 0,
+      rides: [{ activity_id: 'threshold', load: 100, source: 'heart_rate' }],
+      days: [{ date: '2026-06-01', load: 100 }],
+    })
+  })
+
+  it('reads only training columns and the warmup window on the browser preview driver', async () => {
+    db = new LocalDatabase(new MemoryLocalSqlDriver())
+    await db.init()
+    engine = new LocalApiEngine(db)
+    await db.execute('UPDATE user_profile SET max_hr = ?', [180])
+    await ride('warmup', '2026-05-31T02:00:00Z', '2026-05-31T03:00:00Z')
+    await ride('target')
+    await ride('hidden', undefined, undefined, { hidden: true })
+    await ride('other', undefined, undefined, { type: 'run' })
+    await ride('after', '2026-06-02T02:00:00Z', '2026-06-02T03:00:00Z')
+    const query = vi.spyOn(db, 'query')
+    const response = await request(trainingPath + '?start_date=2026-06-01&end_date=2026-06-01')
+    expect(await response.json()).toMatchObject({
+      days: [{ date: '2026-06-01', load: 100, form: -11.9 }],
+      rides: [{ activity_id: 'target' }],
+    })
+    const scan = query.mock.calls.find(([sql]) => sql.includes('FROM activities'))
+    expect(scan?.[0]).not.toMatch(/\*|route_preview_json|privacy_json|description|private_notes/)
+    expect(scan?.[1]).toEqual([0, '2025-09-22', '2026-06-01'])
+  })
+
+  it.each([
+    'start_date=2026-02-29&end_date=2026-03-01',
+    'start_date=2026-01-01&end_date=2026-02-30',
+    'start_date=2026-1-01&end_date=2026-01-02',
+    'start_date=2026-01-01&end_date=not-a-date',
+    'start_date=',
+    'end_date=',
+    'start_date=0000-01-01',
+    'start_date=2026-01-01T00:00:00Z',
+    'end_date=2026-13-01',
+  ])('rejects invalid training windows before scanning rides or sleep rows: %s', async (search) => {
+    const query = vi.spyOn(db, 'query')
+    const response = await request(trainingPath + '?' + search)
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({
+      type: 'urn:velotrace:error:validation-failed',
+      detail: 'Invalid date',
+    })
+    expect(query.mock.calls.some(([sql]) => /FROM (activities|health_sleep)/.test(sql))).toBe(false)
+  })
+
+  it.each([
+    ['2026-05-03', '2026-05-02', 'start_date must not be after end_date'],
+    ['2024-01-01', '2026-01-02', 'The window may span at most 732 days'],
+    ['2021-01-01', '2026-01-01', 'The window may span at most 732 days'],
+  ])(
+    'rejects an invalid span from %s to %s before reading rides or sleep',
+    async (start, end, detail) => {
+      const query = vi.spyOn(db, 'query')
+      const response = await request(trainingPath + '?start_date=' + start + '&end_date=' + end)
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({
+        type: 'urn:velotrace:error:invalid-input',
+        detail,
+      })
+      expect(query.mock.calls.some(([sql]) => /FROM (activities|health_sleep)/.test(sql))).toBe(
+        false,
+      )
+    },
+  )
+
+  it.each(['0001-01-01', '1899-12-31', '2024-02-29', '9999-12-31'])(
+    'accepts a real calendar day %s',
+    async (date) => {
+      const response = await request(trainingPath + '?start_date=' + date + '&end_date=' + date)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ days: [{ date }] })
+    },
+  )
+
+  it('accepts exactly 732 inclusive days and defaults to 90 ending on the requested date', async () => {
+    const maximal = await request(trainingPath + '?start_date=2024-01-01&end_date=2026-01-01')
+    const body: Schemas['TrainingLoadResponse'] = await maximal.json()
+    expect(body.days).toHaveLength(732)
+    const defaults = await request(trainingPath + '?end_date=2024-02-29')
+    const standard: Schemas['TrainingLoadResponse'] = await defaults.json()
+    expect(standard.days).toHaveLength(90)
+    expect(standard.days?.[standard.days.length - 1]?.date).toBe('2024-02-29')
+  })
+})

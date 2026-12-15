@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from '@lucide/vue'
 
-import { isLocalApp } from '@/services/runtime'
+import { isDesktopApp, isLocalApp, isLocalMobileMode } from '@/services/runtime'
 
 /**
  * One entry in the settings sidebar. Each zone is a nested child route under
@@ -21,7 +21,8 @@ import { isLocalApp } from '@/services/runtime'
  * @property labelKey - i18n key for the sidebar label.
  * @property icon - Lucide icon component.
  * @property adminOnly - Whether the zone is restricted to administrators.
- * @property accountManagement - Whether the zone manages accounts or sign-in, which the desktop app has none of.
+ * @property accountManagement - Whether the zone manages accounts or sign-in, unavailable in local apps.
+ * @property requiresServer - Whether the zone needs a server, available on web and desktop.
  */
 export interface SettingsZone {
   name: string
@@ -29,6 +30,7 @@ export interface SettingsZone {
   icon: LucideIcon
   adminOnly: boolean
   accountManagement?: boolean
+  requiresServer?: boolean
 }
 
 /**
@@ -59,12 +61,14 @@ export const SETTINGS_ZONES: readonly SettingsZone[] = [
     labelKey: 'settings.nav.security',
     icon: ShieldCheck,
     adminOnly: false,
+    requiresServer: true,
   },
   {
     name: 'settings-integrations',
     labelKey: 'settings.nav.integrations',
     icon: Plug,
     adminOnly: false,
+    requiresServer: true,
   },
   {
     name: 'settings-import',
@@ -75,16 +79,20 @@ export const SETTINGS_ZONES: readonly SettingsZone[] = [
 ]
 
 /**
- * Returns the zones a user may open, filtering admin-only zones for non-admins and, in the desktop
- * app, the zones that manage accounts or sign-in.
+ * Returns the zones available to the user on the current platform.
  *
  * @param isAdmin - Whether the current user is an administrator.
  * @returns The accessible settings zones, in sidebar order.
  */
 export function accessibleSettingsZones(isAdmin: boolean): SettingsZone[] {
-  const desktop = isLocalApp()
+  const desktop = isDesktopApp()
+  const local = isLocalApp()
+  const mobile = isLocalMobileMode() && !desktop
   return SETTINGS_ZONES.filter(
-    (zone) => (!zone.adminOnly || isAdmin) && !(desktop && zone.accountManagement),
+    (zone) =>
+      (!zone.adminOnly || isAdmin) &&
+      !(local && zone.accountManagement) &&
+      !(mobile && zone.requiresServer),
   ).map((zone) =>
     desktop && zone.name === 'settings-security'
       ? { ...zone, labelKey: 'settings.nav.apiKeys', icon: KeyRound }

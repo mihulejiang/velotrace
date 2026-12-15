@@ -44,11 +44,13 @@ import {
   presentActivityType,
   sortActivityTypesByLabel,
 } from '@/features/activities/utils/activityType'
+import { isDesktopApp, isLocalMobileMode } from '@/services/runtime'
 import { isUuid } from '@/utils/validation'
 
 const { t, locale } = useI18n()
 const { data: currentUser } = useCurrentUser()
 const route = useRoute()
+const canConnectServices = !isLocalMobileMode() || isDesktopApp()
 
 const units = computed(() => currentUser.value?.units ?? 'metric')
 const userId = computed(() => currentUser.value?.id ?? null)
@@ -433,7 +435,7 @@ useRouteQueryReplacement(activitiesQueryState)
                     {{ t('activities.list.empty.importAction') }}
                   </RouterLink>
                 </Button>
-                <Button as-child size="sm" variant="outline">
+                <Button v-if="canConnectServices" as-child size="sm" variant="outline">
                   <RouterLink :to="{ name: 'settings-integrations' }">
                     {{ t('activities.list.empty.connectAction') }}
                   </RouterLink>

@@ -13,42 +13,49 @@ import { VitePWA } from 'vite-plugin-pwa'
  * tag at build time only, so the Vite dev server (which relies on inline HMR
  * scripts) is unaffected.
  *
- * `connect-src` ships as the tight same-origin default `'self'`. The exact
- * backend API/WebSocket origin is not known at build time (it is resolved at
+ * The exact backend API/WebSocket origin is not known at build time (it is resolved at
  * runtime from `/env.js`), so for split-origin deployments `docker/start.sh`
  * pins it into this meta tag at container start from `VELOTRACE_HOST`. The
  * backend response-header CSP remains authoritative wherever it serves the SPA
  * and additionally covers header-only directives such as HSTS.
+ *
+ * @param env - Build environment, including optional tile sources and native shell type.
+ * @returns The policy with connect-src last for container startup rewriting.
  */
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "base-uri 'self'",
-  "object-src 'none'",
-  // WebAssembly only (the photo import's HEIC decoder); JavaScript eval stays blocked.
-  "script-src 'self' 'wasm-unsafe-eval'",
-  "worker-src 'self' blob:",
-  "child-src 'self' blob:",
-  // Vue `:style` bindings and Reka UI positioning write through the CSSOM,
-  // which style-src does not block, so no inline style is allowed.
-  "style-src 'self'",
-  // Avatars and the login image are served by the (possibly cross-origin)
-  // backend over HTTPS; data:/blob: cover bundled and generated images.
-  "img-src 'self' data: blob: https:",
-  "font-src 'self' data:",
-  "form-action 'self'",
-  "frame-src 'none'",
-  "manifest-src 'self'",
-  // Same-origin API + realtime sockets are covered by 'self'. api.github.com is the
-  // release-update check (features/core/services/updateCheck.ts), a direct browser
-  // fetch. MapLibre GL fetches basemap and 3D DEM tiles directly from the allowed tile hosts.
-  // Split-origin deployments additionally get their exact backend origin
-  // pinned here at container start by docker/start.sh (from VELOTRACE_HOST), which
-  // rewrites this directive by matching to the end of the meta `content` attribute
-  // — so connect-src MUST stay the LAST directive in this list.
-  // The desktop build (VELOTRACE_DESKTOP=1) also reaches VeloCut, whose loopback port is only known at run time.
-  "connect-src 'self' https://api.github.com https://*.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://s3.amazonaws.com https://*.stadiamaps.com" +
-    (process.env.VELOTRACE_DESKTOP === '1' ? ' http://127.0.0.1:* http://localhost:*' : ''),
-].join('; ')
+export function buildCsp(env: Record<string, string | undefined> = process.env): string {
+  // Update checks and MapLibre basemap and DEM hosts are fetched directly by the browser.
+  const connect = [
+    "connect-src 'self' https://api.github.com https://*.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://s3.amazonaws.com https://*.stadiamaps.com",
+  ]
+  // The desktop app reaches local tile servers and VeloCut on runtime-assigned ports.
+  if (env.VELOTRACE_DESKTOP === '1') {
+    connect.push('http://127.0.0.1:*', 'http://localhost:*', 'http://[::1]:*')
+  }
+  for (const source of env.CSP_ADDITIONAL_CONNECT_SRC?.split(/[\s,]+/) ?? []) {
+    if (/^https?:\/\/[^\s;"',<>]+$/i.test(source)) connect.push(source)
+  }
+  return [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    // WebAssembly only (the photo import's HEIC decoder); JavaScript eval stays blocked.
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "worker-src 'self' blob:",
+    "child-src 'self' blob:",
+    // Vue `:style` bindings and Reka UI positioning write through the CSSOM,
+    // which style-src does not block, so no inline style is allowed.
+    "style-src 'self'",
+    // Avatars and the login image are served by the (possibly cross-origin)
+    // backend over HTTPS; data:/blob: cover bundled and generated images.
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    "form-action 'self'",
+    "frame-src 'none'",
+    "manifest-src 'self'",
+    // docker/start.sh rewrites connect-src through the end of the meta content.
+    connect.join(' '),
+  ].join('; ')
+}
 
 /**
  * Injects the production Content-Security-Policy meta tag into index.html.
@@ -67,7 +74,7 @@ function cspPlugin(): Plugin {
             tag: 'meta',
             attrs: {
               'http-equiv': 'Content-Security-Policy',
-              content: CONTENT_SECURITY_POLICY,
+              content: buildCsp(),
             },
             injectTo: 'head-prepend',
           },
@@ -79,6 +86,8 @@ function cspPlugin(): Plugin {
 
 /** The static online demo build (`VITE_DEMO=true`), published under GitHub Pages. */
 const IS_DEMO = process.env.VITE_DEMO === 'true'
+const IS_LOCAL_MOBILE = process.env.VITE_LOCAL_MOBILE === 'true'
+const IS_DESKTOP = process.env.VELOTRACE_DESKTOP === '1'
 
 /**
  * Ships the recorded demo responses with the demo build and blanks the runtime
@@ -115,8 +124,8 @@ export default defineConfig({
       escapeHtml: true,
     }),
     VitePWA({
-      // The demo is a static page set; a service worker would only pin stale copies.
-      disable: IS_DEMO,
+      // The static demo and native shells ship their assets together on each update.
+      disable: IS_DEMO || IS_LOCAL_MOBILE || IS_DESKTOP,
       // Ship updates silently: a new deploy's service worker activates and
       // reloads clients without an in-app prompt.
       registerType: 'autoUpdate',

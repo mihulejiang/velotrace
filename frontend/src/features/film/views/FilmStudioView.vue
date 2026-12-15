@@ -59,10 +59,16 @@ import {
   type BasemapId,
 } from '@/features/activities/utils/map3d'
 import { useFootprintPhotosQuery } from '@/features/heatmap/composables/useHeatmapQuery'
+import { downloadBlob } from '@/lib/download'
 import { themeColor } from '@/lib/themeColor'
 import { formatHmsDuration } from '@/features/activities/utils/format'
 import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
-import { formatZonedDateTime, rideLocalDay, rideStartMs } from '@/utils/datetime'
+import {
+  createZonedDateTimeFormatter,
+  formatZonedDateTime,
+  rideLocalDay,
+  rideStartMs,
+} from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
 import FilmTimeline from '../components/FilmTimeline.vue'
@@ -343,13 +349,13 @@ function toggleClip(id: string): void {
 function clipClock(startMs: number | null): string {
   if (startMs === null) return '–'
   try {
-    return new Intl.DateTimeFormat(locale.value, {
+    return createZonedDateTimeFormatter(locale.value, {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
       timeZone: activity.value?.timezone ?? undefined,
-    }).format(new Date(startMs))
+    }).format(startMs)
   } catch {
     return '–'
   }
@@ -498,12 +504,13 @@ const copyFacts = computed(() => {
   const gain =
     vis.elevation && a.elevationGain !== null ? formatFilmElevation(a.elevationGain, fmt) : null
   const summit = events.value.find((e) => e.kind === 'summit')
-  const startParts = clockFormatter.value?.formatToParts(new Date(rideStart.value ?? 0))
+  const startParts = clockFormatter.value?.formatToParts(rideStart.value ?? 0)
   const hour =
     startParts && rideStart.value !== null
       ? Number(startParts.find((p) => p.type === 'hour')?.value)
       : NaN
-  const month = a.startTime ? Number(a.startTime.slice(5, 7)) : NaN
+  const month =
+    rideStart.value !== null ? Number(rideLocalDay(a.startTime, a.timezone).slice(5, 7)) : NaN
   const places = routePlaces.places.value
   return {
     distance: `${dist.value} ${dist.unit}`,
@@ -564,10 +571,10 @@ const clockFormatter = computed(() => {
   const a = activity.value
   if (!a || !canViewField(a, 'hideStartTime', currentUserId.value)) return null
   try {
-    return new Intl.DateTimeFormat(locale.value, {
+    return createZonedDateTimeFormatter(locale.value, {
       hour: '2-digit',
       minute: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
       timeZone: a.timezone ?? undefined,
     })
   } catch {
@@ -597,7 +604,7 @@ const content = computed<FilmHudContent | null>(() => {
     clockAt: (timeS) => {
       const start = rideStart.value
       const f = clockFormatter.value
-      return start !== null && timeS !== null && f ? f.format(new Date(start + timeS * 1000)) : null
+      return start !== null && timeS !== null && f ? f.format(start + timeS * 1000) : null
     },
     attribution: getBasemapPreset(basemap.value).attribution.replace(/&copy;/g, '©'),
     brand: config.value.branding.appName,
@@ -880,16 +887,11 @@ async function startExport(): Promise<void> {
         drawOverlay(frame, ctx, clipCanvas ? { frame: clipCanvas, size: { width, height } } : null)
         return complete
       },
-    })
-    const url = URL.createObjectURL(result.blob)
-    const link = document.createElement('a')
+    }).finally(() => clips.disposeExportFrames())
     const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
     const filename = `velotrace-${day}-${aspect.value}-${s.durationS}s${fps.value === 60 ? '-60fps' : ''}.mp4`
     exportedFilm.value = { blob: result.blob, filename }
-    link.href = url
-    link.download = filename
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 5000)
+    await downloadBlob(result.blob, filename)
     if (result.incompleteFrames > 0) {
       toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
     } else {

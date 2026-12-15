@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button } from '@/components/ui/button'
@@ -40,6 +40,7 @@ const toasts = useToasts()
 const loading = ref(false)
 const episodes = shallowRef<VelocutEpisode[]>([])
 const sending = ref<string | null>(null)
+let controller: AbortController | null = null
 const pendingOverwrite = ref<VelocutEpisode | null>(null)
 const overwriteConfirmOpen = computed({
   get: () => pendingOverwrite.value !== null,
@@ -67,30 +68,40 @@ function fail(error: unknown): void {
   toasts.error(t(`film.velocut.errors.${key}`, { url: props.base, detail }))
 }
 
-async function load(): Promise<void> {
+function cancelled(signal: AbortSignal, error: unknown): boolean {
+  return signal.aborted || (error instanceof DOMException && error.name === 'AbortError')
+}
+
+async function load(signal: AbortSignal): Promise<void> {
   loading.value = true
   episodes.value = []
   try {
-    await checkBridge(props.base)
-    episodes.value = await listEpisodes(props.base, props.activityId)
+    await checkBridge(props.base, signal)
+    if (signal.aborted) return
+    const result = await listEpisodes(props.base, props.activityId, signal)
+    if (!signal.aborted) episodes.value = result
   } catch (error) {
+    if (cancelled(signal, error)) return
     fail(error)
     open.value = false
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
 async function send(episode: VelocutEpisode): Promise<void> {
+  if (!controller) return
+  const { signal } = controller
   sending.value = episode.name
   try {
-    await sendFilm(props.base, episode.name, props.film.filename, props.film.blob)
+    await sendFilm(props.base, episode.name, props.film.filename, props.film.blob, signal)
+    if (signal.aborted) return
     toasts.success(t('film.velocut.sent', { episode: episode.title }))
     open.value = false
   } catch (error) {
-    fail(error)
+    if (!cancelled(signal, error)) fail(error)
   } finally {
-    sending.value = null
+    if (!signal.aborted) sending.value = null
   }
 }
 
@@ -105,11 +116,19 @@ function isThisRide(episode: VelocutEpisode): boolean {
 watch(
   open,
   (value) => {
-    if (value) void load()
-    else pendingOverwrite.value = null
+    if (value) {
+      controller = new AbortController()
+      void load(controller.signal)
+    } else {
+      controller?.abort()
+      controller = null
+      sending.value = null
+      pendingOverwrite.value = null
+    }
   },
   { immediate: true },
 )
+onBeforeUnmount(() => controller?.abort())
 </script>
 
 <template>

@@ -36,11 +36,15 @@ async function copyAll(): Promise<void> {
 }
 
 /** Downloads the codes as a plain-text file. */
-function download(): void {
-  downloadBlob(
-    new Blob([props.codes.join('\n')], { type: 'text/plain' }),
-    'velotrace-backup-codes.txt',
-  )
+async function download(): Promise<void> {
+  try {
+    await downloadBlob(
+      new Blob([props.codes.join('\n')], { type: 'text/plain' }),
+      'velotrace-backup-codes.txt',
+    )
+  } catch {
+    toasts.error(t('app.error.toast'))
+  }
 }
 </script>
 

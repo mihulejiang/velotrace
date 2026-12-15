@@ -17,6 +17,7 @@ import { serializeFieldClocks, stampFieldClocks } from '../db/hlc'
 import type { ParsedActivityPayload } from '../parsers/activityParsers'
 import {
   openZipArchive,
+  openZipBlob,
   type ZipArchive,
   type ZipEntry,
   ZipFormatError,
@@ -33,6 +34,7 @@ import {
   type LocalJobRecord,
   problemResponse,
   readFormData,
+  withLocalWrite,
 } from './httpHelpers'
 
 const SUPPORTED_ACTIVITY_EXTS = new Set(['.fit', '.gpx', '.tcx', '.gz'])
@@ -426,13 +428,24 @@ function fileExtensionLower(filename: string): string {
   return dot >= 0 ? base.slice(dot).toLowerCase() : ''
 }
 
+function decodeCsvBytes(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    try {
+      return new TextDecoder('gb18030', { fatal: false }).decode(bytes)
+    } catch {
+      return new TextDecoder('utf-8').decode(bytes)
+    }
+  }
+}
+
 /**
  * Parses an English, Simplified Chinese, or Traditional Chinese Strava `activities.csv` into
  * a map keyed by activity base filename (e.g. `12345.fit.gz`).
  */
 export function parseStravaActivitiesCsv(bytes: Uint8Array): Map<string, StravaManifestRow> | null {
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
-  const table = parseCsvTable(text)
+  const table = parseCsvTable(decodeCsvBytes(bytes))
   if (table.length === 0) return null
 
   const headers = table[0]!.map((h) => h.trim())
@@ -500,12 +513,19 @@ export async function importStravaGearCsvBytes(
     return { created: 0, skipped: 0 }
   }
 
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
-  const table = parseCsvTable(text)
+  const table = parseCsvTable(decodeCsvBytes(bytes))
   if (table.length <= 1) {
     return { created: 0, skipped: 0 }
   }
 
+  return withLocalWrite(ctx, (locked) => importStravaGearTable(locked, gearType, table))
+}
+
+async function importStravaGearTable(
+  ctx: LocalEngineContext,
+  gearType: 'bike' | 'shoes',
+  table: string[][],
+): Promise<{ created: number; skipped: number }> {
   const headers = table[0]!.map((h) => h.trim())
   const headerIndex = new Map<string, number>()
   headers.forEach((h, idx) => {
@@ -747,13 +767,16 @@ function yieldToEventLoop(): Promise<void> {
 
 async function prepareBulkImportArchive(
   ctx: LocalEngineContext,
-  zipBytes: Uint8Array,
+  zipSource: Uint8Array | Blob,
   filename: string,
   source: 'strava' | 'generic' | 'auto',
 ): Promise<PreparedBulkImport> {
   let archive: ZipArchive
   try {
-    archive = openZipArchive(zipBytes)
+    // A native fetch response can supply a Blob from a different JavaScript realm.
+    archive = ArrayBuffer.isView(zipSource)
+      ? openZipArchive(zipSource)
+      : await openZipBlob(zipSource)
   } catch (err) {
     if (err instanceof ZipFormatError) {
       const status = err.code === 'too_large' ? 413 : 400
@@ -864,20 +887,17 @@ async function executePreparedBulkImport(
           filesFailed += 1
         } else {
           const row = manifest?.get(baseName) ?? null
-          let ingestOptions: IngestActivityOptions | undefined
+          const ingestOptions: IngestActivityOptions = { transferBytes: true }
           if (row) {
             const gearName = row.activityGear.replace(/\+/g, ' ').trim()
             const matchedGearId = gearName ? (gearLookup.get(gearName) ?? null) : null
-            ingestOptions = {
-              nameOverride: row.activityName || null,
-              descriptionOverride: row.activityDescription || null,
-              activityTypeOverride: resolveStravaActivityType(row.activityType),
-              gearIdOverride: matchedGearId,
-              shouldImport: (payload, activitiesInFile) => {
-                if (activitiesInFile <= 1) return true
-                return doesParsedActivityMatchStravaDate(payload, row.activityDate)
-              },
-            }
+            ingestOptions.stravaActivityId = row.activityId || null
+            ingestOptions.nameOverride = row.activityName || null
+            ingestOptions.descriptionOverride = row.activityDescription || null
+            ingestOptions.activityTypeOverride = resolveStravaActivityType(row.activityType)
+            ingestOptions.gearIdOverride = matchedGearId
+            ingestOptions.shouldImport = (payload, activitiesInFile) =>
+              activitiesInFile <= 1 || doesParsedActivityMatchStravaDate(payload, row.activityDate)
           }
 
           const ingested = await ingestActivityFileBytes(ctx, rawBytes, baseName, ingestOptions)
@@ -946,18 +966,18 @@ async function executePreparedBulkImport(
 }
 
 /**
- * Runs an end-to-end on-device bulk import from a `.zip` byte buffer into local SQLite,
+ * Runs an end-to-end on-device bulk import from a `.zip` file or byte buffer into local SQLite,
  * awaiting completion (used by native incoming-file ingestion and scripts).
  *
  * When `source === 'auto'`, inspects the ZIP for `activities.csv` and selects `'strava'` or `'generic'`.
  */
 export async function bulkImportArchiveBytes(
   ctx: LocalEngineContext,
-  zipBytes: Uint8Array,
+  zipSource: Uint8Array | Blob,
   filename: string,
   source: 'strava' | 'generic' | 'auto',
 ): Promise<BulkImportArchiveResult> {
-  const prepared = await prepareBulkImportArchive(ctx, zipBytes, filename, source)
+  const prepared = await prepareBulkImportArchive(ctx, zipSource, filename, source)
   return executePreparedBulkImport(ctx, prepared)
 }
 
@@ -975,15 +995,6 @@ export async function handleBulkImportRoutes(
       return problemResponse(400, 'invalid-input', 'Unknown bulk import source')
     }
 
-    for (const existing of ctx.jobs.values()) {
-      if (
-        existing.kind === 'activity_bulk_import' &&
-        (existing.status === 'pending' || existing.status === 'running')
-      ) {
-        return problemResponse(409, 'conflict', 'A bulk import is already in progress')
-      }
-    }
-
     let file = null
     try {
       const form = await readFormData(request)
@@ -991,16 +1002,26 @@ export async function handleBulkImportRoutes(
     } catch {
       return problemResponse(422, 'invalid-input', 'Invalid multipart upload')
     }
-    if (!file) {
+    if (!file?.blob) {
       return problemResponse(422, 'invalid-input', 'Missing file field')
     }
-    if (fileExtensionLower(file.name) !== '.zip') {
+    const { blob, name } = file
+    if (fileExtensionLower(name) !== '.zip') {
       return problemResponse(400, 'invalid-input', 'A bulk import takes a .zip archive')
     }
 
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      const prepared = await prepareBulkImportArchive(ctx, bytes, file.name, rawSource)
+      const prepared = await withLocalWrite(ctx, (locked) => {
+        for (const existing of locked.jobs.values()) {
+          if (
+            existing.kind === 'activity_bulk_import' &&
+            (existing.status === 'pending' || existing.status === 'running')
+          ) {
+            throw new BulkImportError(409, 'conflict', 'A bulk import is already in progress')
+          }
+        }
+        return prepareBulkImportArchive(locked, blob, name, rawSource)
+      })
       const initialSnapshot: LocalJobRecord = {
         ...prepared.job,
         activity_ids: [...(prepared.job.activity_ids ?? [])],

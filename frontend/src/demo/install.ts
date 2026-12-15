@@ -7,16 +7,14 @@
  * recording day so date-keyed queries ("this week", "last 30 days") still match.
  */
 
-/**
- * The day the fixtures were recorded; the demo's "now" starts here and then ticks normally.
- * Noon UTC keeps it the same calendar day for visitors in almost every time zone.
- */
-const DEMO_NOW = Date.parse('2026-12-04T12:00:00Z')
-
 import { watch } from 'vue'
 
 import i18n from '@/i18n'
 
+import { createDemoQueries } from './queries'
+
+/** Recording day at noon UTC, so the clock starts on the same day in most timezones. */
+const DEMO_NOW = Date.parse('2026-12-04T12:00:00Z')
 const API_MARKER = '/api/v1/'
 
 interface FixtureEntry {
@@ -97,25 +95,29 @@ export function localizeDemoBody(body: string, locale: string): string {
   return localized
 }
 
-/** Shifts `Date` so the app believes it is the recording day, keeping real elapsed time. */
-function pinClock(): void {
-  const RealDate = Date
-  const offset = DEMO_NOW - RealDate.now()
-  class DemoDate extends RealDate {
-    constructor(...args: unknown[]) {
-      if (args.length === 0) {
-        super(RealDate.now() + offset)
-      } else {
-        // @ts-expect-error -- forwards the original Date constructor overloads.
-        super(...args)
-      }
-    }
+/** Shifts the current instant while preserving native Date calls, constructors and statics. */
+export function createDemoDateConstructor(
+  RealDate: DateConstructor,
+  offset: number,
+): DateConstructor {
+  const now = () => RealDate.now() + offset
+  return new Proxy(RealDate, {
+    apply: () => new RealDate(now()).toString(),
+    construct: (target, args, newTarget) =>
+      Reflect.construct(target, args.length ? args : [now()], newTarget),
+    get: (target, key, receiver) => (key === 'now' ? now : Reflect.get(target, key, receiver)),
+  })
+}
 
-    static override now(): number {
-      return RealDate.now() + offset
-    }
-  }
-  window.Date = DemoDate as DateConstructor
+function pinClock(): void {
+  window.Date = createDemoDateConstructor(Date, DEMO_NOW - Date.now())
+}
+
+/** Matches a recording regardless of parameter order or equivalent URL encodings. */
+export function canonicalDemoKey(method: string, pathAndQuery: string): string {
+  const url = new URL(pathAndQuery, import.meta.url)
+  url.searchParams.sort()
+  return `${method.toUpperCase()} ${url.pathname}${url.search}`
 }
 
 /** A WebSocket that never connects, so the realtime channel stays idle without retry loops. */
@@ -187,13 +189,17 @@ export async function installDemo(): Promise<void> {
   const realFetch = window.fetch.bind(window)
   const manifest: Manifest = await realFetch(`${base}manifest.json`).then((r) => r.json())
 
-  // Requests are recorded per path+query; the path alone finds a stand-in for a query never recorded.
-  const byPath = new Map<string, FixtureEntry>()
+  const recordings = new Map<string, FixtureEntry>()
   for (const [key, entry] of Object.entries(manifest)) {
-    if (!key.startsWith('GET ') || entry.s >= 400) continue
-    const path = key.slice(4).split('?')[0]!
-    if (!byPath.has(path)) byPath.set(path, entry)
+    if (key.startsWith('GET ')) recordings.set(canonicalDemoKey('GET', key.slice(4)), entry)
   }
+
+  const query = createDemoQueries(
+    recordings,
+    async (file) => (await realFetch(`${base}${file}.json`)).json(),
+    new Date(DEMO_NOW).toISOString().slice(0, 10),
+    ENGLISH_NAMES,
+  )
 
   async function serve(entry: FixtureEntry): Promise<Response> {
     const recorded = await realFetch(`${base}${entry.f}.json`).then((r) => r.text())
@@ -231,10 +237,13 @@ export async function installDemo(): Promise<void> {
       return problem(403, readOnly)
     }
 
-    const exact = manifest[`GET ${pathAndQuery}`]
+    const exact = recordings.get(canonicalDemoKey('GET', pathAndQuery))
     if (exact) return serve(exact)
-    const standIn = byPath.get(path)
-    console.info(`[demo] ${standIn ? 'stand-in' : 'missing'}: GET ${pathAndQuery}`)
-    return standIn ? serve(standIn) : problem(404, texts().missing)
+    const params = new URL(pathAndQuery, import.meta.url).searchParams
+    const result = await query(path, params, i18n.global.locale.value)
+    if (result instanceof Response) return result
+    if (result === undefined) return problem(404, texts().missing)
+    const body = localizeDemoBody(JSON.stringify(result), i18n.global.locale.value)
+    return new Response(body, { headers: { 'Content-Type': 'application/json' } })
   }
 }

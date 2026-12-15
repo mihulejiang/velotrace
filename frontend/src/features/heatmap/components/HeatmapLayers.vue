@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Segmented } from '@/components/ui/segmented'
-import { overlayTemplate } from '../utils/overlayTiles'
+import { isOverlayAllowedByCsp, overlayTemplate } from '../utils/overlayTiles'
 import type { BasemapId } from '@/features/activities/utils/map3d'
 import type { HeatmapRenderMode } from '../utils/heatmapQuery'
 import type { ExplorerData } from '../types'
@@ -29,7 +29,7 @@ const savedUrl = ref(overlayUrl.value || props.presetUrl || '')
 const usingPreset = computed(() => !!props.presetUrl && savedUrl.value === props.presetUrl)
 const draft = ref('')
 const editing = ref(false)
-const invalid = ref(false)
+const overlayError = ref<'invalid' | 'blockedByCsp' | null>(null)
 
 function toggleOverlay(enabled: boolean) {
   editing.value = false
@@ -38,14 +38,17 @@ function toggleOverlay(enabled: boolean) {
 
 function toggleEditor() {
   draft.value = savedUrl.value
-  invalid.value = false
+  overlayError.value = null
   editing.value = !editing.value
 }
 
 function applyOverlay() {
   const url = overlayTemplate(draft.value)
-  invalid.value = !url
-  if (!url) return
+  if (!url || !isOverlayAllowedByCsp(url)) {
+    overlayError.value = url ? 'blockedByCsp' : 'invalid'
+    editing.value = true
+    return
+  }
   savedUrl.value = url
   overlayUrl.value = url
   editing.value = false
@@ -150,12 +153,12 @@ const footprints = computed(() => [
               autocapitalize="off"
               :spellcheck="false"
               placeholder="/tiles/{z}/{x}/{y}.png"
-              :aria-invalid="invalid"
-              @input="invalid = false"
+              :aria-invalid="!!overlayError"
+              @input="overlayError = null"
             />
           </label>
-          <p v-if="invalid" role="alert" class="text-field-error">
-            {{ t('activities.heatmap.overlay.invalid') }}
+          <p v-if="overlayError" role="alert" class="text-field-error break-words">
+            {{ t(`activities.heatmap.overlay.${overlayError}`) }}
           </p>
           <p class="text-hint text-muted-foreground">{{ t('activities.heatmap.overlay.hint') }}</p>
           <div class="flex justify-end gap-1">

@@ -3,9 +3,12 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { ref, type ComputedRef } from 'vue'
 import { createMemoryHistory, createRouter, RouterView, type LocationQueryRaw } from 'vue-router'
 
+import * as filmExport from '@/features/film/utils/filmExport'
+import { RecapMap } from '@/features/film/utils/recapRenderer'
 import RecapFilmView from '@/features/film/views/RecapFilmView.vue'
 import type { HeatmapFilters } from '@/features/heatmap/types'
 import i18n from '@/i18n'
+import { createNativeFileBlob } from '@/lib/download'
 import { parseIsoDate, todayIsoDate, toIsoDate } from '@/utils/datetime'
 
 let filters: ComputedRef<HeatmapFilters>
@@ -47,7 +50,12 @@ vi.mock('@/features/heatmap/composables/useHeatmapQuery', () => ({
 }))
 vi.mock('@/features/film/utils/recapRenderer', () => ({
   RecapMap: class {
-    init = () => new Promise<void>(() => {})
+    init() {
+      return new Promise<void>(() => {})
+    }
+    cameraFor() {
+      return {}
+    }
     destroy() {}
   },
 }))
@@ -66,6 +74,7 @@ const previousState = window.history.state
 const previousFonts = Object.getOwnPropertyDescriptor(document, 'fonts')
 enableAutoUnmount(afterEach)
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   window.history.replaceState(previousState, '')
   if (previousFonts) Object.defineProperty(document, 'fonts', previousFonts)
@@ -111,6 +120,38 @@ async function mountView(query: LocationQueryRaw, back: string | null = null) {
 }
 const period = { mode: 'range', from: '2025-01-01', to: '2025-01-07' }
 describe('RecapFilmView from statistics', () => {
+  it('keeps the export busy until the native file share completes', async () => {
+    vi.spyOn(RecapMap.prototype, 'init').mockResolvedValue(undefined)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    vi.spyOn(filmExport, 'exportFilm').mockResolvedValue({
+      blob: createNativeFileBlob('exports/film.mp4', 'video/mp4'),
+      incompleteFrames: 0,
+    })
+    let finishShare!: () => void
+    const shareFile = vi.fn<() => Promise<{ shared: boolean }>>(
+      () =>
+        new Promise<{ shared: boolean }>((resolve) => {
+          finishShare = () => resolve({ shared: true })
+        }),
+    )
+    vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: { shareFile } } })
+    const { wrapper } = await mountView(period)
+    const button = wrapper
+      .findAll('button')
+      .find((el) => el.text() === i18n.global.t('film.export.start'))!
+    await button.trigger('click')
+    await flushPromises()
+    expect(shareFile).toHaveBeenCalledWith({
+      path: 'exports/film.mp4',
+      mimeType: 'video/mp4',
+      filename: 'velotrace-recap-2025-01-01_2025-01-07-landscape-30s.mp4',
+    })
+    expect(button.element.disabled).toBe(true)
+    finishShare()
+    await flushPromises()
+    expect(button.element.disabled).toBe(false)
+  })
+
   it('keeps the selected type and matching photos until the user clears the filter', async () => {
     const { wrapper, router, photos } = await mountView({ ...period, type: 'gravel_ride' })
     expect(filters.value).toEqual({

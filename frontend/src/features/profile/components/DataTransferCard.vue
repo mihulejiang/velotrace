@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { useToasts } from '@/composables/useToasts'
 import { isProblem } from '@/services/problems'
+import { isLocalMobileMode } from '@/services/runtime'
 import { downloadBlob } from '@/lib/download'
 import {
   isStepUpFailed,
@@ -64,6 +65,8 @@ const isExportActive = computed(
 )
 /** Whether a finished export is waiting to be downloaded. */
 const isExportReady = computed(() => exportStatus.value?.status === 'succeeded')
+const savingArchive = ref(false)
+const isDownloading = computed(() => downloadMutation.isPending.value || savingArchive.value)
 
 /** The one-line progress or outcome of the latest export. */
 const exportMessage = computed<string | null>(() => {
@@ -76,6 +79,9 @@ const exportMessage = computed<string | null>(() => {
       `settings.profile.dataTransfer.exportFailure.${status.error_code ?? 'processing_failed'}`,
     )
     return t('settings.profile.dataTransfer.exportStatus.failed', { reason })
+  }
+  if (status.status === 'succeeded' && isLocalMobileMode()) {
+    return t('settings.profile.dataTransfer.exportStatus.localReady')
   }
   return t(`settings.profile.dataTransfer.exportStatus.${status.status}`)
 })
@@ -110,9 +116,11 @@ const fileInput = ref<HTMLInputElement | null>(null)
 /** Queues an export of the user's data after step-up; the finished archive is downloaded from the card. */
 function handleExport(input: StepUpInput): void {
   exportMutation.mutate(input, {
-    onSuccess: () => {
+    onSuccess: (job) => {
       isStepUpOpen.value = false
-      toasts.success(t('settings.profile.dataTransfer.exportQueued'))
+      if (!isTerminalJobState(job.status)) {
+        toasts.success(t('settings.profile.dataTransfer.exportQueued'))
+      }
     },
     onError: (error) => {
       if (handleIdpChallenge(error)) {
@@ -134,13 +142,21 @@ function handleExport(input: StepUpInput): void {
 
 /** Downloads the finished export archive and saves it to disk. */
 function handleDownload(): void {
+  const onError = () => toasts.error(t('settings.profile.dataTransfer.downloadError'))
   downloadMutation.mutate(undefined, {
-    onSuccess: (blob) => {
+    onSuccess: async (blob) => {
       const stamp = new Date().toISOString().slice(0, 16).replace(':', '-')
-      downloadBlob(blob, `velotrace_user_${props.userId}_${stamp}.zip`)
-      toasts.success(t('settings.profile.dataTransfer.downloadSuccess'))
+      savingArchive.value = true
+      try {
+        await downloadBlob(blob, `velotrace_user_${props.userId}_${stamp}.zip`)
+        toasts.success(t('settings.profile.dataTransfer.downloadSuccess'))
+      } catch {
+        onError()
+      } finally {
+        savingArchive.value = false
+      }
     },
-    onError: () => toasts.error(t('settings.profile.dataTransfer.downloadError')),
+    onError,
   })
 }
 
@@ -171,7 +187,11 @@ function onArchiveChange(event: Event): void {
     return
   }
   importMutation.mutate(file, {
-    onSuccess: () => toasts.success(t('settings.profile.dataTransfer.importQueued')),
+    onSuccess: (job) => {
+      if (!isTerminalJobState(job.status)) {
+        toasts.success(t('settings.profile.dataTransfer.importQueued'))
+      }
+    },
     onError: (error) =>
       toasts.error(
         isProblem(error, 'conflict')
@@ -215,14 +235,10 @@ function onArchiveChange(event: Event): void {
       <Button
         v-if="isExportReady"
         class="w-full sm:w-auto"
-        :disabled="downloadMutation.isPending.value"
+        :disabled="isDownloading"
         @click="handleDownload"
       >
-        <LoaderCircle
-          v-if="downloadMutation.isPending.value"
-          class="size-4 animate-spin"
-          aria-hidden="true"
-        />
+        <LoaderCircle v-if="isDownloading" class="size-4 animate-spin" aria-hidden="true" />
         <Download v-else class="size-4" aria-hidden="true" />
         {{ t('settings.profile.dataTransfer.download') }}
       </Button>

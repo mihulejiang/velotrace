@@ -14,7 +14,7 @@ import {
   type BulkImportArchiveResult,
   handleBulkImportRoutes,
 } from './handlers/bulkImport'
-import { type LocalEngineContext, problemResponse } from './handlers/httpHelpers'
+import { type LocalEngineContext, problemResponse, withLocalWrite } from './handlers/httpHelpers'
 import { handleProfileAndAuthRoutes } from './handlers/profile'
 import { handleResourceRoutes } from './handlers/resources'
 
@@ -32,17 +32,21 @@ export class LocalApiEngine {
   }
 
   /** Directly ingests an activity file from native "Open with VeloTrace" / Share intents. */
-  async ingestFile(bytes: Uint8Array, filename: string): Promise<IngestFileResult> {
-    return ingestActivityFileBytes(this.context, bytes, filename)
+  async ingestFile(
+    bytes: Uint8Array,
+    filename: string,
+    options?: { transferBytes?: boolean },
+  ): Promise<IngestFileResult> {
+    return ingestActivityFileBytes(this.context, bytes, filename, options)
   }
 
   /** Directly ingests a `.zip` archive (auto-detecting Strava vs generic) from native open-with intents. */
   async ingestArchive(
-    bytes: Uint8Array,
+    archive: Uint8Array | Blob,
     filename: string,
     source: 'strava' | 'generic' | 'auto' = 'auto',
   ): Promise<BulkImportArchiveResult> {
-    return bulkImportArchiveBytes(this.context, bytes, filename, source)
+    return bulkImportArchiveBytes(this.context, archive, filename, source)
   }
 
   /** Dispatches a single `/api/v1/*` request and returns an OpenAPI-compatible `Response`. */
@@ -58,13 +62,13 @@ export class LocalApiEngine {
     const method = request.method.toUpperCase()
     const search = parsedUrl.searchParams
 
-    try {
+    const dispatch = async (ctx: LocalEngineContext) => {
       const response =
-        (await handleProfileAndAuthRoutes(this.context, method, subPath, search, request)) ??
-        (await handleAnalyticsRoutes(this.context, method, subPath, search, request)) ??
-        (await handleBulkImportRoutes(this.context, method, subPath, search, request)) ??
-        (await handleActivityRoutes(this.context, method, subPath, search, request)) ??
-        (await handleResourceRoutes(this.context, method, subPath, search, request))
+        (await handleProfileAndAuthRoutes(ctx, method, subPath, search, request)) ??
+        (await handleAnalyticsRoutes(ctx, method, subPath, search, request)) ??
+        (await handleBulkImportRoutes(ctx, method, subPath, search, request)) ??
+        (await handleActivityRoutes(ctx, method, subPath, search, request)) ??
+        (await handleResourceRoutes(ctx, method, subPath, search, request))
 
       if (response) return response
       return problemResponse(
@@ -72,6 +76,16 @@ export class LocalApiEngine {
         'not-found',
         `Local mobile endpoint not implemented: ${method} ${subPath}`,
       )
+    }
+
+    try {
+      // Transfer jobs claim their slot before queuing writes. The background ZIP job
+      // outlives its HTTP response, so each file acquires its own lock.
+      const transfer =
+        method === 'POST' &&
+        ['/profile/export', '/profile/import', '/activities/bulk-import'].includes(subPath)
+      if (method === 'GET' || transfer) return await dispatch(this.context)
+      return await withLocalWrite(this.context, dispatch)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       return problemResponse(500, 'internal-error', message)

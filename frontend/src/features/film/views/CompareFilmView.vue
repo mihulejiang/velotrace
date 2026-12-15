@@ -30,6 +30,7 @@ import {
 import type { Activity } from '@/features/activities/types'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import { useHeatmapQuery } from '@/features/heatmap/composables/useHeatmapQuery'
+import { downloadBlob } from '@/lib/download'
 import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
 import { formatZonedDateTime, rideLocalDay } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
@@ -524,16 +525,11 @@ async function startExport(): Promise<void> {
         return complete
       },
     })
-    const url = URL.createObjectURL(result.blob)
-    const link = document.createElement('a')
-    link.href = url
     const day = (a: Activity | null | undefined) =>
       rideLocalDay(a?.startTime ?? null, a?.timezone ?? null)
     const filename = `velotrace-compare-${day(activityA.value)}-vs-${day(activityB.value)}.mp4`
     exportedFilm.value = { blob: result.blob, filename }
-    link.download = filename
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 5000)
+    await downloadBlob(result.blob, filename)
     if (result.incompleteFrames > 0)
       toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
     else toasts.success(t('film.export.done'))

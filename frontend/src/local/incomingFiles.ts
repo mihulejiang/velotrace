@@ -5,13 +5,14 @@
 
 import { recordSubmittedBulkJob } from '@/features/import/composables/useImport'
 import type { ActivityIngestionJob } from '@/features/upload/types'
+import { readBlobBytes } from '@/lib/blob'
 import { queryClient } from '@/plugins/vueQuery'
 import { queryKeys } from '@/services/queryKeys'
 
 import { base64ToUint8 } from './db/crypto'
 import type { BulkImportArchiveResult } from './handlers/bulkImport'
 import { getLocalEngine, getNativeFetch } from './install'
-import { isZipBytes } from './parsers/zipReader'
+import { isZipBlob, isZipBytes } from './parsers/zipReader'
 import type { LocalApiEngine } from './router'
 
 export interface NativeIncomingFilePayload {
@@ -127,18 +128,18 @@ function defaultConvertFileSrc(nativePath: string): string {
   return nativePath
 }
 
-async function readIncomingBytes(
+async function readIncomingFile(
   item: NativeIncomingFilePayload,
   fetchBinary: typeof fetch,
   convertFileSrc: (nativePath: string) => string,
-): Promise<Uint8Array> {
+): Promise<Uint8Array | Blob> {
   if (item.nativePath) {
     const srcUrl = convertFileSrc(item.nativePath)
     const response = await fetchBinary(srcUrl)
     if (!response.ok) {
       throw new Error(`Failed to read staged native file (${response.status})`)
     }
-    return new Uint8Array(await response.arrayBuffer())
+    return response.blob()
   }
   if (item.dataBase64) {
     return base64ToUint8(item.dataBase64)
@@ -209,13 +210,17 @@ export function installIncomingFileListener(
 
       writeCrashMarker(crashStorage, item.id)
       try {
-        const bytes = await readIncomingBytes(item, fetchBinary, convertFileSrc)
-        if (isZipFilename(item.name) || isZipBytes(bytes)) {
-          const archiveResult = await engine.ingestArchive(bytes, item.name, 'auto')
+        const source = await readIncomingFile(item, fetchBinary, convertFileSrc)
+        if (
+          isZipFilename(item.name) ||
+          (ArrayBuffer.isView(source) ? isZipBytes(source) : await isZipBlob(source))
+        ) {
+          const archiveResult = await engine.ingestArchive(source, item.name, 'auto')
           lastArchiveResult = { result: archiveResult, filename: item.name }
           recordSubmittedBulkJob(queryClient, archiveResult.job as unknown as ActivityIngestionJob)
         } else {
-          const result = await engine.ingestFile(bytes, item.name)
+          const bytes = ArrayBuffer.isView(source) ? source : await readBlobBytes(source)
+          const result = await engine.ingestFile(bytes, item.name, { transferBytes: true })
           const targetId = result.activityIds[0] ?? result.duplicateIds[0] ?? null
           if (targetId) {
             lastActivityId = targetId

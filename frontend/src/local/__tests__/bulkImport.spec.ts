@@ -1,12 +1,14 @@
 import { deflateRawSync, gzipSync } from 'node:zlib'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { gzipCompress, gzipDecompress } from '@/local/db/crypto'
 import { LocalDatabase } from '@/local/db/database'
 import { MemoryLocalSqlDriver } from '@/local/db/driver'
+import { parseFieldClocks } from '@/local/db/hlc'
 import { buildLocalRequest } from '@/local/handlers/httpHelpers'
 import {
+  importStravaGearCsvBytes,
   normalizeStravaSportName,
   parseStravaActivitiesCsv,
   parseStravaCsvDateMs,
@@ -15,14 +17,15 @@ import {
 } from '@/local/handlers/bulkImport'
 import { checkIfMatch, resolveLocalMediaUrl } from '@/local/handlers/httpHelpers'
 import { installLocalMobile, uninstallLocalMobile } from '@/local/install'
-import { openZipArchive, ZipFormatError } from '@/local/parsers/zipReader'
+import { isZipBlob, openZipArchive, openZipBlob, ZipFormatError } from '@/local/parsers/zipReader'
 import { LocalApiEngine } from '@/local/router'
+import * as parser from '@/local/workers/parseClient'
 import { toLocalDateTimeString } from '@/local/compute/metrics'
 
 import { NodeSqliteDriver } from './nodeSqliteDriver'
 
 interface ZipInputEntry {
-  name: string
+  name: string | Uint8Array
   data: Uint8Array | string
   deflate?: boolean
 }
@@ -46,7 +49,8 @@ function buildTestZip(entries: ZipInputEntry[]): Uint8Array<ArrayBuffer> {
   let offset = 0
 
   for (const entry of entries) {
-    const nameBytes = enc.encode(entry.name)
+    const nameBytes = typeof entry.name === 'string' ? enc.encode(entry.name) : entry.name
+    const flags = typeof entry.name === 'string' ? 0x0800 : 0
     const raw = typeof entry.data === 'string' ? enc.encode(entry.data) : entry.data
     const method = entry.deflate ? 8 : 0
     const payload = entry.deflate ? new Uint8Array(deflateRawSync(raw)) : raw
@@ -56,7 +60,7 @@ function buildTestZip(entries: ZipInputEntry[]): Uint8Array<ArrayBuffer> {
     const lv = new DataView(localHeader.buffer)
     lv.setUint32(0, 0x04034b50, true)
     lv.setUint16(4, 20, true)
-    lv.setUint16(6, 0x0800, true) // UTF-8 filename flag
+    lv.setUint16(6, flags, true)
     lv.setUint16(8, method, true)
     lv.setUint32(14, checksum, true)
     lv.setUint32(18, payload.length, true)
@@ -71,7 +75,7 @@ function buildTestZip(entries: ZipInputEntry[]): Uint8Array<ArrayBuffer> {
     cv.setUint32(0, 0x02014b50, true)
     cv.setUint16(4, 20, true)
     cv.setUint16(6, 20, true)
-    cv.setUint16(8, 0x0800, true)
+    cv.setUint16(8, flags, true)
     cv.setUint16(10, method, true)
     cv.setUint32(16, checksum, true)
     cv.setUint32(20, payload.length, true)
@@ -162,6 +166,110 @@ async function waitForBulkJob(engine: LocalApiEngine, jobId: string): Promise<Bu
 }
 
 describe('zipReader', () => {
+  it('reads only the signature, tail, directory, and requested local headers and payloads', async () => {
+    const zip = buildTestZip([
+      { name: 'padding', data: new Uint8Array(80_000) },
+      { name: 'sample.txt', data: 'hello' },
+      { name: 'compressed.txt', data: 'world', deflate: true },
+    ])
+    const blob = new Blob([zip])
+    const slice = vi.spyOn(blob, 'slice')
+    const fullRead = vi.fn<Blob['arrayBuffer']>(() => {
+      throw new Error('Whole archive read')
+    })
+    Object.defineProperty(blob, 'arrayBuffer', { value: fullRead })
+    expect(await isZipBlob(blob)).toBe(true)
+    expect(await isZipBlob(new Blob(['GPX']))).toBe(false)
+    const archive = await openZipBlob(blob)
+    expect(archive.entries).toEqual(openZipArchive(zip).entries)
+    expect(await archive.readEntry('missing')).toBeNull()
+    await expect(archive.readEntry('sample.txt', 4)).rejects.toMatchObject({ code: 'too_large' })
+    expect(new TextDecoder().decode((await archive.readEntry('sample.txt'))!)).toBe('hello')
+    const deflated = archive.entries[2]!
+    expect(new TextDecoder().decode((await archive.readEntry(deflated))!)).toBe('world')
+    expect(fullRead).not.toHaveBeenCalled()
+    const storedOffset = 30 + 'padding'.length + 80_000
+    const storedStart = storedOffset + 30 + 'sample.txt'.length
+    const compressedStart = deflated.localHeaderOffset + 30 + deflated.name.length
+    const cdOffset = new DataView(zip.buffer).getUint32(zip.length - 6, true)
+    expect(slice.mock.calls).toEqual([
+      [0, 4],
+      [blob.size - 65_577, blob.size],
+      [cdOffset, zip.length - 22],
+      [storedOffset, storedOffset + 30],
+      [storedStart, storedStart + 5],
+      [deflated.localHeaderOffset, deflated.localHeaderOffset + 30],
+      [compressedStart, compressedStart + deflated.compressedSize],
+    ])
+  })
+
+  it.each([0, 65_535])(
+    'opens ZIP64 with a %i-byte comment, reading the 56-byte record separately only outside the tail',
+    async (commentSize) => {
+      const zip = buildTestZip([{ name: 'test', data: 'ok' }])
+      const offset = zip.length - 22
+      const zip64 = new Uint8Array(offset + 56 + 20 + 22 + commentSize)
+      zip64.set(zip.subarray(0, offset))
+      const view = new DataView(zip64.buffer, offset)
+      const original = new DataView(zip.buffer, offset)
+      view.setUint32(0, 0x06064b50, true)
+      view.setUint32(4, 44, true)
+      view.setUint32(24, 1, true)
+      view.setUint32(32, 1, true)
+      view.setUint32(40, original.getUint32(12, true), true)
+      view.setUint32(48, original.getUint32(16, true), true)
+      view.setUint32(56, 0x07064b50, true)
+      view.setUint32(64, offset, true)
+      view.setUint32(72, 1, true)
+      view.setUint32(76, 0x06054b50, true)
+      zip64.fill(0xff, offset + 84, offset + 96)
+      view.setUint16(96, commentSize, true)
+      const blob = new Blob([zip64])
+      const slice = vi.spyOn(blob, 'slice')
+      const archive = await openZipBlob(blob)
+      expect(archive.entries).toEqual(openZipArchive(zip64).entries)
+      expect(slice.mock.calls).toHaveLength(commentSize ? 3 : 2)
+      const recordReads = slice.mock.calls.filter(([start]) => start === offset)
+      expect(recordReads).toEqual(commentSize ? [[offset, offset + 56]] : [])
+      expect(Array.from((await archive.readEntry('test'))!)).toEqual([111, 107])
+    },
+  )
+
+  it('enforces the same entry validation and CRC on the Blob path before returning any data', async () => {
+    const zip = buildTestZip([{ name: 'test', data: 'ok' }])
+    await expect(openZipBlob(new Blob([zip]), { maxEntries: 0 })).rejects.toMatchObject({
+      code: 'too_large',
+    })
+    await expect(openZipBlob(new Blob([zip]), { maxEntryBytes: 1 })).rejects.toMatchObject({
+      code: 'too_large',
+    })
+    await expect(
+      openZipBlob(new Blob([zip]), { maxTotalUncompressedBytes: 1 }),
+    ).rejects.toMatchObject({ code: 'too_large' })
+    await expect(
+      openZipBlob(new Blob([buildTestZip([{ name: '../bad', data: 'x' }])])),
+    ).rejects.toMatchObject({ code: 'unsafe_entry' })
+    zip[34] = 0
+    const archive = await openZipBlob(new Blob([zip]))
+    await expect(archive.readEntry('test')).rejects.toThrow(/Corrupt ZIP entry/)
+    new DataView(zip.buffer).setUint32(zip.length - 6, zip.length, true)
+    await expect(openZipBlob(new Blob([zip]))).rejects.toMatchObject({ code: 'invalid_zip' })
+  })
+
+  it('can transfer a stored entry without detaching the input archive or subsequent entries', async () => {
+    const zip = buildTestZip([
+      { name: 'first', data: 'first' },
+      { name: 'second', data: 'second' },
+    ])
+    const reader = openZipArchive(zip)
+    const first = (await reader.readEntry('first'))!
+    expect(first.buffer.byteLength).toBe(first.byteLength)
+    structuredClone(first, { transfer: [first.buffer] })
+    expect(first.byteLength).toBe(0)
+    expect(zip.byteLength).toBeGreaterThan(0)
+    expect(new TextDecoder().decode((await reader.readEntry('second'))!)).toBe('second')
+  })
+
   it('reads Stored and Deflate entries and unwraps a single top-level wrapper folder ignoring hidden dirs', async () => {
     const zip = buildTestZip([
       { name: 'export_demo/activities.csv', data: 'a,b\n1,2\n', deflate: true },
@@ -335,8 +443,96 @@ describe('LocalApiEngine Strava & Generic bulk import', () => {
   const drivers: NodeSqliteDriver[] = []
 
   afterEach(() => {
+    vi.restoreAllMocks()
     for (const d of drivers) d.cleanup()
     drivers.length = 0
+  })
+
+  it('joins GB18030 filenames and manifest data to GBK gear CSV data, preserving the Strava id and clock', async () => {
+    const driver = new NodeSqliteDriver()
+    drivers.push(driver)
+    const db = new LocalDatabase(driver)
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    const enc = new TextEncoder()
+    const ride = [0xc6, 0xef, 0xd0, 0xd0] // 骑行 in GBK
+    const title = [0x95, 0x34, 0xb2, 0x35, ...ride] // 𠮷骑行 uses four-byte GB18030 and two-byte GBK
+    const name = new Uint8Array([...enc.encode('activities/'), ...title, ...enc.encode('.gpx')])
+    const manifest = new Uint8Array([
+      ...enc.encode(
+        'Activity ID,Activity Date,Activity Name,Activity Type,Activity Description,Activity Gear,Filename\n98765432101234567,2026-12-10T00:00:00Z,',
+      ),
+      ...title,
+      ...enc.encode(','),
+      ...ride,
+      ...enc.encode(',,'),
+      ...ride,
+      ...enc.encode(','),
+      ...name,
+    ])
+    const bike = new Uint8Array([
+      ...enc.encode('Bike Name,Bike Brand,Bike Model\n'),
+      ...ride,
+      ...enc.encode(',Trek,FX3'),
+    ])
+    expect(parseStravaActivitiesCsv(manifest)?.get('𠮷骑行.gpx')?.activityType).toBe('Ride')
+    const zip = buildTestZip([
+      { name: 'activities.csv', data: manifest },
+      { name: 'bikes.csv', data: bike },
+      { name, data: sampleGpxXml('raw', '2026-12-10T00:00:00Z') },
+    ])
+    expect(openZipArchive(zip).has('activities/𠮷骑行.gpx')).toBe(true)
+    const result = await engine.ingestArchive(new Blob([zip]), 'rides.zip')
+    expect(result.createdCount).toBe(1)
+    const fromBytes = await engine.ingestArchive(zip, 'rides.zip')
+    expect(fromBytes).toMatchObject({ createdCount: 0, duplicateCount: 1, gearsCreated: 0 })
+    const row = await db.queryOne<{
+      strava_activity_id: string
+      name: string
+      nickname: string
+      field_clocks_json: string
+    }>(
+      'SELECT a.name, a.strava_activity_id, a.field_clocks_json, g.nickname FROM activities a JOIN gears g ON g.id = a.gear_id',
+    )
+    expect(row).toMatchObject({
+      name: '𠮷骑行',
+      nickname: '骑行',
+      strava_activity_id: '98765432101234567',
+    })
+    expect(parseFieldClocks(row!.field_clocks_json).strava_activity_id).toBeDefined()
+  })
+
+  it('uses bounded Blob reads for multipart ZIPs and transfers only per-file byte buffers on upload', async () => {
+    const db = new LocalDatabase(new MemoryLocalSqlDriver({ persistKey: null }))
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    const parse = vi.spyOn(parser, 'parseActivityFileInWorker')
+    const gpx = sampleGpxXml('Raw', '2026-12-10T00:00:00Z')
+    const file = new File([buildTestZip([{ name: 'ride.gpx', data: gpx }])], 'rides.zip')
+    const fullRead = vi.fn<Blob['arrayBuffer']>(() => {
+      throw new Error('Read entire ZIP')
+    })
+    Object.defineProperty(file, 'arrayBuffer', { value: fullRead })
+    const form = new FormData()
+    form.append('file', file)
+    const bulk = await apiJson<BulkJobDto>(engine, '/activities/bulk-import', {
+      method: 'POST',
+      body: form,
+    })
+    expect(fullRead).not.toHaveBeenCalled()
+    expect(bulk.status).toBe(202)
+    expect((await waitForBulkJob(engine, bulk.data.id)).files_done).toBe(1)
+    const single = new FormData()
+    single.append('file', new File([gpx], 'single.gpx'))
+    const upload = await apiJson<BulkJobDto>(engine, '/activities/upload', {
+      method: 'POST',
+      body: single,
+    })
+    expect(upload.data.status).toBe('succeeded')
+    expect(parse.mock.calls.map(([, name, options]) => [name, options?.transferBytes])).toEqual([
+      ['ride.gpx', true],
+      ['single.gpx', true],
+    ])
   })
 
   it('imports a Chinese Strava ZIP end-to-end (gear, gzipped activities, photos, ignores routes) idempotently', async () => {
@@ -597,6 +793,43 @@ describe('LocalApiEngine Strava & Generic bulk import', () => {
     expect(resUnnamed2.data.imported).toBe(0)
   })
 
+  it('checks existing gear and creates rows atomically across simultaneous imports', async () => {
+    const driver = new NodeSqliteDriver()
+    drivers.push(driver)
+    const db = new LocalDatabase(driver)
+    await db.init()
+    const { context } = new LocalApiEngine(db)
+    const bytes = new TextEncoder().encode('Bike Name,Bike Brand,Bike Model\nMy Bike,Trek,FX3')
+    expect(
+      await Promise.all([
+        importStravaGearCsvBytes(context, 'bike', bytes),
+        importStravaGearCsvBytes(context, 'bike', bytes),
+      ]),
+    ).toEqual([
+      { created: 1, skipped: 0 },
+      { created: 0, skipped: 1 },
+    ])
+  })
+
+  it('admits only one of two simultaneous requests for the same bulk import slot', async () => {
+    const db = new LocalDatabase(new MemoryLocalSqlDriver({ persistKey: null }))
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    const zip = buildTestZip([
+      { name: 'ride.gpx', data: sampleGpxXml('Ride', '2026-12-10T00:00:00Z') },
+    ])
+    function submit() {
+      const form = new FormData()
+      form.append('file', new File([zip], 'rides.zip'))
+      return apiJson<BulkJobDto>(engine, '/activities/bulk-import', { method: 'POST', body: form })
+    }
+    const responses = await Promise.all([submit(), submit()])
+    for (const response of responses) {
+      if (response.status === 202) await waitForBulkJob(engine, response.data.id)
+    }
+    expect(responses.map(({ status }) => status)).toEqual([202, 409])
+  })
+
   it('handles Chinese raw file downloads (RFC 5987), strict If-Match/version CAS, orphan cleanup, /profile/api-keys, ride-windows timezone, and same-origin fetch boundary', async () => {
     const driver = new MemoryLocalSqlDriver({ persistKey: null })
     const db = new LocalDatabase(driver)
@@ -680,7 +913,10 @@ describe('LocalApiEngine Strava & Generic bulk import', () => {
     expect(engine.context.mediaUrls.has(mediaRow!.file_path)).toBe(true)
 
     const delAct = await engine.handleRequest(
-      buildLocalRequest(`http://local.velotrace/api/v1/activities/${actId}`, { method: 'DELETE' }),
+      buildLocalRequest(`http://local.velotrace/api/v1/activities/${actId}`, {
+        method: 'DELETE',
+        headers: { 'If-Match': '"1"' },
+      }),
     )
     expect(delAct.status).toBe(204)
     expect(await driver.existsFile(mediaRow!.file_path)).toBe(false)

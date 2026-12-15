@@ -34,7 +34,10 @@ export interface LocalSqlDriver {
   deleteSecret(key: string): Promise<void>
 }
 
-interface NativeLocalStoragePlugin {
+/** Maximum binary payload per native file bridge call. */
+export const NATIVE_FILE_CHUNK_BYTES = 512 * 1024
+
+export interface NativeLocalStoragePlugin {
   open(options: { dbName?: string }): Promise<{ path: string; walMode: boolean }>
   execute(options: {
     sql: string
@@ -45,7 +48,22 @@ interface NativeLocalStoragePlugin {
     statements: Array<{ sql: string; params?: SqlValue[] }>
   }): Promise<{ totalChanges: number }>
   writeFile(options: { path: string; dataBase64: string }): Promise<{ size: number }>
+  writeFileChunk?(options: {
+    path: string
+    dataBase64: string
+    append?: boolean
+  }): Promise<{ size: number }>
   readFile(options: { path: string }): Promise<{ exists: boolean; dataBase64: string | null }>
+  readFileChunk?(options: {
+    path: string
+    offset: number
+    length: number
+  }): Promise<{ exists: boolean; totalSize: number; dataBase64: string | null; eof: boolean }>
+  shareFile?(options: {
+    path: string
+    filename?: string
+    mimeType?: string
+  }): Promise<{ shared: boolean }>
   deleteFile(options: { path: string }): Promise<{ deleted: boolean }>
   existsFile(options: { path: string }): Promise<{ exists: boolean }>
   setSecret(options: { key: string; value: string }): Promise<void>
@@ -53,7 +71,8 @@ interface NativeLocalStoragePlugin {
   deleteSecret(options: { key: string }): Promise<void>
 }
 
-function getNativePlugin(): NativeLocalStoragePlugin | null {
+/** Returns the installed Capacitor storage bridge, or null outside the native app. */
+export function getNativeLocalStoragePlugin(): NativeLocalStoragePlugin | null {
   const cap = (
     globalThis as { Capacitor?: { Plugins?: { LocalStorage?: NativeLocalStoragePlugin } } }
   ).Capacitor
@@ -107,11 +126,56 @@ export class CapacitorLocalSqlDriver implements LocalSqlDriver {
 
   async writeFile(relPath: string, data: Uint8Array): Promise<{ size: number }> {
     const safePath = normalizeSandboxPath(relPath)
+    if (typeof this.plugin.writeFileChunk === 'function') {
+      if (data.byteLength === 0) {
+        await this.plugin.writeFileChunk({ path: safePath, dataBase64: '', append: false })
+        return { size: 0 }
+      }
+      let size = 0
+      for (let offset = 0; offset < data.byteLength; offset += NATIVE_FILE_CHUNK_BYTES) {
+        const chunk = data.subarray(offset, offset + NATIVE_FILE_CHUNK_BYTES)
+        const result = await this.plugin.writeFileChunk({
+          path: safePath,
+          dataBase64: uint8ToBase64(chunk),
+          append: offset > 0,
+        })
+        size = result.size
+      }
+      return { size }
+    }
     return this.plugin.writeFile({ path: safePath, dataBase64: uint8ToBase64(data) })
   }
 
   async readFile(relPath: string): Promise<Uint8Array | null> {
     const safePath = normalizeSandboxPath(relPath)
+    if (typeof this.plugin.readFileChunk === 'function') {
+      const chunks: Uint8Array[] = []
+      let offset = 0
+      for (;;) {
+        const res = await this.plugin.readFileChunk({
+          path: safePath,
+          offset,
+          length: NATIVE_FILE_CHUNK_BYTES,
+        })
+        if (!res.exists || res.dataBase64 === null) {
+          if (offset === 0) return null
+          throw new Error('File disappeared during native read')
+        }
+        if (offset === 0 && res.totalSize === 0 && res.dataBase64 === '') return new Uint8Array(0)
+        const chunk = base64ToUint8(res.dataBase64)
+        if (!chunk.byteLength && !res.eof) throw new Error('Empty native file chunk before EOF')
+        chunks.push(chunk)
+        offset += chunk.byteLength
+        if (res.eof || offset >= res.totalSize) break
+      }
+      const bytes = new Uint8Array(offset)
+      let cursor = 0
+      for (const chunk of chunks) {
+        bytes.set(chunk, cursor)
+        cursor += chunk.byteLength
+      }
+      return bytes
+    }
     const res = await this.plugin.readFile({ path: safePath })
     if (!res.exists || res.dataBase64 === null) return null
     return base64ToUint8(res.dataBase64)
@@ -146,6 +210,7 @@ export class CapacitorLocalSqlDriver implements LocalSqlDriver {
 interface TableSchema {
   primaryKeys: string[]
   uniqueCols: string[]
+  partialUnique?: { column: string; value: string }[]
   rows: SqlRow[]
 }
 
@@ -276,18 +341,20 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     return table.primaryKeys.every((pk) => a[pk] === b[pk] && a[pk] !== null && a[pk] !== undefined)
   }
 
-  private violatesUnique(table: TableSchema, candidate: SqlRow, ignoreIndex = -1): boolean {
+  private uniqueConflict(table: TableSchema, candidate: SqlRow, ignoreIndex = -1) {
     for (let i = 0; i < table.rows.length; i += 1) {
       if (i === ignoreIndex) continue
       const existing = table.rows[i]!
-      for (const col of table.uniqueCols) {
-        const v = candidate[col]
-        if (v !== null && v !== undefined && existing[col] === v) {
-          return true
-        }
-      }
+      const column =
+        table.uniqueCols.find(
+          (col) => candidate[col] != null && existing[col] === candidate[col],
+        ) ??
+        table.partialUnique?.find(
+          ({ column, value }) => candidate[column] === value && existing[column] === value,
+        )?.column
+      if (column) return { column, index: i }
     }
-    return false
+    return null
   }
 
   private execSync(
@@ -295,6 +362,21 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     params: readonly SqlValue[],
   ): { changes: number; lastInsertRowid: number } {
     const sql = rawSql.trim().replace(/;$/, '')
+    // A partial unique index can constrain one value while allowing others to repeat.
+    const partialIndex =
+      /^CREATE\s+UNIQUE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+\w+\s+ON\s+(\w+)\s*\((\w+)\)\s+WHERE\s+\2\s*=\s*'([^']+)'$/i.exec(
+        sql,
+      )
+    if (partialIndex) {
+      const table = this.getTable(partialIndex[1]!)
+      const column = partialIndex[2]!
+      const value = partialIndex[3]!
+      const indexes = (table.partialUnique ??= [])
+      if (!indexes.some((index) => index.column === column && index.value === value)) {
+        indexes.push({ column, value })
+      }
+      return { changes: 0, lastInsertRowid: 0 }
+    }
     if (!sql || /^PRAGMA\b/i.test(sql) || /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(sql)) {
       return { changes: 0, lastInsertRowid: 0 }
     }
@@ -342,28 +424,23 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
       if (pkIdx >= 0) {
         if (mode === 'IGNORE') return { changes: 0, lastInsertRowid: 0 }
         if (mode === 'REPLACE') {
-          if (this.violatesUnique(table, row, pkIdx)) {
-            throw new Error('UNIQUE constraint failed')
+          const conflict = this.uniqueConflict(table, row, pkIdx)
+          if (conflict) {
+            throw new Error('UNIQUE constraint failed: ' + insertMatch[2] + '.' + conflict.column)
           }
           table.rows[pkIdx] = row
           return { changes: 1, lastInsertRowid: pkIdx + 1 }
         }
         throw new Error('UNIQUE constraint failed: primary key')
       }
-      if (this.violatesUnique(table, row)) {
+      const conflict = this.uniqueConflict(table, row)
+      if (conflict) {
         if (mode === 'IGNORE') return { changes: 0, lastInsertRowid: 0 }
         if (mode === 'REPLACE') {
-          const dupIdx = table.rows.findIndex((existing) =>
-            table.uniqueCols.some(
-              (col) => row[col] !== null && row[col] !== undefined && existing[col] === row[col],
-            ),
-          )
-          if (dupIdx >= 0) {
-            table.rows[dupIdx] = row
-            return { changes: 1, lastInsertRowid: dupIdx + 1 }
-          }
+          table.rows[conflict.index] = row
+          return { changes: 1, lastInsertRowid: conflict.index + 1 }
         }
-        throw new Error('UNIQUE constraint failed')
+        throw new Error('UNIQUE constraint failed: ' + insertMatch[2] + '.' + conflict.column)
       }
       table.rows.push(row)
       return { changes: 1, lastInsertRowid: table.rows.length }
@@ -388,8 +465,9 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
         setCols.forEach((col, j) => {
           updated[col] = params[j] ?? null
         })
-        if (this.violatesUnique(table, updated, i)) {
-          throw new Error('UNIQUE constraint failed')
+        const conflict = this.uniqueConflict(table, updated, i)
+        if (conflict) {
+          throw new Error('UNIQUE constraint failed: ' + updateMatch[1] + '.' + conflict.column)
         }
         table.rows[i] = updated
         changes += 1
@@ -425,6 +503,7 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
       backup.set(k, {
         primaryKeys: [...v.primaryKeys],
         uniqueCols: [...v.uniqueCols],
+        partialUnique: v.partialUnique?.slice(),
         rows: v.rows.map((r) => ({ ...r })),
       })
     }
@@ -550,7 +629,7 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
 
 /** Creates the active platform driver: native Capacitor SQLite on iOS/Android, browser fallback elsewhere. */
 export function createDefaultLocalDriver(): LocalSqlDriver {
-  const nativePlugin = getNativePlugin()
+  const nativePlugin = getNativeLocalStoragePlugin()
   if (nativePlugin) {
     return new CapacitorLocalSqlDriver(nativePlugin)
   }

@@ -73,14 +73,21 @@ export function useFilmMusic(
     async () => {
       const token = ++mixToken
       const buffer = source.value
-      const result = await mixSoundtrack(
-        buffer
-          ? { buffer, offsetS: offsetS.value, durationS: durationS.value, volume: volume.value }
-          : null,
-        clipSounds.value,
-        durationS.value,
-      )
-      if (token === mixToken) mixed.value = result
+      try {
+        const result = await mixSoundtrack(
+          buffer
+            ? { buffer, offsetS: offsetS.value, durationS: durationS.value, volume: volume.value }
+            : null,
+          clipSounds.value,
+          durationS.value,
+        )
+        if (token === mixToken) mixed.value = result
+      } catch {
+        if (token === mixToken) {
+          mixed.value = null
+          error.value = true
+        }
+      }
     },
     { immediate: true },
   )
@@ -109,6 +116,7 @@ export function useFilmMusic(
   }
 
   onBeforeUnmount(() => {
+    mixToken += 1
     stop()
     void ctx?.close()
   })

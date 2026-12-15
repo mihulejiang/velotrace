@@ -6,6 +6,8 @@
  */
 import type { GeoJSONSource, Map as MapLibreMap, Marker } from 'maplibre-gl'
 
+import { resolveImageSource } from '@/components/ui/image/imageSource'
+
 import type { FootprintPhoto } from '../types'
 
 type MapLibreModule = typeof import('maplibre-gl')
@@ -60,7 +62,7 @@ function pinElement(thumb: string | undefined, count: number | null, label: stri
   frame.className = `${FRAME} ${count !== null ? 'size-12' : 'size-11'} relative`
   if (thumb) {
     const img = document.createElement('img')
-    img.src = thumb
+    img.src = resolveImageSource(thumb)
     img.alt = ''
     img.loading = 'lazy'
     img.decoding = 'async'

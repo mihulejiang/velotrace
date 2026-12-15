@@ -1,0 +1,498 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, h } from 'vue'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
+import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+
+import { canonicalDemoKey, createDemoDateConstructor, installDemo } from '@/demo/install'
+import { useLocale } from '@/composables/useLocale'
+import ActivitiesView from '@/features/activities/views/ActivitiesView.vue'
+import { useAuthStore } from '@/features/auth/stores/auth'
+import i18n from '@/i18n'
+import { removeStorageItem } from '@/lib/storage'
+import type { Schemas } from '@/types'
+
+describe('demo clock and request keys', () => {
+  it('allows Date() calls and shifts only the current instant', () => {
+    const realNow = Date.parse('2026-01-01T00:00:00Z')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(realNow)
+    try {
+      const DemoDate = createDemoDateConstructor(Date, 5432)
+      expect(DemoDate()).toBe(new Date(realNow + 5432).toString())
+      expect(new DemoDate()).toBeInstanceOf(Date)
+      expect(new DemoDate()).toBeInstanceOf(DemoDate)
+      expect(new DemoDate().getTime()).toBe(DemoDate.now())
+      clock.mockReturnValue(realNow + 100)
+      expect(DemoDate.now()).toBe(realNow + 5532)
+      expect(new DemoDate(0).getTime()).toBe(0)
+      expect(new DemoDate('2024-02-29').toISOString()).toBe('2024-02-29T00:00:00.000Z')
+      expect(new DemoDate(2020, 11, 31, 13, 15, 42, 10)).toEqual(
+        new Date(2020, 11, 31, 13, 15, 42, 10),
+      )
+      expect(DemoDate.UTC(2026, 0, 1)).toBe(realNow)
+      expect(DemoDate.parse('2026-01-01')).toBe(realNow)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('normalizes the method, parameter ordering and URL encoding without dropping repeated keys', () => {
+    expect(canonicalDemoKey('get', '/api/v1/activities?z=one%20two&a=1&a=2')).toBe(
+      'GET /api/v1/activities?a=1&a=2&z=one+two',
+    )
+    expect(canonicalDemoKey('GET', '/api/v1/about?')).toBe('GET /api/v1/about')
+  })
+})
+
+const fixtureDir = join(process.cwd(), 'demo/fixtures')
+const fixtures = JSON.parse(readFileSync(join(fixtureDir, 'manifest.json'), 'utf8')) as Record<
+  string,
+  { f: string; s: number; ct: string; etag?: string }
+>
+const baseList =
+  'GET /api/v1/activities?sort_by=start_time&sort_order=desc&page_number=1&num_records=25'
+const newestId = '14ffbfa8-46f1-46a0-bcf3-a0fa865cc5d5'
+const lastRideDay = 'start_date=2026-12-02&end_date=2026-12-02'
+const latest = 'Xiangshan–Badachu Climbing Loop'
+
+function recorded(name: string): string {
+  return readFileSync(join(fixtureDir, name + '.json'), 'utf8')
+}
+
+async function get<T>(path: string): Promise<T> {
+  const response = await window.fetch('/api/v1/' + path)
+  expect(response.status).toBe(200)
+  return response.json()
+}
+
+describe('installed read-only demo', () => {
+  const initialLocale = i18n.global.locale.value
+  let scope: ReturnType<typeof effectScope>
+  let extra: Map<string, unknown>
+  let manifest: typeof fixtures
+
+  function record(path: string, data: unknown): void {
+    const f = 'extra-' + extra.size
+    manifest['GET /api/v1/' + path] = { f, s: 200, ct: 'application/json' }
+    extra.set(f, data)
+  }
+
+  beforeEach(() => {
+    scope = effectScope()
+    i18n.global.locale.value = 'en'
+    extra = new Map()
+    manifest = { ...fixtures }
+    vi.stubGlobal('Date', Date)
+    vi.stubGlobal('WebSocket', WebSocket)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const name = url
+          .split('/')
+          .pop()!
+          .replace(/\.json$/, '')
+        if (name === 'manifest') return Response.json(manifest)
+        if (extra.has(name)) return Response.json(extra.get(name))
+        return new Response(recorded(name))
+      }),
+    )
+  })
+
+  afterEach(() => {
+    scope.stop()
+    i18n.global.locale.value = initialLocale
+    document.body.replaceChildren()
+    vi.unstubAllGlobals()
+  })
+
+  it('serves the matching recording with headers for reordered query keys, even with other pages present', async () => {
+    record('activities?num_records=1&page_number=3', { items: ['北京'], total: 3 })
+    manifest['GET /api/v1/activities?num_records=1&page_number=3']!.etag = '"3"'
+    await scope.run(installDemo)
+    const response = await window.fetch(
+      new Request('https://demo.test/api/v1/activities?page_number=3&num_records=1'),
+    )
+    expect(response.headers.get('ETag')).toBe('"3"')
+    expect(await response.json()).toEqual({ items: ['Beijing'], total: 3 })
+  })
+
+  it('filters before sorting and paging and never borrows a recorded first page', async () => {
+    await scope.run(installDemo)
+    const query =
+      'activities?activity_type=ride&sport=bike&start_date=2026-11-01&end_date=2026-11-30&sort_by=distance&sort_order=asc&num_records=2'
+    const page = await get<Schemas['Page_ActivitySummaryRead_']>(query + '&page_number=2')
+    expect(page).toMatchObject({ total: 8, page: 2, num_records: 2, next: 3 })
+    expect(page.items.map((item) => item.distance)).toEqual([17625, 20751])
+    expect(await get(query + '&page_number=5')).toMatchObject({ total: 8, next: null, items: [] })
+    expect(await get('activities?sport=run')).toMatchObject({ total: 0, items: [] })
+    expect(await get('activities?type=gravel_ride&sort_by=duration&sort_order=asc')).toMatchObject({
+      total: 2,
+      items: [{ activity_type: 'gravel_ride' }, { activity_type: 'gravel_ride' }],
+    })
+  })
+
+  it('matches gear, both languages and the date in the activity timezone, re-localizing every response', async () => {
+    const list: Schemas['Page_ActivitySummaryRead_'] = JSON.parse(recorded(fixtures[baseList]!.f))
+    list.items[0]!.gear_id = 'bike-a'
+    record(baseList.slice('GET /api/v1/'.length), list)
+    await scope.run(installDemo)
+    const url = 'activities?' + lastRideDay + '&gear_id=bike-a&name_contains='
+    expect(await get(url + 'BaDaChu')).toMatchObject({
+      total: 1,
+      items: [{ id: newestId, name: latest }],
+    })
+    expect(await get('activities?gear_id=bike-b')).toMatchObject({ items: [], total: 0 })
+    i18n.global.locale.value = 'zh-Hans'
+    expect(await get(url + '香山')).toMatchObject({
+      total: 1,
+      items: [{ name: '香山—八大处爬坡环线' }],
+    })
+    expect(await get('activities?name_contains=badachu')).toMatchObject({ total: 2 })
+    expect(await get('activities?start_date=2026-12-01&end_date=2026-12-01')).toMatchObject({
+      total: 0,
+    })
+  })
+
+  it('updates visible filtered ride names and the gear menu in place when switching locale', async () => {
+    vi.stubEnv('VITE_DEMO', 'true')
+    await scope.run(installDemo)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { name: 'activities', path: '/activities', component: ActivitiesView },
+        { name: 'activity', path: '/activity/:id', component: { render: () => null } },
+      ],
+    })
+    await router.push('/activities?q=badachu')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const pinia = createPinia()
+    useAuthStore(pinia).isAuthenticated = true
+    let locale!: ReturnType<typeof useLocale>
+    const wrapper = mount(
+      {
+        setup() {
+          locale = useLocale()
+          return () => h(ActivitiesView)
+        },
+      },
+      {
+        attachTo: document.body,
+        global: {
+          plugins: [i18n, pinia, router, [VueQueryPlugin, { queryClient: client }]],
+          stubs: { ActivityRoutePreview: true },
+        },
+      },
+    )
+    const links = () => wrapper.findAll('a[href^="/activity/"]').map((link) => link.text())
+    try {
+      await vi.waitFor(() => expect(links()).toEqual([latest, latest]))
+      await wrapper.get('#activity-from-date').setValue('2026-12-01')
+      await vi.waitFor(() => expect(links()).toEqual([latest]))
+      await locale.setLocale('zh-Hans')
+      await flushPromises()
+      expect(links()).toEqual(['香山—八大处爬坡环线'])
+      const gear = i18n.global.t('activities.list.filters.gear')
+      await wrapper.get(`button[aria-label="${gear}"]`).trigger('keydown', { key: 'Enter' })
+      await flushPromises()
+      const menu = new DOMWrapper(document.body).get('[role="menu"]')
+      expect(menu.text()).toContain('通勤车')
+      expect(menu.text()).toContain('公路车 · 碳架')
+      await locale.setLocale('en')
+      await flushPromises()
+      expect(links()).toEqual([latest])
+      expect(menu.text()).toContain('Commuter Bike')
+      expect(menu.text()).toContain('Road Bike · Carbon')
+    } finally {
+      wrapper.unmount()
+      client.clear()
+      document.documentElement.removeAttribute('lang')
+      document.documentElement.removeAttribute('dir')
+      removeStorageItem('locale')
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('groups explicit date ranges by distinct calendar weeks across month boundaries', async () => {
+    await scope.run(installDemo)
+    const query = 'activities/summaries?period=week&start_date=2026-11-23&end_date=2026-12-02'
+    expect(await get(query)).toMatchObject({
+      totals: { activity_count: 4, total_distance: 70733 },
+      buckets: [
+        { date: '2026-11-23', activity_count: 3, total_distance: 49302 },
+        { date: '2026-11-30', activity_count: 1, total_distance: 21431 },
+      ],
+    })
+  })
+
+  it('recomputes heatmap totals and truncation after filtering, limiting and resampling', async () => {
+    await scope.run(installDemo)
+    const url =
+      'activities/heatmap?sport=bike&type=ride&start_date=2026-11-29&end_date=2026-12-02&limit=1&max_points_per_track=20'
+    const data = await get<Schemas['HeatmapResponse']>(url)
+    expect(data).toMatchObject({
+      tracks: [{ id: newestId, name: latest }],
+      ride_count: 1,
+      total_activities: 1,
+      total_distance: 21431,
+      total_duration: 3706,
+      total_elevation_gain: 353,
+      total_points: 20,
+      truncated: true,
+    })
+    expect(data.tracks?.[0]?.points).toHaveLength(20)
+    expect(await get('activities/heatmap?sport=run')).toMatchObject({
+      tracks: [],
+      total_distance: 0,
+      total_duration: 0,
+      total_elevation_gain: 0,
+      total_points: 0,
+      truncated: false,
+    })
+    expect(await get('activities/heatmap?type=gravel_ride&end_date=2026-09-30')).toMatchObject({
+      total_activities: 1,
+      total_distance: 13845,
+      truncated: false,
+    })
+  })
+
+  it('selects photos by local time and windows that overlap a day, including midnight crossings', async () => {
+    record('activities/heatmap/photos', {
+      photos: [
+        { id: 'old', taken_local: '2026-12-01T20:30:00' },
+        { id: 'match', taken_at: '2026-12-01T23:12:00Z', taken_local: '2026-12-02T07:12:00' },
+        { id: 'later', taken_at: '2026-12-03T00:01:00Z' },
+      ],
+      truncated: false,
+    })
+    record('activities/heatmap/photos/ride-windows', {
+      windows: [
+        { start_local: '2026-12-01T23:50:00', end_local: '2026-12-02T00:19:00' },
+        { start_local: '2026-12-03T00:30:00', end_local: '2026-12-03T02:00:00' },
+      ],
+    })
+    await scope.run(installDemo)
+    expect(await get('activities/heatmap/photos?' + lastRideDay)).toMatchObject({
+      photos: [{ id: 'match' }],
+    })
+    expect(await get('activities/heatmap/photos/ride-windows?' + lastRideDay)).toMatchObject({
+      windows: [{ start_local: '2026-12-01T23:50:00' }],
+    })
+  })
+
+  it('derives missing ride windows from the recorded rides in their own timezone', async () => {
+    await scope.run(installDemo)
+    expect(await get('activities/heatmap/photos/ride-windows?' + lastRideDay)).toMatchObject({
+      windows: [{ start_local: '2026-12-02T07:07:00', end_local: '2026-12-02T08:08:46' }],
+    })
+  })
+
+  it('returns weekly, monthly, yearly and lifetime summaries with the API breakdown fields', async () => {
+    await scope.run(installDemo)
+    const week = await get<Schemas['WeeklySummaryRead']>(
+      'activities/summaries?period=week&date=2026-12-04&type=ride',
+    )
+    expect(week.breakdown).toHaveLength(7)
+    expect(week.breakdown[2]).toMatchObject({
+      day_of_week: 2,
+      activity_count: 1,
+      total_distance: 21431,
+    })
+    expect(
+      await get('activities/summaries?period=month&date=2026-10-07&activity_type=mtb_ride'),
+    ).toMatchObject({
+      activity_count: 1,
+      total_distance: 11212,
+      breakdown: [{ week_number: 4, activity_count: 1 }],
+      type_breakdown: [{ activity_type: 'mtb_ride', total_distance: 11212 }],
+    })
+    const year = await get<Schemas['YearlySummaryRead']>(
+      'activities/summaries?period=year&year=2026&sport=bike',
+    )
+    expect(year.breakdown).toHaveLength(12)
+    expect(year.breakdown[10]).toMatchObject({
+      month_number: 11,
+      activity_count: 8,
+      total_distance: 212401,
+    })
+    expect(year.daily).toHaveLength(22)
+    expect(await get('activities/summaries?period=lifetime')).toMatchObject({
+      activity_count: 22,
+      total_distance: 459322,
+      breakdown: [{ year_number: 2026, activity_count: 22 }],
+    })
+  })
+
+  it('computes custom window totals, buckets, calendar, records and sport breakdown including empty windows', async () => {
+    await scope.run(installDemo)
+    const totals = {
+      activity_count: 1,
+      total_distance: 21431,
+      total_duration: 3706,
+      total_elevation_gain: 353,
+      total_calories: 0,
+    }
+    expect(await get('activities/summaries?period=day&sport=bike&' + lastRideDay)).toMatchObject({
+      ...totals,
+      totals,
+      buckets: [{ date: '2026-12-02', ...totals }],
+      calendar: [{ date: '2026-12-02', ...totals }],
+      sport_breakdown: [{ sport: 'bike', ...totals }],
+      highlights: { longest_distance: { activity_id: newestId, name: latest, value: 21431 } },
+    })
+    expect(await get('activities/summaries?period=year&year=2026&sport=run')).toMatchObject({
+      activity_count: 0,
+      total_distance: 0,
+      totals: { activity_count: 0 },
+      daily: [],
+      type_breakdown: [],
+      calendar: [],
+      sport_breakdown: [],
+    })
+  })
+
+  it.each([
+    'summaries?period=month&date=2026-10-01',
+    'summaries?period=week&date=2026-11-23',
+    'summaries?period=year&year=2026',
+    'summaries/training-load?start_date=2026-09-06&end_date=2026-12-04',
+  ])('matches the recorded bike-only dataset when recalculating %s', async (path) => {
+    await scope.run(installDemo)
+    const url = 'activities/' + path
+    // Serialize both sides with the browser's JSON rules (the recording contains -0.0).
+    const reference = JSON.parse(JSON.stringify(await get(url)))
+    expect(await get(url + '&sport=bike')).toMatchObject(reference)
+  })
+
+  it('uses only matching loads and days, keeping pre-window fitness and zero-load days', async () => {
+    await scope.run(installDemo)
+    const url = 'activities/summaries/training-load?start_date=2026-12-02&end_date=2026-12-03'
+    expect(await get(url)).toMatchObject({
+      start_date: '2026-12-02',
+      end_date: '2026-12-03',
+      rides_without_load: 0,
+      days: [
+        { date: '2026-12-02', load: 54.3, fitness: 13.7 },
+        { date: '2026-12-03', load: 0 },
+      ],
+      rides: [{ activity_id: newestId, date: '2026-12-02', name: latest, load: 54.3 }],
+    })
+    expect(await get(url + '&sport=run')).toMatchObject({
+      rides: [],
+      days: [
+        { load: 0, fitness: 0 },
+        { load: 0, fitness: 0 },
+      ],
+    })
+    expect(
+      await get('activities/summaries/training-load?start_date=2024-01-01&end_date=2024-01-01'),
+    ).toMatchObject({
+      days: [{ date: '2024-01-01', load: 0 }],
+      rides: [],
+    })
+    expect(
+      (await window.fetch('/api/v1/activities/summaries/training-load?start_date=2000-01-01'))
+        .status,
+    ).toBe(400)
+  })
+
+  it('uses per-ride curves so a narrower window finds its own bests, even if none won the global curve', async () => {
+    await scope.run(installDemo)
+    const data = await get<Schemas['PowerCurveResponse']>('activities/power-curve?' + lastRideDay)
+    expect(data.rides_with_power).toBe(1)
+    expect(data.points?.[1]).toMatchObject({
+      activity_id: newestId,
+      date: '2026-12-02',
+      name: latest,
+      duration_seconds: 5,
+      watts: 614,
+    })
+    expect(await get('activities/power-curve?sport=run')).toMatchObject({
+      rides_with_power: 0,
+      points: [],
+    })
+  })
+
+  it('rebuilds both explorer routes from the selected tracks', async () => {
+    await scope.run(installDemo)
+    const single = await get<Schemas['ExplorerResponse']>(
+      'activities/explorer-tiles?' + lastRideDay,
+    )
+    const all = await get<Schemas['ExplorerResponse']>('activities/explorer-tiles?sport=bike')
+    expect(all).toMatchObject({ rides: 22, tile_count: 149, cluster_size: 4, square_size: 3 })
+    expect(single.rides).toBe(1)
+    expect(single.tile_count).toBeGreaterThan(0)
+    expect(single.tile_count).toBeLessThan(149)
+    expect(single.tiles).toHaveLength(single.tile_count)
+    expect(await get('activities/heatmap/explorer?' + lastRideDay)).toEqual(single)
+    expect(await get('activities/heatmap/explorer?sport=run')).toMatchObject({
+      rides: 0,
+      tile_count: 0,
+      tiles: [],
+    })
+  })
+
+  it('filters and pages health history at the demo day and returns empty shapes for unrecorded metrics', async () => {
+    await scope.run(installDemo)
+    expect(
+      await get('health/steps?interval=last_30_days&page_number=2&num_records=2'),
+    ).toMatchObject({
+      total: 6,
+      page: 2,
+      items: [{ date: '2026-12-02' }, { date: '2026-11-30' }],
+      next: 3,
+    })
+    const chart = await get<Schemas['HealthChartSeries']>(
+      'health/sleep/chart?interval=last_30_days',
+    )
+    expect(chart.points).toHaveLength(7)
+    expect(chart.points.at(-1)?.date).toBe('2026-12-04')
+    expect(await get('health/unrecorded/chart?interval=last_90_days')).toEqual({
+      bucket: 'day',
+      points: [],
+    })
+    expect(await get('health/unrecorded?interval=last_year')).toMatchObject({ total: 0, items: [] })
+  })
+
+  it('applies inclusive interval cutoffs to chart points and items before pagination', async () => {
+    const samples = ['2026-11-27', '2026-11-28', '2026-12-04', '2026-12-05'].map((date) => ({
+      date,
+      value: 1,
+    }))
+    record('health/other/chart?interval=all_time', { bucket: 'day', points: samples })
+    record('health/other?interval=all_time', { total: 4, items: samples })
+    await scope.run(installDemo)
+    expect(await get('health/other/chart?interval=last_7_days')).toEqual({
+      bucket: 'day',
+      points: samples.slice(1, 3),
+    })
+    expect(await get('health/other?interval=last_7_days')).toMatchObject({
+      total: 2,
+      items: samples.slice(1, 3),
+    })
+  })
+
+  it('does not treat the recorded health targets object as a page of historical readings', async () => {
+    await scope.run(installDemo)
+    expect(await get('health/targets')).toHaveProperty('steps')
+    expect(await get('health/targets?interval=last_year')).toMatchObject({ total: 0, items: [] })
+  })
+
+  it('returns localized 404s for missing resources and never writes through the demo', async () => {
+    await scope.run(installDemo)
+    for (const path of ['activities/nonexistent/detail', 'health/sleep/missing', 'gears/missing']) {
+      const response = await window.fetch('/api/v1/' + path)
+      expect(response.status).toBe(404)
+      expect(await response.json()).toMatchObject({
+        detail: 'This item is not part of the demo data',
+      })
+    }
+    i18n.global.locale.value = 'zh-Hant'
+    expect(await (await window.fetch('/api/v1/activities/unknown/detail')).json()).toMatchObject({
+      detail: '演示数据中没有这一项',
+    })
+    expect((await window.fetch('/api/v1/activities', { method: 'POST' })).status).toBe(403)
+  })
+})

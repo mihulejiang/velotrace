@@ -72,8 +72,8 @@ export function useDownloadProfileExportMutation() {
 }
 
 /**
- * Refreshes every domain an import can change: profile, activities, gear,
- * and the current-user shell. The import's own state is left alone,
+ * Refreshes the profile, activities, gear, goals, health and current-user shell.
+ * The import's own state is left alone,
  * so refreshing the profile cannot restart the polling that triggered it.
  *
  * @param client - The active query client.
@@ -83,6 +83,9 @@ function invalidateImportedData(client: ReturnType<typeof useQueryClient>): void
   void client.invalidateQueries({ queryKey: queryKeys.profile.defaultGear() })
   void client.invalidateQueries({ queryKey: queryKeys.gears.all() })
   void invalidateActivityData(client)
+  void client.invalidateQueries({ queryKey: queryKeys.users.all() })
+  void client.invalidateQueries({ queryKey: queryKeys.goals.all() })
+  void client.invalidateQueries({ queryKey: queryKeys.health.all() })
   void client.invalidateQueries({ queryKey: queryKeys.currentUser() })
 }
 
@@ -98,7 +101,13 @@ export function useImportProfileMutation() {
 
   return useMutation<ProfileImportStatus, Error, File>({
     mutationFn: (file) => importProfileData(file),
-    onSuccess: (job) => seedJob(client, job),
+    onSuccess: (job) => {
+      seedJob(client, job)
+      // Local imports can finish before the first poll.
+      if (job.status === 'succeeded' || job.error_code === 'files_incomplete') {
+        invalidateImportedData(client)
+      }
+    },
     onError: (error) => refreshLatestJobOnConflict(client, 'profile_import', error),
   })
 }

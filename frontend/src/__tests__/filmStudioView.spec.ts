@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+
+import * as filmClips from '@/features/film/composables/useFilmClips'
+import { startFromFileName } from '@/features/film/utils/filmClips'
+import * as filmExport from '@/features/film/utils/filmExport'
+import * as filmHud from '@/features/film/utils/filmHud'
+import FilmStudioView from '@/features/film/views/FilmStudioView.vue'
+import i18n from '@/i18n'
+import * as download from '@/lib/download'
+import { makeActivity } from './fixtures/activity'
+
+const ride = ref(makeActivity({ startTime: '2026-11-30T19:00:00Z', timezone: 'UTC+05:30' }))
+const clipName = 'VID_20261201_003005.mp4'
+
+vi.mock('@/features/auth/stores/auth', () => ({ useAuthStore: () => ({ isAuthenticated: false }) }))
+vi.mock('@/features/auth/composables/useCurrentUser', () => ({
+  useCurrentUser: () => ({ data: ref(null) }),
+}))
+vi.mock('@/features/activities/composables/useActivityDetail', () => ({
+  useDisplayUnits: () => ref('metric'),
+  useActivityQuery: () => ({ data: ride }),
+  useActivityStreamsQuery: () => ({
+    data: ref([
+      {
+        streamType: 'map',
+        waypoints: [
+          { lat: 31, lon: 121, time: '2026-11-30T19:00:00Z' },
+          { lat: 31.01, lon: 121, time: '2026-11-30T19:00:10Z' },
+        ],
+      },
+    ]),
+  }),
+}))
+vi.mock('@/features/heatmap/composables/useHeatmapQuery', () => ({
+  useFootprintPhotosQuery: () => ({ data: ref(null) }),
+}))
+vi.mock('@/features/activities/composables/useRoutePlaces', () => ({
+  useRoutePlaces: () => ({ places: ref([]) }),
+}))
+vi.mock('@/features/config/composables/useAppConfig', () => ({
+  useAppConfig: () => ({ config: ref({ branding: { appName: 'VeloTrace' }, map: {} }) }),
+}))
+vi.mock('@/services/runtime', () => ({
+  useVelocutInstalled: () => ref(false),
+  useVelocutUrl: () => ref(null),
+}))
+vi.mock('@/features/film/utils/filmRenderer', () => ({
+  FILM_PIXEL_RATIO: 1,
+  FilmMap: class {
+    async init() {}
+    overviewCamera() {
+      return { center: [121, 31], zoom: 9, pitch: 0, bearing: 0 }
+    }
+    setFrame() {}
+    destroy() {}
+  },
+}))
+vi.mock('@/features/film/services/clipStore', () => ({
+  loadClips: async () => [{ file: new File([], clipName), highlight: null }],
+}))
+vi.mock('@/features/film/utils/filmClipMedia', () => ({
+  clipSourceId: (file: File) => file.name,
+  readClipSource: async (file: File, timezone: string) => ({
+    id: file.name,
+    name: file.name,
+    startMs: startFromFileName(file.name, timezone),
+    durationS: 3,
+    decodable: true,
+    hasAudio: false,
+  }),
+}))
+
+const previousFonts = Object.getOwnPropertyDescriptor(document, 'fonts')
+enableAutoUnmount(afterEach)
+afterEach(() => {
+  vi.restoreAllMocks()
+  ride.value.privacy.hideStartTime = false
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+  if (previousFonts) Object.defineProperty(document, 'fonts', previousFonts)
+  else Reflect.deleteProperty(document, 'fonts')
+})
+
+async function mountStudio() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { ready: Promise.resolve() },
+  })
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    clearRect: vi.fn<CanvasRenderingContext2D['clearRect']>(),
+  } as unknown as CanvasRenderingContext2D)
+  const draw = vi.spyOn(filmHud, 'drawFilmHud').mockImplementation(() => {})
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/activity/:id', name: 'activity', component: { template: '<div />' } },
+      { path: '/film/:id', name: 'film', component: FilmStudioView },
+    ],
+  })
+  await router.push({ name: 'film', params: { id: ride.value.id } })
+  const view = mount(RouterView, {
+    global: {
+      plugins: [router, i18n],
+      stubs: { FilmTimeline: true, VelocutImportDialog: true, VelocutSendDialog: true },
+    },
+  })
+  await flushPromises()
+  return { view, draw }
+}
+
+describe('FilmStudioView ride timezone', () => {
+  it('maps the camera wall clock to a UTC instant across a month boundary', () => {
+    expect(startFromFileName(clipName, 'UTC+05:30')).toBe(Date.parse('2026-11-30T19:00:05Z'))
+  })
+
+  it('renders the clip, HUD clock and title suggestions in the same fixed offset', async () => {
+    const { view, draw } = await mountStudio()
+    const content = draw.mock.lastCall![3]
+    expect(content.clockAt(0)).toBe('00:30')
+    expect(content.clockAt(1800)).toBe('01:00')
+    expect(content.clockAt(null)).toBeNull()
+    expect(view.text()).toContain('00:30:05')
+    expect(view.get('li input[type="checkbox"]').attributes('disabled')).toBeUndefined()
+    const suggest = view
+      .findAll('button')
+      .find((b) => b.text() === i18n.global.t('film.copy.next'))!
+    await suggest.trigger('click')
+    expect(view.get<HTMLInputElement>('#film-title').element.value).toContain(
+      i18n.global.t('film.copy.season.winter'),
+    )
+    await suggest.trigger('click')
+    expect(view.get<HTMLInputElement>('#film-title').element.value).toContain(
+      i18n.global.t('film.copy.dayPart.night'),
+    )
+    ride.value.privacy.hideStartTime = true
+    await flushPromises()
+    expect(draw.mock.lastCall![3].clockAt(0)).toBeNull()
+  })
+})
+
+describe('FilmStudioView export', () => {
+  async function startExport() {
+    const setup = vi.spyOn(filmClips, 'useFilmClips')
+    const share = vi.spyOn(download, 'downloadBlob').mockResolvedValue(undefined)
+    const { view } = await mountStudio()
+    const clips = setup.mock.results[0]!.value as ReturnType<typeof filmClips.useFilmClips>
+    const release = vi.spyOn(clips, 'disposeExportFrames')
+    const start = view
+      .findAll('button')
+      .find((b) => b.text() === i18n.global.t('film.export.start'))!
+    await start.trigger('click')
+    await flushPromises()
+    return { release, share }
+  }
+
+  it('releases full-size decoders before sharing the exported file', async () => {
+    vi.spyOn(filmExport, 'exportFilm').mockResolvedValue({ blob: new Blob(), incompleteFrames: 0 })
+    const { release, share } = await startExport()
+    expect(release).toHaveBeenCalledOnce()
+    expect(share).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledBefore(share)
+  })
+
+  it.each(['aborted', 'failed'] as const)(
+    'releases full-size decoders when the export is %s',
+    async (outcome) => {
+      vi.spyOn(filmExport, 'exportFilm').mockRejectedValue(new filmExport.FilmExportError(outcome))
+      const { release, share } = await startExport()
+      expect(release).toHaveBeenCalledOnce()
+      expect(share).not.toHaveBeenCalled()
+    },
+  )
+})

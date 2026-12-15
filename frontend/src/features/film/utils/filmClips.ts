@@ -4,6 +4,7 @@
  */
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 import { indexAtTime } from '@/features/activities/utils/playback'
+import { parseFixedUtcOffsetMinutes } from '@/utils/datetime'
 
 import { HOLD_RANGE_S } from './filmStyle'
 
@@ -130,6 +131,8 @@ export function startFromFileName(name: string, timezone: string | null): number
   const [, y, mo, d, h, mi, s] = m.map(Number) as number[]
   const asUtc = Date.UTC(y!, mo! - 1, d!, h!, mi!, s!)
   if (!Number.isFinite(asUtc)) return null
+  const offset = parseFixedUtcOffsetMinutes(timezone)
+  if (offset !== null) return asUtc - offset * 60_000
   // The offset of `timezone` at that moment: format the UTC instant there and compare.
   const zone = timezone ?? 'UTC'
   try {

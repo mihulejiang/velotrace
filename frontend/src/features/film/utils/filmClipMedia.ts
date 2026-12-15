@@ -9,6 +9,7 @@ import {
   BlobSource,
   CanvasSink,
   Input,
+  InputDisposedError,
   type InputVideoTrack,
 } from 'mediabunny'
 
@@ -67,24 +68,37 @@ export async function readClipSource(file: File, timezone: string | null): Promi
 export class ClipFrames {
   private input: Input
   private sink: Promise<CanvasSink | null>
+  private disposed = false
 
   constructor(file: Blob, width: number, height: number) {
     this.input = openInput(file)
     this.sink = this.input
       .getPrimaryVideoTrack()
       .then((track: InputVideoTrack | null) =>
-        track ? new CanvasSink(track, { width, height, fit: 'cover', poolSize: 2 }) : null,
+        track && !this.disposed
+          ? new CanvasSink(track, { width, height, fit: 'cover', poolSize: 2 })
+          : null,
       )
+      .catch(this.onInputError)
+  }
+
+  private onInputError = (error: unknown): null => {
+    if (this.disposed && error instanceof InputDisposedError) return null
+    throw error
   }
 
   /** The frame showing at `timestampS` in the clip, or `null`. */
   async frameAt(timestampS: number): Promise<HTMLCanvasElement | OffscreenCanvas | null> {
+    if (this.disposed) return null
     const sink = await this.sink
-    const wrapped = await sink?.getCanvas(Math.max(0, timestampS))
-    return wrapped?.canvas ?? null
+    if (!sink || this.disposed) return null
+    const wrapped = await sink.getCanvas(Math.max(0, timestampS)).catch(this.onInputError)
+    return this.disposed ? null : (wrapped?.canvas ?? null)
   }
 
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
     this.input.dispose()
   }
 }

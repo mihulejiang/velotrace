@@ -32,6 +32,7 @@ import {
 } from '@/features/activities/utils/privacy'
 import { withVisibleMetrics } from '@/features/activities/utils/trackSegment'
 import { buildAlignedTrack } from '@/features/activities/utils/trackTelemetry'
+import { downloadBlob } from '@/lib/download'
 import { formatZonedDateTime } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 import PosterMap from '../components/PosterMap.vue'
@@ -438,13 +439,8 @@ async function save(): Promise<void> {
     drawPosterOverlay(ctx, width, height, content.value, theme())
     const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'))
     if (!blob) throw new Error('empty image')
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
     const day = activity.value?.startTime?.slice(0, 10) ?? 'ride'
-    link.href = url
-    link.download = `velotrace-${day}-${sizeId.value}.png`
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    await downloadBlob(blob, `velotrace-${day}-${sizeId.value}.png`)
   } catch {
     toasts.error(t('poster.saveError'))
   } finally {

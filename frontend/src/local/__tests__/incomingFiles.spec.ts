@@ -159,6 +159,7 @@ describe('installIncomingFileListener', () => {
     const engine = new LocalApiEngine(db)
 
     const bytes = new TextEncoder().encode(SAMPLE_GPX)
+    const ingest = vi.spyOn(engine, 'ingestFile')
     const mock = makeMockIncomingPlugin([
       {
         id: 'cold-1',
@@ -189,6 +190,9 @@ describe('installIncomingFileListener', () => {
     await handle!.drainNow()
 
     expect(onError).not.toHaveBeenCalled()
+    expect(ingest).toHaveBeenCalledWith(expect.any(Uint8Array), 'wechat-ride.gpx', {
+      transferBytes: true,
+    })
     expect(onSuccess).toHaveBeenCalledTimes(1)
     expect(mock.deletedIds).toEqual(['cold-1'])
     expect(pushedRoutes).toHaveLength(1)
@@ -264,6 +268,7 @@ describe('installIncomingFileListener', () => {
     const pushedRoutes: Array<{ name: string; params?: { id: string } }> = []
     const archiveResults: BulkImportArchiveResult[] = []
     const onError = vi.fn<(error: unknown, filename: string) => void>()
+    const ingest = vi.spyOn(engine, 'ingestArchive')
 
     const handle = installIncomingFileListener({
       engine,
@@ -275,7 +280,9 @@ describe('installIncomingFileListener', () => {
         if (!payload) return new Response(null, { status: 404 })
         const copy = new Uint8Array(payload.byteLength)
         copy.set(payload)
-        return new Response(copy, { status: 200 })
+        const response = new Response(copy, { status: 200 })
+        vi.spyOn(response, 'arrayBuffer').mockRejectedValue(new Error('Read entire archive'))
+        return response
       }) as typeof fetch,
       router: {
         async push(to) {
@@ -290,16 +297,21 @@ describe('installIncomingFileListener', () => {
 
     expect(onError).not.toHaveBeenCalled()
     expect(mock.deletedIds).toEqual(['zip-strava-1'])
+    expect(ingest).toHaveBeenCalledWith(
+      expect.objectContaining({ size: stravaZip.length }),
+      'export_demo.zip',
+      'auto',
+    )
     expect(archiveResults).toHaveLength(1)
     expect(archiveResults[0]!.source).toBe('strava')
     expect(archiveResults[0]!.createdCount).toBe(1)
     expect(archiveResults[0]!.gearsCreated).toBe(1)
     expect(pushedRoutes[0]!.name).toBe('settings-import')
 
-    // Now push a generic ZIP via warm-resume event
+    // The magic bytes must also identify an archive when a sharing app drops its extension.
     mock.pushFile({
       id: 'zip-generic-2',
-      name: 'batch-tracks.zip',
+      name: 'batch-tracks',
       mimeType: 'application/zip',
       size: genericZip.byteLength,
       nativePath: '/sandbox/generic.zip',

@@ -4,6 +4,7 @@
  * typed helpers for tombstones and sandboxed binary files (`raw/`, `streams/`, `media/`).
  */
 
+import { gpsCoordinates } from '../compute/metrics'
 import { gzipCompress, gzipDecompress, sha256Hex } from './crypto'
 import type { LocalSqlDriver, SqlRow, SqlStatement, SqlValue } from './driver'
 import {
@@ -71,13 +72,28 @@ function detectInitialLanguage(): 'zh-Hans' | 'zh-Hant' | 'en' {
   return 'en'
 }
 
+function createSerialQueue() {
+  let tail = Promise.resolve()
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = tail.then(fn)
+    // The caller receives the failure, while later operations are still allowed to run.
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+}
+
 export class LocalDatabase {
   private deviceId = ''
   private clock!: HlcClock
   private syncSeq = 0
   private initialized = false
   private initPromise: Promise<void> | null = null
-  private metaChain: Promise<void> = Promise.resolve()
+  private readonly runMetaSerialized = createSerialQueue()
+  private readonly runWriteSerialized = createSerialQueue()
+  private readonly runStreamWrite = createSerialQueue()
 
   constructor(readonly driver: LocalSqlDriver) {}
 
@@ -101,13 +117,9 @@ export class LocalDatabase {
     await this.initPromise
   }
 
-  private runMetaSerialized<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.metaChain.then(fn, fn)
-    this.metaChain = next.then(
-      () => undefined,
-      () => undefined,
-    )
-    return next
+  /** Queues a whole read-check-write operation. Nested metadata and file writes have independent queues. */
+  withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.runWriteSerialized(fn)
   }
 
   getDeviceId(): string {
@@ -229,22 +241,74 @@ export class LocalDatabase {
     const encoded = new TextEncoder().encode(JSON.stringify(bundle))
     const hash = await sha256Hex(encoded)
     const compressed = await gzipCompress(encoded)
+    const path = await this.runStreamWrite(() => this.storeStreams(activityId, compressed, bundle))
+    return { hash, path }
+  }
+
+  private async storeStreams(
+    activityId: string,
+    compressed: Uint8Array,
+    bundle: ActivityStreamsBundle,
+  ) {
     const path = `streams/${activityId}.json.gz`
     await this.driver.writeFile(path, compressed)
-    return { hash, path }
+    const points = gpsCoordinates(bundle.lat_lon ?? [])
+    if (points.length >= 2) {
+      await this.writeGpsCoordinates(activityId, points)
+    } else {
+      await this.driver.deleteFile(`streams/${activityId}.gps.json.gz`)
+    }
+    return path
+  }
+
+  private async writeGpsCoordinates(activityId: string, points: Array<[number, number]>) {
+    const data = await gzipCompress(new TextEncoder().encode(JSON.stringify(points)))
+    await this.driver.writeFile(`streams/${activityId}.gps.json.gz`, data)
+  }
+
+  /** Restores the original bytes and rebuilds the derived GPS file even for older archives. */
+  async restoreActivityStreams(activityId: string, compressed: Uint8Array): Promise<void> {
+    const bundle = await this.decodeStreams(compressed)
+    await this.runStreamWrite(() => this.storeStreams(activityId, compressed, bundle))
+  }
+
+  private async decodeStreams(raw: Uint8Array): Promise<ActivityStreamsBundle> {
+    return JSON.parse(new TextDecoder().decode(await gzipDecompress(raw))) as ActivityStreamsBundle
   }
 
   /** Loads and decompresses `streams/<activityId>.json.gz` on demand. */
   async readActivityStreams(activityId: string): Promise<ActivityStreamsBundle | null> {
     const raw = await this.driver.readFile(`streams/${activityId}.json.gz`)
+    return raw ? this.decodeStreams(raw) : null
+  }
+
+  private async readGpsFile(activityId: string): Promise<Array<[number, number]> | null> {
+    const raw = await this.driver.readFile(`streams/${activityId}.gps.json.gz`)
     if (!raw) return null
-    const decompressed = await gzipDecompress(raw)
-    const text = new TextDecoder().decode(decompressed)
-    return JSON.parse(text) as ActivityStreamsBundle
+    const bytes = await gzipDecompress(raw)
+    return JSON.parse(new TextDecoder().decode(bytes)) as Array<[number, number]>
+  }
+
+  /** Reads compact tracks concurrently. Only legacy backfills queue with stream writes and deletes. */
+  async readActivityGpsCoordinates(activityId: string): Promise<Array<[number, number]> | null> {
+    const cached = await this.readGpsFile(activityId)
+    if (cached) return cached
+    return this.runStreamWrite(async () => {
+      // A preceding restore or a second heatmap request may already have filled the cache.
+      const restored = await this.readGpsFile(activityId)
+      if (restored) return restored
+      const bundle = await this.readActivityStreams(activityId)
+      const points = gpsCoordinates(bundle?.lat_lon ?? [])
+      if (points.length >= 2) await this.writeGpsCoordinates(activityId, points)
+      return points
+    })
   }
 
   async deleteActivityStreams(activityId: string): Promise<boolean> {
-    return this.driver.deleteFile(`streams/${activityId}.json.gz`)
+    return this.runStreamWrite(async () => {
+      await this.driver.deleteFile(`streams/${activityId}.gps.json.gz`).catch(() => false)
+      return this.driver.deleteFile(`streams/${activityId}.json.gz`)
+    })
   }
 
   /** Saves a content-addressed media blob at `media/<sha256>.<ext>`. */

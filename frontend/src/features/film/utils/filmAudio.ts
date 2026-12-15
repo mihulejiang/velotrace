@@ -136,6 +136,35 @@ export const DUCK_LEVEL = 0.3
 const DUCK_RAMP_S = 0.25
 const CLIP_FADE_S = 0.15
 
+/** Keep the music low across gaps too short for a full rise and fall. */
+function duckMusic(
+  gain: AudioParam,
+  intervals: readonly { start: number; end: number }[],
+  durationS: number,
+): void {
+  const windows: { start: number; end: number }[] = []
+  for (const { start, end } of intervals) {
+    const previous = windows[windows.length - 1]
+    if (previous && start - previous.end <= 2 * DUCK_RAMP_S) {
+      previous.end = Math.max(previous.end, end)
+    } else {
+      windows.push({ start, end })
+    }
+  }
+
+  gain.setValueAtTime(windows[0]?.start === 0 ? DUCK_LEVEL : 1, 0)
+  let lastTime = 0
+  for (const { start, end } of windows) {
+    const rampDownStart = Math.max(lastTime, start - DUCK_RAMP_S)
+    if (rampDownStart > lastTime) gain.setValueAtTime(1, rampDownStart)
+    if (start > lastTime) gain.linearRampToValueAtTime(DUCK_LEVEL, start)
+    gain.setValueAtTime(DUCK_LEVEL, end)
+    const rampUpEnd = Math.min(durationS, end + DUCK_RAMP_S)
+    if (rampUpEnd > end) gain.linearRampToValueAtTime(1, rampUpEnd)
+    lastTime = rampUpEnd
+  }
+}
+
 /**
  * Renders the film's soundtrack at 48 kHz stereo, exactly as long as the film: the music from
  * `offsetS` (looped if shorter than the film, faded in over 0.5 s and out over the last 2 s) with
@@ -151,7 +180,16 @@ export async function mixSoundtrack(
   clips: readonly ClipSound[],
   durationS: number,
 ): Promise<AudioBuffer | null> {
-  if (!music && clips.length === 0) return null
+  const audible = clips
+    .map(({ t0, buffer }) => ({
+      t0,
+      buffer,
+      start: Math.max(0, t0),
+      end: Math.min(durationS, t0 + buffer.duration),
+    }))
+    .filter(({ start, end }) => start < end)
+    .sort((a, b) => a.start - b.start)
+  if (durationS <= 0 || (!music && audible.length === 0)) return null
   const length = Math.ceil(durationS * FILM_AUDIO_RATE)
   const ctx = new OfflineAudioContext(2, length, FILM_AUDIO_RATE)
   if (music) {
@@ -161,33 +199,25 @@ export async function mixSoundtrack(
     const fade = ctx.createGain()
     const fadeOut = Math.min(2, durationS / 4)
     fade.gain.setValueAtTime(0, 0)
-    fade.gain.linearRampToValueAtTime(music.volume, 0.5)
-    fade.gain.setValueAtTime(music.volume, Math.max(0.5, durationS - fadeOut))
+    fade.gain.linearRampToValueAtTime(music.volume, Math.min(0.5, durationS / 2))
+    fade.gain.setValueAtTime(music.volume, durationS - fadeOut)
     fade.gain.linearRampToValueAtTime(0, durationS)
     const duck = ctx.createGain()
-    duck.gain.setValueAtTime(1, 0)
-    for (const clip of [...clips].sort((a, b) => a.t0 - b.t0)) {
-      const end = clip.t0 + clip.buffer.duration
-      duck.gain.setValueAtTime(1, Math.max(0, clip.t0 - DUCK_RAMP_S))
-      duck.gain.linearRampToValueAtTime(DUCK_LEVEL, clip.t0)
-      duck.gain.setValueAtTime(DUCK_LEVEL, end)
-      duck.gain.linearRampToValueAtTime(1, end + DUCK_RAMP_S)
-    }
+    duckMusic(duck.gain, audible, durationS)
     source.connect(fade).connect(duck).connect(ctx.destination)
     source.start(0, Math.min(Math.max(0, music.offsetS), Math.max(0, music.buffer.duration - 0.01)))
   }
-  for (const clip of clips) {
-    if (clip.t0 >= durationS) continue
+  for (const { t0, buffer, start, end } of audible) {
     const source = ctx.createBufferSource()
-    source.buffer = clip.buffer
+    source.buffer = buffer
     const gain = ctx.createGain()
-    const end = clip.t0 + clip.buffer.duration
-    gain.gain.setValueAtTime(0, clip.t0)
-    gain.gain.linearRampToValueAtTime(1, clip.t0 + CLIP_FADE_S)
-    gain.gain.setValueAtTime(1, Math.max(clip.t0 + CLIP_FADE_S, end - CLIP_FADE_S))
+    const fadeS = Math.min(CLIP_FADE_S, (end - start) / 2)
+    gain.gain.setValueAtTime(0, start)
+    gain.gain.linearRampToValueAtTime(1, start + fadeS)
+    if (end - fadeS > start + fadeS) gain.gain.setValueAtTime(1, end - fadeS)
     gain.gain.linearRampToValueAtTime(0, end)
     source.connect(gain).connect(ctx.destination)
-    source.start(clip.t0)
+    source.start(start, start - t0)
   }
   return ctx.startRendering()
 }

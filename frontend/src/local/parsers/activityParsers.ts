@@ -7,6 +7,7 @@
  */
 
 import type { ActivityType } from '@/features/activities/types'
+import { parseFixedUtcOffsetMinutes } from '@/utils/datetime'
 
 import {
   calculateAvgAndMax,
@@ -27,6 +28,7 @@ import {
   geodesicDistanceMeters,
   gpsCoordinates,
   isRunningCadenceType,
+  isValidGpsPoint,
   offsetSecondsToTimezone,
   pauseThresholdSeconds,
   parseTimestampMs,
@@ -141,6 +143,13 @@ const DEFAULT_ACTIVITY_NAME = 'Workout'
 const ELEVATION_MIN = -9999.99
 const ELEVATION_MAX = 9999.99
 
+/** Retains the source wall clock when a timed position carries an explicit non-zero offset. */
+function extractIsoOffsetTimezone(rawTimestamp: string): string | null {
+  const offset = /([+-]\d{2}):?(\d{2})$/.exec(rawTimestamp.trim())
+  if (!offset || !parseFixedUtcOffsetMinutes(offset[0])) return null
+  return `UTC${offset[1]}:${offset[2]}`
+}
+
 function sanitizeElevation(value: number | null | undefined): number | null {
   if (value === null || value === undefined || !Number.isFinite(value)) return null
   return value >= ELEVATION_MIN && value <= ELEVATION_MAX ? value : null
@@ -228,7 +237,7 @@ function generateDistanceLaps(
   ): ParsedLap => {
     const startMs = parseTimestampMs(startPt.time) ?? 0
     const endMs = parseTimestampMs(endPt.time) ?? startMs
-    const elapsed = (endMs - startMs) / 1000
+    const elapsed = Math.max(0, (endMs - startMs) / 1000)
     const lapEle = sliceLapElevation(smoothedEle, startMs, endMs)
     const eleDelta = lapEle.length > 0 ? sumElevationDeltas(lapEle) : null
     const lapHr = sliceByTimeRange(hrWps, startMs, endMs)
@@ -328,7 +337,7 @@ export async function parseGpxBytes(
   bytes: Uint8Array,
   options: ParseActivityOptions = {},
 ): Promise<ParsedActivityPayload[]> {
-  const defaultTz = options.defaultTimezone || 'UTC'
+  let timezone = options.defaultTimezone || 'UTC'
   const distancePerLapKm = options.distancePerLapKm ?? DEFAULT_LAP_DISTANCE_KM
   const rawHash = await sha256Hex(bytes)
 
@@ -385,15 +394,13 @@ export async function parseGpxBytes(
   let isCadSet = false
   let movingTime = 0
   let firstTimeMs: number | null = null
-  let lastTimeMs: number | null = null
-  let prevLat: number | null = null
-  let prevLon: number | null = null
+  let maxTimeMs: number | null = null
+  let prevGps: { lat: number; lon: number; timeMs: number } | null = null
   let prevTimeMs: number | null = null
   let segmentStartIdx = 0
 
   const resetSegment = () => {
-    prevLat = null
-    prevLon = null
+    prevGps = null
     prevTimeMs = null
   }
   const closeSegment = () => {
@@ -435,7 +442,8 @@ export async function parseGpxBytes(
       for (const pt of xmlChildren(seg, 'trkpt')) {
         const lat = safeFloat(xmlAttr(pt, 'lat'))
         const lon = safeFloat(xmlAttr(pt, 'lon'))
-        const timeMs = parseTimestampMs(xmlChild(pt, 'time')?.text)
+        const rawTime = xmlChild(pt, 'time')?.text ?? ''
+        const timeMs = parseTimestampMs(rawTime)
         if (timeMs === null) continue
 
         if (prevTimeMs !== null) {
@@ -448,7 +456,11 @@ export async function parseGpxBytes(
           }
         }
 
-        if (firstTimeMs === null) firstTimeMs = timeMs
+        if (firstTimeMs === null) {
+          firstTimeMs = timeMs
+          timezone = extractIsoOffsetTimezone(rawTime) ?? timezone
+        }
+        maxTimeMs = Math.max(maxTimeMs ?? timeMs, timeMs)
         const ele = sanitizeElevation(safeFloat(xmlChild(pt, 'ele')?.text))
 
         let hr: number | null = null
@@ -475,27 +487,24 @@ export async function parseGpxBytes(
         if (cad !== null && cad !== 0) isCadSet = true
         if (power !== null && power !== 0) isPowerSet = true
 
-        const instantSpeed =
-          lat !== null && lon !== null
-            ? calculateInstantSpeed(prevTimeMs, timeMs, lat, lon, prevLat, prevLon)
-            : 0
-        const instantPace = instantSpeed > 0 ? 1 / instantSpeed : 0
         const timestamp = formatUtcSecond(timeMs)
-
-        if (
-          prevTimeMs !== null &&
-          prevLat !== null &&
-          prevLon !== null &&
-          lat !== null &&
-          lon !== null &&
-          timeMs > prevTimeMs
-        ) {
-          measuredVelIndices.add(velWps.length)
-        }
-
-        if (lat !== null && lon !== null) {
+        let instantSpeed = 0
+        if (lat !== null && lon !== null && isValidGpsPoint(lat, lon)) {
+          if (prevGps && timeMs > prevGps.timeMs) {
+            instantSpeed = calculateInstantSpeed(
+              prevGps.timeMs,
+              timeMs,
+              lat,
+              lon,
+              prevGps.lat,
+              prevGps.lon,
+            )
+            measuredVelIndices.add(velWps.length)
+          }
+          if (!prevGps || timeMs > prevGps.timeMs) prevGps = { lat, lon, timeMs }
           latLonWps.push({ time: timestamp, lat, lon })
         }
+        const instantPace = instantSpeed > 0 ? 1 / instantSpeed : 0
         if (ele !== null) eleWps.push({ time: timestamp, ele })
         if (hr !== null) hrWps.push({ time: timestamp, hr })
         if (cad !== null) cadWps.push({ time: timestamp, cad })
@@ -504,18 +513,13 @@ export async function parseGpxBytes(
         velWps.push({ time: timestamp, vel: instantSpeed })
         paceWps.push({ time: timestamp, pace: instantPace })
 
-        if (prevTimeMs === null || timeMs > prevTimeMs) {
-          prevLat = lat
-          prevLon = lon
-          prevTimeMs = timeMs
-        }
-        lastTimeMs = timeMs
+        if (prevTimeMs === null || timeMs > prevTimeMs) prevTimeMs = timeMs
       }
       closeSegment()
     }
   }
 
-  if (firstTimeMs === null || lastTimeMs === null) {
+  if (firstTimeMs === null || maxTimeMs === null) {
     throw new ActivityParseError('invalid_file', 'Invalid GPX file: no valid timed trackpoints')
   }
   if (latLonSegments.length === 0 && latLonWps.length < 2) {
@@ -523,7 +527,7 @@ export async function parseGpxBytes(
   }
 
   const distance = latLonSegments.reduce((sum, seg) => sum + computeDistanceFromWaypoints(seg), 0)
-  const elapsed = (lastTimeMs - firstTimeMs) / 1000
+  const elapsed = Math.max(0, (maxTimeMs - firstTimeMs) / 1000)
   const effectiveTimer = movingTime > 0 ? movingTime : elapsed
   const activityType = defineActivityType(rawType ?? 'ride')
 
@@ -573,7 +577,7 @@ export async function parseGpxBytes(
   }
 
   const startIso = formatUtcIso(firstTimeMs)
-  const endIso = formatUtcIso(lastTimeMs)
+  const endIso = formatUtcIso(maxTimeMs)
 
   const summary: ParsedActivitySummary = {
     name: activityName,
@@ -581,8 +585,8 @@ export async function parseGpxBytes(
     activity_type: activityType,
     start_time: startIso,
     end_time: endIso,
-    timezone: defaultTz,
-    local_date: toLocalDateString(startIso, defaultTz),
+    timezone,
+    local_date: toLocalDateString(startIso, timezone),
     distance: Math.round(distance),
     total_elapsed_time: elapsed,
     total_timer_time: effectiveTimer,
@@ -665,6 +669,7 @@ export async function parseTcxBytes(
     }
 
     const rawTps: RawTp[] = []
+    let timezone = defaultTz
     const lapNodes = xmlChildren(actNode, 'lap')
     let lapDistTotal = 0
     let lapCaloriesTotal = 0
@@ -681,7 +686,11 @@ export async function parseTcxBytes(
     }> = []
 
     for (const lapNode of lapNodes) {
-      const lapStartMs = parseTimestampMs(xmlAttr(lapNode, 'StartTime'))
+      const lapStart = xmlAttr(lapNode, 'StartTime') ?? ''
+      const lapStartMs = parseTimestampMs(lapStart)
+      if (!lapRawMeta.length && lapStartMs !== null) {
+        timezone = extractIsoOffsetTimezone(lapStart) ?? defaultTz
+      }
       const lapDist = safeFloat(xmlChild(lapNode, 'distancemeters')?.text)
       const lapTime = safeFloat(xmlChild(lapNode, 'totaltimeseconds')?.text)
       const lapCal = safeInt(xmlChild(lapNode, 'calories')?.text)
@@ -695,11 +704,14 @@ export async function parseTcxBytes(
       const lapTps: RawTp[] = []
       for (const trackNode of xmlChildren(lapNode, 'track')) {
         for (const tpNode of xmlChildren(trackNode, 'trackpoint')) {
-          const timeMs = parseTimestampMs(xmlChild(tpNode, 'time')?.text)
+          const rawTime = xmlChild(tpNode, 'time')?.text ?? ''
+          const timeMs = parseTimestampMs(rawTime)
           if (timeMs === null) continue
+          if (!rawTps.length) timezone = extractIsoOffsetTimezone(rawTime) ?? defaultTz
           const posNode = xmlChild(tpNode, 'position')
           const lat = posNode ? safeFloat(xmlChild(posNode, 'latitudedegrees')?.text) : null
           const lon = posNode ? safeFloat(xmlChild(posNode, 'longitudedegrees')?.text) : null
+          const hasGps = isValidGpsPoint(lat, lon)
           const ele = sanitizeElevation(safeFloat(xmlChild(tpNode, 'altitudemeters')?.text))
           const hrNode = xmlChild(tpNode, 'heartratebpm')
           const hr = hrNode ? safeInt(xmlChild(hrNode, 'value')?.text ?? hrNode.text) : null
@@ -715,7 +727,17 @@ export async function parseTcxBytes(
               else if (el.localName === 'speed') speed = safeFloat(el.text)
             }
           }
-          const tp: RawTp = { timeMs, lat, lon, ele, hr, cad, runCad, power, speed }
+          const tp: RawTp = {
+            timeMs,
+            lat: hasGps ? lat : null,
+            lon: hasGps ? lon : null,
+            ele,
+            hr,
+            cad,
+            runCad,
+            power,
+            speed,
+          }
           lapTps.push(tp)
           rawTps.push(tp)
         }
@@ -925,8 +947,8 @@ export async function parseTcxBytes(
       activity_type: activityType,
       start_time: startIso,
       end_time: endIso,
-      timezone: defaultTz,
-      local_date: toLocalDateString(startIso, defaultTz),
+      timezone,
+      local_date: toLocalDateString(startIso, timezone),
       distance: Math.round(distance),
       total_elapsed_time: elapsed,
       total_timer_time: effectiveTimer,
@@ -1071,7 +1093,7 @@ export async function parseFitBytes(
   const allLaps: Array<
     ParsedLap & { _startMs: number | null; _avgFracCad: number; _maxFracCad: number }
   > = []
-  const latLonWps: Array<{ time: string; lat: number; lon: number }> = []
+  const latLonWps: Array<{ time: string; lat: number; lon: number; segment_start?: boolean }> = []
   const eleWps: Array<{ time: string; ele: number }> = []
   const hrWps: Array<{ time: string; hr: number }> = []
   const cadWps: Array<{ time: string; cad: number }> = []
@@ -1083,6 +1105,7 @@ export async function parseFitBytes(
   let prevLat: number | null = null
   let prevLon: number | null = null
   let prevTimeMs: number | null = null
+  let segmentStart = false
 
   for (const msg of messages) {
     const f = msg.fields
@@ -1139,6 +1162,15 @@ export async function parseFitBytes(
     } else if (msg.globalMsgNum === FIT_MSG.WORKOUT) {
       const name = strField(f, 'wkt_name')?.trim()
       if (name && !workoutName) workoutName = name
+    } else if (msg.globalMsgNum === FIT_MSG.EVENT) {
+      // Timer stop, stop_all, stop_disable and stop_disable_all end the current GPS segment.
+      const eventType = numField(f, 'event_type')
+      if (f.event === 0 && eventType !== null && [1, 4, 8, 9].includes(eventType)) {
+        prevLat = null
+        prevLon = null
+        prevTimeMs = null
+        segmentStart = latLonWps.length > 0
+      }
     } else if (msg.globalMsgNum === FIT_MSG.RECORD) {
       const timeMs = numField(f, 'timestamp')
       if (timeMs === null) continue
@@ -1154,8 +1186,14 @@ export async function parseFitBytes(
       const temp = numField(f, 'temperature')
       let speed = numField(f, 'enhanced_speed') ?? numField(f, 'speed')
 
-      if (lat !== null && lon !== null) {
-        latLonWps.push({ time: timestamp, lat, lon })
+      if (lat !== null && lon !== null && isValidGpsPoint(lat, lon)) {
+        latLonWps.push({
+          time: timestamp,
+          lat,
+          lon,
+          ...(segmentStart ? { segment_start: true } : {}),
+        })
+        segmentStart = false
         if (speed === null) {
           speed = calculateInstantSpeed(prevTimeMs, timeMs, lat, lon, prevLat, prevLon)
         }
@@ -1213,6 +1251,7 @@ export async function parseFitBytes(
       prevLat = null
       prevLon = null
       prevTimeMs = null
+      segmentStart = false
       const startMs = numField(f, 'start_time') ?? numField(f, 'timestamp')
       if (startMs === null) continue
       const elapsed = numField(f, 'total_elapsed_time') ?? 0

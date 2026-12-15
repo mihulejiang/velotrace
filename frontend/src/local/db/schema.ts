@@ -7,7 +7,7 @@
  * so M3 bidirectional LAN sync needs no destructive schema migration.
  */
 
-export const LOCAL_SCHEMA_VERSION = 1
+export const LOCAL_SCHEMA_VERSION = 2
 
 export interface SqlMigration {
   version: number
@@ -345,6 +345,43 @@ export const LOCAL_MIGRATIONS: readonly SqlMigration[] = [
         peer_app_version TEXT,
         peer_schema_version INTEGER
       )`,
+    ],
+  },
+  {
+    version: 2,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS health_fasting (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        fast_start_time TEXT NOT NULL,
+        fast_end_time TEXT,
+        fasting_type TEXT,
+        target_duration_seconds INTEGER,
+        actual_duration_seconds INTEGER,
+        status TEXT NOT NULL,
+        notes TEXT,
+        source TEXT,
+        updated_at TEXT NOT NULL,
+        sync_seq INTEGER NOT NULL DEFAULT 0,
+        field_clocks_json TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_health_fasting_start ON health_fasting (fast_start_time DESC)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_health_fasting_active ON health_fasting (status) WHERE status = 'in_progress'`,
+      `CREATE TABLE IF NOT EXISTS health_poop (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        date_time TEXT NOT NULL,
+        bristol_type INTEGER,
+        color TEXT,
+        notes TEXT,
+        source TEXT,
+        updated_at TEXT NOT NULL,
+        sync_seq INTEGER NOT NULL DEFAULT 0,
+        field_clocks_json TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_health_poop_datetime ON health_poop (date_time DESC)`,
     ],
   },
 ]

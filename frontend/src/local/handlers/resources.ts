@@ -1,15 +1,18 @@
 /**
  * Local API handlers for gears, gear components, user goals & goal progress,
- * and health tracking (targets, dashboard, weight, sleep, steps, water, and empty-safe poop/fasting).
+ * and health tracking (targets, dashboard, weight, sleep, steps, water, poop, fasting).
  */
 
 import type { ActivityType } from '@/features/activities/types'
+import { bristolNumber } from '@/features/health/utils/bristol'
+import type { Schemas } from '@/types'
 
-import { sportOfActivityType } from '../compute/metrics'
+import { roundHalfEven, sportOfActivityType, toLocalDateString } from '../compute/metrics'
 import { LOCAL_HEALTH_TARGETS_ID, LOCAL_USER_ID } from '../db/database'
 import type { SqlRow } from '../db/driver'
 import { parseFieldClocks, serializeFieldClocks, stampFieldClocks } from '../db/hlc'
 import type { ActivityRow } from './activities'
+import { healthIntervalCutoff } from './dateWindows'
 import {
   addDaysIsoDate,
   buildPage,
@@ -216,6 +219,259 @@ interface HealthWaterRow extends SqlRow {
   field_clocks_json: string
 }
 
+type HealthSyncColumns = { sync_seq: number; field_clocks_json: string }
+type HealthPoopRow = Omit<Required<Schemas['HealthPoopRead']>, 'bristol_type'> &
+  HealthSyncColumns & { bristol_type: number | null }
+type HealthFastingRow = Required<Schemas['HealthFastingRead']> &
+  HealthSyncColumns & { status: Schemas['FastingStatus'] }
+type HealthEventRow = HealthPoopRow | HealthFastingRow
+type PoopFields = Pick<HealthPoopRow, 'date_time' | 'bristol_type' | 'color' | 'notes'>
+type FastingFields = Pick<
+  HealthFastingRow,
+  | 'fast_start_time'
+  | 'fast_end_time'
+  | 'fasting_type'
+  | 'target_duration_seconds'
+  | 'actual_duration_seconds'
+  | 'status'
+  | 'notes'
+>
+
+const BRISTOL_TYPES: readonly Schemas['BristolType'][] = [
+  'type_1',
+  'type_2',
+  'type_3',
+  'type_4',
+  'type_5',
+  'type_6',
+  'type_7',
+]
+const POOP_COLORS: readonly Schemas['Color'][] = [
+  'brown',
+  'dark_brown',
+  'light_brown',
+  'yellow',
+  'green',
+  'black',
+  'red',
+  'white',
+]
+const FASTING_TYPES: readonly Schemas['FastingType'][] = [
+  '16:8',
+  '18:6',
+  '20:4',
+  'OMAD',
+  '24h',
+  '36h',
+  '48h',
+  '72h',
+  'custom',
+]
+const FASTING_STATUSES: readonly Schemas['FastingStatus'][] = [
+  'in_progress',
+  'completed',
+  'broken',
+  'cancelled',
+]
+
+function mapHealthEvent(
+  row: HealthEventRow,
+): Schemas['HealthPoopRead'] | Schemas['HealthFastingRead'] {
+  const { field_clocks_json: _clocks, sync_seq: _seq, ...dto } = row
+  if ('date_time' in dto) {
+    return {
+      ...dto,
+      bristol_type: dto.bristol_type === null ? null : BRISTOL_TYPES[dto.bristol_type - 1],
+      source: 'manual',
+    }
+  }
+  return { ...dto, source: dto.source ?? 'manual' }
+}
+
+function isChoice<T extends string>(value: unknown, choices: readonly T[]): value is T {
+  return choices.some((choice) => choice === value)
+}
+
+// Use one UTC representation so SQLite's text ordering compares instants across offsets.
+function eventTime(value: unknown): string | null {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/i.test(value)
+  )
+    return null
+  const time = Date.parse(value)
+  const day = value.slice(0, 10)
+  // Date.parse rolls invalid calendar days such as February 30 into the next month.
+  if (!Number.isFinite(time) || new Date(day).toISOString().slice(0, 10) !== day) return null
+  return new Date(time).toISOString()
+}
+
+function validNotes(value: unknown): value is string | null {
+  return value === null || (typeof value === 'string' && value.length <= 500)
+}
+
+function poopFields(body: Record<string, unknown>, row: HealthPoopRow | null): PoopFields | null {
+  const {
+    date_time = row?.date_time ?? new Date().toISOString(),
+    bristol_type = row?.bristol_type ?? null,
+    color = row?.color ?? null,
+    notes = row?.notes ?? null,
+  } = body
+  const time = eventTime(date_time)
+  const bristol = isChoice(bristol_type, BRISTOL_TYPES) ? bristolNumber(bristol_type) : bristol_type
+  if (
+    !time ||
+    !validNotes(notes) ||
+    (color !== null && !isChoice(color, POOP_COLORS)) ||
+    (bristol !== null &&
+      (typeof bristol !== 'number' || !Number.isInteger(bristol) || bristol < 1 || bristol > 7))
+  )
+    return null
+  return { date_time: time, bristol_type: bristol, color, notes }
+}
+
+function fastingFields(
+  body: Record<string, unknown>,
+  row: HealthFastingRow | null,
+  complete: boolean,
+): FastingFields | null {
+  const {
+    fast_start_time = row?.fast_start_time,
+    fast_end_time = row?.fast_end_time ?? null,
+    fasting_type = row?.fasting_type ?? null,
+    target_duration_seconds = row?.target_duration_seconds ?? null,
+    notes = row?.notes ?? null,
+    status = complete ? 'completed' : row?.status,
+  } = body
+  const start = eventTime(complete ? row?.fast_start_time : fast_start_time)
+  const end = row && fast_end_time !== null ? eventTime(fast_end_time) : null
+  const state = row ? status : 'in_progress'
+  const target = complete ? row?.target_duration_seconds : target_duration_seconds
+  const type = complete ? row?.fasting_type : fasting_type
+  if (
+    !start ||
+    !validNotes(notes) ||
+    !isChoice(state, FASTING_STATUSES) ||
+    (row && fast_end_time !== null && !end) ||
+    (complete && (!end || state === 'in_progress')) ||
+    (type !== null && !isChoice(type, FASTING_TYPES)) ||
+    (target !== null &&
+      (typeof target !== 'number' || !Number.isInteger(target) || target < 0 || target > 259200))
+  )
+    return null
+  return {
+    fast_start_time: start,
+    fast_end_time: end,
+    fasting_type: type,
+    target_duration_seconds: target,
+    actual_duration_seconds: end
+      ? Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 1000))
+      : null,
+    status: state,
+    notes,
+  }
+}
+
+function activeFast(ctx: LocalEngineContext) {
+  return ctx.db.queryOne<HealthFastingRow>(
+    'SELECT * FROM health_fasting WHERE status = ? ORDER BY fast_start_time DESC LIMIT 1',
+    ['in_progress'],
+  )
+}
+
+function activeFastConflict(): Response {
+  return problemResponse(409, 'conflict', 'An active fasting session already exists')
+}
+
+async function saveHealthEvent(
+  ctx: LocalEngineContext,
+  row: HealthEventRow | null,
+  fields: PoopFields | FastingFields | null,
+): Promise<Response> {
+  if (!fields) return problemResponse(422, 'validation-failed', 'Invalid health event fields')
+  const table = 'date_time' in fields ? 'health_poop' : 'health_fasting'
+  const starting = 'status' in fields && fields.status === 'in_progress'
+  if (
+    starting &&
+    (!row || ('status' in row && row.status !== 'in_progress')) &&
+    (await activeFast(ctx))
+  ) {
+    return activeFastConflict()
+  }
+  const previous: SqlRow | null = row
+  const edited = Object.entries(fields)
+    .filter(([key, value]) => previous?.[key] !== value)
+    .map(([key]) => key)
+  const stamp = await ctx.db.tickHlc()
+  const values = {
+    ...fields,
+    version: (row?.version ?? 0) + 1,
+    updated_at: new Date().toISOString(),
+    sync_seq: await ctx.db.nextSyncSeq(),
+    field_clocks_json: serializeFieldClocks(
+      stampFieldClocks(parseFieldClocks(row?.field_clocks_json), edited, stamp),
+    ),
+  }
+  // Only the explicit columns assembled by poopFields / fastingFields become SQL identifiers.
+  const columns = Object.keys(values)
+  const id = row?.id ?? ctx.db.newId()
+  try {
+    if (row) {
+      const result = await ctx.db.execute(
+        `UPDATE ${table} SET ${columns.map((col) => `${col} = ?`).join(', ')} WHERE id = ? AND version = ?`,
+        [...Object.values(values), id, row.version],
+      )
+      if (result.changes !== 1) return preconditionFailedResponse()
+    } else {
+      await ctx.db.execute(
+        `INSERT INTO ${table} (id, user_id, source, ${columns.join(', ')}) VALUES (?, ?, ?, ${columns.map(() => '?').join(', ')})`,
+        [id, LOCAL_USER_ID, 'manual', ...Object.values(values)],
+      )
+    }
+  } catch (error) {
+    // Two starts can pass the active check before either reaches the unique index.
+    if (
+      starting &&
+      error instanceof Error &&
+      error.message.includes('UNIQUE constraint failed: health_fasting.status')
+    ) {
+      return activeFastConflict()
+    }
+    throw error
+  }
+  const saved = await ctx.db.queryOne<HealthEventRow>(`SELECT * FROM ${table} WHERE id = ?`, [id])
+  return versionedJsonResponse(mapHealthEvent(saved!), values.version, row ? 200 : 201)
+}
+
+function fastingStats(
+  rows: HealthFastingRow[],
+  timezone: string,
+): Schemas['HealthFastingStatsResponse'] {
+  const completed = rows.filter((row) => row.status === 'completed')
+  const dates = [
+    ...new Set(completed.map((row) => toLocalDateString(row.fast_start_time, timezone))),
+  ].sort()
+  const today = todayLocalDate(timezone)
+  let streak = 0
+  let longest = 0
+  let previous: string | undefined
+  for (const date of dates) {
+    streak = previous && addDaysIsoDate(previous, 1) === date ? streak + 1 : 1
+    longest = Math.max(longest, streak)
+    previous = date
+  }
+  const durations = completed.map((row) => row.actual_duration_seconds).filter((v) => v !== null)
+  const total = durations.reduce((sum, duration) => sum + duration, 0)
+  return {
+    total_fasts: completed.length,
+    current_streak: previous === today || previous === addDaysIsoDate(today, -1) ? streak : 0,
+    longest_streak: longest,
+    avg_duration_seconds: total ? Math.trunc(total / durations.length) : null,
+    total_fasting_seconds: total,
+    completion_rate: rows.length ? roundHalfEven((completed.length / rows.length) * 1000) / 10 : 0,
+  }
+}
+
 function mapGearRow(row: GearRow): Record<string, unknown> {
   return {
     id: row.id,
@@ -247,22 +503,6 @@ function mapGoalRow(row: GoalRow): Record<string, unknown> {
     goal_distance: row.goal_distance,
     goal_elevation: row.goal_elevation,
     goal_duration: row.goal_duration,
-  }
-}
-
-function healthIntervalCutoff(interval: string | null, today: string): string | null {
-  switch (interval) {
-    case 'last_7_days':
-      return addDaysIsoDate(today, -6)
-    case 'last_30_days':
-      return addDaysIsoDate(today, -29)
-    case 'last_90_days':
-      return addDaysIsoDate(today, -89)
-    case 'last_year':
-      return addDaysIsoDate(today, -364)
-    case 'all_time':
-    default:
-      return null
   }
 }
 
@@ -347,8 +587,8 @@ export async function handleResourceRoutes(
       [gearId],
     )
     const gearActivities = await ctx.db.query<ActivityRow>(
-      'SELECT * FROM activities WHERE gear_id = ?',
-      [gearId],
+      'SELECT local_date, distance, total_timer_time FROM activities WHERE gear_id = ? AND is_hidden = ?',
+      [gearId, 0],
     )
     const items = components.map((comp) => {
       let currentDistance = 0
@@ -388,8 +628,8 @@ export async function handleResourceRoutes(
     if (method === 'GET') {
       const [acts, comps] = await Promise.all([
         ctx.db.query<{ distance: number; total_timer_time: number | null }>(
-          'SELECT distance, total_timer_time FROM activities WHERE gear_id = ?',
-          [id],
+          'SELECT distance, total_timer_time FROM activities WHERE gear_id = ? AND is_hidden = ?',
+          [id, 0],
         ),
         ctx.db.query<{ purchase_value: string | null }>(
           'SELECT purchase_value FROM gear_components WHERE gear_id = ?',
@@ -654,7 +894,10 @@ export async function handleResourceRoutes(
     const today = todayLocalDate(profile.timezone)
     const [goals, activities] = await Promise.all([
       ctx.db.query<GoalRow>('SELECT * FROM goals ORDER BY created_at ASC'),
-      ctx.db.query<ActivityRow>('SELECT * FROM activities'),
+      ctx.db.query<ActivityRow>(
+        'SELECT local_date, activity_type, distance, total_timer_time, elevation_gain, calories FROM activities WHERE is_hidden = ?',
+        [0],
+      ),
     ])
 
     const results = goals.map((goal) => {
@@ -916,15 +1159,27 @@ export async function handleResourceRoutes(
   if (method === 'GET' && path === '/health/stats/daily') {
     const profile = await getLocalProfileRow(ctx)
     const today = todayLocalDate(profile.timezone)
-    const [targets, latestWeight, latestSleep, todaySteps, todayWater] = await Promise.all([
-      ctx.db.queryOne<HealthTargetsRow>('SELECT * FROM health_targets WHERE id = ?', [
-        LOCAL_HEALTH_TARGETS_ID,
-      ]),
-      ctx.db.queryOne<HealthWeightRow>('SELECT * FROM health_weight ORDER BY date DESC LIMIT 1'),
-      ctx.db.queryOne<HealthSleepRow>('SELECT * FROM health_sleep ORDER BY date DESC LIMIT 1'),
-      ctx.db.queryOne<HealthStepsRow>('SELECT * FROM health_steps WHERE date = ?', [today]),
-      ctx.db.queryOne<HealthWaterRow>('SELECT * FROM health_water WHERE date = ?', [today]),
-    ])
+    const [targets, latestWeight, latestSleep, todaySteps, todayWater, movements, fasts] =
+      await Promise.all([
+        ctx.db.queryOne<HealthTargetsRow>('SELECT * FROM health_targets WHERE id = ?', [
+          LOCAL_HEALTH_TARGETS_ID,
+        ]),
+        ctx.db.queryOne<HealthWeightRow>('SELECT * FROM health_weight ORDER BY date DESC LIMIT 1'),
+        ctx.db.queryOne<HealthSleepRow>('SELECT * FROM health_sleep ORDER BY date DESC LIMIT 1'),
+        ctx.db.queryOne<HealthStepsRow>('SELECT * FROM health_steps WHERE date = ?', [today]),
+        ctx.db.queryOne<HealthWaterRow>('SELECT * FROM health_water WHERE date = ?', [today]),
+        ctx.db.query<{ date_time: string }>('SELECT date_time FROM health_poop'),
+        ctx.db.query<Required<Schemas['HealthFastingDashboard']>>(
+          'SELECT id, fast_start_time, fast_end_time, status, actual_duration_seconds FROM health_fasting ORDER BY fast_start_time DESC',
+        ),
+      ])
+    const isToday = (time: string) => toLocalDateString(time, profile.timezone) === today
+    const todayCount = movements.filter((row) => isToday(row.date_time)).length
+    const fasting =
+      fasts.find((row) => row.status === 'in_progress') ??
+      fasts.find(
+        (row) => isToday(row.fast_start_time) || (row.fast_end_time && isToday(row.fast_end_time)),
+      )
     return jsonResponse({
       sleep: latestSleep
         ? {
@@ -942,8 +1197,8 @@ export async function handleResourceRoutes(
         : null,
       steps: todaySteps ? { steps: todaySteps.steps } : null,
       water: todayWater ? { amount_ml: todayWater.amount_ml } : null,
-      fasting: null,
-      poop: null,
+      fasting: fasting ?? null,
+      poop: todayCount > 0 ? { count: todayCount } : null,
       targets: targets
         ? {
             id: targets.id,
@@ -1539,28 +1794,90 @@ export async function handleResourceRoutes(
     }
   }
 
-  // Empty-safe responses for optional health sub-tabs not yet persisted locally
-  if (method === 'GET' && path === '/health/poop') {
-    return jsonResponse({ total: 0, items: [] })
-  }
-  if (method === 'GET' && path === '/health/poop/chart') {
-    return jsonResponse({ bucket: 'day', points: [] })
-  }
-  if (method === 'GET' && path === '/health/fasting') {
-    return jsonResponse({ total: 0, items: [] })
-  }
+  // Timestamped health events are filtered by the profile's local calendar day.
   if (method === 'GET' && path === '/health/fasting/active') {
-    return jsonResponse(null)
+    const row = await activeFast(ctx)
+    return row ? versionedJsonResponse(mapHealthEvent(row), row.version) : jsonResponse(null)
   }
   if (method === 'GET' && path === '/health/fasting/stats') {
-    return jsonResponse({
-      total_fasts: 0,
-      current_streak: 0,
-      longest_streak: 0,
-      avg_duration_seconds: null,
-      total_fasting_seconds: 0,
-      completion_rate: 0,
-    })
+    const { timezone } = await getLocalProfileRow(ctx)
+    const rows = await ctx.db.query<HealthFastingRow>('SELECT * FROM health_fasting')
+    return jsonResponse(fastingStats(rows, timezone))
+  }
+  if (
+    method === 'GET' &&
+    (path === '/health/poop' || path === '/health/poop/chart' || path === '/health/fasting')
+  ) {
+    const { timezone } = await getLocalProfileRow(ctx)
+    const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(timezone))
+    if (path === '/health/poop/chart') {
+      const rows = await ctx.db.query<{ date_time: string }>(
+        'SELECT date_time FROM health_poop ORDER BY date_time ASC',
+      )
+      const counts = new Map<string, number>()
+      for (const row of rows) {
+        const date = toLocalDateString(row.date_time, timezone)
+        if (!cutoff || date >= cutoff) counts.set(date, (counts.get(date) ?? 0) + 1)
+      }
+      return jsonResponse({
+        bucket: 'day',
+        points: Array.from(counts, ([date, value]) => ({ date, value })),
+      })
+    }
+    const rows =
+      path === '/health/poop'
+        ? await ctx.db.query<HealthPoopRow>('SELECT * FROM health_poop ORDER BY date_time DESC')
+        : await ctx.db.query<HealthFastingRow>(
+            'SELECT * FROM health_fasting ORDER BY fast_start_time DESC',
+          )
+    const filtered = rows.filter(
+      (row) =>
+        !cutoff ||
+        toLocalDateString('date_time' in row ? row.date_time : row.fast_start_time, timezone) >=
+          cutoff,
+    )
+    const { total, items } = buildPage(
+      filtered,
+      parseIntParam(search, 'page_number', 1),
+      parseIntParam(search, 'num_records', 25),
+    )
+    return jsonResponse({ total, items: items.map(mapHealthEvent) })
+  }
+
+  if (method === 'POST' && (path === '/health/poop' || path === '/health/fasting')) {
+    const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
+    const fields =
+      path === '/health/poop' ? poopFields(body, null) : fastingFields(body, null, false)
+    return saveHealthEvent(ctx, null, fields)
+  }
+
+  const eventMatch = /^\/health\/(poop|fasting)\/([^/]+)(\/complete)?$/.exec(path)
+  if (eventMatch) {
+    const table = eventMatch[1] === 'poop' ? 'health_poop' : 'health_fasting'
+    const id = decodeURIComponent(eventMatch[2]!)
+    const complete = Boolean(eventMatch[3])
+    if (complete && (table !== 'health_fasting' || method !== 'POST')) return null
+    const row = await ctx.db.queryOne<HealthEventRow>(`SELECT * FROM ${table} WHERE id = ?`, [id])
+    if (!row) return problemResponse(404, 'not-found', 'Health event not found')
+    if (method === 'GET') return versionedJsonResponse(mapHealthEvent(row), row.version)
+    if (method !== 'PATCH' && method !== 'DELETE' && !complete) return null
+    const stale = checkIfMatch(request.headers, row.version)
+    if (stale) return stale
+    if (method === 'DELETE') {
+      const removed = await ctx.db.execute(`DELETE FROM ${table} WHERE id = ? AND version = ?`, [
+        id,
+        row.version,
+      ])
+      if (removed.changes !== 1) return preconditionFailedResponse()
+      await ctx.db.recordTombstone(table, id)
+      return new Response(null, { status: 204 })
+    }
+    if (complete && 'status' in row && row.status !== 'in_progress') {
+      return problemResponse(409, 'conflict', 'Fasting session is not in progress')
+    }
+    const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
+    const fields = 'date_time' in row ? poopFields(body, row) : fastingFields(body, row, complete)
+    return saveHealthEvent(ctx, row, fields)
   }
 
   return null

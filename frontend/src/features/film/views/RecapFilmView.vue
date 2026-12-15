@@ -36,6 +36,7 @@ import {
 import { formatHmsDuration } from '@/features/activities/utils/format'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import type { HeatmapFilters } from '@/features/heatmap/types'
+import { downloadBlob } from '@/lib/download'
 import { toLocalDateString } from '@/local/compute/metrics'
 import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
 import { parseIsoDate, rideStartMs, todayIsoDate, toIsoDate } from '@/utils/datetime'
@@ -693,15 +694,10 @@ async function startExport(): Promise<void> {
         return complete
       },
     })
-    const url = URL.createObjectURL(result.blob)
-    const link = document.createElement('a')
-    link.href = url
     const period = mode.value === 'year' ? String(year.value) : `${fromDate.value}_${toDate.value}`
     const filename = `velotrace-${mode.value === 'trip' ? 'trip' : 'recap'}-${period}-${aspect.value}-${durationS.value}s.mp4`
     exportedFilm.value = { blob: result.blob, filename }
-    link.download = filename
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 5000)
+    await downloadBlob(result.blob, filename)
     if (result.incompleteFrames > 0)
       toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
     else toasts.success(t('film.export.done'))

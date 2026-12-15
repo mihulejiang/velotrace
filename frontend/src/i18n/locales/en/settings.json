@@ -1274,6 +1274,7 @@
         "queued": "Waiting for the export to start…",
         "running": "Preparing your export…",
         "succeeded": "Your export is ready to download. It stays available for two hours.",
+        "localReady": "Your export is ready to download.",
         "failed": "The export didn't complete: {reason}"
       },
       "exportFailure": {

@@ -44,6 +44,7 @@ export const FIT_MSG = {
   SESSION: 18,
   LAP: 19,
   RECORD: 20,
+  EVENT: 21,
   DEVICE_INFO: 23,
   WORKOUT: 26,
   ACTIVITY: 34,
@@ -58,6 +59,7 @@ const MSG_NAMES: Record<number, string> = {
   [FIT_MSG.SESSION]: 'session',
   [FIT_MSG.LAP]: 'lap',
   [FIT_MSG.RECORD]: 'record',
+  [FIT_MSG.EVENT]: 'event',
   [FIT_MSG.DEVICE_INFO]: 'device_info',
   [FIT_MSG.WORKOUT]: 'workout',
   [FIT_MSG.ACTIVITY]: 'activity',
@@ -249,6 +251,11 @@ const MESSAGE_FIELDS: Record<number, Record<number, FieldSpec>> = {
     53: { name: 'fractional_cadence', scale: 128 },
     73: { name: 'enhanced_speed', scale: 1000 },
     78: { name: 'enhanced_altitude', scale: 5, offset: 500 },
+  },
+  [FIT_MSG.EVENT]: {
+    253: { name: 'timestamp', isTimestamp: true },
+    0: { name: 'event' },
+    1: { name: 'event_type' },
   },
   [FIT_MSG.DEVICE_INFO]: {
     0: { name: 'device_index' },

@@ -8,7 +8,12 @@ const ROOT_TAB_ROUTES = new Set(['home', 'heatmap', 'summary', 'training', 'menu
 
 /** Selector for open Reka UI modal overlays that dismiss on Escape. */
 const OPEN_OVERLAY_SELECTOR =
-  '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]'
+  '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]'
+
+/** Whether Escape belongs to an open Reka overlay above the mobile sheets. */
+export function hasOpenModalOverlay(): boolean {
+  return document.querySelector(OPEN_OVERLAY_SELECTOR) !== null
+}
 
 /** Minimal router contract needed for native back navigation. */
 export interface BackNavigationRouter {
@@ -69,7 +74,7 @@ export function installNativeBackHandler(router: BackNavigationRouter): (() => v
     if (disposed) return
 
     // Modal dialogs and menus stack above sheets and drawers, so dismiss them first.
-    if (document.querySelector(OPEN_OVERLAY_SELECTOR)) {
+    if (hasOpenModalOverlay()) {
       document.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
       )

@@ -11,6 +11,11 @@
   "openInVeloRealm": "開啟 VeloRealm",
   "openInVeloRealmError": "無法啟動 VeloRealm，請確認本機已安裝 VeloRealm。",
   "sourceVeloRealm": "VeloRealm",
+  "heatmap": {
+    "overlay": {
+      "blockedByCsp": "頁面的內容安全性原則禁止連線至此圖磚伺服器。請聯絡管理員將其來源位址加入 CSP_ADDITIONAL_CONNECT_SRC。"
+    }
+  },
   "list": {
     "title": "活動",
     "subtitle": "瀏覽、篩選並排序您的所有活動。",

@@ -3,6 +3,8 @@
  * in test environments (Vitest/jsdom) where `Worker` is unavailable.
  */
 
+import { transferableBytes } from '@/lib/blob'
+
 import {
   ActivityParseError,
   type ParseActivityOptions,
@@ -66,30 +68,38 @@ function getWorker(): Worker | null {
 }
 
 /**
- * Parses an activity file in a background Web Worker when available, falling back
- * to direct execution in Vitest/Node or WebViews where module Workers fail.
+ * Parses an activity file using a Web Worker when available.
+ *
+ * @param bytes - File contents, reusable unless ownership is transferred.
+ * @param filename - Original filename for format detection.
+ * @param options - Parser settings. Enable `transferBytes` only for disposable inputs.
+ * @returns Parsed activities and the decompressed bytes to persist.
+ * @throws If parsing fails or a worker crashes after taking ownership of the input.
  */
 export async function parseActivityFileInWorker(
   bytes: Uint8Array,
   filename: string,
-  options: ParseActivityOptions = {},
+  { transferBytes = false, ...options }: ParseActivityOptions & { transferBytes?: boolean } = {},
 ): Promise<ParsedFileResult> {
   const worker = getWorker()
   if (!worker) {
     return parseActivityFileBytes(bytes, filename, options)
   }
 
+  const payloadBytes = transferBytes ? transferableBytes(bytes) : null
+  const id = nextRequestId++
   try {
     return await new Promise<ParsedFileResult>((resolve, reject) => {
-      const id = nextRequestId
-      nextRequestId += 1
       pending.set(id, { resolve, reject })
-      const request: ParseWorkerRequest = { id, bytes, filename, options }
-      worker.postMessage(request)
+      const request: ParseWorkerRequest = { id, bytes: payloadBytes ?? bytes, filename, options }
+      if (payloadBytes) worker.postMessage(request, [payloadBytes.buffer])
+      else worker.postMessage(request)
     })
   } catch (error) {
+    pending.delete(id)
     if (error instanceof ActivityParseError) throw error
-    if (workerFailed) {
+    // The original bytes are no longer available if the worker owns the buffer.
+    if (workerFailed && bytes.byteLength > 0) {
       return parseActivityFileBytes(bytes, filename, options)
     }
     throw error
