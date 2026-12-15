@@ -45,7 +45,9 @@ Choose **File → Back Up Data Folder…**. On Windows, press Alt to show the me
 
 The second button is **Save Consistent Snapshot…** only if VeloTrace detects the live database port and finds `pg_dump` (`pg_dump.exe` on Windows) in the active PostgreSQL `bin/` directory. Otherwise you see **Open Backups Folder**, which opens `backups/` without creating a backup.
 
-The default macOS installer bundles only `initdb`, `pg_ctl` and `postgres`, so it shows **Open Backups Folder**. To enable snapshots, launch VeloTrace with `VELOTRACE_PG_DIR` pointing to a PostgreSQL installation that includes `pg_dump`. VeloTrace checks only `<VELOTRACE_PG_DIR>/bin` when set, or the bundled `vendor/pgsql/bin` otherwise. It never searches the system `PATH`.
+The default macOS installer omits `pg_dump`, so it shows **Open Backups Folder**. To enable snapshots, launch VeloTrace with `VELOTRACE_PG_DIR` pointing to a PostgreSQL installation. This overrides the bundled `vendor/pgsql/bin` for all PostgreSQL tools. `<VELOTRACE_PG_DIR>/bin` must contain `initdb`, `pg_ctl`, `postgres` and `pg_dump`. VeloTrace never searches the system `PATH`.
+
+The desktop app bundles PostgreSQL **18**. For an existing data folder, the server's major version must match `pgdata/PG_VERSION` or PostgreSQL will refuse to start.
 
 If the portable archive exceeds the [import limits](../features/export-import.md#limits) or neither the username nor the email matches the target account, **quit VeloTrace and copy the entire [data folder](#data-folder)**. For disaster recovery, this captures `pgdata/`, `data/` and `secrets.json` at the same point in time.
 

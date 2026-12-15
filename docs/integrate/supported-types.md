@@ -184,7 +184,9 @@ Every enumerated value is a string. The API refuses the number the database stor
 | `period` of `GET /activities/summaries` | `week`, `month`, `year`, `lifetime` |
 | `stream_type` of an activity stream | `heart_rate`, `power`, `cadence`, `elevation`, `speed`, `pace`, `map`, `temperature` |
 
-New accounts start with `default_activity_visibility` set to `private`. Regular activities inherit the user's current setting when created or imported. Omitting `visibility` in a single-activity edit or bulk edit leaves each activity's visibility unchanged.
+New accounts start with `default_activity_visibility` set to `private`. Activities from uploads, bulk imports and provider syncs inherit the user's current default. Activities synced through the Strava API remain visible only to their owner, regardless of that setting.
+
+`POST /profile/import` preserves each activity's saved `visibility` and `hide_*` flags from the archive. Omitting `visibility` in a single-activity edit or bulk edit leaves each activity's visibility unchanged.
 
 `is_strava_linked` and `is_garminconnect_linked` of the signed-in user are booleans.
 

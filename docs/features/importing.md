@@ -7,7 +7,7 @@ VeloTrace lets you upload single files from the web interface. To import many fi
 
 Nike Run Club data can be imported with the generic bulk import after converting it, see [Importing data from a Nike Run Club export](#importing-data-from-a-nike-run-club-export).
 
-For both generic and Strava bulk imports, each ZIP entry can be up to **200 MiB** uncompressed. Other limits depend on how you import.
+Generic and Strava bulk imports limit each ZIP entry to **200 MiB** uncompressed, including files in `activities/`. [Strava CSVs and `media/` files](#importing-data-from-a-strava-bulk-export-beta) have tighter limits. Other limits depend on how you import.
 
 | Import method | ZIP size | Total uncompressed | Total entries | Files per extension |
 | --- | --- | --- | --- | --- |
@@ -54,6 +54,20 @@ Request your data export on Strava's website. In VeloTrace, open **Settings → 
 
 The server and the local mobile importer recognize **English, Simplified Chinese, and Traditional Chinese** CSV headers. Keep your Strava profile in any of these languages. Reimporting the same ZIP does not duplicate activities, gear or photos.
 
+### CSV limits
+
+The server limits apply to both **Upload Strava ZIP** and **Import activities (server folder)**. Sizes are uncompressed.
+
+| CSV file | Server | Local mobile importer |
+| --- | --- | --- |
+| `activities.csv` | 10 MiB and 100,000 data rows | 20 MiB |
+| `bikes.csv` and `shoes.csv` (each) | 2 MiB and 100,000 data rows | 2 MiB |
+
+If `activities.csv` exceeds a limit, the import stops before processing activities. Both importers reject standalone gear CSVs that exceed their limits.
+
+- The **server** stops the import if a bundled gear CSV exceeds the **50 MiB** read limit. Otherwise it skips any gear CSV over 2 MiB or 100,000 data rows and continues with the activities.
+- The **local mobile importer** stops the ZIP import if either gear CSV exceeds **2 MiB**.
+
 ### Gear (bikes and shoes)
 
 To import gear separately, choose **More → Import bikes** or **More → Import shoes** on the Strava import card. Use the name, brand and model columns from the export.
@@ -90,11 +104,13 @@ For files up to 50 MiB, a failed image check skips only that file and leaves the
 
 Before importing, remove files over 50 MiB from `media/` in a copy of the export, or remove their paths from the `Media` column in `activities.csv`. Files over 200 MiB must be removed from the ZIP itself because both importers reject them during archive validation.
 
-For a small test, use a **separate test account** or back up your data first. In a copy of the export, keep only a few files in `activities/`. Leave `activities.csv` and any `bikes.csv` and `shoes.csv` intact, with all rows in their original order.
+For a small test, use a **separate test account** or back up your data first. In a copy of the export, keep only a few files in `activities/`. Leave any `bikes.csv` and `shoes.csv` intact, with all rows in their original order.
+
+You can leave `activities.csv` intact if it fits the [CSV limits](#csv-limits). If it exceeds a limit, split it into smaller batches, even for a test import. Keep the header row and only the rows matching the files in each batch's `activities/` folder.
 
 For **Upload Strava ZIP** on the server, keep only the `media/` files those activities reference. Even unused media counts toward the limits of **2,000 files per extension** (such as `.jpg`) and **10,000 total entries**.
 
-- The server imports and commits all new gear from `bikes.csv` and `shoes.csv` before processing `activities/`. The gear stays in your account even if an activity fails.
+- The server imports and commits all new gear from each accepted gear CSV before processing `activities/`. The gear stays in your account even if an activity fails.
 - Omitting a gear CSV on your main account leaves test activities without links to the missing gear. A later full import skips duplicate activities and won't add those links.
 - Removing rows from `shoes.csv` can renumber unnamed shoes. A later full import may then skip the wrong shoe if its generated nickname or its brand and model match a shoe from the test.
 
