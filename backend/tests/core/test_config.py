@@ -448,6 +448,17 @@ class TestVeloTraceHostValidation:
         assert canonical == core_config.Settings(_env_file=None, VELOTRACE_HOST=host).VELOTRACE_HOST
 
 
+class TestLocalAutoSignInUsername:
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [(None, None), ("", None), ("   ", None), ("\t\n", None), ("  alice  ", "alice")],
+    )
+    def test_normalizes_the_configured_username(self, raw, expected):
+        settings = core_config.Settings(_env_file=None, LOCAL_AUTO_SIGN_IN_USERNAME=raw)
+
+        assert expected == settings.LOCAL_AUTO_SIGN_IN_USERNAME
+
+
 class TestStartupWarnings:
     """warn_unsafe_settings logs what is allowed but unwise, or ignored."""
 

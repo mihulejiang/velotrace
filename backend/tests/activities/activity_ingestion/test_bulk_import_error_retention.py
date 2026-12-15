@@ -6,6 +6,7 @@ import logging
 import time
 import uuid
 import zipfile
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, call, patch
 
@@ -28,6 +29,7 @@ import modules.activities.activity_ingestion.models as ingestion_models
 import modules.activities.activity_ingestion.service as ingestion_service
 import modules.activities.activity_ingestion.subscribers as ingestion_subscribers
 import modules.activities.activity_ingestion.upload_entry_service as upload_entry_service
+import modules.users.users.crud as users_crud
 
 _AREA = activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA
 _STAGING = upload_entry_service.UPLOAD_STAGING_STORAGE_AREA
@@ -48,6 +50,34 @@ def factory(monkeypatch):
 @pytest.fixture
 def plain_storage(tmp_path) -> LocalStorage:
     return LocalStorage(str(tmp_path), plain_areas=frozenset({_AREA}))
+
+
+@pytest.fixture
+def batch_storage(factory, plain_storage, monkeypatch):
+    """Track batch I/O and enforce short sessions around cleanup and budget recovery."""
+    sessions = set()
+
+    @contextmanager
+    def tracked_session():
+        with factory() as db:
+            sessions.add(db)
+            try:
+                yield db
+            finally:
+                sessions.remove(db)
+
+    def outside_session(method):
+        def checked(*args, **kwargs):
+            assert not sessions
+            return method(*args, **kwargs)
+
+        return checked
+
+    monkeypatch.setattr(bulk.core_database, "SessionLocal", tracked_session)
+    storage = MagicMock(wraps=plain_storage)
+    for name in ("delete_prefix", "delete", "stat"):
+        getattr(storage, name).side_effect = outside_session(getattr(plain_storage, name))
+    return storage
 
 
 def _expected_hashed_key(prefix, name, basename):
@@ -75,6 +105,106 @@ def _stage_upload(tmp_path, factory, storage, files, *, filename="export.zip"):
             files_total=len(files),
         )
     return job_id
+
+
+def _erase_account(factory, storage):
+    with factory.begin() as db:
+        db.connection().exec_driver_sql("PRAGMA foreign_keys = ON")
+        users_crud.delete_user(MOCK_USER_ID, db)
+    ingestion_integration.delete_bulk_import_errors(MOCK_USER_ID, storage)
+
+
+class TestClosedBulkImport:
+    def test_unattached_folder_archive_is_discarded_after_releasing_the_job_lock(
+        self, tmp_path, factory, plain_storage, batch_storage
+    ):
+        job_id = uuid.uuid4()
+        with factory.begin() as db:
+            ingestion_crud.create_ingestion_job(
+                job_id,
+                MOCK_USER_ID,
+                activity_ingestion_constants.IngestionJobKind.BULK_IMPORT,
+                db,
+                import_source="generic",
+            )
+            ingestion_crud.mark_failed(job_id, _FAILED, db)
+        folder = tmp_path / "drop"
+        folder.mkdir()
+        (folder / "a.fit").write_bytes(b"original")
+
+        bulk.feed_archive_from_directory(job_id, MOCK_USER_ID, "generic", str(folder), batch_storage)
+
+        key = upload_entry_service.upload_staging_storage_key(bulk._archive_key(job_id))
+        batch_storage.delete.assert_called_once_with(_STAGING, key)
+        assert plain_storage.get(_STAGING, key) is None
+        assert (folder / "a.fit").read_bytes() == b"original"
+
+    @pytest.mark.parametrize("boundary", ["progress", "checkpoint", "completion"])
+    @pytest.mark.parametrize("erased", [True, False], ids=["account-erased", "failed-folder"])
+    def test_late_writes_stop_at_the_first_closed_job_boundary(
+        self, boundary, erased, tmp_path, factory, plain_storage, batch_storage, monkeypatch
+    ):
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_RETENTION_DAYS", 0)
+        files = {"bad.fit": b"failed"}
+        if boundary != "completion":
+            files["next.fit"] = b"unprocessed"
+        if boundary == "progress":
+            monkeypatch.setattr(bulk, "_PROGRESS_EVERY_FILES", 1)
+        if boundary == "checkpoint":
+            monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", 1)
+        job_id = _stage_upload(tmp_path, factory, plain_storage, files, filename="upload.zip" if erased else None)
+        staged_key = bulk._archive_key(job_id)
+        key = upload_entry_service.upload_staging_storage_key(staged_key)
+        original = plain_storage.get(_STAGING, key)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        plain_storage.save(_AREA, prefix + "earlier.fit", b"earlier")
+        other = f"{OTHER_USER_ID}/{job_id}/other.fit"
+        plain_storage.save(_AREA, other, b"other")
+
+        def close_during_import(*_args, **_kwargs):
+            # The worker already has the ZIP locally when a different transaction closes the job.
+            if erased:
+                _erase_account(factory, plain_storage)
+            else:
+                with factory.begin() as db:
+                    ingestion_crud.mark_failed(job_id, _FAILED, db)
+            raise core_exceptions.InvalidInputError("bad file")
+
+        with patch.object(
+            bulk.activity_ingestion_pipeline_service, "validate_prepare_and_store_file", side_effect=close_during_import
+        ) as process:
+            assert bulk.run_bulk_import_job(job_id, batch_storage) is False
+
+        process.assert_called_once()
+        batch_storage.save_stream.assert_called_once()
+        assert batch_storage.save_stream.call_args.args[:2] == (_AREA, prefix + "bad.fit")
+        assert plain_storage.get(_AREA, other) == b"other"
+        if erased:
+            batch_storage.save.assert_called_once()
+            assert batch_storage.save.call_args.args[:2] == (_AREA, prefix + "_retention.json")
+            batch_storage.delete_prefix.assert_called_once_with(_AREA, str(MOCK_USER_ID))
+            assert plain_storage.get(_AREA, prefix + "bad.fit") is None
+            assert plain_storage.get(_AREA, prefix + "_retention.json") is None
+            assert plain_storage.get(_STAGING, key) is None
+        else:
+            row = _job(factory, job_id)
+            assert (row.status, row.staged_key, row.cursor) == ("failed", staged_key, None)
+            batch_storage.delete_prefix.assert_not_called()
+            batch_storage.delete.assert_not_called()
+            assert plain_storage.get(_AREA, prefix + "earlier.fit") == b"earlier"
+            assert plain_storage.get(_AREA, prefix + "bad.fit") == files["bad.fit"]
+            assert plain_storage.get(_STAGING, key) == original
+
+    def test_failure_after_erasure_discards_the_callers_archive(self, tmp_path, factory, plain_storage, batch_storage):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"file.fit": b"data"}, filename=None)
+        staged_key = bulk._archive_key(job_id)
+        _erase_account(factory, plain_storage)
+
+        ingestion_service.fail_ingestion_job(job_id, _FAILED, batch_storage, staged_key)
+
+        batch_storage.copy.assert_not_called()
+        assert plain_storage.get(_STAGING, upload_entry_service.upload_staging_storage_key(staged_key)) is None
 
 
 class TestFailedArchiveRecovery:
@@ -289,6 +419,208 @@ class TestFailedArchiveRecovery:
         assert original.read_bytes() == b"original"
         key = upload_entry_service.upload_staging_storage_key(bulk._archive_key(job_id))
         assert plain_storage.get(_STAGING, key) is None
+
+
+class TestLegacyFailedRetention:
+    def test_legacy_candidates_exclude_reserved_names_and_keep_first_basename_order(self):
+        job_id = uuid.uuid4()
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        members = ["", "a/", "a/_archive.zip", "a/b.fit", "a/c.fit", "b/_retention.json", "b/a.fit", "b/b.fit"]
+
+        assert bulk._legacy_candidate_keys(MOCK_USER_ID, job_id, members) == (
+            prefix + "b.fit",
+            prefix + "c.fit",
+            prefix + "a.fit",
+        )
+
+    def test_successful_upload_across_batches_leaves_no_retention_files_or_probes(
+        self, tmp_path, factory, plain_storage, batch_storage, monkeypatch
+    ):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"a.fit": b"a", "b.fit": b"b"})
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", 1)
+        with patch.object(bulk.activity_ingestion_pipeline_service, "validate_prepare_and_store_file", return_value=[]):
+            assert bulk.run_bulk_import_job(job_id, batch_storage) is True
+            assert plain_storage.list_keys(_AREA) == []
+            assert bulk.run_bulk_import_job(job_id, batch_storage) is False
+
+        row = _job(factory, job_id)
+        assert (row.status, row.files_done, row.files_failed) == ("completed", 2, 0)
+        assert plain_storage.list_keys(_AREA) == []
+        batch_storage.save.assert_not_called()
+        batch_storage.stat.assert_not_called()
+
+    @pytest.mark.parametrize("first_failed", [False, True], ids=["success", "too-large-to-keep"])
+    def test_fresh_upload_never_probes_after_a_checkpoint_without_retained_files(
+        self, first_failed, tmp_path, factory, plain_storage, batch_storage, monkeypatch
+    ):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"a.fit": b"large", "b.fit": b"b"})
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", 1)
+        monkeypatch.setattr(bulk, "MAX_FAILED_RETENTION_BYTES_PER_JOB", 1)
+        failure = core_exceptions.InvalidInputError("bad file")
+        with patch.object(
+            bulk.activity_ingestion_pipeline_service,
+            "validate_prepare_and_store_file",
+            side_effect=[failure if first_failed else [], failure],
+        ):
+            assert bulk.run_bulk_import_job(job_id, batch_storage) is True
+            if first_failed:
+                assert json.loads(plain_storage.get(_AREA, f"{MOCK_USER_ID}/{job_id}/_retention.json")) == {"files": {}}
+            assert bulk.run_bulk_import_job(job_id, batch_storage) is False
+
+        batch_storage.stat.assert_not_called()
+        assert plain_storage.get(_AREA, f"{MOCK_USER_ID}/{job_id}/b.fit") == b"b"
+
+    def test_resumed_upload_recovers_nested_basenames_once_without_scanning_storage(
+        self, tmp_path, factory, plain_storage, batch_storage, monkeypatch
+    ):
+        mib = 1024 * 1024
+        files = {
+            "a/bad.fit": b"duplicate basename",
+            "export/bad.fit": b"already imported",
+            "large.fit": b"x" * (10 * mib + 1),
+            "small.fit": b"ok",
+        }
+        job_id = _stage_upload(tmp_path, factory, plain_storage, files)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        manifest = prefix + "_retention.json"
+        legacy = prefix + "bad.fit"
+        # A sparse file gives LocalStorage.stat the real size without allocating a 90 MiB buffer.
+        plain_storage.save(_AREA, legacy, b"legacy")
+        with (tmp_path / _AREA / legacy).open("r+b") as stored:
+            stored.truncate(90 * mib)
+        with factory.begin() as db:
+            ingestion_crud.record_bulk_progress(job_id, "export/bad.fit", 1, 1, db, release=True)
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", 1)
+
+        with patch.object(
+            bulk.activity_ingestion_pipeline_service,
+            "validate_prepare_and_store_file",
+            side_effect=core_exceptions.InvalidInputError("bad file"),
+        ):
+            assert bulk.run_bulk_import_job(job_id, batch_storage) is True
+            assert json.loads(plain_storage.get(_AREA, manifest)) == {"files": {legacy: 90 * mib}}
+            assert plain_storage.get(_AREA, prefix + "large.fit") is None
+            assert batch_storage.stat.call_args_list == [
+                call(_AREA, legacy),
+                call(_AREA, prefix + "large.fit"),
+                call(_AREA, prefix + "small.fit"),
+            ]
+            batch_storage.stat.reset_mock()
+            assert bulk.run_bulk_import_job(job_id, batch_storage) is False
+
+        batch_storage.stat.assert_not_called()
+        batch_storage.list_keys.assert_not_called()
+        batch_storage.iter_objects.assert_not_called()
+        batch_storage.exists.assert_not_called()
+        assert batch_storage.get.call_args_list == [call(_AREA, manifest)] * 2
+        assert json.loads(plain_storage.get(_AREA, manifest)) == {"files": {legacy: 90 * mib, prefix + "small.fit": 2}}
+        assert plain_storage.get(_AREA, prefix + "small.fit") == files["small.fit"]
+        row = _job(factory, job_id)
+        assert (row.status, row.files_done, row.files_failed) == ("completed", 1, 3)
+
+    @pytest.mark.parametrize("interrupted_write", [False, True])
+    def test_legacy_failure_persists_an_empty_budget_after_probing_the_crash_window(
+        self, interrupted_write, tmp_path, factory, plain_storage, batch_storage, monkeypatch
+    ):
+        files = {f"{i:02}.fit": b"data" for i in range(11)}
+        job_id = _stage_upload(tmp_path, factory, plain_storage, files)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        with factory.begin() as db:
+            ingestion_crud.record_bulk_progress(job_id, "00.fit", 0, 1, db, release=True)
+        if interrupted_write:
+            plain_storage.save(_AREA, prefix + "01.fit", b"retry")
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", 1)
+        with patch.object(bulk.activity_ingestion_pipeline_service, "validate_prepare_and_store_file", return_value=[]):
+            assert bulk.run_bulk_import_job(job_id, batch_storage) is True
+            assert batch_storage.stat.call_args_list == [call(_AREA, prefix + f"{i:02}.fit") for i in range(10)]
+            assert plain_storage.get(_AREA, prefix + "01.fit") is None
+            assert json.loads(plain_storage.get(_AREA, prefix + "_retention.json")) == {"files": {}}
+            batch_storage.stat.reset_mock()
+            monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", len(files))
+            assert bulk.run_bulk_import_job(job_id, batch_storage) is False
+
+        batch_storage.stat.assert_not_called()
+        batch_storage.save.assert_called_once()
+
+    def test_local_resume_skips_invalid_legacy_keys_and_counts_existing_files(
+        self, tmp_path, factory, plain_storage, batch_storage, monkeypatch
+    ):
+        files = {"a\tb.fit": b"invalid key", "bad.fit": b"old", "new.fit": b"new"}
+        job_id = _stage_upload(tmp_path, factory, plain_storage, files)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        plain_storage.save(_AREA, prefix + "bad.fit", b"old")
+        with factory.begin() as db:
+            ingestion_crud.record_bulk_progress(job_id, "bad.fit", 0, 2, db, release=True)
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", False)
+        monkeypatch.setattr(bulk, "MAX_FAILED_RETENTION_FILES_PER_JOB", 1)
+        with patch.object(
+            bulk.activity_ingestion_pipeline_service,
+            "validate_prepare_and_store_file",
+            side_effect=core_exceptions.InvalidInputError("bad file"),
+        ):
+            assert bulk.run_bulk_import_job(job_id, batch_storage) is False
+
+        assert batch_storage.stat.call_args_list == [call(_AREA, prefix + name) for name in files]
+        assert json.loads(plain_storage.get(_AREA, prefix + "_retention.json")) == {"files": {prefix + "bad.fit": 3}}
+        assert plain_storage.get(_AREA, prefix + "new.fit") is None
+
+    def test_stat_outage_does_not_publish_a_partial_budget_or_advance_the_cursor(
+        self, tmp_path, factory, plain_storage, monkeypatch
+    ):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"a.fit": b"a", "b.fit": b"b"})
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        plain_storage.save(_AREA, prefix + "a.fit", b"a")
+        with factory.begin() as db:
+            ingestion_crud.record_bulk_progress(job_id, "a.fit", 0, 1, db, release=True)
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        with (
+            patch.object(
+                bulk.activity_ingestion_pipeline_service,
+                "validate_prepare_and_store_file",
+                side_effect=core_exceptions.InvalidInputError("bad file"),
+            ),
+            patch.object(
+                plain_storage,
+                "stat",
+                side_effect=[
+                    plain_storage.stat(_AREA, prefix + "a.fit"),
+                    platform_providers.StorageBackendUnavailableError("down"),
+                ],
+            ),
+            pytest.raises(platform_providers.StorageBackendUnavailableError),
+        ):
+            bulk.run_bulk_import_job(job_id, plain_storage)
+
+        row = _job(factory, job_id)
+        assert (row.status, row.cursor, row.files_failed) == ("pending", "a.fit", 1)
+        assert plain_storage.get(_AREA, prefix + "_retention.json") is None
+        assert plain_storage.get(_AREA, prefix + "b.fit") is None
+
+    @pytest.mark.parametrize("replacement", [b"12", b"123"])
+    def test_replacing_a_file_must_bring_an_over_budget_job_under_the_cap(
+        self, replacement, tmp_path, plain_storage, monkeypatch
+    ):
+        job_id = uuid.uuid4()
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        key = prefix + "retry.fit"
+        prior = {prefix + "other.fit": 8, key: 4}
+        plain_storage.save(_AREA, key, b"old!")
+        plain_storage.save(_AREA, prefix + "_retention.json", json.dumps({"files": prior}).encode())
+        monkeypatch.setattr(bulk, "MAX_FAILED_RETENTION_BYTES_PER_JOB", 10)
+        member = core_file_uploads.ZipMember(name="retry.fit", size=len(replacement), stored_name="retry.fit")
+        with zipfile.ZipFile(_zip(tmp_path, {"retry.fit": replacement})) as archive:
+            bulk._keep_failed_member(archive, member, MOCK_USER_ID, job_id, plain_storage)
+
+        expected = replacement if len(replacement) <= 2 else b"old!"
+        assert plain_storage.get(_AREA, key) == expected
+        assert json.loads(plain_storage.get(_AREA, prefix + "_retention.json"))["files"] == {
+            **prior,
+            key: len(expected),
+        }
 
 
 class TestFailedMemberRetention:

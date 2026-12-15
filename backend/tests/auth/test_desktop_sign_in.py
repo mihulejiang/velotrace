@@ -34,10 +34,12 @@ def _local_sign_in(*, username, desktop_mode, by_username=None, sole=None, ip_ad
 
 
 class TestDesktopLocalSignIn:
-    def test_desktop_signs_in_the_only_active_account(self):
-        result, _, get_sole, finish = _local_sign_in(username=None, desktop_mode=True, sole=_user())
+    @pytest.mark.parametrize("username", [None, "", "   ", "\t\n"])
+    def test_desktop_signs_in_the_only_active_account(self, username):
+        result, get_by_username, get_sole, finish = _local_sign_in(username=username, desktop_mode=True, sole=_user())
 
         assert result == "tokens"
+        get_by_username.assert_not_called()
         get_sole.assert_called_once()
         assert finish.call_args.args[2].username == "alice"
 
@@ -47,18 +49,28 @@ class TestDesktopLocalSignIn:
         assert isinstance(result, core_exceptions.NotFoundError)
         finish.assert_not_called()
 
-    def test_a_configured_username_wins_over_the_sole_account(self):
-        result, get_by_username, get_sole, _ = _local_sign_in(username="alice", desktop_mode=True, by_username=_user())
+    @pytest.mark.parametrize("username", ["alice", "  alice  "])
+    def test_a_configured_username_wins_over_the_sole_account(self, username):
+        result, get_by_username, get_sole, _ = _local_sign_in(username=username, desktop_mode=True, by_username=_user())
 
         assert result == "tokens"
         get_by_username.assert_called_once()
+        assert get_by_username.call_args.args[0] == "alice"
         get_sole.assert_not_called()
 
-    def test_off_outside_desktop_mode_when_no_username_is_set(self):
-        result, _, get_sole, _ = _local_sign_in(username=None, desktop_mode=False, sole=_user())
+    @pytest.mark.parametrize("username", [None, "", "   ", "\t\n"])
+    def test_off_outside_desktop_mode_when_no_username_is_set(self, username):
+        with jasil_testing.capture_audit() as audit:
+            result, get_by_username, get_sole, finish = _local_sign_in(
+                username=username, desktop_mode=False, sole=_user()
+            )
 
         assert isinstance(result, core_exceptions.NotFoundError)
+        assert result.status_code == 404
+        audit.assert_not_audited("auth.session.login")
+        get_by_username.assert_not_called()
         get_sole.assert_not_called()
+        finish.assert_not_called()
 
     @pytest.mark.parametrize("ip_address", ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1", "testclient"])
     def test_non_desktop_signs_in_a_loopback_client(self, ip_address):

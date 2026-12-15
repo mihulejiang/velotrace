@@ -931,7 +931,7 @@ def local_sign_in(
     Raises:
         NotFoundError: When local mode is off, the client is not local or there is no active account to sign in.
     """
-    username = core_config.settings.LOCAL_AUTO_SIGN_IN_USERNAME
+    username = core_config.local_auto_sign_in_username()
     if username:
         if not core_config.settings.DESKTOP_MODE and not _is_loopback_client_ip(ip_address):
             login_audit_integration.record_login_refusal(

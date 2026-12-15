@@ -32,6 +32,7 @@ import time
 import uuid
 import zipfile
 import zlib
+from bisect import bisect_right
 from collections.abc import Generator
 from dataclasses import dataclass, field
 
@@ -60,6 +61,8 @@ import modules.activities.activity_ingestion.staging as activity_ingestion_stagi
 import modules.activities.activity_ingestion.upload_entry_service as activity_ingestion_upload_entry_service
 
 logger = core_logger.get_logger(__name__)
+
+_WriteOutcome = activity_ingestion_constants.BulkJobWriteOutcome
 
 GENERIC_FORMAT_NAME = "generic"
 
@@ -546,21 +549,21 @@ def feed_archive_from_directory(
                         handle,
                     )
             with core_database.SessionLocal() as db:
-                if not activity_ingestion_crud.attach_bulk_archive(job_id, key, files_total, db):
-                    # The reaper closed the job while the folder was packed: nothing will read the archive, and
-                    # the user's files stay where they put them.
-                    activity_ingestion_upload_entry_service.discard_staged_upload(key, storage)
-                    logger.warning(
-                        "Bulk import folder was packed after its job was closed; the files were left in place",
-                        extra=core_logger.context(user_id=user_id, job_id=job_id),
+                attached = activity_ingestion_crud.attach_bulk_archive(job_id, key, files_total, db)
+                if attached:
+                    activity_ingestion_dispatch_service.commit_or_publish(
+                        db,
+                        publish=lambda commit: activity_ingestion_event_publishers.publish_bulk_import_continue(
+                            job_id, user_id, db, commit=commit
+                        ),
                     )
-                    return
-                activity_ingestion_dispatch_service.commit_or_publish(
-                    db,
-                    publish=lambda commit: activity_ingestion_event_publishers.publish_bulk_import_continue(
-                        job_id, user_id, db, commit=commit
-                    ),
+            if not attached:
+                activity_ingestion_upload_entry_service.discard_staged_upload(key, storage)
+                logger.warning(
+                    "Bulk import folder was packed after its job was closed; the files were left in place",
+                    extra=core_logger.context(user_id=user_id, job_id=job_id),
                 )
+                return
     except Exception as err:
         _log_bulk_failure("Could not stage the bulk import folder", err, user_id=user_id, job_id=job_id)
         activity_ingestion_service.fail_ingestion_job(
@@ -695,6 +698,14 @@ def _batch_budget() -> tuple[int, float | None]:
     return _BATCH_MAX_FILES, float(max(_MIN_BATCH_SECONDS, lease // _LEASE_FRACTION))
 
 
+def _cleanup_deleted_bulk_import(
+    user_id: uuid.UUID, staged_key: str, storage: platform_providers.StorageProvider
+) -> None:
+    """Remove files a batch could still write after account erasure and discard its archive."""
+    activity_ingestion_service.delete_bulk_import_errors(user_id, storage)
+    activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)
+
+
 def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -> bool:
     """Import files from the job's archive until the batch budget is spent.
 
@@ -770,9 +781,14 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
             max_files, seconds = _batch_budget()
             deadline = None if seconds is None else time.monotonic() + seconds
             members = sorted(name for name in listed if bulk_format.is_activity_member(name))
-            pending = [name for name in members if state.cursor is None or name > state.cursor]
+            committed = bisect_right(members, state.cursor) if state.cursor is not None else 0
+            pending = members[committed:]
             done, failed, cursor, handled = state.files_done, state.files_failed, state.cursor, 0
             retention = _FailedRetention(enforce_cap=state.filename is not None)
+            if retention.enforce_cap and state.files_failed > 0:
+                # A crash can leave up to one progress interval minus one file ahead of the cursor.
+                candidates = members[: committed + _PROGRESS_EVERY_FILES - 1]
+                retention.legacy_candidate_keys = _legacy_candidate_keys(state.user_id, job_id, candidates)
             for name in pending:
                 if handled >= max_files or (deadline is not None and time.monotonic() >= deadline):
                     break
@@ -784,19 +800,33 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
                 handled += 1
                 if handled % _PROGRESS_EVERY_FILES == 0:
                     retention.flush_reclaims(storage, state.user_id, job_id)
-                    _save_progress(job_id, cursor, done, failed)
+                    outcome = _save_progress(job_id, cursor, done, failed)
+                    if outcome is not _WriteOutcome.UPDATED:
+                        if outcome is _WriteOutcome.MISSING:
+                            _cleanup_deleted_bulk_import(state.user_id, state.staged_key, storage)
+                        return False
 
     # Both a checkpoint and completion advance past members this batch will never revisit.
     retention.flush_reclaims(storage, state.user_id, job_id)
-    if handled < len(pending):
-        _checkpoint(job_id, cursor, done, failed)
-        return True
+    has_more = handled < len(pending)
+    if has_more:
+        if failed > 0 and retention.manifest_missing:
+            # An empty manifest distinguishes skipped failures from legacy files on resume.
+            with retention._handle_reclaim_outage(state.user_id, job_id):
+                retention.save(storage, _failed_job_prefix(state.user_id, job_id), retention.known_sizes)
+        outcome = _checkpoint(job_id, cursor, done, failed)
+    else:
+        with core_database.SessionLocal() as db:
+            outcome = activity_ingestion_crud.mark_bulk_completed(job_id, cursor, done, failed, db)
+            if outcome is _WriteOutcome.UPDATED:
+                db.commit()
 
-    with core_database.SessionLocal() as db:
-        if not activity_ingestion_crud.mark_bulk_completed(job_id, cursor, done, failed, db):
-            # A terminal failure may already own this archive for recovery.
-            return False
-        db.commit()
+    if outcome is not _WriteOutcome.UPDATED:
+        if outcome is _WriteOutcome.MISSING:
+            _cleanup_deleted_bulk_import(state.user_id, state.staged_key, storage)
+        return False
+    if has_more:
+        return True
     activity_ingestion_service.announce_job(
         state.user_id, job_id, activity_ingestion_constants.IngestionJobKind.BULK_IMPORT
     )
@@ -913,9 +943,21 @@ def _failed_member_key(prefix: str, member_name: str) -> str:
     return f"{prefix}{_HASHED_DIRECTORY}/{digest}-{stem}{ext}"
 
 
+def _failed_job_prefix(user_id: uuid.UUID, job_id: uuid.UUID) -> str:
+    """Return the directory shared by this job's failed files and retention manifest."""
+    return f"{activity_ingestion_constants.bulk_import_error_prefix(user_id)}{job_id}/"
+
+
+def _legacy_candidate_keys(user_id: uuid.UUID, job_id: uuid.UUID, members: list[str]) -> tuple[str, ...]:
+    """Return distinct flat keys for jobs without a retention manifest, in processing order."""
+    prefix = _failed_job_prefix(user_id, job_id)
+    basenames = dict.fromkeys(os.path.basename(name) for name in members)
+    return tuple(f"{prefix}{base}" for base in basenames if base and base not in {_RETENTION_MANIFEST, "_archive.zip"})
+
+
 def _failed_member_location(user_id: uuid.UUID, job_id: uuid.UUID, member_name: str) -> tuple[str, str]:
     """Return the job's retention prefix and the member's storage key."""
-    prefix = f"{activity_ingestion_constants.bulk_import_error_prefix(user_id)}{job_id}/"
+    prefix = _failed_job_prefix(user_id, job_id)
     return prefix, _failed_member_key(prefix, member_name)
 
 
@@ -924,7 +966,9 @@ class _FailedRetention:
     """Budget shared by the failed members of a batch, including writes ahead of the job cursor."""
 
     enforce_cap: bool = True
+    legacy_candidate_keys: tuple[str, ...] = ()
     initialized: bool = False
+    manifest_missing: bool = False
     remaining_bytes: int = 0
     known_sizes: dict[str, int] = field(default_factory=dict)
     succeeded_keys: set[str] = field(default_factory=set)
@@ -937,6 +981,7 @@ class _FailedRetention:
     def initialize(self, storage: platform_providers.StorageProvider, prefix: str) -> None:
         """Load this job's manifest on the first failure or cursor advance of a batch."""
         raw = storage.get(_FAILED_AREA, f"{prefix}{_RETENTION_MANIFEST}")
+        recover_legacy = raw is None and self.enforce_cap and bool(self.legacy_candidate_keys)
         if isinstance(raw, bytes | bytearray) and raw:
             manifest = json.loads(raw)
             files = manifest.get("files") if isinstance(manifest, dict) else None
@@ -946,15 +991,26 @@ class _FailedRetention:
                 raise ValueError("Invalid bulk import retention manifest")
         else:
             files = {}
+            if recover_legacy:
+                for key in self.legacy_candidate_keys:
+                    try:
+                        metadata = storage.stat(_FAILED_AREA, key)
+                    except ValueError:
+                        # A basename that is not a valid storage key could never have been saved.
+                        continue
+                    if metadata is not None:
+                        files[key] = int(metadata.size)
         stale = [key for key in self.succeeded_keys if key in files]
         self.succeeded_keys.clear()
-        if stale:
-            for key in stale:
-                storage.delete(_FAILED_AREA, key)
-                del files[key]
+        for key in stale:
+            storage.delete(_FAILED_AREA, key)
+            del files[key]
+        if stale or recover_legacy:
+            # Even an empty manifest prevents later batches from repeating the probes.
             self.save(storage, prefix, files)
             return
         self._set_sizes(files)
+        self.manifest_missing = raw is None
 
     def reclaim_on_success(
         self, storage: platform_providers.StorageProvider, user_id: uuid.UUID, job_id: uuid.UUID, member_name: str
@@ -976,7 +1032,7 @@ class _FailedRetention:
         """Reclaim buffered successes before the job cursor can advance past them."""
         if not self.enforce_cap or not self.succeeded_keys:
             return
-        prefix = f"{activity_ingestion_constants.bulk_import_error_prefix(user_id)}{job_id}/"
+        prefix = _failed_job_prefix(user_id, job_id)
         with self._handle_reclaim_outage(user_id, job_id):
             self.initialize(storage, prefix)
 
@@ -1010,6 +1066,7 @@ class _FailedRetention:
             content_type="application/json",
         )
         self._set_sizes(sizes)
+        self.manifest_missing = False
 
     @contextlib.contextmanager
     def reserve(
@@ -1117,8 +1174,9 @@ def _keep_failed_member(
             if not retention.initialized:
                 retention.initialize(storage, prefix)
             is_existing = target_key in retention.known_sizes
-            # A retry replaces the same object atomically, so its existing bytes are available again.
-            available = min(available, retention.remaining_bytes + retention.known_sizes.get(target_key, 0))
+            # A replacement must fit alongside every other file, even if the job is already over budget.
+            other_bytes = sum(size for key, size in retention.known_sizes.items() if key != target_key)
+            available = min(available, max(0, MAX_FAILED_RETENTION_BYTES_PER_JOB - other_bytes))
             if (not is_existing and retention.cap_reached) or available == 0 or member.size > available:
                 logger.warning(
                     "Bulk import: skipped failed file at the job retention limit",
@@ -1147,7 +1205,7 @@ def _keep_failed_member(
         )
 
 
-def _save_progress(job_id: uuid.UUID, cursor: str | None, done: int, failed: int) -> None:
+def _save_progress(job_id: uuid.UUID, cursor: str | None, done: int, failed: int) -> _WriteOutcome:
     """Record a bulk import's resume point in its own short transaction.
 
     Args:
@@ -1155,14 +1213,21 @@ def _save_progress(job_id: uuid.UUID, cursor: str | None, done: int, failed: int
         cursor: The last member handled.
         done: Files imported so far.
         failed: Files that failed.
+
+    Returns:
+        Whether progress was saved or the job was already terminal or missing.
     """
     with core_database.SessionLocal() as db:
-        activity_ingestion_crud.record_bulk_progress(job_id, cursor, done, failed, db)
-        db.commit()
-    logger.debug("Bulk import progress saved", extra=core_logger.context(job_id=job_id, done=done, failed=failed))
+        outcome = activity_ingestion_crud.record_bulk_progress(job_id, cursor, done, failed, db)
+        if outcome is _WriteOutcome.UPDATED:
+            db.commit()
+            logger.debug(
+                "Bulk import progress saved", extra=core_logger.context(job_id=job_id, done=done, failed=failed)
+            )
+    return outcome
 
 
-def _checkpoint(job_id: uuid.UUID, cursor: str | None, done: int, failed: int) -> None:
+def _checkpoint(job_id: uuid.UUID, cursor: str | None, done: int, failed: int) -> _WriteOutcome:
     """End a batch that left files over: record progress and release the job's claim.
 
     Releasing returns the job to ``pending`` so the next batch can claim it. Without
@@ -1174,8 +1239,13 @@ def _checkpoint(job_id: uuid.UUID, cursor: str | None, done: int, failed: int) -
         cursor: The last member handled.
         done: Files imported so far.
         failed: Files that failed.
+
+    Returns:
+        Whether the job was released for continuation or was already terminal or missing.
     """
     with core_database.SessionLocal() as db:
-        activity_ingestion_crud.record_bulk_progress(job_id, cursor, done, failed, db, release=True)
-        db.commit()
-    logger.debug("Bulk import batch finished; files left", extra=core_logger.context(job_id=job_id))
+        outcome = activity_ingestion_crud.record_bulk_progress(job_id, cursor, done, failed, db, release=True)
+        if outcome is _WriteOutcome.UPDATED:
+            db.commit()
+            logger.debug("Bulk import batch finished; files left", extra=core_logger.context(job_id=job_id))
+    return outcome

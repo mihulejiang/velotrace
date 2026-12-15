@@ -74,6 +74,14 @@ class TestLocalHostHeaderMiddleware:
         assert TestClient(local_app).get(ABOUT_PATH).status_code == 200
         assert TestClient(local_app, client=("127.0.0.1", 50000)).get(ABOUT_PATH).status_code == 400
 
+    @pytest.mark.parametrize("username", ["", "   ", "\t\n"])
+    def test_blank_username_leaves_public_deployment_hosts_unrestricted(self, local_app, monkeypatch, username):
+        monkeypatch.setattr(core_config.settings, "VELOTRACE_HOST", "https://rides.example.com")
+        monkeypatch.setattr(core_config.settings, "LOCAL_AUTO_SIGN_IN_USERNAME", username)
+        client = TestClient(local_app, client=("127.0.0.1", 50000))
+
+        assert client.get(ABOUT_PATH, headers={"Host": "health.internal"}).status_code == 200
+
     def test_local_sign_in_restricts_a_public_deployment_to_configured_and_loopback_hosts(self, local_app, monkeypatch):
         client = TestClient(local_app, client=("127.0.0.1", 50000))
         monkeypatch.setattr(core_config.settings, "VELOTRACE_HOST", "https://rides.example.com")

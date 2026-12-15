@@ -825,7 +825,11 @@ def fail_ingestion_job(
                 work_item = activity_ingestion_crud.get_job_work_item(job_id, db)
                 staged_key = work_item[1] if work_item else None
             failed = activity_ingestion_crud.mark_failed(job_id, error_code, db)
-            db.commit()
+            if failed is not None:
+                db.commit()
+            elif staged_key is None or activity_ingestion_crud.job_exists(job_id, db):
+                # A terminal job may still need its only copy of a consumed folder.
+                return
     except SQLAlchemyError as err:
         # Never mask the original failure with a bookkeeping one.
         logger.error(
@@ -835,14 +839,14 @@ def fail_ingestion_job(
         )
         return
 
-    if failed is None:
-        return
-    announce_job(failed[0], job_id, failed[1])
-    if staged_key is None:
-        return
-    if is_consumed_folder_archive and not _recover_folder_archive(failed[0], job_id, staged_key, storage):
-        return
-    activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)
+    if failed is not None:
+        announce_job(failed[0], job_id, failed[1])
+        if staged_key is None:
+            return
+        if is_consumed_folder_archive and not _recover_folder_archive(failed[0], job_id, staged_key, storage):
+            return
+    if staged_key is not None:
+        activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)
 
 
 def _recover_folder_archive(
@@ -931,6 +935,26 @@ def prune_expired_ingestion_jobs(
         )
     else:
         logger.debug("Ingestion job prune: nothing to delete")
+
+
+def delete_bulk_import_errors(user_id: uuid.UUID, storage: platform_providers.StorageProvider) -> None:
+    """Remove a deleted user's failed imports, including any files written after erasure.
+
+    Args:
+        user_id: The user whose failed bulk-import files to remove.
+        storage: The platform storage provider.
+    """
+    try:
+        storage.delete_prefix(
+            activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA,
+            activity_ingestion_constants.bulk_import_error_prefix(user_id).rstrip("/"),
+        )
+    except platform_providers.StorageBackendUnavailableError as err:
+        logger.warning(
+            "Could not delete a user's failed bulk-import files",
+            exc_info=err,
+            extra=core_logger.context(user_id=user_id),
+        )
 
 
 def sweep_stale_bulk_import_errors(storage: platform_providers.StorageProvider) -> int:

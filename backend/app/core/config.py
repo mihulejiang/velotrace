@@ -383,6 +383,11 @@ class Settings(BaseSettings):
     def _host_lower(cls, v: str) -> str:
         return v.lower() if isinstance(v, str) else v
 
+    @field_validator("LOCAL_AUTO_SIGN_IN_USERNAME", mode="before")
+    @classmethod
+    def _normalize_local_auto_sign_in_username(cls, v: object) -> object:
+        return (v.strip() or None) if isinstance(v, str) else v
+
     @field_validator("SMTP_SECURE_TYPE", mode="before")
     @classmethod
     def _smtp_secure_type_lower(cls, v: object) -> str:
@@ -1272,6 +1277,19 @@ def check_required_env_vars() -> None:
 LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
+def local_auto_sign_in_username(current: Settings | None = None) -> str | None:
+    """Read the local sign-in username, including any runtime override.
+
+    Args:
+        current: Settings to read. Defaults to the application settings.
+
+    Returns:
+        The trimmed username or None when unset or blank.
+    """
+    raw = (settings if current is None else current).LOCAL_AUTO_SIGN_IN_USERNAME
+    return (raw.strip() or None) if isinstance(raw, str) else None
+
+
 def warn_unsafe_settings() -> None:
     """Log the startup settings that are accepted but unwise, or that no longer take effect.
 
@@ -1285,7 +1303,7 @@ def warn_unsafe_settings() -> None:
             extra=core_logger.context(console=True),
         )
     if (
-        (settings.LOCAL_AUTO_SIGN_IN_USERNAME or "").strip()
+        local_auto_sign_in_username(settings)
         and not settings.DESKTOP_MODE
         and (core_environment.is_deployed_environment(settings.ENVIRONMENT) or parts.hostname not in LOOPBACK_HOSTS)
     ):

@@ -112,7 +112,7 @@ class LocalHostHeaderMiddleware:
         if settings.DESKTOP_MODE:
             return True
         configured_host = urlsplit(settings.VELOTRACE_HOST).hostname
-        if not settings.LOCAL_AUTO_SIGN_IN_USERNAME and configured_host not in core_config.LOOPBACK_HOSTS:
+        if not core_config.local_auto_sign_in_username(settings) and configured_host not in core_config.LOOPBACK_HOSTS:
             return True
 
         hosts = [value for key, value in scope.get("headers", ()) if key.lower() == b"host"]

@@ -165,6 +165,20 @@ def list_ingestion_jobs(
     return [activity_ingestion_serializers.to_read_schema(orm_job) for orm_job in db.scalars(stmt)]
 
 
+def job_exists(job_id: uuid.UUID, db: Session) -> bool:
+    """Check whether a worker's job still exists, including terminal jobs.
+
+    Args:
+        job_id: The job identifier.
+        db: Database session.
+
+    Returns:
+        True if the row still exists.
+    """
+    model = activity_ingestion_models.ActivityIngestionJob
+    return db.scalar(select(model.id).where(model.id == job_id)) is not None
+
+
 def get_job_work_item(job_id: uuid.UUID, db: Session) -> tuple[uuid.UUID, str] | None:
     """Read the owner and staged key of a job, for the background executor.
 
@@ -431,6 +445,18 @@ def touch_job(job_id: uuid.UUID, db: Session) -> None:
         db.flush()
 
 
+def _get_job_for_bulk_write(
+    job_id: uuid.UUID, db: Session
+) -> tuple[activity_ingestion_models.ActivityIngestionJob | None, activity_ingestion_constants.BulkJobWriteOutcome]:
+    """Lock the job and distinguish an erased row from a terminal one that may still own its archive."""
+    orm_job = db.get(activity_ingestion_models.ActivityIngestionJob, job_id, with_for_update=True)
+    if orm_job is None:
+        return None, activity_ingestion_constants.BulkJobWriteOutcome.MISSING
+    if orm_job.completed_at is not None:
+        return None, activity_ingestion_constants.BulkJobWriteOutcome.TERMINAL
+    return orm_job, activity_ingestion_constants.BulkJobWriteOutcome.UPDATED
+
+
 def record_bulk_progress(
     job_id: uuid.UUID,
     cursor: str | None,
@@ -439,7 +465,7 @@ def record_bulk_progress(
     db: Session,
     *,
     release: bool = False,
-) -> None:
+) -> activity_ingestion_constants.BulkJobWriteOutcome:
     """Stage a bulk import's resume point and counters (not committed).
 
     Args:
@@ -450,10 +476,13 @@ def record_bulk_progress(
         db: Database session.
         release: Leave the job ``pending`` instead of ``processing``, so the
             continuation queued with this checkpoint can claim it.
+
+    Returns:
+        Whether the cursor advanced or the job was already terminal or missing.
     """
-    orm_job = _get_open_job_for_update(job_id, db)
+    orm_job, outcome = _get_job_for_bulk_write(job_id, db)
     if orm_job is None:
-        return
+        return outcome
     orm_job.status = (
         activity_ingestion_constants.IngestionJobStatus.PENDING.value
         if release
@@ -464,9 +493,12 @@ def record_bulk_progress(
     orm_job.files_failed = files_failed
     orm_job.updated_at = func.now()
     db.flush()
+    return outcome
 
 
-def mark_bulk_completed(job_id: uuid.UUID, cursor: str | None, files_done: int, files_failed: int, db: Session) -> bool:
+def mark_bulk_completed(
+    job_id: uuid.UUID, cursor: str | None, files_done: int, files_failed: int, db: Session
+) -> activity_ingestion_constants.BulkJobWriteOutcome:
     """Stage a bulk import as finished (not committed).
 
     A finished import with failed files is still ``completed``: the counters say
@@ -480,11 +512,11 @@ def mark_bulk_completed(job_id: uuid.UUID, cursor: str | None, files_done: int, 
         db: Database session.
 
     Returns:
-        True if this batch completed the job and can discard its archive after commit.
+        Whether this batch completed the job or the row was already terminal or missing.
     """
-    orm_job = _get_open_job_for_update(job_id, db)
+    orm_job, outcome = _get_job_for_bulk_write(job_id, db)
     if orm_job is None:
-        return False
+        return outcome
     now = datetime.now(UTC)
     orm_job.status = activity_ingestion_constants.IngestionJobStatus.COMPLETED.value
     orm_job.error_code = None
@@ -495,7 +527,7 @@ def mark_bulk_completed(job_id: uuid.UUID, cursor: str | None, files_done: int, 
     orm_job.updated_at = now
     orm_job.completed_at = now
     db.flush()
-    return True
+    return outcome
 
 
 def mark_processing(job_id: uuid.UUID, db: Session, *, lease: timedelta) -> bool:
@@ -697,10 +729,9 @@ def release_recovered_archive(job_id: uuid.UUID, staged_key: str, db: Session) -
     Returns:
         True if the job still exists, even when another worker already cleared its staging reference.
     """
-    model = activity_ingestion_models.ActivityIngestionJob
-    job_exists = db.scalar(select(model.id).where(model.id == job_id)) is not None
-    if not job_exists:
+    if not job_exists(job_id, db):
         return False
+    model = activity_ingestion_models.ActivityIngestionJob
     db.execute(
         update(model)
         .where(
