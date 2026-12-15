@@ -218,7 +218,12 @@ export class LocalDatabase {
     const path = `raw/${hash}.${cleanExt}`
     const exists = await this.driver.existsFile(path)
     if (!exists) {
-      await this.driver.writeFile(path, bytes)
+      try {
+        await this.driver.writeFile(path, bytes)
+      } catch (error) {
+        await this.deleteUnreferencedRawFile(hash, path)
+        throw error
+      }
     }
     return { hash, path, size: bytes.byteLength, created: !exists }
   }
@@ -231,6 +236,14 @@ export class LocalDatabase {
   async deleteRawFile(hash: string, ext: string): Promise<boolean> {
     const cleanExt = ext.toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin'
     return this.driver.deleteFile(`raw/${hash}.${cleanExt}`)
+  }
+
+  /** Rolls back a newly created raw file unless another activity uses the same content. */
+  async deleteUnreferencedRawFile(hash: string, path: string): Promise<void> {
+    const owner = await this.queryOne('SELECT id FROM activities WHERE raw_file_hash = ? LIMIT 1', [
+      hash,
+    ])
+    if (!owner) await this.driver.deleteFile(path)
   }
 
   /** Persists compressed activity streams to `streams/<activityId>.json.gz` and returns SHA-256 hash. */
@@ -251,12 +264,26 @@ export class LocalDatabase {
     bundle: ActivityStreamsBundle,
   ) {
     const path = `streams/${activityId}.json.gz`
-    await this.driver.writeFile(path, compressed)
-    const points = gpsCoordinates(bundle.lat_lon ?? [])
-    if (points.length >= 2) {
-      await this.writeGpsCoordinates(activityId, points)
-    } else {
-      await this.driver.deleteFile(`streams/${activityId}.gps.json.gz`)
+    const gpsPath = `streams/${activityId}.gps.json.gz`
+    // Native chunked writes may have replaced part of either file before failing.
+    const [previous, previousGps] = await Promise.all([
+      this.driver.readFile(path),
+      this.driver.readFile(gpsPath),
+    ])
+    try {
+      await this.driver.writeFile(path, compressed)
+      const points = gpsCoordinates(bundle.lat_lon ?? [])
+      if (points.length >= 2) {
+        await this.writeGpsCoordinates(activityId, points)
+      } else if (previousGps && !(await this.driver.deleteFile(gpsPath))) {
+        throw new Error('Could not remove the stale GPS file')
+      }
+    } catch (error) {
+      await Promise.all([
+        previous ? this.driver.writeFile(path, previous) : this.driver.deleteFile(path),
+        previousGps ? this.driver.writeFile(gpsPath, previousGps) : this.driver.deleteFile(gpsPath),
+      ])
+      throw error
     }
     return path
   }
@@ -276,7 +303,8 @@ export class LocalDatabase {
     return bundle
   }
 
-  private async decodeStreams(raw: Uint8Array): Promise<ActivityStreamsBundle> {
+  /** Decodes a local or archived stream bundle without modifying the stored files. */
+  async decodeStreams(raw: Uint8Array): Promise<ActivityStreamsBundle> {
     return JSON.parse(new TextDecoder().decode(await gzipDecompress(raw))) as ActivityStreamsBundle
   }
 
@@ -284,6 +312,24 @@ export class LocalDatabase {
   async readActivityStreams(activityId: string): Promise<ActivityStreamsBundle | null> {
     const raw = await this.driver.readFile(`streams/${activityId}.json.gz`)
     return raw ? this.decodeStreams(raw) : null
+  }
+
+  /** Check the compact track without triggering a write outside the restore's rollback log. */
+  async hasMatchingGpsFile(activityId: string, bundle: ActivityStreamsBundle): Promise<boolean> {
+    const path = `streams/${activityId}.gps.json.gz`
+    const points = gpsCoordinates(bundle.lat_lon ?? [])
+    if (points.length < 2) return !(await this.driver.existsFile(path))
+    const raw = await this.driver.readFile(path)
+    if (!raw) return false
+    let bytes: Uint8Array
+    try {
+      bytes = await gzipDecompress(raw)
+    } catch (error) {
+      // A truncated gzip cache can be rebuilt from the decoded primary stream.
+      if (error instanceof TypeError) return false
+      throw error
+    }
+    return new TextDecoder().decode(bytes) === JSON.stringify(points)
   }
 
   private async readGpsFile(activityId: string): Promise<Array<[number, number]> | null> {

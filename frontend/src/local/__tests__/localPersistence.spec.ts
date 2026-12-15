@@ -177,6 +177,89 @@ describe('local persistence and versioned writes', () => {
     expect(await db.readActivityStreams('track')).toBeNull()
   })
 
+  it.each(['write', 'restore'] as const)(
+    'restores both original stream files when a GPS update fails during %s',
+    async (operation) => {
+      const time = '2026-01-01T00:00:00Z'
+      const lat_lon = [
+        { time, lat: 30, lon: 120 },
+        { time, lat: 31, lon: 121 },
+      ]
+      await db.writeActivityStreams('track', { lat_lon })
+      const main = 'streams/track.json.gz'
+      const gps = 'streams/track.gps.json.gz'
+      const previous = [await driver.readFile(main), await driver.readFile(gps)]
+      const quota = new DOMException('Storage is full', 'QuotaExceededError')
+      const write = driver.writeFile.bind(driver)
+      const update = vi.spyOn(driver, 'writeFile').mockImplementation(async (path, bytes) => {
+        if (path !== gps) return write(path, bytes)
+        // A native chunked write may have replaced the first bytes before failing.
+        await write(path, bytes.subarray(0, 2))
+        update.mockRestore()
+        throw quota
+      })
+      const store = (bundle: { lat_lon: typeof lat_lon }) =>
+        operation === 'write'
+          ? db.writeActivityStreams('track', bundle)
+          : db.restoreActivityStreams('track', new TextEncoder().encode(JSON.stringify(bundle)))
+      await expect(store({ lat_lon: lat_lon.toReversed() })).rejects.toBe(quota)
+      expect([await driver.readFile(main), await driver.readFile(gps)]).toEqual(previous)
+
+      vi.spyOn(driver, 'deleteFile').mockRejectedValueOnce(quota)
+      await expect(store({ lat_lon: [] })).rejects.toBe(quota)
+      expect([await driver.readFile(main), await driver.readFile(gps)]).toEqual(previous)
+
+      vi.spyOn(driver, 'deleteFile').mockResolvedValueOnce(false)
+      await expect(store({ lat_lon: [] })).rejects.toThrow('Could not remove the stale GPS file')
+      expect([await driver.readFile(main), await driver.readFile(gps)]).toEqual(previous)
+    },
+  )
+
+  it.each(['raw', 'streams', 'gps'])(
+    'removes new files after a partial %s write exceeds quota',
+    async (stage) => {
+      const quota = new DOMException('Storage is full', 'QuotaExceededError')
+      const write = driver.writeFile.bind(driver)
+      const writes = vi.spyOn(driver, 'writeFile').mockImplementation(async (path, bytes) => {
+        const kind = path.startsWith('raw/')
+          ? 'raw'
+          : path.endsWith('.gps.json.gz')
+            ? 'gps'
+            : 'streams'
+        if (kind !== stage) return write(path, bytes)
+        await write(path, bytes.subarray(0, 2))
+        throw quota
+      })
+      await expect(engine.ingestFile(ride, 'track.gpx')).rejects.toBe(quota)
+      expect(await db.query('SELECT id FROM activities')).toEqual([])
+      for (const [path] of writes.mock.calls) expect(await driver.existsFile(path)).toBe(false)
+    },
+  )
+
+  it.each(['new', 'pre-existing', 'referenced'])(
+    'rolls back failed SQLite ingestion with a %s raw file',
+    async (raw) => {
+      if (raw === 'referenced') {
+        await engine.ingestFile(ride, 'original.gpx')
+        await db.execute('UPDATE activities SET dedup_key = NULL')
+      }
+      const { path } = await db.writeRawFile(ride, 'gpx')
+      if (raw !== 'pre-existing') await driver.deleteFile(path)
+      const original = await db.query('SELECT id, raw_file_hash FROM activities')
+      await db.execute(`CREATE TRIGGER reject_insert BEFORE INSERT ON activities
+        BEGIN SELECT RAISE(ABORT, 'failed insert'); END`)
+      const writes = vi.spyOn(driver, 'writeFile')
+      await expect(engine.ingestFile(ride, 'track.gpx')).rejects.toThrow('failed insert')
+      expect(await db.query('SELECT id, raw_file_hash FROM activities')).toEqual(original)
+      const streams = writes.mock.calls
+        .map(([file]) => file)
+        .filter((file) => file.startsWith('streams/'))
+      expect(streams).toHaveLength(2)
+      for (const file of streams) expect(await driver.existsFile(file)).toBe(false)
+      expect(await driver.readFile(path)).toEqual(raw === 'new' ? null : new Uint8Array(ride))
+    },
+  )
+
   it('orders async writers FIFO, releases after an exception and allows metadata writes inside', async () => {
     const order: number[] = []
     const first = db.withWriteLock(async () => {

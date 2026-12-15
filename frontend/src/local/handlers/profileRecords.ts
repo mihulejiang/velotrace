@@ -1,4 +1,6 @@
-import type { LocalDatabase } from '../db/database'
+import { formatUtcIso, isValidGpsPoint, parseTimestampMs } from '../compute/metrics'
+import { sha256Hex } from '../db/crypto'
+import type { ActivityStreamsBundle, LocalDatabase } from '../db/database'
 import type { SqlRow, SqlValue } from '../db/driver'
 import type { deriveStreamMetrics } from '../parsers/activityParsers'
 import { ZipFormatError } from '../parsers/zipReader'
@@ -187,27 +189,48 @@ export function jsonObject(value: unknown) {
   return result
 }
 
-/** Register each activity before staging its streams so aliases never acquire separate files. */
+/** Reserve exact IDs before matching each pre-existing activity at most once by its file key. */
 export function indexActivities(existing: SqlRow[]) {
   const byId = new Map(existing.map((row) => [stringField(row.id), row]))
   const ids = new Set(byId.keys())
-  const keys = new Map(existing.map((row) => [row.dedup_key, stringField(row.id)]))
+  const owners = new Map(existing.map((row) => [row.dedup_key, stringField(row.id)]))
+  const claimed = new Set<string>()
   const aliases = new Map<string, string>()
+  function reserve(id: string) {
+    if (byId.has(id)) claimed.add(id)
+  }
   function add(row: SqlRow): boolean {
     const id = stringField(row.id)
-    if (ids.has(id) || aliases.has(id)) return false
-    const match = row.dedup_key != null ? keys.get(row.dedup_key) : undefined
-    if (match) {
-      aliases.set(id, match)
-      return false
+    if (aliases.has(id)) return false
+    if (row.dedup_key != null) {
+      const key = stringField(row.dedup_key)
+      const owner = owners.get(key)
+      if (owner && owner !== id) {
+        if (!ids.has(id) && byId.has(owner) && !claimed.has(owner)) {
+          aliases.set(id, owner)
+          claimed.add(owner)
+          return false
+        }
+        // Another archived activity owns the session. Keep this row and its own children.
+        row.dedup_key = null
+      } else {
+        owners.set(key, id)
+      }
     }
+    if (ids.has(id)) return false
     ids.add(id)
-    if (row.dedup_key != null) keys.set(row.dedup_key, id)
     return true
   }
-  const fileUpdates = new Map<string, SqlRow>()
   const rebuilt = { activity_power_bests: new Set<string>(), explorer_tiles: new Set<string>() }
-  return { byId, ids, aliases, add, fileUpdates, rebuilt }
+  function rebuild(id: string, channels: Iterable<string>) {
+    if (!byId.has(id)) return
+    for (const channel of channels) {
+      if (channel === 'power') rebuilt.activity_power_bests.add(id)
+      if (channel === 'lat_lon') rebuilt.explorer_tiles.add(id)
+    }
+  }
+  const fileUpdates = new Map<string, SqlRow>()
+  return { byId, ids, aliases, reserve, add, fileUpdates, rebuilt, rebuild }
 }
 
 export type ActivityIndex = ReturnType<typeof indexActivities>
@@ -223,9 +246,106 @@ export async function preserveStreams(
   }
 }
 
+export const streamTypes = [
+  'heart_rate',
+  'power',
+  'cadence',
+  'elevation',
+  'speed',
+  'pace',
+  'lat_lon',
+  'temperature',
+] as const
+const sampleKeys = {
+  heart_rate: 'hr',
+  power: 'power',
+  cadence: 'cad',
+  elevation: 'ele',
+  speed: 'vel',
+  pace: 'pace',
+  lat_lon: 'lat',
+  temperature: 'temp',
+}
+
+/** Add measured samples in time order, preserving values already recorded on the device. */
+export function mergeStreamSamples(
+  bundle: ActivityStreamsBundle,
+  key: keyof ActivityStreamsBundle,
+  waypoints: unknown[],
+  start: string,
+) {
+  const field = sampleKeys[key]
+  const previous =
+    key === 'lat_lon'
+      ? (bundle.lat_lon ?? []).filter(({ lat, lon }) => isValidGpsPoint(lat, lon))
+      : (bundle[key] ?? []).filter((point: Record<string, unknown>) => point[field] != null)
+  const times = new Set(previous.map((point) => parseTimestampMs(point.time)))
+  const samples = []
+  const startMs = parseTimestampMs(start)!
+  for (const point of waypoints) {
+    if (!isObject(point)) invalidBackup('Invalid waypoint')
+    let time = point.time
+    if (typeof time === 'number') {
+      const ms = startMs + time * 1000
+      if (!Number.isFinite(new Date(ms).getTime())) invalidBackup('Invalid waypoint time')
+      time = formatUtcIso(ms)
+    }
+    if (typeof time !== 'string') invalidBackup('Invalid waypoint time')
+    const ms = parseTimestampMs(time)
+    if (ms === null) invalidBackup('Invalid waypoint time')
+
+    const value = point[field]
+    // Omitted and null readings are gaps. Local bundles contain measured values only.
+    if (value == null || (key === 'lat_lon' && point.lon == null)) continue
+    if (typeof value !== 'number' || !Number.isFinite(value)) invalidBackup('Invalid waypoint')
+    if (key === 'lat_lon') {
+      if (typeof point.lon !== 'number' || !Number.isFinite(point.lon))
+        invalidBackup('Invalid waypoint')
+      if (!isValidGpsPoint(value, point.lon)) continue
+    }
+    if (times.has(ms)) continue
+    times.add(ms)
+    samples.push({ ...point, time })
+  }
+  if (!samples.length) return false
+  // A repaired shard can fill a gap before samples already on the device.
+  const merged = [...previous, ...samples]
+  merged.sort((a, b) => parseTimestampMs(a.time)! - parseTimestampMs(b.time)!)
+  Object.assign(bundle, { [key]: merged })
+  return true
+}
+
+/** Merge decoded samples into an existing track. A null result means its files and hash are current. */
+export async function mergeStreamBundle(
+  db: LocalDatabase,
+  row: SqlRow,
+  bundle: ActivityStreamsBundle,
+  incoming: ActivityStreamsBundle,
+  originals: Map<string, Uint8Array | null>,
+) {
+  const id = stringField(row.id)
+  const start = stringField(row.start_time)
+  const changed = new Set<keyof ActivityStreamsBundle>()
+  for (const key of streamTypes) {
+    const points = incoming[key]
+    if (points && mergeStreamSamples(bundle, key, points, start)) changed.add(key)
+  }
+  if (!changed.size && (await db.hasMatchingGpsFile(id, bundle))) {
+    if (row.stream_hash) return null
+    row.stream_hash = await sha256Hex(new TextEncoder().encode(JSON.stringify(bundle)))
+  } else {
+    await preserveStreams(db, id, originals)
+    row.stream_hash = (await db.writeActivityStreams(id, bundle)).hash
+  }
+  return changed
+}
+
 /** Build the cached preview and index rows from one complete stream bundle. */
-export function streamRecords(id: string, metrics: ReturnType<typeof deriveStreamMetrics>) {
+export function streamRecords(row: SqlRow, metrics: ReturnType<typeof deriveStreamMetrics>) {
+  const id = stringField(row.id)
   const preview = metrics.routePreview.length >= 2 ? JSON.stringify(metrics.routePreview) : null
+  row.has_gps = Number(preview !== null)
+  row.route_preview_json = preview
   const tiles = metrics.explorerTiles.map(([tile_x, tile_y]) => ({
     activity_id: id,
     tile_x,
@@ -236,5 +356,5 @@ export function streamRecords(id: string, metrics: ReturnType<typeof deriveStrea
     duration_seconds: Number(duration),
     watts,
   }))
-  return { preview, tiles, bests }
+  return { tiles, bests }
 }

@@ -34,6 +34,7 @@ import {
   versionedJsonResponse,
 } from './httpHelpers'
 import { createProfileBackupToFile, importProfileArchive } from './profileBackup'
+import { OlderProfileArchiveError } from './serverProfile'
 
 interface ProfileArchiveFile {
   source: Blob | Uint8Array
@@ -92,6 +93,10 @@ export async function transferProfile(
     job.status = job.error_code ? 'failed' : 'succeeded'
   } catch (error) {
     job.status = 'failed'
+    if (job.kind === 'profile_import' && error instanceof OlderProfileArchiveError) {
+      job.error_code = 'older_version'
+      return job
+    }
     if (
       job.kind === 'profile_import' &&
       (error instanceof ZipFormatError || error instanceof BulkImportError)

@@ -790,9 +790,6 @@ async function prepareBulkImportArchive(
     source === 'auto' ? (isStravaExportArchive(archive) ? 'strava' : 'generic') : source
 
   let manifest: Map<string, StravaManifestRow> | null = null
-  let gearsCreated = 0
-  let gearLookup = new Map<string, string>()
-
   if (resolvedSource === 'strava') {
     const manifestBytes = await archive.readEntry('activities.csv', MAX_MANIFEST_BYTES)
     if (!manifestBytes) {
@@ -806,7 +803,21 @@ async function prepareBulkImportArchive(
         "The export's activities.csv could not be read",
       )
     }
+  }
 
+  const activityEntries = archive.entries
+    .filter((entry) =>
+      resolvedSource === 'strava' ? isStravaActivityEntry(entry) : isGenericActivityEntry(entry),
+    )
+    .sort((a, b) => a.normalizedName.localeCompare(b.normalizedName))
+
+  if (activityEntries.length === 0) {
+    throw new BulkImportError(400, 'invalid-input', 'The archive contains no importable files')
+  }
+
+  let gearsCreated = 0
+  let gearLookup = new Map<string, string>()
+  if (manifest) {
     // Auto-import bundled bikes.csv & shoes.csv idempotently before resolving activity gear.
     for (const [csvName, gearType] of [
       ['bikes.csv', 'bike'],
@@ -823,16 +834,6 @@ async function prepareBulkImportArchive(
       }
     }
     gearLookup = await buildLocalGearLookup(ctx)
-  }
-
-  const activityEntries = archive.entries
-    .filter((entry) =>
-      resolvedSource === 'strava' ? isStravaActivityEntry(entry) : isGenericActivityEntry(entry),
-    )
-    .sort((a, b) => a.normalizedName.localeCompare(b.normalizedName))
-
-  if (activityEntries.length === 0) {
-    throw new BulkImportError(400, 'invalid-input', 'The archive contains no importable files')
   }
 
   const nowIso = new Date().toISOString()

@@ -1,4 +1,13 @@
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  triggerRef,
+  watch,
+  type Ref,
+} from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useToasts } from '@/composables/useToasts'
@@ -30,7 +39,9 @@ export function useFilmMusic(
 ) {
   const fileName = ref<string | null>(null)
   const decoding = ref(false)
-  const error = ref(false)
+  const decodeFailed = ref(false)
+  const mixFailed = ref(false)
+  const error = computed(() => decodeFailed.value || mixFailed.value)
   const source = shallowRef<AudioBuffer | null>(null)
   const grid = shallowRef<BeatGrid | null>(null)
   const mixed = shallowRef<AudioBuffer | null>(null)
@@ -52,14 +63,15 @@ export function useFilmMusic(
   async function load(file: File): Promise<void> {
     stop()
     decoding.value = true
-    error.value = false
+    decodeFailed.value = false
+    mixFailed.value = false
     try {
       const buffer = await audioContext().decodeAudioData(await file.arrayBuffer())
       source.value = buffer
       grid.value = detectBeats(toMono(buffer), buffer.sampleRate)
       fileName.value = file.name
     } catch {
-      error.value = true
+      decodeFailed.value = true
     } finally {
       decoding.value = false
     }
@@ -67,7 +79,12 @@ export function useFilmMusic(
 
   function clear(): void {
     stop()
-    error.value = false
+    decodeFailed.value = false
+    mixFailed.value = false
+    mixToken += 1
+    mixed.value = null
+    // A failed first selection leaves source null. Rebuild any clip audio in that case too.
+    if (!source.value && clipSounds.value.length) triggerRef(source)
     source.value = null
     grid.value = null
     fileName.value = null
@@ -86,12 +103,12 @@ export function useFilmMusic(
       )
       if (token === mixToken) {
         mixed.value = result
-        error.value = false
+        mixFailed.value = false
       }
     } catch {
       if (token === mixToken) {
         mixed.value = null
-        error.value = true
+        mixFailed.value = true
       }
     }
   }

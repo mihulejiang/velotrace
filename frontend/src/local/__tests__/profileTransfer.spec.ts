@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { crc32 } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -5,6 +6,7 @@ import { fetchSleepEntries, fetchSleepEntry } from '@/features/health/services/h
 import { installLocalMobile, uninstallLocalMobile } from '@/local/install'
 import type { Schemas } from '@/types'
 import type { ProfileExportStatus, ProfileImportStatus } from '@/features/profile/types'
+import { sha256Hex } from '@/local/db/crypto'
 import { LocalDatabase, LOCAL_USER_ID } from '@/local/db/database'
 import { MemoryLocalSqlDriver, type LocalSqlDriver } from '@/local/db/driver'
 import { attachLocalActivityMediaBytes } from '@/local/handlers/activities'
@@ -13,6 +15,7 @@ import { openZipArchive } from '@/local/parsers/zipReader'
 import { createStoredZip } from '@/local/parsers/zipWriter'
 import { LocalApiEngine } from '@/local/router'
 
+import { buildTestZip } from './buildTestZip'
 import { NodeSqliteDriver } from './nodeSqliteDriver'
 
 const encoder = new TextEncoder()
@@ -84,6 +87,16 @@ async function exportArchive(engine: LocalApiEngine) {
   const bytes = new Uint8Array(await download.arrayBuffer())
   expect(job.size_bytes).toBe(bytes.length)
   return bytes
+}
+
+async function profileJsonArchive(engine: LocalApiEngine) {
+  const archive = openZipArchive(await exportArchive(engine))
+  const files = new Map<string, Uint8Array>()
+  for (const entry of archive.entries) {
+    const path = entry.name === manifest ? 'profile.json' : 'files/' + entry.name
+    files.set(path, (await archive.readEntry(entry))!)
+  }
+  return createStoredZip(files)
 }
 
 describe('local profile data transfer', () => {
@@ -520,6 +533,19 @@ function serverArchive(sections: Record<string, unknown>, files: Record<string, 
   return createStoredZip(entries)
 }
 
+function archivedProfile(filename: string) {
+  const document: Record<string, { json: unknown } | { base64: string }> = JSON.parse(
+    readFileSync('../backend/tests/postgres/fixtures/' + filename, 'utf8'),
+  )
+  return buildTestZip(
+    Object.entries(document).map(([name, entry]) => ({
+      name,
+      deflate: true,
+      data: 'json' in entry ? JSON.stringify(entry.json) : Buffer.from(entry.base64, 'base64'),
+    })),
+  )
+}
+
 const start = '2026-03-08T09:00:00Z'
 const activity = { id: 'a', name: 'Edited ride', start_time: start, activity_type: 'gravel_ride' }
 const jpg = new Uint8Array([255, 216, 255, 1, 2, 3, 4, 5])
@@ -541,6 +567,188 @@ const flags = Object.fromEntries(
 )
 
 describe('server profile archive sections', () => {
+  it('restores the v0.21 archive with three distinct rides, their children, gear and health history', async () => {
+    const target = await createEngine()
+    const zip = archivedProfile('profile_export_archive_v0_21.json')
+    const job = await target.importProfileBackup(zip, 'v0.21.zip')
+    expect(job).toMatchObject({ status: 'succeeded', error_code: null })
+    expect(job.imported).toEqual({ activities: 3, gears: 2 })
+    const rides = await target.db.query('SELECT * FROM activities ORDER BY name')
+    expect(rides).toHaveLength(3)
+    for (const [i, ride] of rides.entries()) {
+      expect(ride).toMatchObject({
+        name: 'Ride ' + i,
+        start_time: `2026-07-2${i}T09:00:00Z`,
+        distance: 10000 + 1000 * i,
+        dedup_key: null,
+        has_gps: 0,
+      })
+      expect(await target.db.readActivityStreams(String(ride.id))).toEqual({
+        heart_rate: [
+          { time: `2026-07-2${i}T09:00:00`, hr: 121 },
+          { time: `2026-07-2${i}T09:00:01`, hr: 122 },
+        ],
+      })
+      expect(
+        await target.db.query('SELECT id FROM activity_laps WHERE activity_id = ?', [ride.id!]),
+      ).toHaveLength(2)
+      const media = await target.db.query(
+        'SELECT file_path FROM activity_media WHERE activity_id = ?',
+        [ride.id!],
+      )
+      expect(media).toHaveLength(1)
+      expect(await target.db.readMediaFile(String(media[0]!.file_path))).toEqual(
+        await openZipArchive(zip).readEntry(`activity_media/${ride.id}_seed${i}.png`),
+      )
+    }
+    expect(rides[0]?.raw_file_hash).toEqual(expect.any(String))
+    expect(rides[2]?.raw_file_hash).toBe(rides[0]?.raw_file_hash)
+    expect(await target.db.query('SELECT id FROM activity_laps')).toHaveLength(6)
+    expect(await target.db.query('SELECT id FROM activity_media')).toHaveLength(3)
+    const gears = await target.db.query(
+      'SELECT id, nickname, initial_distance FROM gears ORDER BY nickname',
+    )
+    expect(gears).toMatchObject([
+      { nickname: 'Road Bike', initial_distance: 12500 },
+      { nickname: 'Trail Shoes' },
+    ])
+    expect(await target.db.query('SELECT id FROM gear_components')).toHaveLength(2)
+    expect(await (await request(target, '/profile/default-gear')).json()).toMatchObject({
+      ride_gear_id: gears[0]!.id,
+      run_gear_id: gears[1]!.id,
+    })
+    for (const [table, field, base] of [
+      ['health_weight', 'weight_kg', 70],
+      ['health_sleep', 'total_sleep_seconds', 27000],
+      ['health_steps', 'steps', 8000],
+      ['health_water', 'amount_ml', 1500],
+    ] as const) {
+      expect(await target.db.query(`SELECT date, ${field} FROM ${table} ORDER BY date`)).toEqual(
+        [1, 2, 3].map((i) => ({ date: '2026-07-0' + i, [field]: base + i })),
+      )
+    }
+    expect(await target.db.queryOne('SELECT weight_kg, sleep_seconds FROM health_targets')).toEqual(
+      {
+        weight_kg: 68,
+        sleep_seconds: 28800,
+      },
+    )
+    const repeat = await target.importProfileBackup(zip, 'v0.21.zip')
+    expect(repeat.imported).toEqual({ activities: 0, gears: 0 })
+    expect(await target.db.query('SELECT * FROM activities ORDER BY name')).toEqual(rides)
+  })
+
+  it.each(['integer archive', 'users', 'activities_001', 'gear', 'gears', 'health_targets'])(
+    'refuses legacy IDs in %s before any SQLite or file writes',
+    async (section) => {
+      const target = await createEngine()
+      const zip =
+        section === 'integer archive'
+          ? archivedProfile('profile_export_archive.json')
+          : serverArchive(
+              {
+                users: [],
+                user_profile: [{ name: 'Changed' }],
+                [section]: [{ id: section === 'gear' ? 7 : '007' }],
+              },
+              { 'user_images/avatar.jpg': jpg },
+            )
+      const snapshot = () =>
+        Promise.all(
+          ['user_profile', 'gears', 'activities', 'health_weight', 'sync_meta'].map((table) =>
+            target.db.query('SELECT * FROM ' + table),
+          ),
+        )
+      const before = await snapshot()
+      const driver = target.db.driver
+      const writes = [
+        vi.spyOn(driver, 'execute'),
+        vi.spyOn(driver, 'executeBatch'),
+        vi.spyOn(driver, 'writeFile'),
+        vi.spyOn(driver, 'deleteFile'),
+      ]
+      const response = await upload(target, zip)
+      expect(response.status).toBe(202)
+      const job = await response.json()
+      expect(job).toMatchObject({ status: 'failed', error_code: 'older_version', imported: null })
+      expect(await (await request(target, '/jobs/' + job.id)).json()).toEqual(job)
+      for (const write of writes) expect(write).not.toHaveBeenCalled()
+      expect(await snapshot()).toEqual(before)
+    },
+  )
+
+  it.each([true, false])(
+    'claims an existing activity only once, reserving exact IDs first (exact match %s)',
+    async (exact) => {
+      const target = await createEngine()
+      const id = (await target.ingestFile(gpx, 'local.gpx')).activityIds[0]!
+      const { dedup_key } = (await target.db.queryOne('SELECT dedup_key FROM activities'))!
+      const rows = [activity, { ...activity, id: 'b', name: 'Second ride' }]
+      if (exact) rows.push({ ...activity, id, name: 'Original' })
+      const zip = serverArchive(
+        {
+          activities: rows,
+          activity_laps: [{ activity_id: 'b', id: 'lap-b', lap_index: 0 }],
+        },
+        { 'activity_files/a.gpx': gpx, 'activity_files/b.gpx': gpx },
+      )
+      expect(await importArchive(target, zip)).toEqual({ activities: exact ? 2 : 1, gears: 0 })
+      const rides = await target.db.query('SELECT * FROM activities ORDER BY id')
+      expect(rides).toHaveLength(rows.length)
+      expect(rides.find((ride) => ride.id === id)).toMatchObject({ dedup_key, name: 'Workout' })
+      expect(rides.find((ride) => ride.id === 'b')).toMatchObject({
+        name: 'Second ride',
+        dedup_key: null,
+        stream_hash: null,
+        raw_file_ext: 'gpx',
+      })
+      expect(
+        await target.db.queryOne('SELECT activity_id FROM activity_laps WHERE id = ?', ['lap-b']),
+      ).toEqual({ activity_id: 'b' })
+      expect(await target.db.readActivityStreams('a')).toBeNull()
+      expect(await importArchive(target, zip)).toEqual({ activities: 0, gears: 0 })
+      expect(await target.db.query('SELECT * FROM activities ORDER BY id')).toEqual(rides)
+    },
+  )
+
+  it('uses only the matching session of a shared TCX, independently of ZIP entry order', async () => {
+    const target = await createEngine()
+    const second = '2026-03-08T11:00:00Z'
+    const session = (time: string, hr: number) =>
+      `<Activity Sport="Biking"><Lap StartTime="${time}"><Track><Trackpoint>
+        <Time>${time}</Time><HeartRateBpm><Value>${hr}</Value></HeartRateBpm>
+      </Trackpoint></Track></Lap></Activity>`
+    const tcx = encoder.encode(
+      `<TrainingCenterDatabase><Activities>${session(start, 131)}${session(second, 150)}</Activities></TrainingCenterDatabase>`,
+    )
+    const zip = serverArchive(
+      {
+        activities: [
+          activity,
+          { ...activity, id: 'b', start_time: second },
+          { ...activity, id: 'c', start_time: '2026-03-09T09:00:00Z' },
+        ],
+      },
+      { 'activity_files/c.tcx': tcx, 'activity_files/b.tcx': tcx, 'activity_files/a.tcx': tcx },
+    )
+    expect(await importArchive(target, zip)).toEqual({ activities: 3, gears: 0 })
+    const hash = await sha256Hex(tcx)
+    expect(
+      await target.db.query('SELECT id, raw_file_hash, dedup_key FROM activities ORDER BY id'),
+    ).toEqual([
+      { id: 'a', raw_file_hash: hash, dedup_key: 'file:' + hash },
+      { id: 'b', raw_file_hash: hash, dedup_key: 'file:' + hash + '#1' },
+      { id: 'c', raw_file_hash: hash, dedup_key: null },
+    ])
+    expect((await target.db.readActivityStreams('a'))?.heart_rate).toEqual([
+      { time: start.slice(0, -1), hr: 131 },
+    ])
+    expect((await target.db.readActivityStreams('b'))?.heart_rate).toEqual([
+      { time: second.slice(0, -1), hr: 150 },
+    ])
+    expect(await target.db.readActivityStreams('c')).toBeNull()
+  })
+
   it.each(['activities', 'activities_001'])(
     'keeps edited %s metadata and fills only missing metrics from the track',
     async (key) => {
@@ -678,7 +886,7 @@ describe('server profile archive sections', () => {
     })
   })
 
-  it('retains valid samples around a gap and treats server timestamps without offsets as UTC', async () => {
+  it('skips null and omitted readings and treats server timestamps without offsets as UTC', async () => {
     const engine = await createEngine()
     const bytes = serverArchive({
       activities: [{ ...activity, start_time: start.slice(0, -1) }],
@@ -689,16 +897,54 @@ describe('server profile archive sections', () => {
           stream_waypoints: [
             { time: 0, hr: 128 },
             { time: 1, hr: null },
+            { time: 2 },
             { time: 2, hr: 130 },
+          ],
+        },
+        {
+          activity_id: 'a',
+          stream_type: 'lat_lon',
+          stream_waypoints: [
+            { time: 0, lat: 31 },
+            { time: 1, lon: 121 },
+            { time: 2, lat: 31, lon: null },
           ],
         },
       ],
     })
     await importArchive(engine, bytes)
-    expect((await engine.db.readActivityStreams('a'))?.heart_rate).toEqual([
-      { time: start, hr: 128 },
-      { time: '2026-03-08T09:00:02Z', hr: 130 },
-    ])
+    expect(await engine.db.readActivityStreams('a')).toEqual({
+      heart_rate: [
+        { time: start, hr: 128 },
+        { time: '2026-03-08T09:00:02Z', hr: 130 },
+      ],
+    })
+  })
+
+  it.each([
+    ['heart_rate', 'null'],
+    ['heart_rate', '{"time":0,"hr":"128"}'],
+    ['heart_rate', '{"time":0,"hr":1e400}'],
+    ['heart_rate', '{"time":"invalid","hr":null}'],
+    ['heart_rate', '{"time":"invalid"}'],
+    ['lat_lon', '{"time":0,"lat":31,"lon":"121"}'],
+    ['lat_lon', '{"time":0,"lat":31,"lon":1e400}'],
+  ])('reports an incomplete import for an invalid %s waypoint %s', async (stream, point) => {
+    const engine = await createEngine()
+    // Encode directly because JSON.stringify turns non-finite numbers into null.
+    const bytes = serverArchive(
+      { activities: [activity] },
+      {
+        'data/activity_streams.json': encoder.encode(
+          `[{"activity_id":"a","stream_type":"${stream}","stream_waypoints":[${point}]}]`,
+        ),
+      },
+    )
+    expect(await (await upload(engine, bytes)).json()).toMatchObject({
+      status: 'failed',
+      error_code: 'files_incomplete',
+      imported: { activities: 1, gears: 0 },
+    })
   })
 
   it.each([
@@ -1542,6 +1788,233 @@ describe('restoring health history', () => {
 })
 
 describe('archive validation and stream recovery', () => {
+  it('recovers missing stream metadata without rewriting healthy files and replaces a corrupt GPS cache', async () => {
+    const target = await createEngine()
+    const id = (await target.ingestFile(gpx, 'ride.gpx')).activityIds[0]!
+    const original = await target.db.queryOne(
+      'SELECT stream_hash, has_gps, route_preview_json FROM activities',
+    )
+    const bytes = await exportArchive(target)
+    await target.db.execute(
+      'UPDATE activities SET stream_hash = NULL, has_gps = 0, route_preview_json = NULL',
+    )
+    const write = vi.spyOn(target.db.driver, 'writeFile')
+    await importArchive(target, bytes)
+    expect(write).not.toHaveBeenCalled()
+    expect(
+      await target.db.queryOne('SELECT stream_hash, has_gps, route_preview_json FROM activities'),
+    ).toEqual(original)
+    const gps = `streams/${id}.gps.json.gz`
+    await target.db.driver.writeFile(gps, new Uint8Array([0x1f, 0x8b, 8]))
+    await importArchive(target, bytes)
+    expect(await target.db.readActivityGpsCoordinates(id)).toEqual([
+      [121.4, 31.3],
+      [121.5, 31.4],
+    ])
+  })
+
+  it('backfills a file key only for the original attached to the existing ride', async () => {
+    const target = await createEngine()
+    const id = (await target.ingestFile(gpx, 'local.gpx')).activityIds[0]!
+    await target.db.execute('UPDATE activities SET dedup_key = NULL WHERE id = ?', [id])
+    const original = await target.db.queryOne('SELECT * FROM activities')
+    const restore = (track: Uint8Array) =>
+      importArchive(
+        target,
+        serverArchive(
+          { activities: [{ ...activity, id }] },
+          { [`activity_files/${id}.gpx`]: track },
+        ),
+      )
+    await restore(encoder.encode(new TextDecoder().decode(gpx).replace('31.4', '31.8')))
+    expect(await target.db.queryOne('SELECT * FROM activities')).toEqual(original)
+    await restore(gpx)
+    expect(await target.ingestFile(gpx, 'again.gpx')).toEqual({
+      activityIds: [],
+      duplicateIds: [id],
+    })
+  })
+
+  it.each(['local', 'backup'])(
+    'merges local backups by channel and timestamp with GPS in the %s bundle',
+    async (gpsOwner) => {
+      const target = await createEngine()
+      const source = await createEngine()
+      const channel = (stream_type: string, stream_waypoints: object[]) => ({
+        activity_id: 'a',
+        stream_type,
+        stream_waypoints,
+      })
+      const gps = channel('lat_lon', [
+        { time: 0, lat: 31, lon: 121 },
+        { time: 2, lat: 31.2, lon: 121.2 },
+      ])
+      const local = [
+        channel('heart_rate', [
+          { time: 0, hr: 160 },
+          { time: 2, hr: 166 },
+        ]),
+        channel('power', [
+          { time: 0, power: 200 },
+          { time: 2, power: 300 },
+        ]),
+      ]
+      const backup = [
+        channel('cadence', [{ time: 2, cad: 82 }]),
+        channel('heart_rate', [
+          { time: '2026-03-08T10:00:00+01:00', hr: 50 },
+          { time: 1, hr: 163 },
+        ]),
+        channel('power', [
+          { time: 0, power: 990 },
+          { time: 1, power: 390 },
+        ]),
+      ]
+      if (gpsOwner === 'local') local.push(gps)
+      else backup.push(gps)
+      await importArchive(
+        target,
+        serverArchive({ activities: [activity], activity_streams: local }),
+      )
+      await importArchive(
+        source,
+        serverArchive({ activities: [activity], activity_streams: backup }),
+      )
+      const bytes = await exportArchive(source)
+      const previous = await target.db.queryOne('SELECT * FROM activities')
+      await importArchive(target, bytes)
+      const merged = await target.db.readActivityStreams('a')
+      expect(merged).toMatchObject({
+        lat_lon: [
+          { lat: 31, lon: 121 },
+          { lat: 31.2, lon: 121.2 },
+        ],
+        heart_rate: [{ hr: 160 }, { hr: 163 }, { hr: 166 }],
+        cadence: [{ cad: 82 }],
+        power: [{ power: 200 }, { power: 390 }, { power: 300 }],
+      })
+      const row = await target.db.queryOne('SELECT * FROM activities')
+      expect(row).toMatchObject({
+        stream_hash: await sha256Hex(encoder.encode(JSON.stringify(merged))),
+        has_gps: 1,
+        route_preview_json: expect.any(String),
+        version: previous!.version,
+      })
+      expect(
+        await target.db.query('SELECT watts FROM activity_power_bests WHERE duration_seconds = 1'),
+      ).toEqual([{ watts: 390 }])
+      expect(await target.db.query('SELECT * FROM explorer_tiles')).not.toHaveLength(0)
+      const seq = target.db.getCurrentSyncSeq()
+      const write = vi.spyOn(target.db.driver, 'writeFile')
+      await importArchive(target, bytes)
+      expect(write).not.toHaveBeenCalled()
+      expect(await target.db.queryOne('SELECT * FROM activities')).toEqual(row)
+      expect(target.db.getCurrentSyncSeq()).toBe(seq)
+      await target.db.driver.writeFile('streams/a.gps.json.gz', encoder.encode('[[1,2],[3,4]]'))
+      await importArchive(target, bytes)
+      expect(await target.db.readActivityGpsCoordinates('a')).toEqual([
+        [121, 31],
+        [121.2, 31.2],
+      ])
+      expect(await target.db.readActivityStreams('a')).toEqual(merged)
+    },
+  )
+
+  it.each(['local', 'profile.json', 'server'])(
+    'backfills raw files, missing samples and dedup keys on stream-only rides from a %s archive',
+    async (format) => {
+      const target = await createEngine()
+      const source = await createEngine()
+      const id = (await source.ingestFile(gpx, 'source.gpx')).activityIds[0]!
+      const row = { ...activity, id }
+      const archive =
+        format === 'server'
+          ? serverArchive({ activities: [row] }, { [`activity_files/${id}.gpx`]: gpx })
+          : format === 'local'
+            ? await exportArchive(source)
+            : await profileJsonArchive(source)
+      await importArchive(
+        target,
+        serverArchive({
+          activities: [{ ...row, name: 'My local ride', private_notes: 'Edited' }],
+          activity_streams: [
+            {
+              activity_id: id,
+              stream_type: 'heart_rate',
+              stream_waypoints: [{ time: 0, hr: 140 }],
+            },
+          ],
+        }),
+      )
+      const hash = await sha256Hex(gpx)
+      await importArchive(target, archive)
+      const restored = await target.db.queryOne('SELECT * FROM activities')
+      expect(restored).toMatchObject({
+        name: 'My local ride',
+        private_notes: 'Edited',
+        raw_file_hash: hash,
+        raw_file_ext: 'gpx',
+        raw_file_name: format === 'server' ? id + '.gpx' : 'source.gpx',
+        dedup_key: 'file:' + hash,
+        has_gps: 1,
+      })
+      expect(await target.db.readActivityStreams(id)).toMatchObject({
+        heart_rate: [{ time: start, hr: 140 }],
+        lat_lon: [{ lat: 31.3 }, { lat: 31.4 }],
+      })
+      const download = () => request(target, '/activities/' + id + '/file')
+      const file = await download()
+      expect(file.status).toBe(200)
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(new Uint8Array(gpx))
+      expect(await target.db.deleteRawFile(hash, 'gpx')).toBe(true)
+      await importArchive(target, archive)
+      expect((await download()).status).toBe(200)
+      const write = vi.spyOn(target.db.driver, 'writeFile')
+      const seq = target.db.getCurrentSyncSeq()
+      await importArchive(target, archive)
+      expect(write).not.toHaveBeenCalled()
+      expect(await target.db.query('SELECT * FROM activities')).toEqual([restored])
+      expect(target.db.getCurrentSyncSeq()).toBe(seq)
+      expect(await target.ingestFile(gpx, 'again.gpx')).toEqual({
+        activityIds: [],
+        duplicateIds: [id],
+      })
+    },
+  )
+
+  it.each(['local', 'server'])(
+    'preserves a shared raw file and its owner on %s archive rollback',
+    async (format) => {
+      const target = await createEngine()
+      const source = await createEngine()
+      const owner = (await target.ingestFile(gpx, 'owner.gpx')).activityIds[0]!
+      const id = (await source.ingestFile(gpx, 'source.gpx')).activityIds[0]!
+      const row = { ...activity, id }
+      await importArchive(target, serverArchive({ activities: [row] }))
+      const hash = await sha256Hex(gpx)
+      await target.db.deleteRawFile(hash, 'gpx')
+      const bytes =
+        format === 'local'
+          ? await exportArchive(source)
+          : serverArchive({ activities: [row] }, { [`activity_files/${id}.gpx`]: gpx })
+      vi.spyOn(target.db, 'executeBatch').mockRejectedValueOnce(new Error('SQL failure'))
+      expect(await target.importProfileBackup(bytes, 'archive.zip')).toMatchObject({
+        error_code: 'processing_failed',
+      })
+      expect(await target.db.readRawFile(hash, 'gpx')).toEqual(new Uint8Array(gpx))
+      expect(await target.db.readActivityStreams(id)).toBeNull()
+      expect(await target.db.driver.existsFile(`streams/${id}.gps.json.gz`)).toBe(false)
+      await importArchive(target, bytes)
+      expect(
+        await target.db.queryOne('SELECT dedup_key FROM activities WHERE id = ?', [id]),
+      ).toEqual({ dedup_key: null })
+      expect(await target.ingestFile(gpx, 'again.gpx')).toEqual({
+        activityIds: [],
+        duplicateIds: [owner],
+      })
+    },
+  )
+
   it.each(['id', 'dedup_key'])(
     'repairs local files, indexes and metadata by %s without changing edits',
     async (match) => {

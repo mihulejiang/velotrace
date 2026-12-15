@@ -161,13 +161,24 @@ async function mountStudio(name = 'activity-film') {
 }
 
 describe.each(['activity-film', 'compare', 'recap'])('%s soundtrack', (name) => {
-  it('reports a late remix failure, blocks muted exports and waits for a successful remix', async () => {
+  const message = i18n.global.t('film.music.decodeFailed')
+  const remove = `button[aria-label="${i18n.global.t('film.music.remove')}"]`
+  const errors = () =>
+    useToasts()
+      .toasts.value.filter((toast) => toast.kind === 'error')
+      .map((toast) => toast.message)
+
+  async function mountSoundtrack() {
+    const decode = vi.fn<AudioContext['decodeAudioData']>().mockResolvedValue({
+      duration: 20,
+      sampleRate: 48000,
+      numberOfChannels: 0,
+      length: 0,
+    } as AudioBuffer)
     vi.stubGlobal(
       'AudioContext',
       class {
-        async decodeAudioData() {
-          return { duration: 20, sampleRate: 48000, numberOfChannels: 0, length: 0 }
-        }
+        decodeAudioData = decode
         close() {}
       },
     )
@@ -178,19 +189,58 @@ describe.each(['activity-film', 'compare', 'recap'])('%s soundtrack', (name) => 
     const { view } = await mountStudio(name)
     const mix = vi
       .spyOn(filmAudio, 'mixSoundtrack')
-      .mockResolvedValue({ duration: 30 } as AudioBuffer)
+      .mockImplementation(async (track) => track?.buffer ?? null)
     const input = view.get('input[accept="audio/*"]')
-    Object.defineProperty(input.element, 'files', { value: [new File([], 'music.wav')] })
-    await input.trigger('change')
-    await flushPromises()
-    expect(view.text()).toContain('music.wav')
+    async function choose(fileName: string) {
+      Object.defineProperty(input.element, 'files', {
+        configurable: true,
+        value: [new File([], fileName)],
+      })
+      await input.trigger('change')
+      await flushPromises()
+    }
     const button = (label: string) => view.findAll('button').find((b) => b.text() === label)!
     const start = button(i18n.global.t('film.export.start'))
-    const message = i18n.global.t('film.music.decodeFailed')
-    const errors = () =>
-      useToasts()
-        .toasts.value.filter((toast) => toast.kind === 'error')
-        .map((toast) => toast.message)
+    return { view, decode, mix, output, choose, button, start }
+  }
+
+  it('blocks export after a failed first selection until the user dismisses the error', async () => {
+    const { view, decode, choose, start, output } = await mountSoundtrack()
+    expect(view.find(remove).exists()).toBe(false)
+    decode.mockRejectedValueOnce(new Error('invalid audio'))
+    await choose('broken.wav')
+    expect(view.text()).toContain(message)
+    expect(view.text()).not.toContain('broken.wav')
+    await start.trigger('click')
+    await flushPromises()
+    expect(output).not.toHaveBeenCalled()
+    expect(errors()).toEqual([message, message])
+
+    await view.get(remove).trigger('click')
+    expect(view.text()).not.toContain(message)
+    expect(view.find(remove).exists()).toBe(false)
+    await start.trigger('click')
+    await flushPromises()
+    expect(output).toHaveBeenCalledOnce()
+    expect(output.mock.calls[0]![0].audio).toBeNull()
+  })
+
+  it('removes a selected track and exports without it', async () => {
+    const { view, choose, start, output } = await mountSoundtrack()
+    await choose('music.wav')
+    expect(view.text()).toContain('music.wav')
+    await view.get(remove).trigger('click')
+    expect(view.text()).not.toContain('music.wav')
+    await start.trigger('click')
+    await flushPromises()
+    expect(output).toHaveBeenCalledOnce()
+    expect(output.mock.calls[0]![0].audio).toBeNull()
+  })
+
+  it('reports a late remix failure, blocks muted exports and waits for a successful remix', async () => {
+    const { view, choose, mix, button, start, output } = await mountSoundtrack()
+    await choose('music.wav')
+    expect(view.text()).toContain('music.wav')
     expect(errors()).toEqual([])
 
     mix.mockRejectedValueOnce(new Error('mix failed'))
@@ -228,6 +278,14 @@ describe.each(['activity-film', 'compare', 'recap'])('%s soundtrack', (name) => 
     expect(output).toHaveBeenCalledOnce()
     expect(start.element.disabled).toBe(false)
     expect(errors()).toEqual([message, message, message])
+
+    await view.get(remove).trigger('click')
+    expect(view.text()).not.toContain(message)
+    expect(view.text()).not.toContain('music.wav')
+    await start.trigger('click')
+    await flushPromises()
+    expect(output).toHaveBeenCalledTimes(2)
+    expect(output.mock.calls[1]![0].audio).toBeNull()
   })
 })
 

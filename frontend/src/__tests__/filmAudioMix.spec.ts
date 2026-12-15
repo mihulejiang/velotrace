@@ -100,6 +100,79 @@ describe('mixSoundtrack', () => {
 })
 
 describe('useFilmMusic', () => {
+  it('drops the current mix on dismissal and rebuilds clip sound without the failed track', async () => {
+    const { render } = audioContext()
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        async decodeAudioData() {
+          throw new Error('invalid audio')
+        }
+        close() {}
+      },
+    )
+    let music!: ReturnType<typeof useFilmMusic>
+    mount({
+      setup() {
+        music = useFilmMusic(ref(10), ref(0), ref(1), ref([clip(0, 1)]))
+        return () => null
+      },
+    })
+    await music.ensureMixed()
+    expect(music.mixed.value).toBeTruthy()
+    await music.load(new File([], 'broken.wav'))
+    expect(music.error.value).toBe(true)
+    music.clear()
+    expect(music.error.value).toBe(false)
+    expect(music.mixed.value).toBeNull()
+    await music.ensureMixed()
+    expect(render).toHaveBeenCalledTimes(2)
+    expect(music.mixed.value).toBeTruthy()
+  })
+
+  it('clears the mix immediately and keeps a later decode error across duration edits', async () => {
+    audioContext()
+    const decode = vi.fn<AudioContext['decodeAudioData']>().mockResolvedValue({
+      duration: 10,
+      sampleRate: 48000,
+      numberOfChannels: 0,
+      length: 0,
+    } as AudioBuffer)
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        decodeAudioData = decode
+        close() {}
+      },
+    )
+    const duration = ref(10)
+    let music!: ReturnType<typeof useFilmMusic>
+    mount({
+      setup() {
+        music = useFilmMusic(duration, ref(0), ref(1))
+        return () => null
+      },
+    })
+    await music.load(new File([], 'music.wav'))
+    await music.ensureMixed()
+    expect(music.mixed.value).toBeTruthy()
+    music.clear()
+    expect(music.mixed.value).toBeNull()
+    expect(music.trackDurationS.value).toBe(0)
+    expect(music.fileName.value).toBeNull()
+    expect(music.grid.value).toBeNull()
+    decode.mockRejectedValueOnce(new Error('invalid audio'))
+    await music.load(new File([], 'bad.wav'))
+    expect(music.error.value).toBe(true)
+    duration.value = 20
+    await music.ensureMixed()
+    expect(music.error.value).toBe(true)
+    music.clear()
+    await music.ensureMixed()
+    expect(music.error.value).toBe(false)
+    expect(music.mixed.value).toBeNull()
+  })
+
   it('only clears the mix and reports an offline render failure for the latest request', async () => {
     const { render } = audioContext()
     let reject!: (error: Error) => void

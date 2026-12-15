@@ -399,7 +399,6 @@ export async function ingestActivityFileBytes(
       transferBytes: options?.transferBytes,
     })
 
-    const storedRaw = await ctx.db.writeRawFile(parsed.decompressedBytes, parsed.fileExt)
     const privacyObj = (() => {
       try {
         return JSON.parse(profile.privacy_json) as Record<string, unknown>
@@ -418,6 +417,7 @@ export async function ingestActivityFileBytes(
 
     const activityIds: string[] = []
     const duplicateIds: string[] = []
+    let storedRaw: Awaited<ReturnType<typeof ctx.db.writeRawFile>> | undefined
 
     for (const payload of parsed.payloads) {
       if (options?.shouldImport && !options.shouldImport(payload, parsed.payloads.length)) {
@@ -452,17 +452,28 @@ export async function ingestActivityFileBytes(
         options?.gearIdOverride ??
         defaultGearForActivityType(profile.default_gear_json, resolvedType)
 
-      const activityId = await persistParsedActivity(
-        ctx,
-        enrichedPayload,
-        storedRaw.hash,
-        parsed.fileExt,
-        filename,
-        defaultVisibility,
-        gearId,
-        privacy,
-        options?.stravaActivityId ?? null,
-      )
+      const activityId = ctx.db.newId()
+      storedRaw ??= await ctx.db.writeRawFile(parsed.decompressedBytes, parsed.fileExt)
+      try {
+        await persistParsedActivity(
+          ctx,
+          activityId,
+          enrichedPayload,
+          storedRaw.hash,
+          parsed.fileExt,
+          filename,
+          defaultVisibility,
+          gearId,
+          privacy,
+          options?.stravaActivityId ?? null,
+        )
+      } catch (error) {
+        await Promise.all([
+          ctx.db.deleteActivityStreams(activityId),
+          storedRaw.created && ctx.db.deleteUnreferencedRawFile(storedRaw.hash, storedRaw.path),
+        ])
+        throw error
+      }
       activityIds.push(activityId)
     }
 
@@ -590,6 +601,7 @@ export async function attachLocalActivityMediaBytes(
 
 async function persistParsedActivity(
   ctx: LocalEngineContext,
+  activityId: string,
   payload: ParsedActivityPayload,
   rawFileHash: string,
   rawFileExt: string,
@@ -598,8 +610,7 @@ async function persistParsedActivity(
   defaultGearId: string | null,
   privacy: Record<string, boolean>,
   stravaActivityId: string | null,
-): Promise<string> {
-  const activityId = ctx.db.newId()
+): Promise<void> {
   const streamMeta = await ctx.db.writeActivityStreams(activityId, payload.streams)
   const seq = await ctx.db.nextSyncSeq()
   const stamp = await ctx.db.tickHlc()
@@ -760,7 +771,6 @@ async function persistParsedActivity(
   }
 
   await ctx.db.executeBatch(statements)
-  return activityId
 }
 
 function filterAndSortActivities(rows: ActivityRow[], search: URLSearchParams): ActivityRow[] {

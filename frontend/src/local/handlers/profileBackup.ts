@@ -19,6 +19,7 @@ import {
   columns,
   invalidBackup,
   isObject,
+  mergeStreamBundle,
   parseJson,
   preserveStreams,
   type Records,
@@ -36,6 +37,17 @@ import { readServerRecords, serverSection } from './serverProfile'
 import { validSleepStages } from './sleep'
 
 const MANIFEST = 'velotrace-local-backup.json'
+const PROFILE_JSON = 'profile.json'
+
+function profileFormat(archive: ZipArchive) {
+  if (archive.has(MANIFEST)) return MANIFEST
+  if (
+    archive.has(PROFILE_JSON) &&
+    archive.entries.some((entry) => /^files\/(raw|streams|media)\//.test(entry.normalizedName))
+  )
+    return PROFILE_JSON
+  return archive.entries.some((entry) => serverSection(entry) !== null) ? 'server' : null
+}
 
 function readSnapshot(bytes: Uint8Array): Records {
   const payload = parseJson(new TextDecoder().decode(bytes))
@@ -336,6 +348,7 @@ const bookkeeping = new Set([
 ])
 
 const fileFields = [
+  'dedup_key',
   'stream_hash',
   'has_gps',
   'route_preview_json',
@@ -483,8 +496,9 @@ async function restoreLocalFiles(
   index: ActivityIndex,
   originalFiles: Map<string, Uint8Array | null>,
 ) {
+  const prefix = archive.has(MANIFEST) ? '' : 'files/'
   async function read(path: string) {
-    const bytes = await archive.readEntry(path)
+    const bytes = await archive.readEntry(prefix + path)
     if (!bytes) invalidBackup('Missing file in local backup')
     return bytes
   }
@@ -495,44 +509,58 @@ async function restoreLocalFiles(
     await db.driver.writeFile(path, bytes)
   }
   for (const path of mediaFiles(records)) await restore(path)
+  const bests = new Map<string, SqlRow[]>()
+  const tiles = new Map<string, SqlRow[]>()
   for (const row of records.activities!) {
     const { id, raw, stream } = activityFiles(row)
     const localId = index.aliases.get(id) ?? id
     const existing = index.byId.get(localId)
-    if (!existing && localId !== id) continue
     const target = existing ? (index.fileUpdates.get(localId) ?? { ...existing }) : row
     if (existing) index.fileUpdates.set(localId, target)
     if (raw && (!target.raw_file_hash || target.raw_file_hash === row.raw_file_hash)) {
       await restore(raw)
-      for (const field of ['raw_file_hash', 'raw_file_ext', 'raw_file_name']) {
+      for (const field of ['raw_file_hash', 'raw_file_ext', 'raw_file_name', 'dedup_key']) {
         target[field] ??= row[field] ?? null
       }
     }
     if (!stream) continue
-    const path = `streams/${localId}.json.gz`
-    const missing = !existing || !target.stream_hash || !(await db.driver.existsFile(path))
-    const needsGps =
-      (target.has_gps || row.has_gps) &&
-      !(await db.driver.existsFile(`streams/${localId}.gps.json.gz`))
-    if (!missing && !needsGps) continue
-    await preserveStreams(db, localId, originalFiles)
-    // A missing GPS cache alone must not replace a richer local bundle with an older backup.
-    const local = !missing && target.has_gps && target.stream_hash !== row.stream_hash
-    const bytes = local ? originalFiles.get(path)! : await read(stream)
-    const bundle = await db.restoreActivityStreams(localId, bytes)
-    if (!existing) continue
-    const derived = streamRecords(localId, deriveStreamMetrics(bundle))
-    if (!local) target.stream_hash = row.stream_hash!
-    target.has_gps = Number(derived.preview !== null)
-    target.route_preview_json ??= derived.preview
-    records.activity_power_bests!.push(...derived.bests)
-    records.explorer_tiles!.push(...derived.tiles)
+    const bytes = await read(stream)
+    let bundle = existing ? await db.readActivityStreams(localId) : null
+    if (bundle) {
+      const changed = await mergeStreamBundle(
+        db,
+        target,
+        bundle,
+        await db.decodeStreams(bytes),
+        originalFiles,
+      )
+      // A partial backup's cached summaries cannot describe the combined samples.
+      if (bundle.power?.length) bests.set(id, [])
+      if (bundle.lat_lon?.length) tiles.set(id, [])
+      if (!changed) continue
+      index.rebuild(localId, changed)
+    } else {
+      await preserveStreams(db, localId, originalFiles)
+      bundle = await db.restoreActivityStreams(localId, bytes)
+      if (!existing) continue
+      target.stream_hash = row.stream_hash!
+      index.rebuild(localId, Object.keys(bundle))
+    }
+    const derived = streamRecords(target, deriveStreamMetrics(bundle))
+    if (bundle.power?.length) bests.set(id, derived.bests)
+    if (bundle.lat_lon?.length) tiles.set(id, derived.tiles)
   }
+  records.activity_power_bests = records
+    .activity_power_bests!.filter((row) => !bests.has(stringField(row.activity_id)))
+    .concat([...bests.values()].flat())
+  records.explorer_tiles = records
+    .explorer_tiles!.filter((row) => !tiles.has(stringField(row.activity_id)))
+    .concat([...tiles.values()].flat())
 }
 
 /** Checks only the directory, including shards and archives with just a data/ folder. */
 export function isProfileArchive(archive: ZipArchive) {
-  return archive.has(MANIFEST) || archive.entries.some((entry) => serverSection(entry) !== null)
+  return profileFormat(archive) !== null
 }
 
 /** Restores a local backup or imports an existing server, Strava or generic activity archive. */
@@ -543,7 +571,8 @@ export async function importProfileArchive(
 ) {
   const archive = bytes instanceof Uint8Array ? openZipArchive(bytes) : await openZipBlob(bytes)
   return withLocalWrite(ctx, async (locked) => {
-    if (!isProfileArchive(archive)) {
+    const format = profileFormat(archive)
+    if (!format) {
       const result = await bulkImportArchiveBytes(locked, bytes, filename, 'auto')
       if (
         result.failedCount &&
@@ -559,13 +588,15 @@ export async function importProfileArchive(
     }
     const db = locked.db
     const index = indexActivities(
-      await db.query(`SELECT id, dedup_key, start_time, ${fileFields.join(', ')} FROM activities`),
+      await db.query(`SELECT id, start_time, ${fileFields.join(', ')} FROM activities`),
     )
     const originalFiles = new Map<string, Uint8Array | null>()
     try {
-      const snapshot = await archive.readEntry(MANIFEST)
-      if (snapshot) {
+      if (format !== 'server') {
+        const snapshot = await archive.readEntry(format)
+        if (!snapshot) invalidBackup('Missing local profile')
         const records = readSnapshot(snapshot)
+        for (const row of records.activities!) index.reserve(stringField(row.id))
         const added = records.activities!.filter(index.add)
         await restoreLocalFiles(db, archive, records, index, originalFiles)
         records.activities = added
@@ -576,8 +607,10 @@ export async function importProfileArchive(
     } catch (error) {
       await Promise.all(
         Array.from(originalFiles, async ([path, previous]) => {
-          if (previous === null) await db.driver.deleteFile(path)
-          else await db.driver.writeFile(path, previous)
+          if (previous !== null) return db.driver.writeFile(path, previous)
+          const hash = /^raw\/([\w-]+)\./.exec(path)?.[1]
+          if (hash) return db.deleteUnreferencedRawFile(hash, path)
+          return db.driver.deleteFile(path)
         }),
       )
       throw error

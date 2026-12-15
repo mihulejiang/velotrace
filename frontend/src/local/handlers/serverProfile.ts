@@ -1,9 +1,5 @@
-import {
-  formatUtcIso,
-  isValidGpsPoint,
-  parseTimestampMs,
-  toLocalDateString,
-} from '../compute/metrics'
+import { parseTimestampMs, toLocalDateString } from '../compute/metrics'
+import { sha256Hex } from '../db/crypto'
 import {
   type ActivityStreamsBundle,
   LOCAL_HEALTH_TARGETS_ID,
@@ -11,7 +7,11 @@ import {
   type LocalDatabase,
 } from '../db/database'
 import type { SqlRow } from '../db/driver'
-import { ActivityParseError, deriveStreamMetrics } from '../parsers/activityParsers'
+import {
+  ActivityParseError,
+  deriveStreamMetrics,
+  type ParsedActivityPayload,
+} from '../parsers/activityParsers'
 import { type ZipArchive, type ZipEntry, ZipFormatError } from '../parsers/zipReader'
 import { parseActivityFileInWorker } from '../workers/parseClient'
 import { detectImageFormat, PRIVACY_KEYS } from './activities'
@@ -25,18 +25,24 @@ import {
   invalidBackup,
   isObject,
   jsonObject,
+  mergeStreamBundle,
+  mergeStreamSamples,
   parseJson,
   preserveStreams,
   type Records,
   sqlValue,
   streamRecords,
+  streamTypes,
   stringField,
   type Table,
   weightComposition,
 } from './profileRecords'
 
 type Input = Record<string, unknown>
+export class OlderProfileArchiveError extends Error {}
+
 const sections = {
+  gear: 'gears',
   gears: 'gears',
   gear_components: 'gear_components',
   user_goals: 'goals',
@@ -47,15 +53,18 @@ const sections = {
   health_poop: 'health_poop',
   health_fasting: 'health_fasting',
 } as const
-const supported = new Set([
-  ...Object.keys(sections),
-  'user',
+const identitySections = new Set([
   'users',
+  'user',
   'user_profile',
+  'activities',
+  ...Object.keys(sections),
   'user_privacy_settings',
   'user_default_gear',
   'health_targets',
-  'activities',
+])
+const supported = new Set([
+  ...identitySections,
   'activity_streams',
   'activity_laps',
   'activity_power_bests',
@@ -224,25 +233,12 @@ function activityRow(input: Input, timezone: string) {
   return row
 }
 
-const streamTypes = [
-  'heart_rate',
-  'power',
-  'cadence',
-  'elevation',
-  'speed',
-  'pace',
-  'lat_lon',
-  'temperature',
-] as const
-const sampleKeys = {
-  heart_rate: 'hr',
-  power: 'power',
-  cadence: 'cad',
-  elevation: 'ele',
-  speed: 'vel',
-  pace: 'pace',
-  lat_lon: 'lat',
-  temperature: 'temp',
+function matchingSession(row: SqlRow, payloads: ParsedActivityPayload[]) {
+  const start = parseTimestampMs(stringField(row.start_time))
+  const matches = payloads.filter(
+    (payload) => parseTimestampMs(payload.activity.start_time) === start,
+  )
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 function mergeStream(bundle: ActivityStreamsBundle, input: Input, start: string) {
@@ -251,42 +247,7 @@ function mergeStream(bundle: ActivityStreamsBundle, input: Input, start: string)
     ? streamTypes[Number(code) - 1]
     : streamTypes.find((name) => name === (code === 'map' ? 'lat_lon' : code))
   if (!key || !Array.isArray(input.stream_waypoints)) invalidBackup('Invalid activity stream')
-  const previous =
-    key === 'lat_lon'
-      ? (bundle.lat_lon ?? []).filter(({ lat, lon }) => isValidGpsPoint(lat, lon))
-      : (bundle[key] ?? [])
-  const times = new Set(previous.map((point) => parseTimestampMs(point.time)))
-  const samples = []
-  const startMs = parseTimestampMs(start)!
-  for (const point of input.stream_waypoints) {
-    if (!isObject(point)) invalidBackup('Invalid waypoint')
-    const value = point[sampleKeys[key]]
-    // Null readings are gaps in the server stream. Local bundles contain measured values only.
-    if (value === null || (key === 'lat_lon' && point.lon === null)) continue
-    if (typeof value !== 'number') invalidBackup('Invalid waypoint')
-    if (key === 'lat_lon') {
-      if (typeof point.lon !== 'number') invalidBackup('Invalid waypoint')
-      if (!isValidGpsPoint(value, point.lon)) continue
-    }
-    let time = point.time
-    if (typeof time === 'number') {
-      const ms = startMs + time * 1000
-      if (!Number.isFinite(new Date(ms).getTime())) invalidBackup('Invalid waypoint time')
-      time = formatUtcIso(ms)
-    }
-    if (typeof time !== 'string') invalidBackup('Invalid waypoint time')
-    const ms = parseTimestampMs(time)
-    if (ms === null) invalidBackup('Invalid waypoint time')
-    if (times.has(ms)) continue
-    times.add(ms)
-    samples.push({ ...point, time })
-  }
-  if (!samples.length) return null
-  // A repaired shard can fill a gap before samples already on the device.
-  const merged = [...previous, ...samples]
-  merged.sort((a, b) => parseTimestampMs(a.time)! - parseTimestampMs(b.time)!)
-  Object.assign(bundle, { [key]: merged })
-  return key
+  return mergeStreamSamples(bundle, key, input.stream_waypoints, start) ? key : null
 }
 
 /** Reads server sections one shard at a time and stages file changes for the SQL batch. */
@@ -339,6 +300,13 @@ export async function readServerRecords(
       for (const input of rows) {
         try {
           if (!isObject(input)) invalidBackup('Invalid profile row')
+          if (
+            identitySections.has(section) &&
+            (typeof input.id === 'number' ||
+              (typeof input.id === 'string' && /^\d+$/.test(input.id)))
+          ) {
+            throw new OlderProfileArchiveError('Archive uses legacy integer IDs')
+          }
           await accept(input)
         } catch (error) {
           report(error)
@@ -393,17 +361,6 @@ export async function readServerRecords(
       },
       { singleton: true },
     )
-  }
-  const avatar = archive.entries.find((e) =>
-    /^user_images\/[^/]+\.[a-z0-9]+$/i.test(e.normalizedName),
-  )
-  if (photo || avatar) {
-    try {
-      profile.photo_path = (await image(avatar)).file_path
-      records.user_profile = [profile]
-    } catch (error) {
-      report(error)
-    }
   }
   for (const [name, field] of [
     ['user_privacy_settings', 'privacy_json'],
@@ -479,9 +436,34 @@ export async function readServerRecords(
       incomplete = true
     activities.set(id, row)
   })
+  // All account and entity IDs must be checked before staging even the avatar.
+  const avatar = archive.entries.find((e) =>
+    /^user_images\/[^/]+\.[a-z0-9]+$/i.test(e.normalizedName),
+  )
+  if (photo || avatar) {
+    try {
+      profile.photo_path = (await image(avatar)).file_path
+      records.user_profile = [profile]
+    } catch (error) {
+      report(error)
+    }
+  }
+
+  for (const id of activities.keys()) index.reserve(id)
+  for (const id of tracks.keys()) index.reserve(id)
 
   function streamTarget(id: string): SqlRow {
     return added.get(id) ?? index.fileUpdates.get(id) ?? { ...index.byId.get(id) }
+  }
+
+  function updateStreamRecords(
+    id: string,
+    row: SqlRow,
+    metrics: ReturnType<typeof deriveStreamMetrics>,
+  ) {
+    const derived = streamRecords(row, metrics)
+    tiles.set(id, derived.tiles)
+    bests.set(id, derived.bests)
   }
 
   async function storeStreams(
@@ -493,11 +475,7 @@ export async function readServerRecords(
     await preserveStreams(db, id, originalFiles)
     row.stream_hash = (await db.writeActivityStreams(id, bundle)).hash
     if (!added.has(id)) index.fileUpdates.set(id, row)
-    const derived = streamRecords(id, metrics)
-    row.has_gps = Number(derived.preview !== null)
-    row.route_preview_json = derived.preview
-    tiles.set(id, derived.tiles)
-    bests.set(id, derived.bests)
+    updateStreamRecords(id, row, metrics)
   }
 
   for (const [id, entry] of tracks) {
@@ -511,37 +489,51 @@ export async function readServerRecords(
         transferBytes: true,
         defaultTimezone: stringField(row?.timezone ?? timezone),
       })
-      // A retained multi-session file can belong to more than one exported activity.
-      const match = parsed.payloads.find(
-        (payload) =>
-          parseTimestampMs(payload.activity.start_time) ===
-          parseTimestampMs(String(row?.start_time)),
-      )
-      const payloads = row ? [match ?? parsed.payloads[0]!] : parsed.payloads
-      for (const [i, payload] of payloads.entries()) {
-        const key = i === 0 ? id : db.newId()
-        const activity = row ?? activityRow({ ...payload.activity, id: key }, timezone)
-        activity.dedup_key = payload.dedupKey
+      const original = index.byId.get(id)?.raw_file_hash
+      if (original && original !== (await sha256Hex(parsed.decompressedBytes))) continue
+      // An archived activity can share its attachment with sessions from other dates.
+      const sessions = row
+        ? [{ activity: row, payload: matchingSession(row, parsed.payloads) }]
+        : parsed.payloads.map((payload, i) => ({
+            activity: activityRow({ ...payload.activity, id: i === 0 ? id : db.newId() }, timezone),
+            payload,
+          }))
+      for (const { activity, payload } of sessions) {
+        const key = stringField(activity.id)
+        if (payload) activity.dedup_key ??= payload.dedupKey
+        activities.set(key, activity)
+        if (index.add(activity)) added.set(key, activity)
+        const localId = index.aliases.get(key) ?? key
+        const target = streamTarget(localId)
+        const existing = index.byId.has(localId)
+        if (existing) index.fileUpdates.set(localId, target)
+        if (
+          !target.raw_file_hash ||
+          !target.raw_file_ext ||
+          !(await db.driver.existsFile(`raw/${target.raw_file_hash}.${target.raw_file_ext}`))
+        ) {
+          const raw = await db.writeRawFile(parsed.decompressedBytes, parsed.fileExt)
+          if (raw.created) originalFiles.set(raw.path, null)
+          target.raw_file_hash = raw.hash
+          target.raw_file_ext = parsed.fileExt
+        }
+        target.raw_file_name ??= filename
+        target.dedup_key ??= activity.dedup_key ?? null
+        if (!payload || activity.dedup_key !== payload.dedupKey) continue
         for (const [field, value] of Object.entries(payload.activity)) {
           if (field === 'description' || field === 'workout_feeling' || field === 'workout_rpe')
             continue
           activity[field] ??= sqlValue(value)
         }
-        activities.set(key, activity)
-        if (index.add(activity)) added.set(key, activity)
-        const localId = index.aliases.get(key) ?? key
-        const target = streamTarget(localId)
-        if (target.stream_hash && (await db.driver.existsFile(`streams/${localId}.json.gz`)))
-          continue
-        const raw = await db.writeRawFile(parsed.decompressedBytes, parsed.fileExt)
-        if (raw.created) originalFiles.set(raw.path, null)
-        target.raw_file_hash = raw.hash
-        target.raw_file_ext = parsed.fileExt
-        target.raw_file_name = filename
-        await storeStreams(localId, target, payload.streams, payload)
-        if (index.byId.has(localId)) {
-          index.rebuilt.activity_power_bests.add(localId)
-          index.rebuilt.explorer_tiles.add(localId)
+        const local = existing ? await db.readActivityStreams(localId) : null
+        if (local) {
+          const changed = await mergeStreamBundle(db, target, local, payload.streams, originalFiles)
+          if (!changed) continue
+          index.rebuild(localId, changed)
+          updateStreamRecords(localId, target, deriveStreamMetrics(local))
+        } else {
+          index.rebuild(localId, Object.keys(payload.streams))
+          await storeStreams(localId, target, payload.streams, payload)
         }
         laps.set(
           localId,
@@ -590,10 +582,7 @@ export async function readServerRecords(
       validStreams++
       if (!channel) return
       entry.changed = true
-      if (!added.has(localId)) {
-        if (channel === 'power') index.rebuilt.activity_power_bests.add(localId)
-        if (channel === 'lat_lon') index.rebuilt.explorer_tiles.add(localId)
-      }
+      index.rebuild(localId, [channel])
     },
     {
       afterShard: async () => {

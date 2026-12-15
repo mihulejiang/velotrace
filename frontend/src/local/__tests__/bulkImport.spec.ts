@@ -1,4 +1,4 @@
-import { deflateRawSync, gzipSync } from 'node:zlib'
+import { crc32, gzipSync } from 'node:zlib'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,93 +22,8 @@ import { LocalApiEngine } from '@/local/router'
 import * as parser from '@/local/workers/parseClient'
 import { toLocalDateTimeString } from '@/local/compute/metrics'
 
+import { buildTestZip } from './buildTestZip'
 import { NodeSqliteDriver } from './nodeSqliteDriver'
-
-interface ZipInputEntry {
-  name: string | Uint8Array
-  data: Uint8Array | string
-  deflate?: boolean
-}
-
-function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff
-  for (let i = 0; i < bytes.length; i += 1) {
-    crc ^= bytes[i]!
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0
-}
-
-/** Builds a valid standard ZIP buffer (Stored or Deflate) for synthetic tests. */
-function buildTestZip(entries: ZipInputEntry[]): Uint8Array<ArrayBuffer> {
-  const enc = new TextEncoder()
-  const localParts: Uint8Array[] = []
-  const centralParts: Uint8Array[] = []
-  let offset = 0
-
-  for (const entry of entries) {
-    const nameBytes = typeof entry.name === 'string' ? enc.encode(entry.name) : entry.name
-    const flags = typeof entry.name === 'string' ? 0x0800 : 0
-    const raw = typeof entry.data === 'string' ? enc.encode(entry.data) : entry.data
-    const method = entry.deflate ? 8 : 0
-    const payload = entry.deflate ? new Uint8Array(deflateRawSync(raw)) : raw
-    const checksum = crc32(raw)
-
-    const localHeader = new Uint8Array(30 + nameBytes.length)
-    const lv = new DataView(localHeader.buffer)
-    lv.setUint32(0, 0x04034b50, true)
-    lv.setUint16(4, 20, true)
-    lv.setUint16(6, flags, true)
-    lv.setUint16(8, method, true)
-    lv.setUint32(14, checksum, true)
-    lv.setUint32(18, payload.length, true)
-    lv.setUint32(22, raw.length, true)
-    lv.setUint16(26, nameBytes.length, true)
-    localHeader.set(nameBytes, 30)
-
-    localParts.push(localHeader, payload)
-
-    const centralHeader = new Uint8Array(46 + nameBytes.length)
-    const cv = new DataView(centralHeader.buffer)
-    cv.setUint32(0, 0x02014b50, true)
-    cv.setUint16(4, 20, true)
-    cv.setUint16(6, 20, true)
-    cv.setUint16(8, flags, true)
-    cv.setUint16(10, method, true)
-    cv.setUint32(16, checksum, true)
-    cv.setUint32(20, payload.length, true)
-    cv.setUint32(24, raw.length, true)
-    cv.setUint16(28, nameBytes.length, true)
-    cv.setUint32(42, offset, true)
-    centralHeader.set(nameBytes, 46)
-    centralParts.push(centralHeader)
-
-    offset += localHeader.length + payload.length
-  }
-
-  const cdStart = offset
-  let cdSize = 0
-  for (const part of centralParts) cdSize += part.length
-
-  const eocd = new Uint8Array(22)
-  const ev = new DataView(eocd.buffer)
-  ev.setUint32(0, 0x06054b50, true)
-  ev.setUint16(8, entries.length, true)
-  ev.setUint16(10, entries.length, true)
-  ev.setUint32(12, cdSize, true)
-  ev.setUint32(16, cdStart, true)
-
-  const totalLen = offset + cdSize + eocd.length
-  const out = new Uint8Array(totalLen)
-  let pos = 0
-  for (const part of [...localParts, ...centralParts, eocd]) {
-    out.set(part, pos)
-    pos += part.length
-  }
-  return out
-}
 
 function sampleGpxXml(name: string, startIso: string, type = 'cycling', latBase = 31.23): string {
   const baseMs = Date.parse(startIso)
@@ -534,6 +449,43 @@ describe('LocalApiEngine Strava & Generic bulk import', () => {
       ['single.gpx', true],
     ])
   })
+
+  it.each(['/activities/bulk-import?source=strava', '/profile/import'])(
+    'rejects a Strava ZIP without activity files before writing either gear CSV via %s',
+    async (path) => {
+      const driver = new NodeSqliteDriver()
+      drivers.push(driver)
+      const db = new LocalDatabase(driver)
+      await db.init()
+      const engine = new LocalApiEngine(db)
+      const seq = db.getCurrentSyncSeq()
+      const zip = buildTestZip([
+        {
+          name: 'activities.csv',
+          data: 'Activity ID,Activity Date,Activity Name,Activity Type,Activity Description,Activity Gear,Filename\n',
+        },
+        { name: 'bikes.csv', data: 'Bike Name,Bike Brand,Bike Model\nRoad,Trek,FX3\n' },
+        { name: 'shoes.csv', data: 'Shoe Name,Shoe Brand,Shoe Model\nTempo,Nike,Pegasus\n' },
+        { name: 'routes/planned.gpx', data: sampleGpxXml('Route', '2026-12-10T00:00:00Z') },
+      ])
+      const form = new FormData()
+      form.append('file', new File([zip], 'export.zip'))
+      expect(await apiJson(engine, path, { method: 'POST', body: form })).toMatchObject({
+        status: 400,
+        data: {
+          type: 'urn:velotrace:error:invalid-input',
+          detail: 'The archive contains no importable files',
+        },
+      })
+      expect([...engine.context.jobs.values()]).toMatchObject(
+        path === '/profile/import'
+          ? [{ status: 'failed', error_code: 'invalid_file', imported: null }]
+          : [],
+      )
+      expect(await db.query('SELECT nickname FROM gears')).toEqual([])
+      expect(db.getCurrentSyncSeq()).toBe(seq)
+    },
+  )
 
   it('imports a Chinese Strava ZIP end-to-end (gear, gzipped activities, photos, ignores routes) idempotently', async () => {
     const driver = new NodeSqliteDriver()

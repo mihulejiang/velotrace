@@ -11,7 +11,6 @@ import {
   HeartPulse,
   Mountain,
   MountainSnow,
-  Music,
   Pause,
   Play,
   Send,
@@ -71,6 +70,7 @@ import {
 } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
+import FilmMusicPicker from '../components/FilmMusicPicker.vue'
 import FilmTimeline from '../components/FilmTimeline.vue'
 import VelocutImportDialog from '../components/VelocutImportDialog.vue'
 import VelocutSendDialog from '../components/VelocutSendDialog.vue'
@@ -379,14 +379,6 @@ const music = useFilmMusic(
   computed(() => edits.value.musicVolume),
   clips.sounds,
 )
-const musicInput = ref<HTMLInputElement | null>(null)
-async function onMusicFile(event: Event): Promise<void> {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  pause()
-  await music.load(file)
-  ;(event.target as HTMLInputElement).value = ''
-}
 
 const script = computed<FilmScript | null>(() =>
   canShowRoute.value
@@ -1466,38 +1458,7 @@ const chip = (active: boolean) =>
           />
         </div>
 
-        <div class="flex flex-col gap-2">
-          <Label>{{ t('film.music.label') }}</Label>
-          <div class="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              :disabled="exporting || music.decoding.value"
-              @click="musicInput?.click()"
-            >
-              <Music class="size-4" />
-              {{
-                music.decoding.value
-                  ? t('film.music.decoding')
-                  : music.fileName.value
-                    ? t('film.music.change')
-                    : t('film.music.pick')
-              }}
-            </Button>
-            <span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{{
-              music.fileName.value
-            }}</span>
-            <Button
-              v-if="music.fileName.value"
-              variant="ghost"
-              size="icon"
-              :aria-label="t('film.music.remove')"
-              :disabled="exporting"
-              @click="music.clear()"
-            >
-              <X class="size-4" />
-            </Button>
-          </div>
+        <FilmMusicPicker :music="music" :exporting="exporting" @before-load="pause">
           <template v-if="music.fileName.value">
             <label class="flex items-center gap-2 text-xs">
               {{ t('film.music.offset') }}
@@ -1527,17 +1488,7 @@ const chip = (active: boolean) =>
             </label>
           </template>
           <p class="text-hint">{{ t('film.music.hint') }}</p>
-          <p v-if="music.error.value" class="text-field-error" aria-live="polite">
-            {{ t('film.music.decodeFailed') }}
-          </p>
-          <input
-            ref="musicInput"
-            type="file"
-            accept="audio/*"
-            class="hidden"
-            @change="onMusicFile"
-          />
-        </div>
+        </FilmMusicPicker>
 
         <div class="flex flex-col gap-2">
           <Label>{{ t('film.events.label') }}</Label>

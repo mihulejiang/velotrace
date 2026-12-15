@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Download, Music, Pause, Play, RotateCcw, Send, X } from '@lucide/vue'
+import { ArrowLeft, Download, Pause, Play, RotateCcw, Send, X } from '@lucide/vue'
 
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -35,6 +35,7 @@ import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/servic
 import { formatZonedDateTime, rideLocalDay } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
+import FilmMusicPicker from '../components/FilmMusicPicker.vue'
 import VelocutSendDialog from '../components/VelocutSendDialog.vue'
 import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import { buildCompareFrames, buildCompareScript, type CompareFrame } from '../utils/compareFilm'
@@ -419,14 +420,6 @@ const music = useFilmMusic(
   ref(0),
   ref(0.8),
 )
-const musicInput = ref<HTMLInputElement | null>(null)
-async function onMusicFile(event: Event): Promise<void> {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  pause()
-  await music.load(file)
-  ;(event.target as HTMLInputElement).value = ''
-}
 
 // --- Export ---
 const exporting = ref(false)
@@ -834,33 +827,7 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
             </button>
           </div>
         </div>
-        <div class="flex flex-col gap-2">
-          <Label>{{ t('film.music.label') }}</Label>
-          <div class="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              :disabled="exporting || music.decoding.value"
-              @click="musicInput?.click()"
-            >
-              <Music class="size-4" />
-              {{ music.fileName.value ? t('film.music.change') : t('film.music.pick') }}
-            </Button>
-            <span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">{{
-              music.fileName.value
-            }}</span>
-          </div>
-          <p v-if="music.error.value" class="text-field-error" aria-live="polite">
-            {{ t('film.music.decodeFailed') }}
-          </p>
-          <input
-            ref="musicInput"
-            type="file"
-            accept="audio/*"
-            class="hidden"
-            @change="onMusicFile"
-          />
-        </div>
+        <FilmMusicPicker :music="music" :exporting="exporting" @before-load="pause" />
       </Card>
     </div>
     <VelocutSendDialog
