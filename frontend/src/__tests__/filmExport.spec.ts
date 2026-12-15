@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 
 import {
   exportFilm,
@@ -252,17 +253,82 @@ describe('native film export', () => {
       exportFilm({ ...options, audio: soundtrack(new Float32Array(1)) }),
     ).rejects.toMatchObject({ code: 'aborted' })
     expect(video.finishSession).not.toHaveBeenCalled()
-    expect(video.cancelSession).toHaveBeenCalledWith({ sessionId: 'session' })
+    expect(video.cancelSession).toHaveBeenCalledExactlyOnceWith({ sessionId: 'session' })
+    expect(storage.deleteFile).toHaveBeenCalledWith({
+      path: video.beginSession.mock.calls[0]![0].outputPath,
+    })
     expect(storage.deleteFile).toHaveBeenCalledWith({
       path: video.beginSession.mock.calls[0]![0].soundtrackPath,
     })
+  })
+
+  it('does not append a frame to a session cancelled during rendering', async () => {
+    const { options, controller, video } = nativeExport()
+    options.drawFrame.mockReset().mockImplementation(async () => {
+      controller.abort()
+      return true
+    })
+    await expect(exportFilm(options)).rejects.toMatchObject({ code: 'aborted' })
+    expect(video.cancelSession).toHaveBeenCalledExactlyOnceWith({ sessionId: 'session' })
+    expect(video.appendFrame).not.toHaveBeenCalled()
+    expect(video.finishSession).not.toHaveBeenCalled()
+  })
+
+  it.each(['exports/late.mp4', '', null])(
+    'cancels a pending finish immediately and removes the late output for path %j',
+    async (path) => {
+      const { options, controller, video, storage } = nativeExport()
+      let finish!: () => void
+      video.finishSession.mockReturnValueOnce(
+        new Promise((resolve, reject) => {
+          finish = () => {
+            if (path === null) reject(new Error('late failure'))
+            else resolve({ path, size: 42 })
+          }
+        }),
+      )
+      const result = exportFilm(options)
+      await flushPromises()
+      expect(video.finishSession).toHaveBeenCalledOnce()
+      const { outputPath } = video.beginSession.mock.calls[0]![0]
+      controller.abort()
+      expect(video.cancelSession).toHaveBeenCalledExactlyOnceWith({ sessionId: 'session' })
+      await expect(result).rejects.toMatchObject({ code: 'aborted' })
+      expect(storage.deleteFile).toHaveBeenCalledWith({ path: outputPath })
+      storage.deleteFile.mockClear()
+      finish()
+      await flushPromises()
+      expect(storage.deleteFile).toHaveBeenCalledExactlyOnceWith({ path: path || outputPath })
+    },
+  )
+
+  it('removes a failed output and detaches the session from subsequent aborts', async () => {
+    const { options, controller, video, storage } = nativeExport()
+    video.finishSession.mockRejectedValueOnce(new Error('mux failed'))
+    await expect(exportFilm(options)).rejects.toMatchObject({
+      code: 'failed',
+      message: 'mux failed',
+    })
+    controller.abort()
+    expect(video.cancelSession).toHaveBeenCalledExactlyOnceWith({ sessionId: 'session' })
+    expect(storage.deleteFile).toHaveBeenCalledExactlyOnceWith({
+      path: video.beginSession.mock.calls[0]![0].outputPath,
+    })
+  })
+
+  it('leaves a successful native export available if its old signal is aborted', async () => {
+    const { options, controller, video, storage } = nativeExport()
+    await exportFilm(options)
+    controller.abort()
+    expect(video.cancelSession).not.toHaveBeenCalled()
+    expect(storage.deleteFile).not.toHaveBeenCalled()
   })
 
   it('preserves the original error even if cancellation and WAV cleanup fail', async () => {
     const { options, video, storage } = nativeExport()
     video.appendFrame.mockRejectedValueOnce(new Error('encoder failed'))
     video.cancelSession.mockRejectedValueOnce(new Error('cancel failed'))
-    storage.deleteFile.mockRejectedValueOnce(new Error('delete failed'))
+    storage.deleteFile.mockRejectedValue(new Error('delete failed'))
     await expect(
       exportFilm({ ...options, audio: soundtrack(new Float32Array(1)) }),
     ).rejects.toMatchObject({ code: 'failed', message: 'encoder failed' })

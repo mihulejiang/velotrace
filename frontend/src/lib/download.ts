@@ -28,6 +28,36 @@ export function getNativeFileBlobPath(blob: Blob): string | undefined {
 }
 
 /**
+ * Removes a temporary export without masking an encoding or sharing error.
+ *
+ * @param path - Sandbox-relative path of the file.
+ * @returns Resolves after the best-effort cleanup.
+ * @throws Never.
+ */
+export async function deleteNativeExport(path: string): Promise<void> {
+  try {
+    await getNativeLocalStoragePlugin()?.deleteFile({ path: normalizeSandboxPath(path) })
+  } catch {
+    // The native bridge may already have removed the file or closed.
+  }
+}
+
+/**
+ * Releases the sandbox file owned by an exported native handle.
+ *
+ * @param blob - A native handle, browser blob or absent export.
+ * @returns Resolves after the best-effort cleanup.
+ * @throws Never.
+ */
+export async function disposeExportedBlob(blob: Blob | null | undefined): Promise<void> {
+  if (!blob) return
+  const path = nativeBlobPaths.get(blob)
+  if (path === undefined) return
+  nativeBlobPaths.delete(blob)
+  await deleteNativeExport(path)
+}
+
+/**
  * Resolves a sandbox handle for a consumer that needs the file contents.
  *
  * @param blob - Browser contents or a native file handle.

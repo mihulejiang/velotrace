@@ -3,6 +3,7 @@
  * optimistic concurrency helpers, and blob-URL cache for local media rendering.
  */
 
+import type { ProfileImportStatus } from '@/features/profile/types'
 import { readBlobBuffer } from '@/lib/blob'
 
 import { toLocalDateString } from '../compute/metrics'
@@ -33,7 +34,7 @@ export interface LocalJobRecord {
   gear_id?: string
   updated_count?: number
   size_bytes?: number | null
-  imported?: { activities: number; gears: number } | null
+  imported?: ProfileImportStatus['imported']
 }
 
 export interface LocalEngineContext {

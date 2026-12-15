@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { readBlobBytes } from '@/lib/blob'
-import { createNativeFileBlob, downloadBlob, getNativeFileBlobPath } from '@/lib/download'
+import {
+  createNativeFileBlob,
+  disposeExportedBlob,
+  downloadBlob,
+  getNativeFileBlobPath,
+} from '@/lib/download'
 import { base64ToUint8 } from '@/local/db/crypto'
 import type { NativeLocalStoragePlugin } from '@/local/db/driver'
 
@@ -18,6 +23,27 @@ afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+describe('disposeExportedBlob', () => {
+  it('ignores synchronous native cleanup errors', async () => {
+    const { deleteFile } = nativeShare()
+    deleteFile.mockImplementationOnce(() => {
+      throw new Error('plugin unavailable')
+    })
+    const handle = createNativeFileBlob('exports/film-test.mp4')
+    await expect(disposeExportedBlob(handle)).resolves.toBeUndefined()
+    expect(getNativeFileBlobPath(handle)).toBeUndefined()
+  })
+
+  it('forgets a native handle once even if deletion fails, ignoring other blobs', async () => {
+    const { deleteFile } = nativeShare()
+    deleteFile.mockRejectedValueOnce(new Error('already removed'))
+    const handle = createNativeFileBlob('/exports/film-test.mp4', 'video/mp4')
+    await Promise.all([handle, handle, new Blob(), null, undefined].map(disposeExportedBlob))
+    expect(deleteFile).toHaveBeenCalledExactlyOnceWith({ path: 'exports/film-test.mp4' })
+    expect(getNativeFileBlobPath(handle)).toBeUndefined()
+  })
 })
 
 describe('downloadBlob', () => {

@@ -22,6 +22,7 @@ import { sleepFields } from './sleep'
 import {
   type ActivityIndex,
   columns,
+  indexFootprintPhotos,
   invalidBackup,
   isObject,
   jsonObject,
@@ -36,6 +37,7 @@ import {
   stringField,
   type Table,
   weightComposition,
+  workoutTables,
 } from './profileRecords'
 
 type Input = Record<string, unknown>
@@ -67,6 +69,7 @@ const supported = new Set([
   ...identitySections,
   'activity_streams',
   'activity_laps',
+  ...workoutTables,
   'activity_power_bests',
   'activity_media',
   'footprint_photos',
@@ -624,6 +627,33 @@ export async function readServerRecords(
   records.activity_power_bests = [...bests.values()].flat()
   records.explorer_tiles = [...tiles.values()].flat()
 
+  for (const table of workoutTables) {
+    await each(table, (input) => {
+      const row = record(table, input)
+      if (table === 'activity_exercise_titles') {
+        if (
+          (row.id != null && !Number.isSafeInteger(row.id)) ||
+          !Number.isSafeInteger(row.exercise_category) ||
+          !Number.isSafeInteger(row.exercise_name)
+        )
+          invalidBackup('Invalid exercise title')
+        stringField(row.wkt_step_name)
+      } else {
+        if (!known(stringField(row.activity_id))) invalidBackup('Unknown activity')
+        row.id = stringField(row.id ?? db.newId())
+        if (table === 'activity_sets') {
+          if (row.start_time != null) instant(row.start_time)
+          if (typeof row.duration !== 'number') invalidBackup('Invalid set duration')
+          stringField(row.set_type)
+        } else {
+          if (!Number.isSafeInteger(row.message_index)) invalidBackup('Invalid workout step index')
+          stringField(row.duration_type)
+        }
+      }
+      ;(records[table] ??= []).push(row)
+    })
+  }
+
   const mediaFiles = new Set<ZipEntry>()
   async function media(input: Input) {
     const id = stringField(input.activity_id)
@@ -653,6 +683,8 @@ export async function readServerRecords(
     const stem = /^footprint_photos\/([\w-]+)\.[a-z0-9]+$/i.exec(entry.normalizedName)?.[1]
     if (stem) photos.set(stem, entry)
   }
+  let photoIndex: Awaited<ReturnType<typeof indexFootprintPhotos>> | undefined
+  let duplicatePhotos = 0
   await each('footprint_photos', async (input) => {
     const row = record('footprint_photos', input)
     const id = stringField(row.id)
@@ -663,8 +695,17 @@ export async function readServerRecords(
       Math.abs(row.longitude) > 180
     )
       invalidBackup('Invalid photo coordinates')
+    photoIndex ??= await indexFootprintPhotos(db)
+    if (photoIndex.has(row)) {
+      duplicatePhotos++
+      return
+    }
     if (row.activity_id && !known(stringField(row.activity_id))) row.activity_id = null
     Object.assign(row, await image(photos.get(id)))
+    if (!photoIndex.add(row)) {
+      duplicatePhotos++
+      return
+    }
     ;(records.footprint_photos ??= []).push(row)
     if (input.thumb_path) {
       const thumb = photos.get(id + '_thumb')
@@ -682,6 +723,7 @@ export async function readServerRecords(
   const restoredEntities =
     activities.size +
     validStreams +
+    duplicatePhotos +
     Object.entries(records).reduce(
       (count, [table, rows]) => count + (table === 'activities' ? 0 : rows.length),
       0,

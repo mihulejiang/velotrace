@@ -349,7 +349,14 @@ export class LocalDatabase {
       if (restored) return restored
       const bundle = await this.readActivityStreams(activityId)
       const points = gpsCoordinates(bundle?.lat_lon ?? [])
-      if (points.length >= 2) await this.writeGpsCoordinates(activityId, points)
+      if (points.length >= 2) {
+        try {
+          await this.writeGpsCoordinates(activityId, points)
+        } catch {
+          // The decoded stream is still usable if the derived cache cannot be saved.
+          await this.driver.deleteFile(`streams/${activityId}.gps.json.gz`).catch(() => false)
+        }
+      }
       return points
     })
   }

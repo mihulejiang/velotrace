@@ -166,8 +166,18 @@ it('coarsens only above 366 nonempty days and averages measurements but computes
   }
   const events = await chart('poop', '?interval=all_time')
   expect(events.bucket).toBe('week')
-  expect(events.points[0]).toEqual({ date: '2024-01-03', value: 0.71 })
+  expect(events.points[0]).toEqual({ date: '2024-01-03', value: 1 })
   expect(events.points.at(-1)).toEqual({ date: '2024-12-30', value: 1 })
+})
+
+it('counts Wednesday through Sunday as five days for a daily event series starting midweek', async () => {
+  vi.setSystemTime(new Date('2026-01-03T03:00:00Z'))
+  await seed(Array.from({ length: 367 }, (_, i) => addDaysIsoDate('2025-01-01', i)))
+  const series = await chart('poop', '?start_date=2025-01-01&end_date=2026-01-02')
+  expect(series.bucket).toBe('week')
+  expect(series.points[0]).toEqual({ date: '2025-01-01', value: 1 })
+  expect(series.points[1]).toEqual({ date: '2025-01-06', value: 1 })
+  expect(series.points.at(-1)).toEqual({ date: '2025-12-29', value: 1 })
 })
 
 it('coarsens 367 occupied weeks to months and respects the explicit end of a partial month', async () => {
@@ -176,4 +186,6 @@ it('coarsens 367 occupied weeks to months and respects the explicit end of a par
   expect(series.bucket).toBe('month')
   expect(series.points[0]).toEqual({ date: '2016-01-04', value: 0.14 })
   expect(series.points.at(-1)).toEqual({ date: '2023-01-01', value: 0.18 })
+  const bounded = await chart('poop', '?start_date=2016-01-02&end_date=2023-01-11')
+  expect(bounded.points[0]).toEqual({ date: '2016-01-02', value: 0.13 })
 })

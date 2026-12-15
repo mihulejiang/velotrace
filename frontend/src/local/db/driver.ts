@@ -154,24 +154,33 @@ export class CapacitorLocalSqlDriver implements LocalSqlDriver {
 
   async writeFile(relPath: string, data: Uint8Array): Promise<{ size: number }> {
     const safePath = normalizeSandboxPath(relPath)
-    if (typeof this.plugin.writeFileChunk === 'function') {
-      if (data.byteLength === 0) {
-        await this.plugin.writeFileChunk({ path: safePath, dataBase64: '', append: false })
-        return { size: 0 }
-      }
-      let size = 0
-      for (let offset = 0; offset < data.byteLength; offset += NATIVE_FILE_CHUNK_BYTES) {
-        const chunk = data.subarray(offset, offset + NATIVE_FILE_CHUNK_BYTES)
-        const result = await this.plugin.writeFileChunk({
+    const write = this.plugin.writeFileChunk?.bind(this.plugin)
+    if (!write) {
+      return this.plugin.writeFile({ path: safePath, dataBase64: uint8ToBase64(data) })
+    }
+    const writeChunks = async (bytes: Uint8Array) => {
+      let offset = 0
+      let result: { size: number }
+      do {
+        const chunk = bytes.subarray(offset, offset + NATIVE_FILE_CHUNK_BYTES)
+        result = await write({
           path: safePath,
           dataBase64: uint8ToBase64(chunk),
           append: offset > 0,
         })
-        size = result.size
-      }
-      return { size }
+        offset += chunk.byteLength
+      } while (offset < bytes.byteLength)
+      return result
     }
-    return this.plugin.writeFile({ path: safePath, dataBase64: uint8ToBase64(data) })
+    // The first chunk truncates the destination even if a later append fails.
+    const previous = (await this.existsFile(safePath)) ? await this.readFile(safePath) : null
+    try {
+      return await writeChunks(data)
+    } catch (error) {
+      if (previous === null) await this.deleteFile(safePath).catch(() => false)
+      else await writeChunks(previous)
+      throw error
+    }
   }
 
   async writeFileStream(relPath: string, produce: FileStreamSource): Promise<{ size: number }> {

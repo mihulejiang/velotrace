@@ -97,13 +97,18 @@ export function healthWindow(
 
 const MAX_CHART_POINTS = 366
 
-function bucketDays(date: string, bucket: Schemas['ChartBucket'], endDate: string): number {
+function bucketDays(
+  naturalStart: string,
+  label: string,
+  bucket: Schemas['ChartBucket'],
+  endDate: string,
+): number {
   if (bucket === 'day') return 1
-  const start = Date.parse(date)
-  const end = new Date(date)
-  if (bucket === 'week') end.setUTCDate(end.getUTCDate() + 6)
-  else end.setUTCMonth(end.getUTCMonth() + 1, 0)
-  return Math.max(1, (Math.min(end.getTime(), Date.parse(endDate)) - start) / 86_400_000 + 1)
+  const naturalEnd = new Date(naturalStart)
+  if (bucket === 'week') naturalEnd.setUTCDate(naturalEnd.getUTCDate() + 6)
+  else naturalEnd.setUTCMonth(naturalEnd.getUTCMonth() + 1, 0)
+  const end = Math.min(naturalEnd.getTime(), Date.parse(endDate))
+  return Math.max(1, (end - Date.parse(label)) / 86_400_000 + 1)
 }
 
 function bucketStart(date: string, bucket: Schemas['ChartBucket']) {
@@ -131,23 +136,23 @@ export function healthChart(
     bucket = span
     sums.clear()
     for (const { date, value } of points) {
-      const start = bucketStart(date, bucket)
-      const label = since && start < since ? since : start
-      const group = sums.get(label) ?? { sum: 0, count: 0 }
+      const naturalStart = bucketStart(date, bucket)
+      const group = sums.get(naturalStart) ?? { sum: 0, count: 0 }
       group.sum += value
       group.count++
-      sums.set(label, group)
+      sums.set(naturalStart, group)
     }
     if (sums.size <= MAX_CHART_POINTS) break
   }
   return {
     bucket,
-    points: Array.from(sums, ([date, { sum, count }]) => {
+    points: Array.from(sums, ([naturalStart, { sum, count }]) => {
+      const label = since && naturalStart < since ? since : naturalStart
       const value =
         metric === 'mean'
           ? sum / count
-          : roundHalfEven((sum / bucketDays(date, bucket, until)) * 100) / 100
-      return { date, value }
+          : roundHalfEven((sum / bucketDays(naturalStart, label, bucket, until)) * 100) / 100
+      return { date: label, value }
     }),
   }
 }

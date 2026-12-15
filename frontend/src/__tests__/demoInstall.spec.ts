@@ -751,7 +751,7 @@ describe('installed read-only demo', () => {
     await scope.run(installDemo)
     const series = await get<Schemas['HealthChartSeries']>('health/poop/chart?end_date=2025-01-03')
     expect(series.bucket).toBe('week')
-    expect(series.points[0]).toEqual({ date: '2024-01-03', value: 1.43 })
+    expect(series.points[0]).toEqual({ date: '2024-01-03', value: 2 })
     expect(series.points.at(-1)).toEqual({ date: '2024-12-30', value: 2 })
     expect(await get('health/poop?start_date=2024-01-03')).toMatchObject({ total: 1 })
   })

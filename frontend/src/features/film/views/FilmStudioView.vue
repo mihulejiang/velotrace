@@ -58,7 +58,6 @@ import {
   type BasemapId,
 } from '@/features/activities/utils/map3d'
 import { useFootprintPhotosQuery } from '@/features/heatmap/composables/useHeatmapQuery'
-import { downloadBlob } from '@/lib/download'
 import { themeColor } from '@/lib/themeColor'
 import { formatHmsDuration } from '@/features/activities/utils/format'
 import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
@@ -74,6 +73,7 @@ import FilmMusicPicker from '../components/FilmMusicPicker.vue'
 import FilmTimeline from '../components/FilmTimeline.vue'
 import VelocutImportDialog from '../components/VelocutImportDialog.vue'
 import VelocutSendDialog from '../components/VelocutSendDialog.vue'
+import { useExportedFilm } from '../composables/useExportedFilm'
 import { useFilmClips } from '../composables/useFilmClips'
 import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import { useRoutePlaces } from '@/features/activities/composables/useRoutePlaces'
@@ -795,16 +795,13 @@ watch(script, () => {
 const exporting = ref(false)
 const prepareMusic = useFilmMusicExport(music, exporting)
 const exportProgress = ref(0)
-/** The last exported film, kept so it can also be sent to VeloCut. */
-const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
+const { exportedFilm, clearExportedFilm, downloadFilm } = useExportedFilm(canUseVelocut)
 let exportAbort: AbortController | null = null
 
 // Any edit invalidates the previously exported MP4 so a stale file is never sent to VeloCut.
 watch(
   [edits, basemap, colorMode, () => clips.sources.value, () => music.mixed.value],
-  () => {
-    exportedFilm.value = null
-  },
+  clearExportedFilm,
   { deep: true },
 )
 
@@ -883,8 +880,7 @@ async function startExport(): Promise<void> {
     }).finally(() => clips.disposeExportFrames())
     const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
     const filename = `velotrace-${day}-${aspect.value}-${s.durationS}s${fps.value === 60 ? '-60fps' : ''}.mp4`
-    exportedFilm.value = { blob: result.blob, filename }
-    await downloadBlob(result.blob, filename)
+    await downloadFilm(result.blob, filename, exportAbort.signal)
     if (result.incompleteFrames > 0) {
       toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
     } else {

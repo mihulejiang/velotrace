@@ -9,7 +9,7 @@ import {
   QUALITY_HIGH,
 } from 'mediabunny'
 
-import { createNativeFileBlob } from '@/lib/download'
+import { createNativeFileBlob, deleteNativeExport } from '@/lib/download'
 import { uint8ToBase64 } from '@/local/db/crypto'
 import {
   getNativeLocalStoragePlugin,
@@ -142,12 +142,20 @@ async function exportNativeFilm(
     16_000_000,
     Math.max(2_000_000, Math.round(width * height * fps * 0.15)),
   )
-  let storage: NativeLocalStoragePlugin | null = null
   let soundtrackPath: string | null = null
   let sessionId: string | undefined
+  let abortFinish: ((value: null) => void) | undefined
+  async function cancelSession() {
+    if (sessionId === undefined) return
+    const session = { sessionId }
+    sessionId = undefined
+    abortFinish?.(null)
+    await videoExport.cancelSession(session).catch(() => {})
+  }
+
   try {
     if (audio && audio.length > 0) {
-      storage = getNativeLocalStoragePlugin()
+      const storage = getNativeLocalStoragePlugin()
       if (!storage) throw new FilmExportError('failed', 'no native soundtrack storage')
       soundtrackPath = `exports/tmp-audio-${exportId}.wav`
       await writeSoundtrack(storage, soundtrackPath, audio, signal)
@@ -162,32 +170,46 @@ async function exportNativeFilm(
       soundtrackPath,
     })
     sessionId = session.sessionId
+    signal?.addEventListener('abort', cancelSession)
     let incompleteFrames = 0
     for (let i = 0; i < frameCount; i += 1) {
       if (signal?.aborted) throw new FilmExportError('aborted')
       ctx.clearRect(0, 0, width, height)
       if (!(await drawFrame(i, ctx))) incompleteFrames += 1
+      if (signal?.aborted) throw new FilmExportError('aborted')
       const { data } = ctx.getImageData(0, 0, width, height)
       const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
       await videoExport.appendFrame({ sessionId, index: i, rgbaBase64: uint8ToBase64(bytes) })
       onProgress?.(i + 1, frameCount)
     }
     if (signal?.aborted) throw new FilmExportError('aborted')
-    const finished = await videoExport.finishSession({ sessionId })
+    const aborted = new Promise<null>((resolve) => {
+      abortFinish = resolve
+    })
+    const finishing = videoExport.finishSession({ sessionId })
+    const finished = await Promise.race([finishing, aborted])
+    if (!finished || signal?.aborted) {
+      // A late native completion can recreate the output or return a different path.
+      void finishing.then(
+        ({ path }) => deleteNativeExport(path || outputPath),
+        () => deleteNativeExport(outputPath),
+      )
+      throw new FilmExportError('aborted')
+    }
     return {
       blob: createNativeFileBlob(finished.path || outputPath, 'video/mp4'),
       incompleteFrames,
     }
   } catch (error) {
-    if (sessionId !== undefined) await videoExport.cancelSession({ sessionId }).catch(() => {})
-    if (error instanceof FilmExportError) throw error
+    await cancelSession()
+    await deleteNativeExport(outputPath)
     if (signal?.aborted) throw new FilmExportError('aborted')
+    if (error instanceof FilmExportError) throw error
     throw new FilmExportError('failed', error instanceof Error ? error.message : String(error))
   } finally {
+    signal?.removeEventListener('abort', cancelSession)
     // The WAV is temporary even if a write or beginSession failed before a session existed.
-    if (soundtrackPath && storage?.deleteFile) {
-      await storage.deleteFile({ path: soundtrackPath }).catch(() => {})
-    }
+    if (soundtrackPath) await deleteNativeExport(soundtrackPath)
   }
 }
 

@@ -272,6 +272,31 @@ function mapLapDto(row: ActivityLapRow, mask: Record<string, boolean>): Record<s
   }
 }
 
+async function workoutPage(
+  ctx: LocalEngineContext,
+  activityId: string,
+  child: 'sets' | 'workout-steps',
+  mask: Record<string, boolean>,
+  pageNumber = 1,
+  numRecords = 200,
+) {
+  if (mask.hide_workout_sets_steps) return buildPage([], pageNumber, numRecords)
+  if (child === 'workout-steps') {
+    const steps = await ctx.db.query<Schemas['ActivityWorkoutStepsRead']>(
+      'SELECT * FROM activity_workout_steps WHERE activity_id = ? ORDER BY message_index ASC, id ASC',
+      [activityId],
+    )
+    return buildPage(steps, pageNumber, numRecords)
+  }
+  const sets = await ctx.db.query<Schemas['ActivitySetsRead']>(
+    'SELECT * FROM activity_sets WHERE activity_id = ? ORDER BY start_time ASC, id ASC',
+    [activityId],
+  )
+  const page = buildPage(sets, pageNumber, numRecords)
+  if (mask.hide_start_time) page.items = page.items.map((set) => ({ ...set, start_time: null }))
+  return page
+}
+
 const STREAMS: Array<
   [keyof ActivityStreamsBundle, Schemas['ActivityStreamType'], (typeof PRIVACY_KEYS)[number] | null]
 > = [
@@ -1027,7 +1052,16 @@ export async function handleActivityRoutes(
     method === 'GET' &&
     (path === '/activities/exercise-titles' || path === '/public/activities/exercise-titles')
   ) {
-    return jsonResponse(buildPage([], 1, 200))
+    const titles = await ctx.db.query<Schemas['ActivityExerciseTitlesRead']>(
+      'SELECT * FROM activity_exercise_titles ORDER BY id ASC',
+    )
+    return jsonResponse(
+      buildPage(
+        titles,
+        parseIntParam(search, 'page_number', 1),
+        parseIntParam(search, 'num_records', 200),
+      ),
+    )
   }
 
   // List & search activities (and `/users/{id}/activities`)
@@ -1134,9 +1168,8 @@ export async function handleActivityRoutes(
           : problemResponse(404, 'not-found', 'Activity stream not found')
       return jsonResponse(buildPage(items, pageNumber, numRecords))
     }
-    // Local activities have no stored workout sets or steps.
     if (child === 'sets' || child === 'workout-steps') {
-      return jsonResponse(buildPage([], pageNumber, numRecords))
+      return jsonResponse(await workoutPage(ctx, id, child, mask, pageNumber, numRecords))
     }
     const laps = mask.hide_laps
       ? []
@@ -1157,8 +1190,8 @@ export async function handleActivityRoutes(
         activity: await buildActivityDto(ctx, row, audience),
         owner: await buildPublicUserDto(ctx, profile),
         laps: lapDtos,
-        sets: buildPage([], 1, 200),
-        workout_steps: buildPage([], 1, 200),
+        sets: await workoutPage(ctx, id, 'sets', mask),
+        workout_steps: await workoutPage(ctx, id, 'workout-steps', mask),
       },
       row.version,
     )
@@ -1401,6 +1434,8 @@ export async function handleActivityRoutes(
           params: [null, new Date().toISOString(), await ctx.db.nextSyncSeq(), id],
         },
         { sql: 'DELETE FROM activity_laps WHERE activity_id = ?', params: [id] },
+        { sql: 'DELETE FROM activity_sets WHERE activity_id = ?', params: [id] },
+        { sql: 'DELETE FROM activity_workout_steps WHERE activity_id = ?', params: [id] },
         { sql: 'DELETE FROM activity_power_bests WHERE activity_id = ?', params: [id] },
         { sql: 'DELETE FROM explorer_tiles WHERE activity_id = ?', params: [id] },
         { sql: 'DELETE FROM activity_media WHERE activity_id = ?', params: [id] },

@@ -89,6 +89,20 @@ describe('local activity defaults and public reads', () => {
       [JSON.stringify(privacy), id],
     )
     await db.execute('DELETE FROM activity_laps WHERE activity_id = ?', [id])
+    for (const [key, startTime, index] of [
+      ['a', '2026-03-12T00:01:00Z', 2],
+      ['c', time, 1],
+      ['b', time, 1],
+    ] as const) {
+      await db.execute(
+        'INSERT INTO activity_sets (id, activity_id, start_time, duration, set_type) VALUES (?, ?, ?, ?, ?)',
+        [key, id, startTime, 30, 'active'],
+      )
+      await db.execute(
+        'INSERT INTO activity_workout_steps (id, activity_id, message_index, duration_type) VALUES (?, ?, ?, ?)',
+        [key, id, index, 'time'],
+      )
+    }
     await db.execute(
       `INSERT INTO activity_laps (id,activity_id,lap_index,updated_at,start_time,
       start_position_lat,start_position_long,end_position_lat,end_position_long,
@@ -276,6 +290,35 @@ describe('local activity defaults and public reads', () => {
     })
   })
 
+  it('orders workout pages, masks public set times and removes child rows on deletion', async () => {
+    const path = await seed({ hide_start_time: true })
+    for (const prefix of [path, '/public' + path]) {
+      const sets = await get<Schemas['Page_ActivitySetsRead_']>(prefix + '/sets')
+      const steps = await get<Schemas['Page_ActivityWorkoutStepsRead_']>(prefix + '/workout-steps')
+      expect(sets.items.map((row) => row.start_time)).toEqual(
+        prefix === path ? [time, time, '2026-03-12T00:01:00Z'] : [null, null, null],
+      )
+      expect(await get(prefix + '/detail')).toMatchObject({ sets, workout_steps: steps })
+      for (const [child, page] of [
+        ['sets', sets],
+        ['workout-steps', steps],
+      ] as const) {
+        expect(page.items.map((row) => row.id)).toEqual(['b', 'c', 'a'])
+        expect(await get(prefix + '/' + child + '?page_number=2&num_records=1')).toEqual({
+          items: [page.items[1]],
+          page: 2,
+          page_size: 1,
+          previous: 1,
+          next: 3,
+          total: 3,
+        })
+      }
+    }
+    expect((await api(path, { method: 'DELETE', headers: { 'If-Match': '"1"' } })).status).toBe(204)
+    expect(await db.query('SELECT * FROM activity_sets')).toEqual([])
+    expect(await db.query('SELECT * FROM activity_workout_steps')).toEqual([])
+  })
+
   it('hides laps and workout pages, masks times on every stream and paginates after filtering', async () => {
     const path = await seed({
       hide_start_time: true,
@@ -293,6 +336,10 @@ describe('local activity defaults and public reads', () => {
     })
     for (const child of ['laps', 'sets', 'workout-steps'])
       expect(await get(pub + '/' + child)).toMatchObject(empty)
+    expect(await get(path + '/detail')).toMatchObject({
+      sets: { total: 3, items: [{ start_time: time }, { start_time: time }, { id: 'a' }] },
+      workout_steps: { total: 3 },
+    })
     const streams = await get<{ items: Schemas['ActivityStreamResponse'][] }>(pub + '/streams')
     expect(streams.items).toHaveLength(7)
     for (const stream of streams.items) {

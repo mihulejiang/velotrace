@@ -55,6 +55,12 @@ export const columns = {
     enhanced_avg_speed enhanced_max_pace enhanced_max_speed intensity sync_seq updated_at`.split(
     /\s+/,
   ),
+  activity_exercise_titles: ['id', 'exercise_category', 'exercise_name', 'wkt_step_name'],
+  activity_sets: `id activity_id start_time duration repetitions weight set_type category
+    category_subtype`.split(/\s+/),
+  activity_workout_steps: `id activity_id message_index duration_type duration_value target_type
+    target_value intensity notes exercise_category exercise_name exercise_weight weight_display_unit
+    secondary_target_value`.split(/\s+/),
   activity_media: `id activity_id content_hash mime_type file_path taken_at lat lon width height
     created_at updated_at sync_seq`.split(/\s+/),
   footprint_photos: `id activity_id content_hash source_hash mime_type file_path latitude longitude
@@ -66,6 +72,11 @@ export const columns = {
 export type Table = keyof typeof columns
 export type Records = Partial<Record<Table, SqlRow[]>>
 export const tables = Object.keys(columns) as Table[]
+export const workoutTables = [
+  'activity_exercise_titles',
+  'activity_sets',
+  'activity_workout_steps',
+] as const
 
 // Non-null business columns in the local schema. Metadata is shared by every table that has it.
 const required: Record<Table, string[]> = {
@@ -106,6 +117,9 @@ const required: Record<Table, string[]> = {
     'has_gps',
   ],
   activity_laps: ['activity_id', 'lap_index'],
+  activity_exercise_titles: ['exercise_category', 'exercise_name', 'wkt_step_name'],
+  activity_sets: ['activity_id', 'duration', 'set_type'],
+  activity_workout_steps: ['activity_id', 'message_index', 'duration_type'],
   activity_media: ['activity_id', 'content_hash', 'mime_type', 'file_path'],
   footprint_photos: ['content_hash', 'mime_type', 'file_path', 'latitude', 'longitude'],
   activity_power_bests: ['activity_id', 'duration_seconds', 'watts'],
@@ -193,6 +207,7 @@ export function jsonObject(value: unknown) {
 export function indexActivities(existing: SqlRow[]) {
   const byId = new Map(existing.map((row) => [stringField(row.id), row]))
   const ids = new Set(byId.keys())
+  const starts = new Set(existing.map((row) => parseTimestampMs(row.start_time)))
   const owners = new Map(existing.map((row) => [row.dedup_key, stringField(row.id)]))
   const claimed = new Set<string>()
   const aliases = new Map<string, string>()
@@ -219,6 +234,11 @@ export function indexActivities(existing: SqlRow[]) {
     }
     if (ids.has(id)) return false
     ids.add(id)
+    const start = parseTimestampMs(row.start_time)
+    if (start !== null) {
+      if (starts.has(start)) row.is_hidden = 1
+      starts.add(start)
+    }
     return true
   }
   const rebuilt = { activity_power_bests: new Set<string>(), explorer_tiles: new Set<string>() }
@@ -234,6 +254,32 @@ export function indexActivities(existing: SqlRow[]) {
 }
 
 export type ActivityIndex = ReturnType<typeof indexActivities>
+
+/** Match original photos even when another device has re-encoded their stored images. */
+export async function indexFootprintPhotos(db: LocalDatabase) {
+  const existing = await db.query('SELECT id, content_hash, source_hash FROM footprint_photos')
+  const ids = new Set(existing.map((row) => row.id))
+  const hashes = new Set(existing.map((row) => row.content_hash))
+  const sources = new Set<string>()
+  for (const { source_hash } of existing) {
+    if (typeof source_hash === 'string' && source_hash) sources.add(source_hash)
+  }
+  function has(row: SqlRow) {
+    return (
+      ids.has(row.id) ||
+      hashes.has(row.content_hash) ||
+      (typeof row.source_hash === 'string' && sources.has(row.source_hash))
+    )
+  }
+  function add(row: SqlRow) {
+    if (has(row)) return false
+    ids.add(row.id)
+    hashes.add(row.content_hash)
+    if (typeof row.source_hash === 'string' && row.source_hash) sources.add(row.source_hash)
+    return true
+  }
+  return { has, add }
+}
 
 /** Capture both files once for rollback, even when an activity spans multiple shards. */
 export async function preserveStreams(

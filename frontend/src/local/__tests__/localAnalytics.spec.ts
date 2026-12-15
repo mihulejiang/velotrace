@@ -185,6 +185,39 @@ describe('local analytics endpoints', () => {
     )
   })
 
+  it('serves heatmap tracks and drops a partial GPS cache when backfill exceeds quota', async () => {
+    const path = 'streams/legacy.gps.json.gz'
+    const points = [
+      [121, 31],
+      [122, 32],
+    ]
+    await ride('legacy')
+    await db.writeActivityStreams('legacy', {
+      lat_lon: [
+        { time: '2026-06-01T18:00:00Z', lon: 121, lat: 31 },
+        { time: '2026-06-01T18:00:01Z', lon: 122, lat: 32 },
+      ],
+    })
+    await driver.deleteFile(path)
+    const write = driver.writeFile.bind(driver)
+    const cache = vi.spyOn(driver, 'writeFile').mockImplementationOnce(async (file, bytes) => {
+      await write(file, bytes.subarray(0, 2))
+      throw new DOMException('Storage is full', 'QuotaExceededError')
+    })
+    const response = await request('/activities/heatmap')
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ tracks: [{ id: 'legacy', points }] })
+    expect(cache).toHaveBeenCalledExactlyOnceWith(path, expect.any(Uint8Array))
+    expect(await driver.existsFile(path)).toBe(false)
+
+    cache.mockRejectedValueOnce(new Error('Disk full'))
+    const remove = vi.spyOn(driver, 'deleteFile').mockRejectedValueOnce(new Error('Cleanup failed'))
+    expect(await db.readActivityGpsCoordinates('legacy')).toEqual(points)
+    expect(remove).toHaveBeenCalledExactlyOnceWith(path)
+    expect(await db.readActivityGpsCoordinates('legacy')).toEqual(points)
+    expect(await driver.existsFile(path)).toBe(true)
+  })
+
   it('includes only visible overlapping rides even on the day after a midnight crossing', async () => {
     await ride('midnight')
     await ride('hidden', '2026-06-02T01:00:00Z', '2026-06-02T02:00:00Z', { hidden: true })

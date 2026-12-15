@@ -70,12 +70,13 @@ it('migrates an existing v1 database without losing its records and persists bot
 
     const reopened = new LocalDatabase(driver)
     await reopened.init()
-    expect(LOCAL_SCHEMA_VERSION).toBe(4)
+    expect(LOCAL_SCHEMA_VERSION).toBe(5)
     expect(await reopened.query('SELECT version FROM schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
       { version: 3 },
       { version: 4 },
+      { version: 5 },
     ])
     expect(await reopened.queryOne('SELECT steps FROM health_steps')).toEqual({ steps: 5432 })
     expect(await reopened.queryOne('SELECT bristol_type FROM health_poop')).toEqual({
@@ -84,6 +85,29 @@ it('migrates an existing v1 database without losing its records and persists bot
     expect(await reopened.queryOne('SELECT status FROM health_fasting')).toEqual({
       status: 'in_progress',
     })
+  } finally {
+    driver.cleanup()
+  }
+})
+
+it('adds the workout tables to a v4 database and keeps exercise titles unique across reopens', async () => {
+  const driver = new NodeSqliteDriver()
+  try {
+    await openLegacyDatabase(driver, 4)
+    const db = new LocalDatabase(driver)
+    await db.init()
+    const insert =
+      'INSERT INTO activity_exercise_titles (exercise_category, exercise_name, wkt_step_name) VALUES (?, ?, ?)'
+    await db.execute(insert, [1, 2, 'Bench'])
+    await expect(db.execute(insert, [1, 2, 'Other'])).rejects.toThrow(/UNIQUE/)
+    driver.close()
+    const reopened = new LocalDatabase(driver)
+    await reopened.init()
+    expect(await reopened.query('SELECT id, wkt_step_name FROM activity_exercise_titles')).toEqual([
+      { id: 1, wkt_step_name: 'Bench' },
+    ])
+    expect(await reopened.query('SELECT * FROM activity_sets')).toEqual([])
+    expect(await reopened.query('SELECT * FROM activity_workout_steps')).toEqual([])
   } finally {
     driver.cleanup()
   }

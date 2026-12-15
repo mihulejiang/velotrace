@@ -30,13 +30,13 @@ import {
 import type { Activity } from '@/features/activities/types'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import { useHeatmapQuery } from '@/features/heatmap/composables/useHeatmapQuery'
-import { downloadBlob } from '@/lib/download'
 import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
 import { formatZonedDateTime, rideLocalDay } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 
 import FilmMusicPicker from '../components/FilmMusicPicker.vue'
 import VelocutSendDialog from '../components/VelocutSendDialog.vue'
+import { useExportedFilm } from '../composables/useExportedFilm'
 import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import { buildCompareFrames, buildCompareScript, type CompareFrame } from '../utils/compareFilm'
 import { drawCompareHud, type CompareHudContent, type CompareHudState } from '../utils/compareHud'
@@ -425,14 +425,13 @@ const music = useFilmMusic(
 const exporting = ref(false)
 const prepareMusic = useFilmMusicExport(music, exporting)
 const exportProgress = ref(0)
-/** The last exported compare film, kept so it can also be sent to VeloCut. */
-const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
 let exportAbort: AbortController | null = null
 
 // --- VeloCut bridge ---
 const velocutUrl = useVelocutUrl()
 const velocutInstalled = useVelocutInstalled()
 const canUseVelocut = computed(() => Boolean(velocutUrl.value || velocutInstalled.value))
+const { exportedFilm, clearExportedFilm, downloadFilm } = useExportedFilm(canUseVelocut)
 const launchingVelocut = ref(false)
 const velocutSendOpen = ref(false)
 
@@ -455,9 +454,7 @@ async function openVelocutSend(): Promise<void> {
   }
 }
 
-watch([aId, bId, clockMode, durationS, aspect, basemap, () => music.mixed.value], () => {
-  exportedFilm.value = null
-})
+watch([aId, bId, clockMode, durationS, aspect, basemap, () => music.mixed.value], clearExportedFilm)
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
   if (!exporting.value) return
@@ -522,8 +519,7 @@ async function startExport(): Promise<void> {
     const day = (a: Activity | null | undefined) =>
       rideLocalDay(a?.startTime ?? null, a?.timezone ?? null)
     const filename = `velotrace-compare-${day(activityA.value)}-vs-${day(activityB.value)}.mp4`
-    exportedFilm.value = { blob: result.blob, filename }
-    await downloadBlob(result.blob, filename)
+    await downloadFilm(result.blob, filename, exportAbort.signal)
     if (result.incompleteFrames > 0)
       toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
     else toasts.success(t('film.export.done'))

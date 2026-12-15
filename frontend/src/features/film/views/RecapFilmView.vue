@@ -35,7 +35,6 @@ import {
 import { formatHmsDuration } from '@/features/activities/utils/format'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import type { HeatmapFilters } from '@/features/heatmap/types'
-import { downloadBlob } from '@/lib/download'
 import { toLocalDateString } from '@/local/compute/metrics'
 import { useVelocutInstalled, useVelocutUrl, wakeVelocutAndWait } from '@/services/runtime'
 import { parseIsoDate, rideStartMs, todayIsoDate, toIsoDate } from '@/utils/datetime'
@@ -46,6 +45,7 @@ import {
 
 import FilmMusicPicker from '../components/FilmMusicPicker.vue'
 import VelocutSendDialog from '../components/VelocutSendDialog.vue'
+import { useExportedFilm } from '../composables/useExportedFilm'
 import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import type { FilmCamera } from '../utils/filmCamera'
 import { exportFilm, FilmExportError } from '../utils/filmExport'
@@ -576,14 +576,13 @@ const music = useFilmMusic(
 const exporting = ref(false)
 const prepareMusic = useFilmMusicExport(music, exporting)
 const exportProgress = ref(0)
-/** The last exported recap film, kept so it can also be sent to VeloCut. */
-const exportedFilm = shallowRef<{ blob: Blob; filename: string } | null>(null)
 let exportAbort: AbortController | null = null
 
 // --- VeloCut bridge ---
 const velocutUrl = useVelocutUrl()
 const velocutInstalled = useVelocutInstalled()
 const canUseVelocut = computed(() => Boolean(velocutUrl.value || velocutInstalled.value))
+const { exportedFilm, clearExportedFilm, downloadFilm } = useExportedFilm(canUseVelocut)
 const launchingVelocut = ref(false)
 const velocutSendOpen = ref(false)
 
@@ -620,9 +619,7 @@ watch(
     basemap,
     () => music.mixed.value,
   ],
-  () => {
-    exportedFilm.value = null
-  },
+  clearExportedFilm,
 )
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
@@ -689,8 +686,7 @@ async function startExport(): Promise<void> {
     })
     const period = mode.value === 'year' ? String(year.value) : `${fromDate.value}_${toDate.value}`
     const filename = `velotrace-${mode.value === 'trip' ? 'trip' : 'recap'}-${period}-${aspect.value}-${durationS.value}s.mp4`
-    exportedFilm.value = { blob: result.blob, filename }
-    await downloadBlob(result.blob, filename)
+    await downloadFilm(result.blob, filename, exportAbort.signal)
     if (result.incompleteFrames > 0)
       toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
     else toasts.success(t('film.export.done'))

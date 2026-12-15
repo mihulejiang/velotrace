@@ -1,8 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { crc32 } from 'node:zlib'
+import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import ActivityWorkoutSets from '@/features/activities/components/ActivityWorkoutSets.vue'
+import {
+  fetchActivityDetail,
+  fetchActivityExerciseTitles,
+} from '@/features/activities/services/activities'
 import { fetchSleepEntries, fetchSleepEntry } from '@/features/health/services/health'
+import i18n from '@/i18n'
 import { installLocalMobile, uninstallLocalMobile } from '@/local/install'
 import type { Schemas } from '@/types'
 import type { ProfileExportStatus, ProfileImportStatus } from '@/features/profile/types'
@@ -100,7 +107,7 @@ async function profileJsonArchive(engine: LocalApiEngine) {
 }
 
 describe('local profile data transfer', () => {
-  it('restores all 17 tables and referenced files into a fresh SQLite database exactly once', async () => {
+  it('restores all 20 tables and referenced files into a fresh SQLite database exactly once', async () => {
     const source = await createEngine()
     expect((await request(source, '/profile/export/download')).status).toBe(404)
     await request(
@@ -143,6 +150,21 @@ describe('local profile data transfer', () => {
       'INSERT INTO activity_laps (id, activity_id, lap_index, updated_at, sync_seq) VALUES (?, ?, ?, ?, ?)',
       ['lap', id, 8, '2026-03-08', 10],
     )
+    await source.db.execute(
+      'INSERT INTO activity_exercise_titles (exercise_category, exercise_name, wkt_step_name) VALUES (?, ?, ?)',
+      [1, 2, 'Bench'],
+    )
+    await source.db.execute(
+      'INSERT INTO activity_sets (id, activity_id, start_time, duration, repetitions, weight, set_type, category, category_subtype) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ['set', id, start, 30.5, 4, 20, 'active', 1, 2],
+    )
+    await source.db.execute(
+      `INSERT INTO activity_workout_steps (id, activity_id, message_index, duration_type,
+        duration_value, target_type, target_value, intensity, notes, exercise_category, exercise_name,
+        exercise_weight, weight_display_unit, secondary_target_value)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ['step', id, 0, 'time', 30.5, 'power', 100, 'active', 'Slow', 1, 2, 20, 'kg', '80'],
+    )
     expect(
       await attachLocalActivityMediaBytes(
         source.context,
@@ -171,12 +193,27 @@ describe('local profile data transfer', () => {
     expect(text).not.toContain('sync_meta')
     expect(text).not.toContain('sync_peers')
     const destination = await createEngine()
-    expect(await importArchive(destination, bytes)).toEqual({ activities: 1, gears: 1 })
-    expect(await importArchive(destination, bytes)).toEqual({ activities: 0, gears: 0 })
+    expect(await importArchive(destination, bytes)).toEqual({
+      activities: 1,
+      gears: 1,
+      activity_exercise_titles: 1,
+      activity_sets: 1,
+      activity_workout_steps: 1,
+    })
+    expect(await importArchive(destination, bytes)).toEqual({
+      activities: 0,
+      gears: 0,
+      activity_exercise_titles: 0,
+      activity_sets: 0,
+      activity_workout_steps: 0,
+    })
     for (const table of [
       'user_profile',
       'activities',
       'activity_laps',
+      'activity_exercise_titles',
+      'activity_sets',
+      'activity_workout_steps',
       'activity_media',
       'footprint_photos',
       'gears',
@@ -572,7 +609,26 @@ describe('server profile archive sections', () => {
     const zip = archivedProfile('profile_export_archive_v0_21.json')
     const job = await target.importProfileBackup(zip, 'v0.21.zip')
     expect(job).toMatchObject({ status: 'succeeded', error_code: null })
-    expect(job.imported).toEqual({ activities: 3, gears: 2 })
+    expect(job.imported).toEqual({
+      activities: 3,
+      gears: 2,
+      activity_exercise_titles: 2,
+      activity_sets: 6,
+      activity_workout_steps: 6,
+    })
+    expect(target.context.jobs.get(job.id)?.imported?.activity_sets).toBe(6)
+    for (const prefix of ['', '/public']) {
+      const page = await (
+        await request(target, prefix + '/activities/exercise-titles?num_records=1')
+      ).json()
+      expect(page).toMatchObject({
+        total: 2,
+        page: 1,
+        page_size: 1,
+        next: 2,
+        items: [{ id: 1, exercise_category: 1, exercise_name: 2, wkt_step_name: 'Bench' }],
+      })
+    }
     const rides = await target.db.query('SELECT * FROM activities ORDER BY name')
     expect(rides).toHaveLength(3)
     for (const [i, ride] of rides.entries()) {
@@ -592,6 +648,34 @@ describe('server profile archive sections', () => {
       expect(
         await target.db.query('SELECT id FROM activity_laps WHERE activity_id = ?', [ride.id!]),
       ).toHaveLength(2)
+      const path = '/activities/' + ride.id
+      const sets = await (await request(target, path + '/sets')).json()
+      const steps = await (await request(target, path + '/workout-steps')).json()
+      expect(sets).toMatchObject({
+        total: 2,
+        items: [
+          {
+            activity_id: ride.id,
+            start_time: ride.start_time,
+            duration: 30.5,
+            repetitions: 10,
+            weight: 20,
+            set_type: 'active',
+          },
+          { activity_id: ride.id },
+        ],
+      })
+      expect(steps).toMatchObject({
+        total: 2,
+        items: [
+          { activity_id: ride.id, message_index: 0, duration_type: 'time', duration_value: 60 },
+          { activity_id: ride.id, message_index: 1 },
+        ],
+      })
+      expect(await (await request(target, path + '/detail')).json()).toMatchObject({
+        sets,
+        workout_steps: steps,
+      })
       const media = await target.db.query(
         'SELECT file_path FROM activity_media WHERE activity_id = ?',
         [ride.id!],
@@ -634,8 +718,46 @@ describe('server profile archive sections', () => {
       },
     )
     const repeat = await target.importProfileBackup(zip, 'v0.21.zip')
-    expect(repeat.imported).toEqual({ activities: 0, gears: 0 })
+    expect(repeat.imported).toEqual({
+      activities: 0,
+      gears: 0,
+      activity_exercise_titles: 0,
+      activity_sets: 0,
+      activity_workout_steps: 0,
+    })
+    expect(await target.db.query('SELECT id FROM activity_exercise_titles')).toHaveLength(2)
+    expect(await target.db.query('SELECT id FROM activity_sets')).toHaveLength(6)
+    expect(await target.db.query('SELECT id FROM activity_workout_steps')).toHaveLength(6)
     expect(await target.db.query('SELECT * FROM activities ORDER BY name')).toEqual(rides)
+  })
+
+  it('renders the archived workout through the local detail and exercise catalogue services', async ({
+    onTestFinished,
+  }) => {
+    vi.stubEnv('VITE_LOCAL_MOBILE', 'true')
+    onTestFinished(() => {
+      uninstallLocalMobile()
+      vi.unstubAllEnvs()
+    })
+    const target = await installLocalMobile({ driver: new MemoryLocalSqlDriver() })
+    await importArchive(target, archivedProfile('profile_export_archive_v0_21.json'))
+    const ride = await target.db.queryOne<{ id: string }>(
+      'SELECT id FROM activities ORDER BY name LIMIT 1',
+    )
+    const context = { authenticated: true }
+    const detail = await fetchActivityDetail(ride!.id, context)
+    const panel = mount(ActivityWorkoutSets, {
+      props: {
+        workoutSets: detail!.sets!,
+        workoutSteps: detail!.workoutSteps!,
+        exerciseTitles: await fetchActivityExerciseTitles(context),
+      },
+      global: { plugins: [i18n] },
+    })
+    onTestFinished(() => panel.unmount())
+    const tables = panel.findAll('tbody')
+    expect(tables.map((table) => table.findAll('tr').length)).toEqual([2, 2])
+    expect(tables[1]!.text()).toContain('Bench')
   })
 
   it.each(['integer archive', 'users', 'activities_001', 'gear', 'gears', 'health_targets'])(
@@ -674,6 +796,106 @@ describe('server profile archive sections', () => {
       expect(await (await request(target, '/jobs/' + job.id)).json()).toEqual(job)
       for (const write of writes) expect(write).not.toHaveBeenCalled()
       expect(await snapshot()).toEqual(before)
+    },
+  )
+
+  it.each(['server', 'local'])(
+    'merges sharded workout data with a matching activity and distinct title IDs (%s)',
+    async (format) => {
+      const ride = { ...activity, dedup_key: 'same-session' }
+      const title = { id: 7, exercise_category: 1, exercise_name: 2, wkt_step_name: 'Bench' }
+      const set = { id: 's', activity_id: 'a', start_time: start, set_type: 'active', duration: 12 }
+      const step = { id: 'w', activity_id: 'a', message_index: 0, duration_type: 'time' }
+      const target = await createEngine()
+      await importArchive(
+        target,
+        serverArchive({
+          activities: [{ ...ride, id: 'local' }],
+          activity_exercise_titles: [title],
+          activity_sets: [{ ...set, id: 'existing-set', activity_id: 'local' }],
+          activity_workout_steps: [{ ...step, id: 'existing-step', activity_id: 'local' }],
+        }),
+      )
+      let zip = serverArchive({
+        activities: [ride],
+        activity_exercise_titles_000: [{ ...title, id: 2, wkt_step_name: 'Renamed' }],
+        activity_exercise_titles_001: [{ ...title, exercise_name: 3, wkt_step_name: 'Squat' }],
+        activity_sets_000: [set],
+        activity_sets_001: [{ ...set, id: 's2', start_time: null, set_type: 'rest' }],
+        activity_workout_steps_000: [step],
+        activity_workout_steps_001: [{ ...step, id: 'w2', message_index: 1 }],
+      })
+      if (format === 'local') {
+        const source = await createEngine(new MemoryLocalSqlDriver())
+        await importArchive(source, zip)
+        zip = await exportArchive(source)
+      }
+      expect(await importArchive(target, zip)).toEqual({
+        activities: 0,
+        gears: 0,
+        activity_exercise_titles: 1,
+        activity_sets: 1,
+        activity_workout_steps: 1,
+      })
+      expect(await importArchive(target, zip)).toEqual({
+        activities: 0,
+        gears: 0,
+        activity_exercise_titles: 0,
+        activity_sets: 0,
+        activity_workout_steps: 0,
+      })
+      expect(
+        await target.db.query('SELECT * FROM activity_exercise_titles ORDER BY id'),
+      ).toMatchObject([title, { exercise_name: 3, wkt_step_name: 'Squat' }])
+      expect(
+        await target.db.query('SELECT id, activity_id FROM activity_sets ORDER BY id'),
+      ).toEqual([
+        { id: 'existing-set', activity_id: 'local' },
+        { id: 's2', activity_id: 'local' },
+      ])
+      expect(
+        await target.db.query('SELECT id, activity_id FROM activity_workout_steps ORDER BY id'),
+      ).toEqual([
+        { id: 'existing-step', activity_id: 'local' },
+        { id: 'w2', activity_id: 'local' },
+      ])
+    },
+  )
+
+  it.each(['server', 'local'])(
+    'hides only newly inserted duplicate start instants on the device or within the same batch (%s)',
+    async (format) => {
+      const target = await createEngine()
+      await importArchive(target, serverArchive({ activities: [{ ...activity, distance: 100 }] }))
+      let zip = serverArchive({
+        activities_001: [
+          { ...activity, id: 'b', start_time: '2026-03-08T10:00:00+01:00', distance: 101 },
+          { ...activity, id: 'c', start_time: '2026-03-08T09:00:00.001Z', distance: 200 },
+        ],
+        activities_002: [
+          { ...activity, id: 'd', start_time: '2026-03-08T09:00:00.001', distance: 202 },
+        ],
+      })
+      if (format === 'local') {
+        const source = await createEngine()
+        await importArchive(source, zip)
+        await source.db.execute('UPDATE activities SET is_hidden = 0')
+        zip = await exportArchive(source)
+      }
+      expect(await importArchive(target, zip)).toEqual({ activities: 3, gears: 0 })
+      expect(await importArchive(target, zip)).toEqual({ activities: 0, gears: 0 })
+      expect(await target.db.query('SELECT id, is_hidden FROM activities ORDER BY id')).toEqual([
+        { id: 'a', is_hidden: 0 },
+        { id: 'b', is_hidden: 1 },
+        { id: 'c', is_hidden: 0 },
+        { id: 'd', is_hidden: 1 },
+      ])
+      expect(
+        await (await request(target, '/activities/summaries?period=lifetime')).json(),
+      ).toMatchObject({
+        activity_count: 2,
+        total_distance: 300,
+      })
     },
   )
 
@@ -953,6 +1175,9 @@ describe('server profile archive sections', () => {
     'media',
     'footprint_photo_files',
     'activity_streams_001',
+    'activity_sets_001',
+    'activity_workout_steps',
+    'activity_exercise_titles_000',
   ])(
     'reports missing %s entries declared by server counts while preserving readable data',
     async (key) => {
@@ -1153,6 +1378,66 @@ describe('server profile archive sections', () => {
       width: 100,
     })
   })
+
+  it.each(['server', 'local'])(
+    'skips duplicate photo sources across encodings without conflating legacy photos (%s)',
+    async (format) => {
+      const target = await createEngine()
+      const photo = { latitude: 40, longitude: 10 }
+      const photos = [
+        { ...photo, id: 'a', source_hash: 'present' },
+        { ...photo, id: 'b', source_hash: 'new' },
+        { ...photo, id: 'c', source_hash: 'new' },
+        { ...photo, id: 'd', source_hash: null },
+        { ...photo, id: 'e' },
+        { ...photo, id: 'f', source_hash: '' },
+        { ...photo, id: 'g', source_hash: '' },
+      ]
+      const files = Object.fromEntries(
+        photos.map(({ id }, i) => ['footprint_photos/' + id + '.jpg', new Uint8Array([...jpg, i])]),
+      )
+      const existing = serverArchive(
+        {
+          footprint_photos: [{ ...photo, id: 'local', source_hash: 'present' }],
+        },
+        { 'footprint_photos/local.jpg': jpg },
+      )
+      await importArchive(target, existing)
+      await importArchive(target, existing)
+      let zip = serverArchive(
+        {
+          footprint_photos_000: photos.slice(0, 2),
+          footprint_photos_001: photos.slice(2),
+        },
+        files,
+      )
+      if (format === 'local') {
+        const source = await createEngine()
+        await importArchive(
+          source,
+          serverArchive(
+            {
+              footprint_photos: photos.map((row) =>
+                row.id === 'c' ? { ...row, source_hash: 'other' } : row,
+              ),
+            },
+            files,
+          ),
+        )
+        await source.db.execute("UPDATE footprint_photos SET source_hash = 'new' WHERE id = 'c'")
+        zip = await exportArchive(source)
+      }
+      await importArchive(target, zip)
+      await importArchive(target, zip)
+      expect(
+        (await target.db.query('SELECT id FROM footprint_photos ORDER BY id')).map((row) => row.id),
+      ).toEqual(['b', 'd', 'e', 'f', 'g', 'local'])
+      for (const id of ['a', 'c']) {
+        const hash = await sha256Hex(files['footprint_photos/' + id + '.jpg']!)
+        expect(await target.db.driver.existsFile('media/' + hash + '.jpg')).toBe(false)
+      }
+    },
+  )
 
   it.each(['missing image', 'corrupt image', 'unreadable section', 'invalid row', 'corrupt track'])(
     'reports a partial restore with %s while retaining other valid sections',
@@ -1502,7 +1787,7 @@ describe('profile restore boundaries', () => {
 })
 
 describe('restoring health history', () => {
-  it('preserves body composition in server and v4 backups and accepts v2 and v3 weight rows', async () => {
+  it('preserves body composition in server and v4-v5 backups and accepts v2 and v3 weight rows', async () => {
     const source = await createEngine()
     const weight = { id: 'weight', date: '2026-03-08', weight_kg: 68 }
     const composition = { physique_rating: 0, visceral_fat: 10.5, metabolic_age: 120 }
@@ -1511,7 +1796,7 @@ describe('restoring health history', () => {
     const snapshot = JSON.parse(
       new TextDecoder().decode((await openZipArchive(bytes).readEntry(manifest))!),
     )
-    expect(snapshot.schemaVersion).toBe(4)
+    expect(snapshot.schemaVersion).toBe(5)
     expect(snapshot.tables.health_weight[0]).toMatchObject({ ...weight, ...composition })
     const target = await createEngine()
     await importArchive(target, bytes)
@@ -1519,6 +1804,13 @@ describe('restoring health history', () => {
       ...weight,
       ...composition,
     })
+    delete snapshot.tables.activity_exercise_titles
+    delete snapshot.tables.activity_sets
+    delete snapshot.tables.activity_workout_steps
+    const v4 = await createEngine()
+    const dataV4 = encoder.encode(JSON.stringify({ ...snapshot, schemaVersion: 4 }))
+    await importArchive(v4, createStoredZip(new Map([[manifest, dataV4]])))
+    expect(await v4.db.queryOne('SELECT * FROM health_weight')).toMatchObject(composition)
     for (const key of Object.keys(composition)) delete snapshot.tables.health_weight[0][key]
     for (const schemaVersion of [2, 3]) {
       const legacy = await createEngine()
@@ -2235,6 +2527,16 @@ describe('archive validation and stream recovery', () => {
       'INSERT INTO activity_laps (id, activity_id, lap_index, updated_at) VALUES (?, ?, ?, ?)',
       ['lap', id, 0, start],
     )
+    await importArchive(
+      source,
+      serverArchive({
+        activity_exercise_titles: [
+          { exercise_category: 1, exercise_name: 2, wkt_step_name: 'Bench' },
+        ],
+        activity_sets: [{ activity_id: id, set_type: 'active', duration: 30 }],
+        activity_workout_steps: [{ activity_id: id, message_index: 0, duration_type: 'time' }],
+      }),
+    )
     await post(source, '/gears', { gear_type: 'bike', nickname: 'test' })
     await post(source, '/health/weight', { weight_kg: 72 })
     const zip = openZipArchive(await exportArchive(source))
@@ -2247,6 +2549,9 @@ describe('archive validation and stream recovery', () => {
       gears: ['gear_type', 'nickname'],
       health_weight: ['weight_kg'],
       activity_laps: ['activity_id', 'lap_index'],
+      activity_exercise_titles: ['id', 'exercise_category', 'exercise_name', 'wkt_step_name'],
+      activity_sets: ['activity_id', 'duration', 'set_type'],
+      activity_workout_steps: ['activity_id', 'message_index', 'duration_type'],
       health_targets: ['version'],
     })) {
       for (const field of fields) {
@@ -2267,6 +2572,8 @@ describe('archive validation and stream recovery', () => {
       {
         activities: [{ ...activity, name: null }],
         activity_laps: [{ activity_id: 'a', id: 'lap', lap_index: 0 }],
+        activity_sets: [{ activity_id: 'a', set_type: 'active', duration: 30 }],
+        activity_workout_steps: [{ activity_id: 'a', message_index: 0, duration_type: 'time' }],
         activity_media: [{ activity_id: 'a', id: 'image', media_path: 'a_1.jpg' }],
         activity_streams: [
           { activity_id: 'a', stream_type: 1, stream_waypoints: [{ time: 0, hr: 120 }] },
@@ -2279,7 +2586,13 @@ describe('archive validation and stream recovery', () => {
       error_code: 'files_incomplete',
       imported: { activities: 0, gears: 0 },
     })
-    for (const table of ['activities', 'activity_laps', 'activity_media'])
+    for (const table of [
+      'activities',
+      'activity_laps',
+      'activity_media',
+      'activity_sets',
+      'activity_workout_steps',
+    ])
       expect(await target.db.query('SELECT * FROM ' + table)).toEqual([])
     expect(await target.db.driver.existsFile('streams/a.json.gz')).toBe(false)
     expect(await target.db.query('SELECT steps FROM health_steps')).toEqual([{ steps: 20 }])

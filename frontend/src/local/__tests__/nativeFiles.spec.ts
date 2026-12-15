@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { base64ToUint8, uint8ToBase64 } from '@/local/db/crypto'
+import { LocalDatabase } from '@/local/db/database'
 import {
   CapacitorLocalSqlDriver,
   getNativeLocalStoragePlugin,
@@ -13,6 +14,28 @@ const chunkSize = 512 * 1024
 function nativeDriver(methods: Partial<NativeLocalStoragePlugin>) {
   vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: methods } })
   return new CapacitorLocalSqlDriver(getNativeLocalStoragePlugin()!)
+}
+
+function failSecondChunk(files = new Map<string, Buffer>()) {
+  let writes = 0
+  return nativeDriver({
+    async existsFile({ path }) {
+      return { exists: files.has(path) }
+    },
+    async readFile({ path }) {
+      return { exists: files.has(path), dataBase64: files.get(path)?.toString('base64') ?? null }
+    },
+    async writeFileChunk({ path, dataBase64, append }) {
+      if (++writes === 2) throw new Error('Disk full')
+      const bytes = Buffer.from(dataBase64, 'base64')
+      const file = append ? Buffer.concat([files.get(path)!, bytes]) : bytes
+      files.set(path, file)
+      return { size: file.length }
+    },
+    async deleteFile({ path }) {
+      return { deleted: files.delete(path) }
+    },
+  })
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -36,10 +59,46 @@ describe('Capacitor sandbox files', () => {
         return { size: written }
       },
     )
-    const driver = nativeDriver({ writeFileChunk })
+    const driver = nativeDriver({ writeFileChunk, existsFile: async () => ({ exists: false }) })
     await expect(driver.writeFile('/raw\\file.fit', data)).resolves.toEqual({ size: data.length })
     expect(writeFileChunk).toHaveBeenCalledTimes(3)
     await expect(driver.writeFile('raw/../bad', data)).rejects.toThrow('Invalid sandbox path')
+  })
+
+  it('rewrites the full 1 MiB media file on retry after the second chunk fails', async () => {
+    const db = new LocalDatabase(failSecondChunk())
+    const photo = new Uint8Array(1024 * 1024).fill(23)
+    photo.fill(42, chunkSize)
+    await expect(db.writeMediaFile(photo, 'jpg')).rejects.toThrow('Disk full')
+    const retry = await db.writeMediaFile(photo, 'jpg')
+    const saved = await db.readMediaFile(retry.path)
+    expect(saved?.length).toBe(photo.length)
+    expect(Buffer.compare(saved!, photo)).toBe(0)
+    expect(retry.created).toBe(true)
+  })
+
+  it('restores all original bytes after a failed chunked overwrite', async () => {
+    const path = 'streams/ride.json.gz'
+    const original = Buffer.alloc(chunkSize + 9, 37)
+    const driver = failSecondChunk(new Map([[path, original]]))
+    await expect(driver.writeFile(path, new Uint8Array(chunkSize + 1))).rejects.toThrow('Disk full')
+    expect(Buffer.compare((await driver.readFile(path))!, original)).toBe(0)
+  })
+
+  it('preserves the write error if removing a partial first chunk fails', async () => {
+    const error = new Error('Write failed')
+    const deleteFile = vi
+      .fn<NativeLocalStoragePlugin['deleteFile']>()
+      .mockRejectedValue(new Error('Delete failed'))
+    const driver = nativeDriver({
+      existsFile: async () => ({ exists: false }),
+      writeFileChunk: async () => {
+        throw error
+      },
+      deleteFile,
+    })
+    await expect(driver.writeFile('raw/file.fit', new Uint8Array([1]))).rejects.toBe(error)
+    expect(deleteFile).toHaveBeenCalledExactlyOnceWith({ path: 'raw/file.fit' })
   })
 
   it('reads short chunks by byte offset and stops at total size even without eof', async () => {
@@ -72,7 +131,11 @@ describe('Capacitor sandbox files', () => {
       .mockResolvedValueOnce({ exists: true, totalSize: 10, dataBase64: '', eof: false })
       .mockResolvedValueOnce({ exists: true, totalSize: 10, dataBase64: 'AQ==', eof: false })
       .mockResolvedValueOnce({ exists: false, totalSize: 0, dataBase64: null, eof: true })
-    const driver = nativeDriver({ writeFileChunk, readFileChunk })
+    const driver = nativeDriver({
+      writeFileChunk,
+      readFileChunk,
+      existsFile: async () => ({ exists: false }),
+    })
     await expect(driver.writeFile('zero', new Uint8Array())).resolves.toEqual({ size: 0 })
     expect(writeFileChunk).toHaveBeenCalledExactlyOnceWith({
       path: 'zero',

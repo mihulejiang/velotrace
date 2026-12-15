@@ -18,6 +18,7 @@ import { activityUuid, makeActivity } from './fixtures/activity'
 
 const ride = ref(makeActivity({ startTime: '2026-11-30T19:00:00Z', timezone: 'UTC+05:30' }))
 const clipName = 'VID_20261201_003005.mp4'
+const velocutInstalled = ref(false)
 
 vi.mock('@/features/auth/stores/auth', () => ({ useAuthStore: () => ({ isAuthenticated: false }) }))
 vi.mock('@/features/auth/composables/useCurrentUser', () => ({
@@ -61,7 +62,7 @@ vi.mock('@/features/config/composables/useAppConfig', () => ({
   useAppConfig: () => ({ config: ref({ branding: { appName: 'VeloTrace' }, map: {} }) }),
 }))
 vi.mock('@/services/runtime', () => ({
-  useVelocutInstalled: () => ref(false),
+  useVelocutInstalled: () => velocutInstalled,
   useVelocutUrl: () => ref(null),
 }))
 vi.mock('@/features/film/utils/filmRenderer', () => ({
@@ -110,6 +111,7 @@ afterEach(() => {
   const { toasts, dismiss } = useToasts()
   toasts.value.forEach(({ id }) => dismiss(id))
   ride.value.privacy.hideStartTime = false
+  velocutInstalled.value = false
   vi.unstubAllGlobals()
   vi.useRealTimers()
   if (previousFonts) Object.defineProperty(document, 'fonts', previousFonts)
@@ -286,6 +288,79 @@ describe.each(['activity-film', 'compare', 'recap'])('%s soundtrack', (name) => 
     await flushPromises()
     expect(output).toHaveBeenCalledTimes(2)
     expect(output.mock.calls[1]![0].audio).toBeNull()
+  })
+})
+
+describe.each(['activity-film', 'compare', 'recap'])('%s native exports', (name) => {
+  async function mountExport() {
+    const files = ['exports/film-1.mp4', 'exports/film-2.mp4', 'exports/film-3.mp4']
+    const output = vi.spyOn(filmExport, 'exportFilm')
+    for (const path of files) {
+      output.mockResolvedValueOnce({
+        blob: download.createNativeFileBlob(path, 'video/mp4'),
+        incompleteFrames: 0,
+      })
+    }
+    const shareFile = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    const deleteFile = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: { shareFile, deleteFile } } })
+    const { view } = await mountStudio(name)
+    const button = (label: string) => view.findAll('button').find((b) => b.text() === label)!
+    async function start() {
+      await button(i18n.global.t('film.export.start')).trigger('click')
+      await flushPromises()
+    }
+    return { view, files, button, start, shareFile, deleteFile }
+  }
+
+  it('keeps the current VeloCut handle until replacement, editing or unmount', async () => {
+    velocutInstalled.value = true
+    const { view, files, button, start, deleteFile } = await mountExport()
+    const send = i18n.global.t('film.velocut.send')
+    await start()
+    expect(button(send)).toBeDefined()
+    expect(deleteFile).not.toHaveBeenCalled()
+    await start()
+    expect(deleteFile).toHaveBeenCalledExactlyOnceWith({ path: files[0] })
+    expect(button(send)).toBeDefined()
+    await button(i18n.global.t('film.seconds', { n: 60 })).trigger('click')
+    expect(deleteFile).toHaveBeenNthCalledWith(2, { path: files[1] })
+    expect(button(send)).toBeUndefined()
+    await start()
+    view.unmount()
+    expect(deleteFile).toHaveBeenNthCalledWith(3, { path: files[2] })
+    expect(deleteFile).toHaveBeenCalledTimes(3)
+  })
+
+  it('releases unretained exports after successful and failed sharing', async () => {
+    const { view, files, start, shareFile, deleteFile } = await mountExport()
+    await start()
+    expect(shareFile).toHaveBeenCalledBefore(deleteFile)
+    expect(deleteFile).toHaveBeenCalledExactlyOnceWith({ path: files[0] })
+    shareFile.mockRejectedValueOnce(new Error('sharing failed'))
+    await start()
+    expect(deleteFile).toHaveBeenNthCalledWith(2, { path: files[1] })
+    view.unmount()
+    expect(deleteFile).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops the handle when VeloCut becomes unavailable or sharing outlives the view', async () => {
+    velocutInstalled.value = true
+    const { view, files, start, shareFile, deleteFile } = await mountExport()
+    await start()
+    velocutInstalled.value = false
+    await flushPromises()
+    expect(deleteFile).toHaveBeenCalledExactlyOnceWith({ path: files[0] })
+
+    velocutInstalled.value = true
+    let finish!: () => void
+    shareFile.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    await start()
+    view.unmount()
+    expect(deleteFile).toHaveBeenCalledTimes(1)
+    finish()
+    await flushPromises()
+    expect(deleteFile).toHaveBeenNthCalledWith(2, { path: files[1] })
   })
 })
 

@@ -1,3 +1,4 @@
+import { parseTimestampMs } from '../compute/metrics'
 import { LOCAL_HEALTH_TARGETS_ID, LOCAL_USER_ID, type LocalDatabase } from '../db/database'
 import type { SqlRow, SqlStatement, SqlValue } from '../db/driver'
 import {
@@ -30,8 +31,10 @@ import {
   tables,
   type Table,
   indexActivities,
+  indexFootprintPhotos,
   jsonObject,
   weightComposition,
+  workoutTables,
 } from './profileRecords'
 import { readServerRecords, serverSection } from './serverProfile'
 import { validSleepStages } from './sleep'
@@ -53,18 +56,20 @@ function readSnapshot(bytes: Uint8Array): Records {
   const payload = parseJson(new TextDecoder().decode(bytes))
   if (
     !isObject(payload) ||
-    (payload.schemaVersion !== 2 &&
-      payload.schemaVersion !== 3 &&
-      payload.schemaVersion !== LOCAL_SCHEMA_VERSION) ||
+    typeof payload.schemaVersion !== 'number' ||
+    !Number.isInteger(payload.schemaVersion) ||
+    payload.schemaVersion < 2 ||
+    payload.schemaVersion > LOCAL_SCHEMA_VERSION ||
     !isObject(payload.tables)
   ) {
     invalidBackup('Invalid local backup format or version')
   }
   const records: Records = {}
   for (const table of tables) {
+    if (payload.schemaVersion < 5 && workoutTables.some((key) => key === table)) continue
     const rows = payload.tables[table]
     const fields =
-      table === 'health_weight' && payload.schemaVersion !== LOCAL_SCHEMA_VERSION
+      table === 'health_weight' && payload.schemaVersion < 4
         ? columns[table].filter(
             (key) => !['physique_rating', 'visceral_fat', 'metabolic_age'].includes(key),
           )
@@ -73,6 +78,7 @@ function readSnapshot(bytes: Uint8Array): Records {
     records[table] = rows.map((row: unknown) => {
       if (!isObject(row)) invalidBackup('Invalid backup record')
       if (payload.schemaVersion === 2 && table === 'health_sleep') row.sleep_extra_json = null
+      if (table === 'footprint_photos') row.source_hash ??= null
       if (table === 'health_weight' && !weightComposition(row))
         invalidBackup('Invalid weight metrics')
       if (Object.keys(row).length !== fields.length) invalidBackup('Invalid backup record')
@@ -81,7 +87,11 @@ function readSnapshot(bytes: Uint8Array): Records {
         const value = sqlValue(row[field])
         if (value === null && requiredColumn(table, field))
           throw new BulkImportError(400, 'invalid-input', `Missing ${table}.${field} in backup`)
-        if (field === 'id') stringField(value)
+        if (field === 'id') {
+          if (table === 'activity_exercise_titles') {
+            if (!Number.isSafeInteger(value)) invalidBackup('Invalid exercise title ID')
+          } else stringField(value)
+        }
         if (field === 'user_id' && value !== LOCAL_USER_ID) invalidBackup('Unexpected record owner')
         if (field.endsWith('_json') && value !== null) {
           const data = parseJson(stringField(value))
@@ -106,11 +116,13 @@ function readSnapshot(bytes: Uint8Array): Records {
   const ids = new Set(records.activities!.map((row) => row.id))
   for (const table of [
     'activity_laps',
+    'activity_sets',
+    'activity_workout_steps',
     'activity_media',
     'activity_power_bests',
     'explorer_tiles',
   ] as const) {
-    if (records[table]!.some((row) => !ids.has(row.activity_id))) invalidBackup('Unknown activity')
+    if (records[table]?.some((row) => !ids.has(row.activity_id))) invalidBackup('Unknown activity')
   }
   return records
 }
@@ -291,7 +303,6 @@ function mergeFasts(existing: SqlRow[], incoming: SqlRow[]) {
 const uniqueKeys = {
   activity_laps: [['id'], ['activity_id', 'lap_index']],
   activity_media: [['id'], ['activity_id', 'content_hash']],
-  footprint_photos: [['id'], ['content_hash']],
   activity_power_bests: [['activity_id', 'duration_seconds']],
   explorer_tiles: [['activity_id', 'tile_x', 'tile_y']],
 }
@@ -301,6 +312,38 @@ async function deduplicateChildren(
   records: Records,
   rebuilt: ActivityIndex['rebuilt'],
 ) {
+  if (records.activity_exercise_titles?.length) {
+    const existing = await db.query(
+      'SELECT id, exercise_category, exercise_name FROM activity_exercise_titles',
+    )
+    const key = (row: SqlRow) => JSON.stringify([row.exercise_category, row.exercise_name])
+    const seen = new Set(existing.map(key))
+    const ids = new Set(existing.map((row) => row.id))
+    let lastId = 0
+    for (const row of [...existing, ...records.activity_exercise_titles]) {
+      lastId = Math.max(lastId, Number(row.id ?? 0))
+    }
+    records.activity_exercise_titles = records.activity_exercise_titles.filter((row) => {
+      const pair = key(row)
+      if (seen.has(pair)) return false
+      seen.add(pair)
+      // Different catalogues can assign the same integer ID to unrelated exercises.
+      if (row.id == null || ids.has(row.id)) row.id = ++lastId
+      ids.add(row.id)
+      return true
+    })
+  }
+  for (const table of ['activity_sets', 'activity_workout_steps'] as const) {
+    if (!records[table]?.length) continue
+    const existing = await db.query(`SELECT * FROM ${table}`)
+    const fields = columns[table].filter((key) => key !== 'id')
+    // Match each occurrence once so a routine can contain identical consecutive sets.
+    records[table] = unmatchedEvents(existing, records[table], (row) =>
+      JSON.stringify(
+        fields.map((field) => (field === 'start_time' ? parseTimestampMs(row[field]) : row[field])),
+      ),
+    )
+  }
   for (const table of ['gear_components', 'goals'] as const) {
     if (!records[table]?.length) continue
     const fields = columns[table].filter((key) => key !== 'created_at' && !bookkeeping.has(key))
@@ -372,6 +415,7 @@ async function mergeRecords(db: LocalDatabase, records: Records, index: Activity
         row.gear_id = gears.aliases.get(row.gear_id) ?? row.gear_id
     }
   }
+  const workoutSections = workoutTables.filter((table) => records[table]?.length)
   await deduplicateChildren(db, records, index.rebuilt)
   if (records.health_poop?.length) {
     const existing = await db.query(
@@ -486,7 +530,11 @@ async function mergeRecords(db: LocalDatabase, records: Records, index: Activity
     }
   }
   if (statements.length) await db.executeBatch(statements)
-  return { activities: records.activities?.length ?? 0, gears: gears.added.length }
+  return {
+    activities: records.activities?.length ?? 0,
+    gears: gears.added.length,
+    ...Object.fromEntries(workoutSections.map((table) => [table, records[table]!.length])),
+  }
 }
 
 async function restoreLocalFiles(
@@ -507,6 +555,10 @@ async function restoreLocalFiles(
     const bytes = await read(path)
     originalFiles.set(path, null)
     await db.driver.writeFile(path, bytes)
+  }
+  if (records.footprint_photos?.length) {
+    const photos = await indexFootprintPhotos(db)
+    records.footprint_photos = records.footprint_photos.filter(photos.add)
   }
   for (const path of mediaFiles(records)) await restore(path)
   const bests = new Map<string, SqlRow[]>()

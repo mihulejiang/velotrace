@@ -134,7 +134,8 @@ describe('RecapFilmView from statistics', () => {
           finishShare = () => resolve({ shared: true })
         }),
     )
-    vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: { shareFile } } })
+    const deleteFile = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: { shareFile, deleteFile } } })
     const { wrapper } = await mountView(period)
     const button = wrapper
       .findAll('button')
@@ -147,8 +148,10 @@ describe('RecapFilmView from statistics', () => {
       filename: 'velotrace-recap-2025-01-01_2025-01-07-landscape-30s.mp4',
     })
     expect(button.element.disabled).toBe(true)
+    expect(deleteFile).not.toHaveBeenCalled()
     finishShare()
     await flushPromises()
+    expect(deleteFile).toHaveBeenCalledExactlyOnceWith({ path: 'exports/film.mp4' })
     expect(button.element.disabled).toBe(false)
   })
 

@@ -7,7 +7,7 @@
  * so M3 bidirectional LAN sync needs no destructive schema migration.
  */
 
-export const LOCAL_SCHEMA_VERSION = 4
+export const LOCAL_SCHEMA_VERSION = 5
 
 export interface SqlMigration {
   version: number
@@ -400,6 +400,47 @@ const migrations = (fresh: boolean): readonly SqlMigration[] => [
     statements: fresh
       ? []
       : weightCompositionColumns.map((column) => `ALTER TABLE health_weight ADD COLUMN ${column}`),
+  },
+  {
+    version: 5,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS activity_exercise_titles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exercise_category INTEGER NOT NULL,
+        exercise_name INTEGER NOT NULL,
+        wkt_step_name TEXT NOT NULL,
+        UNIQUE(exercise_category, exercise_name)
+      )`,
+      `CREATE TABLE IF NOT EXISTS activity_sets (
+        id TEXT PRIMARY KEY,
+        activity_id TEXT NOT NULL,
+        start_time TEXT,
+        duration REAL NOT NULL,
+        repetitions INTEGER,
+        weight REAL,
+        set_type TEXT NOT NULL,
+        category INTEGER,
+        category_subtype INTEGER
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_activity_sets_activity ON activity_sets (activity_id, start_time, id)`,
+      `CREATE TABLE IF NOT EXISTS activity_workout_steps (
+        id TEXT PRIMARY KEY,
+        activity_id TEXT NOT NULL,
+        message_index INTEGER NOT NULL,
+        duration_type TEXT NOT NULL,
+        duration_value REAL,
+        target_type TEXT,
+        target_value INTEGER,
+        intensity TEXT,
+        notes TEXT,
+        exercise_category INTEGER,
+        exercise_name INTEGER,
+        exercise_weight REAL,
+        weight_display_unit TEXT,
+        secondary_target_value TEXT
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_activity_workout_steps_activity ON activity_workout_steps (activity_id, message_index, id)`,
+    ],
   },
 ]
 
