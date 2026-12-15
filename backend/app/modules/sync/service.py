@@ -27,6 +27,7 @@ import core.logger as core_logger
 import core.sync as core_sync
 import core.types as core_types
 import modules.activities.activity.integration_service as activity_integration
+import modules.auth.authentication.integration_service as authentication_integration
 import modules.gears.gear.integration_service as gear_integration
 import modules.gears.gear_components.integration_service as gear_components_integration
 import modules.health.health_fasting.integration_service as health_fasting_integration
@@ -287,6 +288,7 @@ def sync(
     cursor: str | None,
     types: Collection[sync_schema.SyncType] | None,
     num_records: int,
+    require_scopes: Callable[..., None] = authentication_integration.require_scopes,
     now: datetime | None = None,
 ) -> sync_schema.SyncPage:
     """Read a slice of what changed in the user's records since a cursor.
@@ -298,6 +300,7 @@ def sync(
         cursor: The cursor of the previous page or sync, or None to start from the beginning.
         types: The record types to sync. Omit to continue the cursor's types or start with all readable types.
         num_records: The most changes to return.
+        require_scopes: Check the caller's grants against the scopes of the selected types.
         now: The instant to use, defaulting to the database clock.
 
     Returns:
@@ -314,13 +317,8 @@ def sync(
 
     requested = previous.types if types is None and previous is not None else types
     if requested is not None:
-        missing = sorted({source.scope for source in _TYPES if source.sync_type in requested} - set(scopes))
-        if missing:
-            logger.warning(
-                "Refused a sync of types the caller's scopes cannot read",
-                extra=core_logger.context(user_id=user_id, missing=missing),
-            )
-            raise core_exceptions.PermissionDeniedError(f"Syncing these types needs {', '.join(missing)}")
+        required_scopes = sorted({source.scope for source in _TYPES if source.sync_type in requested})
+        require_scopes(scopes, *required_scopes)
     effective_types = frozenset(
         source.sync_type
         for source in _TYPES

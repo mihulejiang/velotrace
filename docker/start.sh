@@ -234,9 +234,9 @@ if [ -n "$VELOTRACE_HOST" ]; then
 
         # Reject anything that is not a clean http(s) origin so a malformed
         # VELOTRACE_HOST cannot inject extra CSP directives or break the meta tag.
-        case "$API_ORIGIN" in
-            *[!A-Za-z0-9.:/_-]*) WS_ORIGIN="" ;;
-        esac
+        if ! valid_connect_source "$API_ORIGIN"; then
+            WS_ORIGIN=""
+        fi
 
         if [ -n "$WS_ORIGIN" ]; then
             # Preserve the external origins from the build-time default

@@ -1,14 +1,18 @@
 """Principal and sign-in lockout operations exposed to the authentication peers."""
 
 import uuid
+from collections.abc import Iterable
 
+import jasil.audit as jasil_audit
 from fastapi import Request
 from sqlalchemy.orm import Session
 
 import core.dependencies as core_dependencies
+import core.exceptions as core_exceptions
 import core.logger as core_logger
 import core.network as core_network
 import modules.auth.access_tokens.integration_service as access_tokens_integration
+import modules.auth.authentication.audit_actions as authentication_audit_actions
 import modules.auth.authentication.failed_login_store as failed_login_store
 import modules.auth.authentication.pending_password_change_store as pending_password_change_store
 import modules.auth.authentication.principal_service as principal_service
@@ -30,6 +34,32 @@ def resolve_from_access_token(access_token: str, db: Session) -> auth_contracts.
 def resolve_from_api_key(raw_key: str, request: Request, db: Session) -> auth_contracts.Principal:
     """Resolve and validate an API key against the current database state."""
     return principal_service.resolve_from_api_key(raw_key, request.url.path, core_network.get_ip_address(request), db)
+
+
+def require_scopes(granted: Iterable[str], *scopes: str) -> None:
+    """Refuse and audit a caller that lacks any of the required scopes.
+
+    Args:
+        granted: Scopes the caller holds.
+        *scopes: Scopes the operation requires, in challenge order.
+
+    Raises:
+        PermissionDeniedError: When a required scope is missing.
+    """
+    missing = sorted(set(scopes).difference(granted))
+    if not missing:
+        return
+
+    logger.warning("Request refused: missing scopes <scopes>", extra=core_logger.context(scopes=missing))
+    jasil_audit.record_detached(
+        authentication_audit_actions.SCOPE_DENIED,
+        outcome=jasil_audit.Outcome.DENIED,
+        details=authentication_audit_actions.ScopeDeniedDetails(missing_scopes=missing),
+    )
+    error = core_exceptions.PermissionDeniedError(f"Missing permissions: {', '.join(missing)}")
+    error.headers = {"WWW-Authenticate": f'Bearer error="insufficient_scope", scope="{" ".join(scopes)}"'}
+    error.extensions = {"missing_scopes": missing}
+    raise error
 
 
 def clear_account_login_lockout(user_id: uuid.UUID) -> None:

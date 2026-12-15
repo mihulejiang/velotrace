@@ -151,9 +151,8 @@ def _start_with_frontend(tmp_path: Path, **env: str) -> tuple[str, str]:
         '<meta http-equiv="Content-Security-Policy" '
         'content="default-src &#39;self&#39;; connect-src &#39;self&#39; https:">'
     )
-    status, out, err = _run_start_script(
-        tmp_path, VELOTRACE_HOST="https://velotrace.example.com", FRONTEND_DIR=str(frontend), **env
-    )
+    env.setdefault("VELOTRACE_HOST", "https://velotrace.example.com")
+    status, out, err = _run_start_script(tmp_path, FRONTEND_DIR=str(frontend), **env)
     assert status == 0
     return out, err
 
@@ -192,6 +191,18 @@ def test_start_appends_connect_sources_to_the_meta_csp(tmp_path: Path, sources: 
     meta = out.split('<meta http-equiv="Content-Security-Policy"', 1)[1]
     assert "connect-src 'self' https://velotrace.example.com wss://velotrace.example.com " in meta
     assert f' {expected}">' in meta
+
+
+def test_start_rewrites_the_meta_csp_for_an_ipv6_host(tmp_path: Path) -> None:
+    out, _ = _start_with_frontend(
+        tmp_path,
+        VELOTRACE_HOST="https://[2001:db8::1]:8443",
+        CSP_ADDITIONAL_CONNECT_SRC="https://auth.example.com",
+    )
+
+    meta = out.split('<meta http-equiv="Content-Security-Policy"', 1)[1]
+    assert "connect-src 'self' https://[2001:db8::1]:8443 wss://[2001:db8::1]:8443 " in meta
+    assert ' https://auth.example.com">' in meta
 
 
 def test_start_warns_and_skips_invalid_connect_sources_without_dropping_neighbours(tmp_path: Path) -> None:

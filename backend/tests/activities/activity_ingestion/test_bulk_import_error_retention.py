@@ -1,5 +1,6 @@
 """Retention and erasure of the failed bulk-import files kept in the ``bulk_import_errors`` storage area."""
 
+import hashlib
 import time
 import uuid
 import zipfile
@@ -34,7 +35,7 @@ def factory(monkeypatch):
     session_factory.kw["bind"].dispose()
 
 
-def _stage_upload(tmp_path, factory, storage, files):
+def _stage_upload(tmp_path, factory, storage, files, *, filename="export.zip"):
     job_id = uuid.uuid4()
     staged_key = bulk._archive_key(job_id)
     storage.save(
@@ -48,7 +49,7 @@ def _stage_upload(tmp_path, factory, storage, files):
             MOCK_USER_ID,
             activity_ingestion_constants.IngestionJobKind.BULK_IMPORT,
             db,
-            filename="export.zip",
+            filename=filename,
             staged_key=staged_key,
             import_source="generic",
             files_total=len(files),
@@ -57,6 +58,47 @@ def _stage_upload(tmp_path, factory, storage, files):
 
 
 class TestFailedMemberRetention:
+    @pytest.mark.parametrize("filename", [None, "import.zip"], ids=["server-directory", "upload"])
+    def test_deep_unicode_members_keep_distinct_bounded_keys_across_batches(
+        self, filename, tmp_path, factory, _publish_local_platform, monkeypatch
+    ):
+        storage = _publish_local_platform.storage
+        files = {f"{(char * 80 + '/') * 4}bad.fit": char.encode() for char in ("山", "海")}
+        job_id = _stage_upload(tmp_path, factory, storage, files, filename=filename)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", 1)
+        with (
+            patch.object(
+                bulk.activity_ingestion_pipeline_service,
+                "validate_prepare_and_store_file",
+                side_effect=core_exceptions.InvalidInputError("bad file"),
+            ),
+            patch.object(storage, "stat", wraps=storage.stat) as stat,
+        ):
+            assert bulk.run_bulk_import_job(job_id, storage) is True
+            assert bulk.run_bulk_import_job(job_id, storage) is False
+
+        assert _job(factory, job_id).files_failed == 2
+        stat.assert_not_called()
+        for name, data in files.items():
+            assert len((prefix + name).encode("utf-8")) > 1024
+            digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
+            key = f"{prefix}_long/{digest}-bad.fit"
+            assert len(key.encode("utf-8")) <= 512
+            assert storage.get(_AREA, key) == data
+
+    def test_failed_member_key_uses_utf8_byte_limits_and_keeps_complete_characters(self):
+        prefix = f"{MOCK_USER_ID}/{uuid.uuid4()}/"
+        name = "山/" * 108 + "ab.fit"
+        assert len((prefix + name).encode("utf-8")) == 512
+        assert bulk._failed_member_key(prefix, name) == prefix + name
+        assert bulk._failed_member_key(prefix, "x" + name).startswith(prefix + "_long/")
+
+        long_name = "山/" * 108 + "a" + "路" * 50 + "." + "骑" * 20
+        key = bulk._failed_member_key(prefix, long_name)
+        assert key.endswith("-a" + "路" * 39 + "." + "骑" * 10)
+
     @pytest.mark.parametrize("batch_size", [2, 20])
     def test_retention_is_capped_per_job_across_batches_and_import_continues(
         self, batch_size, tmp_path, factory, _publish_local_platform, monkeypatch, caplog
@@ -161,18 +203,20 @@ class TestFailedMemberRetention:
 
         assert storage.list_keys(_AREA, prefix) == [prefix + "a.fit", prefix + "b.fit"]
         assert listing.call_args_list == [call(_AREA, prefix)] * 2
-        stat.assert_called_once_with(_AREA, prefix + "a.fit")
+        stat.assert_not_called()
         assert _job(factory, job_id).files_failed == 3
 
-    def test_full_file_cap_needs_one_listing_and_no_stats_per_batch(
-        self, tmp_path, factory, _publish_local_platform, monkeypatch
+    @pytest.mark.parametrize(("retained", "member_size"), [(100, 1), (80, _CAP // 80)], ids=["file-cap", "byte-cap"])
+    def test_full_cap_needs_one_listing_and_no_stats_per_batch(
+        self, retained, member_size, tmp_path, factory, _publish_local_platform, monkeypatch
     ):
         storage = _publish_local_platform.storage
-        files = {f"{i:03}.fit": b"x" for i in range(104)}
+        data = b"x" * member_size
+        files = {f"{i:03}.fit": data if i < retained else b"x" for i in range(retained + 4)}
         job_id = _stage_upload(tmp_path, factory, storage, files)
         prefix = f"{MOCK_USER_ID}/{job_id}/"
         monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
-        monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", 102)
+        monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", retained + 2)
         with (
             patch.object(
                 bulk.activity_ingestion_pipeline_service,
@@ -185,7 +229,7 @@ class TestFailedMemberRetention:
             assert bulk.run_bulk_import_job(job_id, storage) is True
             assert bulk.run_bulk_import_job(job_id, storage) is False
 
-        assert storage.list_keys(_AREA, prefix) == [prefix + f"{i:03}.fit" for i in range(100)]
+        assert storage.list_keys(_AREA, prefix) == [prefix + f"{i:03}.fit" for i in range(retained)]
         assert listing.call_args_list == [call(_AREA, prefix)] * 2
         stat.assert_not_called()
         assert _job(factory, job_id).files_failed == len(files)
@@ -199,6 +243,7 @@ class TestFailedMemberRetention:
         with zipfile.ZipFile(_zip(tmp_path, {"bad.fit": b"two"})) as archive:
             bulk._keep_failed_member(archive, member, MOCK_USER_ID, job_id, storage)
 
+        storage.stat.assert_called_once_with(_AREA, f"{MOCK_USER_ID}/{job_id}/prior.fit")
         storage.save_stream.assert_not_called()
 
 

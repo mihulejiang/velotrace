@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+import jasil.testing as jasil_testing
 import pytest
 from sqlalchemy import update
 
@@ -227,10 +228,21 @@ def test_omitting_types_continues_only_the_filtered_walk(db):
     assert sync_service._decode(second.next_cursor).types == {"activity"}
 
 
-def test_inherited_types_still_need_their_scopes(db):
-    cursor = _sync(db, scopes={"activities:read"}, types=[sync_schema.SyncType.ACTIVITY]).next_cursor
-    with pytest.raises(core_exceptions.PermissionDeniedError, match="Syncing these types needs activities:read"):
-        _sync(db, cursor, scopes=set())
+@pytest.mark.parametrize("inherited", [False, True], ids=["explicit", "cursor"])
+def test_selected_types_require_their_scopes_and_audit_denials(db, inherited):
+    types = [sync_schema.SyncType.ACTIVITY]
+    cursor = _sync(db, scopes={"activities:read"}, types=types).next_cursor if inherited else None
+    with jasil_testing.capture_audit() as audit, pytest.raises(core_exceptions.PermissionDeniedError) as exc_info:
+        _sync(db, cursor, types=None if inherited else types, scopes=set())
+
+    error = exc_info.value
+    assert error.status_code == 403
+    assert error.detail == "Missing permissions: activities:read"
+    assert error.headers == {"WWW-Authenticate": 'Bearer error="insufficient_scope", scope="activities:read"'}
+    assert error.extensions == {"missing_scopes": ["activities:read"]}
+    entry = audit.assert_audited("auth.scope.denied", outcome="denied")
+    assert entry.details == {"missing_scopes": ["activities:read"]}
+    assert len(audit.entries) == 1
 
 
 def test_a_cursor_can_narrow_but_cannot_regain_types(db):

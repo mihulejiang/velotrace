@@ -30,7 +30,7 @@ import time
 import uuid
 import zipfile
 import zlib
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass, field
 
 import jasil.audit as jasil_audit
@@ -764,7 +764,7 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
             members = sorted(name for name in listed if bulk_format.is_activity_member(name))
             pending = [name for name in members if state.cursor is None or name > state.cursor]
             done, failed, cursor, handled = state.files_done, state.files_failed, state.cursor, 0
-            retention = _FailedRetention(enforce_cap=state.filename is not None)
+            retention = _FailedRetention(enforce_cap=state.filename is not None, listed=listed)
             for name in pending:
                 if handled >= max_files or (deadline is not None and time.monotonic() >= deadline):
                     break
@@ -874,11 +874,25 @@ def _log_bulk_failure(message: str, err: Exception, **fields: object) -> None:
     logger.error(message, exc_info=err, extra=core_logger.context(console=True, **fields))
 
 
+def _failed_member_key(prefix: str, member_name: str) -> str:
+    """Keep short archive paths readable and distinguish long ones by a digest of the full path."""
+    raw_key = f"{prefix}{member_name}"
+    if len(raw_key.encode("utf-8")) <= 512:
+        return raw_key
+
+    digest = hashlib.sha256(member_name.encode("utf-8")).hexdigest()[:16]
+    stem, ext = os.path.splitext(os.path.basename(member_name))
+    stem = stem.encode("utf-8")[:120].decode("utf-8", errors="ignore")
+    ext = ext.encode("utf-8")[:32].decode("utf-8", errors="ignore")
+    return f"{prefix}_long/{digest}-{stem or 'member'}{ext}"
+
+
 @dataclass
 class _FailedRetention:
     """Budget shared by the failed members of a batch, including writes ahead of the job cursor."""
 
     enforce_cap: bool = True
+    listed: Mapping[str, core_file_uploads.ZipMember] = field(default_factory=dict)
     initialized: bool = False
     remaining_bytes: int = 0
     known_sizes: dict[str, int] = field(default_factory=dict)
@@ -896,8 +910,13 @@ class _FailedRetention:
             # The file limit alone rules out further writes, so S3 needs no per-key HEAD requests.
             self.known_sizes = dict.fromkeys(keys, 0)
         else:
+            # Uploaded archives are verified before the first batch, so only unknown keys need a storage lookup.
+            member_sizes = {_failed_member_key(prefix, m.name): m.size for m in self.listed.values()} if keys else {}
             sizes: dict[str, int] = {}
             for key in keys:
+                if (size := member_sizes.get(key)) is not None:
+                    sizes[key] = size
+                    continue
                 info = storage.stat(area, key)
                 if info is None:
                     continue
@@ -983,8 +1002,7 @@ def _keep_failed_member(
         retention: Space shared by the failed members of this batch.
     """
     prefix = f"{activity_ingestion_constants.bulk_import_error_prefix(user_id)}{job_id}/"
-    # The validated, normalized path distinguishes equal basenames in different folders.
-    target_key = f"{prefix}{member.name}"
+    target_key = _failed_member_key(prefix, member.name)
     if retention is None:
         retention = _FailedRetention()
     try:

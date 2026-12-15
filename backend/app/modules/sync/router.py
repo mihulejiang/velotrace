@@ -49,4 +49,5 @@ def read_sync(
         cursor=cursor,
         types=types,
         num_records=num_records or _DEFAULT_NUM_RECORDS,
+        require_scopes=auth_dependencies.require_scopes,
     )

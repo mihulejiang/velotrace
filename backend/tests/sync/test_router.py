@@ -5,6 +5,7 @@ import uuid
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
+import jasil.testing as jasil_testing
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -46,6 +47,7 @@ def test_the_page_and_the_parameters_reach_the_service():
     assert kwargs["cursor"] == "c"
     assert kwargs["types"] == [sync_schema.SyncType.HEALTH_WEIGHT, sync_schema.SyncType.GEAR]
     assert kwargs["num_records"] == 100
+    assert kwargs["require_scopes"] is auth_dependencies.require_scopes
     assert "now" not in kwargs
 
 
@@ -79,6 +81,23 @@ def test_an_unknown_type_and_an_oversized_page_are_refused():
 
 def _cursor(**raw) -> str:
     return core_cryptography.encrypt_token_fernet(json.dumps({"t": datetime.now(UTC).isoformat(), **raw}))
+
+
+@pytest.mark.parametrize("inherited", [False, True], ids=["explicit", "cursor"])
+def test_scope_denial_challenges_all_required_scopes_and_audits_only_missing_ones(inherited):
+    types = ["gear_component", "health_weight", "gear", "activity"]
+    params = {"cursor": _cursor(f=sync_service._CURSOR_FORMAT, u=str(USER), y=types)} if inherited else {"types": types}
+    with jasil_testing.capture_audit() as audit:
+        response = _client().get("/sync", params=params)
+
+    assert response.status_code == 403
+    assert response.headers["WWW-Authenticate"] == (
+        'Bearer error="insufficient_scope", scope="activities:read gears:read health:read"'
+    )
+    assert response.json()["missing_scopes"] == ["activities:read", "gears:read"]
+    entry = audit.assert_audited("auth.scope.denied", outcome="denied")
+    assert entry.details == {"missing_scopes": ["activities:read", "gears:read"]}
+    assert len(audit.entries) == 1
 
 
 @pytest.mark.parametrize("version", [{}, {"f": 4}], ids=["unversioned", "v4"])
@@ -137,7 +156,7 @@ def test_cursor_rejections_do_not_query_the_clock():
         client.app.dependency_overrides[auth_dependencies.get_current_scopes] = lambda: {"gears:read"}
         revoked = client.get("/sync", params={"cursor": cursor})
         assert revoked.status_code == 403
-        assert revoked.json()["detail"] == "Syncing these types needs activities:read"
+        assert revoked.json()["detail"] == "Missing permissions: activities:read"
         client.app.dependency_overrides[auth_dependencies.get_current_user_id] = uuid.uuid4
         assert client.get("/sync", params={"cursor": cursor, "types": "activity"}).status_code == 400
     clock.assert_not_called()
