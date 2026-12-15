@@ -560,7 +560,12 @@ function parseDirectory(
     if (entry.compressionMethod === METHOD_STORED) {
       data = slice
     } else if (entry.compressionMethod === METHOD_DEFLATE) {
-      data = await inflateRawBounded(slice, entry.uncompressedSize)
+      try {
+        data = await inflateRawBounded(slice, entry.uncompressedSize)
+      } catch (error) {
+        if (error instanceof ZipFormatError) throw error
+        throw new ZipFormatError('invalid_zip', `Invalid deflated data in ${entry.name}`)
+      }
     } else {
       throw new ZipFormatError(
         'unsupported_compression',

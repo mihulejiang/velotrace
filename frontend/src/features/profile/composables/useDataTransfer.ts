@@ -89,6 +89,17 @@ function invalidateImportedData(client: ReturnType<typeof useQueryClient>): void
   void client.invalidateQueries({ queryKey: queryKeys.currentUser() })
 }
 
+/** Seeds the profile card and refreshes restored sections for completed local imports. */
+export function recordProfileImport(
+  client: ReturnType<typeof useQueryClient>,
+  job: ProfileImportStatus,
+) {
+  seedJob(client, job)
+  if (job.status === 'succeeded' || job.error_code === 'files_incomplete') {
+    invalidateImportedData(client)
+  }
+}
+
 /**
  * Import mutation. It only queues the import; the outcome comes from
  * {@link useProfileImportQuery}, which this seeds with the queued job so
@@ -101,13 +112,7 @@ export function useImportProfileMutation() {
 
   return useMutation<ProfileImportStatus, Error, File>({
     mutationFn: (file) => importProfileData(file),
-    onSuccess: (job) => {
-      seedJob(client, job)
-      // Local imports can finish before the first poll.
-      if (job.status === 'succeeded' || job.error_code === 'files_incomplete') {
-        invalidateImportedData(client)
-      }
-    },
+    onSuccess: (job) => recordProfileImport(client, job),
     onError: (error) => refreshLatestJobOnConflict(client, 'profile_import', error),
   })
 }

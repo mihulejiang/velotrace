@@ -1,0 +1,629 @@
+import { formatUtcIso, parseTimestampMs, toLocalDateString } from '../compute/metrics'
+import {
+  type ActivityStreamsBundle,
+  LOCAL_HEALTH_TARGETS_ID,
+  LOCAL_USER_ID,
+  type LocalDatabase,
+} from '../db/database'
+import type { SqlRow } from '../db/driver'
+import { ActivityParseError, deriveStreamMetrics } from '../parsers/activityParsers'
+import { type ZipArchive, type ZipEntry, ZipFormatError } from '../parsers/zipReader'
+import { parseActivityFileInWorker } from '../workers/parseClient'
+import { detectImageFormat, PRIVACY_KEYS } from './activities'
+import { validWindowDate } from './dateWindows'
+import { fastingDuration } from './fasting'
+import {
+  columns,
+  type indexActivities,
+  invalidBackup,
+  isObject,
+  jsonObject,
+  parseJson,
+  type Records,
+  sqlValue,
+  stringField,
+  type Table,
+} from './profileRecords'
+
+type Input = Record<string, unknown>
+type ActivityIndex = ReturnType<typeof indexActivities>
+const sections = {
+  gears: 'gears',
+  gear_components: 'gear_components',
+  user_goals: 'goals',
+  health_weight: 'health_weight',
+  health_sleep: 'health_sleep',
+  health_water: 'health_water',
+  health_steps: 'health_steps',
+  health_poop: 'health_poop',
+  health_fasting: 'health_fasting',
+} as const
+const supported = new Set([
+  ...Object.keys(sections),
+  'user',
+  'users',
+  'user_profile',
+  'user_privacy_settings',
+  'user_default_gear',
+  'health_targets',
+  'activities',
+  'activity_streams',
+  'activity_laps',
+  'activity_power_bests',
+  'activity_media',
+  'footprint_photos',
+])
+
+function sectionName(stem: string) {
+  const name = stem.replace(/_?\d+$/, '')
+  return name && supported.has(name) ? name : null
+}
+
+/** Recognizes both unsharded JSON and the server's numbered component files. */
+export function serverSection(entry: ZipEntry) {
+  const path = entry.name.startsWith('data/') ? entry.name : entry.normalizedName
+  const stem = /^data\/([^/]+)\.json$/.exec(path)?.[1]
+  return stem ? sectionName(stem) : null
+}
+
+/** Some retained files are only referenced by the server's final counts.json. */
+async function checkCounts(archive: ZipArchive, rows: Map<string, number>) {
+  const bytes = await archive.readEntry('counts.json')
+  if (!bytes) return
+  const data = parseJson(new TextDecoder().decode(bytes))
+  const counts = Array.isArray(data) ? data[0] : data
+  if (!isObject(counts)) invalidBackup('Invalid profile counts')
+  const files = new Map([
+    ['activity_files', 'activity_files/'],
+    ['media', 'activity_media/'],
+    ['user_images', 'user_images/'],
+    ['footprint_photo_files', 'footprint_photos/'],
+  ])
+  for (const [key, expected] of Object.entries(counts)) {
+    const folder = files.get(key)
+    if (!folder && !sectionName(key)) continue
+    const actual = folder
+      ? archive.entries.filter((entry) => entry.normalizedName.startsWith(folder)).length
+      : (rows.get(key) ?? 0)
+    if (typeof expected !== 'number' || actual < expected) invalidBackup('Missing archive entries')
+  }
+}
+
+function record(table: Table, input: Input): SqlRow {
+  const row: SqlRow = {}
+  for (const key of columns[table]) {
+    if (!(key in input) || key.endsWith('_json') || key === 'sync_seq') continue
+    const value = input[key]
+    row[key] = typeof value === 'boolean' ? Number(value) : sqlValue(value)
+  }
+  if (columns[table].includes('user_id')) row.user_id = LOCAL_USER_ID
+  if (columns[table].includes('version')) {
+    row.version ??= 1
+    if (!Number.isSafeInteger(row.version) || Number(row.version) < 1)
+      invalidBackup('Invalid version')
+  }
+  const now = new Date().toISOString()
+  if (columns[table].includes('created_at')) row.created_at ??= now
+  if (columns[table].includes('updated_at')) row.updated_at = now
+  return row
+}
+
+function instant(value: unknown) {
+  const ms = parseTimestampMs(stringField(value))
+  if (ms === null || !validWindowDate(String(value).slice(0, 10)))
+    invalidBackup('Invalid timestamp')
+  return new Date(ms).toISOString()
+}
+
+function simpleRecord(
+  db: LocalDatabase,
+  table: (typeof sections)[keyof typeof sections],
+  input: Input,
+) {
+  const row = record(table, input)
+  row.id = stringField(row.id ?? (table.startsWith('health_') ? db.newId() : null))
+  if (table === 'gears' || table === 'gear_components') {
+    row.active ??= 1
+    if (table === 'gears') {
+      stringField(row.gear_type)
+      stringField(row.nickname)
+    } else {
+      stringField(row.gear_id)
+      stringField(row.type)
+      row.brand ??= ''
+      row.model ??= ''
+    }
+  } else if (table === 'goals') {
+    stringField(row.interval)
+    stringField(row.activity_type)
+    stringField(row.goal_type)
+  } else if (table === 'health_poop') {
+    row.date_time = instant(row.date_time)
+    if (typeof row.bristol_type === 'string' && /^type_[1-7]$/.test(row.bristol_type))
+      row.bristol_type = Number(row.bristol_type.slice(-1))
+    if (
+      row.bristol_type != null &&
+      (!Number.isInteger(row.bristol_type) ||
+        Number(row.bristol_type) < 1 ||
+        Number(row.bristol_type) > 7)
+    )
+      invalidBackup('Invalid Bristol type')
+  } else if (table === 'health_fasting') {
+    row.fast_start_time = instant(row.fast_start_time)
+    row.fast_end_time = row.fast_end_time == null ? null : instant(row.fast_end_time)
+    row.status ??= row.fast_end_time ? 'completed' : 'in_progress'
+    const status = stringField(row.status)
+    if (!['in_progress', 'completed', 'broken', 'cancelled'].includes(status))
+      invalidBackup('Invalid fasting status')
+    // Older server exports can include a cancelled session with no interval.
+    const duration =
+      status === 'cancelled' && row.fast_end_time === null
+        ? null
+        : fastingDuration({
+            fast_start_time: row.fast_start_time,
+            fast_end_time: row.fast_end_time,
+            status,
+          })
+    if (typeof duration === 'string') invalidBackup(duration)
+    row.actual_duration_seconds = duration
+  } else {
+    if (!validWindowDate(stringField(row.date))) invalidBackup('Invalid health date')
+    if (table === 'health_sleep') {
+      row.awake_seconds ??= sqlValue(input.awake_sleep_seconds ?? null)
+      row.avg_spo2 ??= sqlValue(input.avg_spo2_percent ?? null)
+      row.sleep_score ??= sqlValue(input.sleep_score_overall ?? null)
+      if (input.sleep_stages != null) {
+        if (!Array.isArray(input.sleep_stages)) invalidBackup('Invalid sleep stages')
+        row.sleep_stages_json = JSON.stringify(input.sleep_stages)
+      }
+    } else {
+      const field = {
+        health_weight: 'weight_kg',
+        health_water: 'amount_ml',
+        health_steps: 'steps',
+      }[table]
+      if (typeof row[field] !== 'number') invalidBackup('Missing daily health value')
+    }
+  }
+  return row
+}
+
+function activityRow(input: Input, timezone: string) {
+  const row = record('activities', input)
+  const id = stringField(row.id)
+  if (!/^[\w-]+$/.test(id)) invalidBackup('Invalid activity ID')
+  const start = stringField(row.start_time)
+  instant(start)
+  row.name = stringField(row.name)
+  row.activity_type = stringField(row.activity_type)
+  row.timezone = stringField(row.timezone ?? timezone)
+  row.local_date ??= toLocalDateString(start, row.timezone)
+  row.is_hidden ??= 0
+  row.visibility ??= 'private'
+  row.privacy_json = JSON.stringify(
+    Object.fromEntries(PRIVACY_KEYS.map((key) => [key, Boolean(input[key])])),
+  )
+  row.raw_file_hash = null
+  row.raw_file_ext = null
+  row.raw_file_name = null
+  row.stream_hash = null
+  row.route_preview_json = null
+  row.has_gps = 0
+  return row
+}
+
+const streamTypes = [
+  'heart_rate',
+  'power',
+  'cadence',
+  'elevation',
+  'speed',
+  'pace',
+  'lat_lon',
+  'temperature',
+] as const
+const sampleKeys = {
+  heart_rate: 'hr',
+  power: 'power',
+  cadence: 'cad',
+  elevation: 'ele',
+  speed: 'vel',
+  pace: 'pace',
+  lat_lon: 'lat',
+  temperature: 'temp',
+}
+
+function appendStream(bundle: ActivityStreamsBundle, input: Input, start: string) {
+  const code = String(input.stream_type)
+  const key = /^[1-8]$/.test(code)
+    ? streamTypes[Number(code) - 1]
+    : streamTypes.find((name) => name === (code === 'map' ? 'lat_lon' : code))
+  if (!key || !Array.isArray(input.stream_waypoints)) invalidBackup('Invalid activity stream')
+  const samples = []
+  const startMs = parseTimestampMs(start)!
+  for (const point of input.stream_waypoints) {
+    if (!isObject(point)) invalidBackup('Invalid waypoint')
+    const value = point[sampleKeys[key]]
+    // Null readings are gaps in the server stream. Local bundles contain measured values only.
+    if (value === null || (key === 'lat_lon' && point.lon === null)) continue
+    if (typeof value !== 'number' || (key === 'lat_lon' && typeof point.lon !== 'number'))
+      invalidBackup('Invalid waypoint')
+    const time = point.time
+    if (typeof time === 'number') {
+      const ms = startMs + time * 1000
+      if (!Number.isFinite(new Date(ms).getTime())) invalidBackup('Invalid waypoint time')
+      samples.push({ ...point, time: formatUtcIso(ms) })
+    } else {
+      if (typeof time !== 'string' || parseTimestampMs(time) === null)
+        invalidBackup('Invalid waypoint time')
+      samples.push(point)
+    }
+  }
+  // The discriminant above fixes the sample shape for this entry.
+  Object.assign(bundle, { [key]: [...(bundle[key] ?? []), ...samples] })
+}
+
+/** Reads server sections one shard at a time, staging only new sandbox files until the SQL batch commits. */
+export async function readServerRecords(
+  db: LocalDatabase,
+  archive: ZipArchive,
+  index: ActivityIndex,
+  written: Set<string>,
+) {
+  const records: Records = {}
+  let incomplete = false
+  const entries = new Map<string, ZipEntry[]>()
+  const counts = new Map<string, number>()
+  for (const entry of archive.entries) {
+    const section = serverSection(entry)
+    if (!section) continue
+    const files = entries.get(section) ?? []
+    files.push(entry)
+    entries.set(section, files)
+  }
+
+  function report(error: unknown) {
+    if (!(error instanceof ZipFormatError || error instanceof ActivityParseError)) throw error
+    incomplete = true
+  }
+
+  async function each(
+    section: string,
+    accept: (input: Input) => void | Promise<void>,
+    options: { singleton?: boolean; afterShard?: () => Promise<void> } = {},
+  ) {
+    const files = entries.get(section) ?? []
+    files.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }))
+    for (const file of files) {
+      let rows: unknown
+      try {
+        const bytes = await archive.readEntry(file)
+        if (!bytes) invalidBackup('Missing profile section')
+        const data = parseJson(new TextDecoder().decode(bytes))
+        rows = options.singleton && isObject(data) ? [data] : data
+        if (!Array.isArray(rows) || (options.singleton && rows.length > 1))
+          invalidBackup('Invalid profile section')
+        const stem = file.name.split('/').pop()!.slice(0, -5)
+        if (stem !== section) counts.set(stem, rows.length)
+        counts.set(section, (counts.get(section) ?? 0) + rows.length)
+      } catch (error) {
+        report(error)
+        continue
+      }
+      for (const input of rows) {
+        try {
+          if (!isObject(input)) invalidBackup('Invalid profile row')
+          await accept(input)
+        } catch (error) {
+          report(error)
+        }
+      }
+      await options.afterShard?.()
+    }
+  }
+
+  async function image(entry: ZipEntry | null | undefined) {
+    if (!entry) invalidBackup('Missing profile image')
+    const bytes = await archive.readEntry(entry)
+    const format = bytes && detectImageFormat(bytes, entry.name)
+    if (!bytes || !format) invalidBackup('Corrupt profile image')
+    const stored = await db.writeMediaFile(bytes, format.ext)
+    if (stored.created) written.add(stored.path)
+    return { file_path: stored.path, content_hash: stored.hash, mime_type: format.mimeType }
+  }
+
+  const profile = await db.queryOne('SELECT * FROM user_profile WHERE id = ?', [LOCAL_USER_ID])
+  if (!profile) throw new Error('Local profile missing')
+  let photo: unknown
+  for (const section of ['user', 'users', 'user_profile']) {
+    await each(
+      section,
+      (input) => {
+        const fields = record('user_profile', input)
+        delete fields.id
+        delete fields.photo_path
+        if (fields.timezone === null) delete fields.timezone
+        if ('max_heart_rate' in input) fields.max_hr = sqlValue(input.max_heart_rate)
+        for (const field of [
+          'name',
+          'username',
+          'email',
+          'gender',
+          'units',
+          'currency',
+          'preferred_language',
+          'first_day_of_week',
+          'timezone',
+        ]) {
+          if (field in fields) stringField(fields[field])
+        }
+        Object.assign(profile, fields)
+        photo = input.photo_path
+        records.user_profile = [profile]
+      },
+      { singleton: true },
+    )
+  }
+  const avatar = archive.entries.find((e) =>
+    /^user_images\/[^/]+\.[a-z0-9]+$/i.test(e.normalizedName),
+  )
+  if (photo || avatar) {
+    try {
+      profile.photo_path = (await image(avatar)).file_path
+      records.user_profile = [profile]
+    } catch (error) {
+      report(error)
+    }
+  }
+  for (const [name, field] of [
+    ['user_privacy_settings', 'privacy_json'],
+    ['user_default_gear', 'default_gear_json'],
+  ] as const) {
+    await each(
+      name,
+      (input) => {
+        const settings = jsonObject(profile[field])
+        for (const key of Object.keys(settings)) {
+          if (key === 'id' || key === 'user_id' || !(key in input)) continue
+          const value = input[key]
+          if (key === 'version' && (!Number.isSafeInteger(value) || Number(value) < 1))
+            invalidBackup('Invalid resource version')
+          settings[key] = typeof value === 'boolean' ? value : sqlValue(value)
+        }
+        profile[field] = JSON.stringify(settings)
+        records.user_profile = [profile]
+      },
+      { singleton: true },
+    )
+  }
+  await each(
+    'health_targets',
+    async (input) => {
+      const current = await db.queryOne('SELECT * FROM health_targets WHERE id = ?', [
+        LOCAL_HEALTH_TARGETS_ID,
+      ])
+      if (!current) throw new Error('Local health targets missing')
+      records.health_targets = [
+        { ...current, ...record('health_targets', input), id: LOCAL_HEALTH_TARGETS_ID },
+      ]
+    },
+    { singleton: true },
+  )
+  for (const [section, table] of Object.entries(sections)) {
+    await each(section, (input) => {
+      const row = simpleRecord(db, table, input)
+      ;(records[table] ??= []).push(row)
+    })
+  }
+
+  const tracks = new Map<string, ZipEntry>()
+  for (const file of archive.entries) {
+    const id = /^activity_files\/([\w-]+)\.(?:fit|gpx|tcx)(?:\.gz)?$/i.exec(
+      file.normalizedName,
+    )?.[1]
+    if (id) tracks.set(id, file)
+  }
+  const activities = new Map<string, SqlRow>()
+  const added = new Map<string, SqlRow>()
+  const laps = new Map<string, SqlRow[]>()
+  const bests = new Map<string, SqlRow[]>()
+  const tiles = new Map<string, SqlRow[]>()
+  const timezone = stringField(profile.timezone)
+  await each('activities', (input) => {
+    const row = activityRow(input, timezone)
+    const id = stringField(row.id)
+    if ((input.raw_file_hash || input.raw_file_name || input.file_path) && !tracks.has(id))
+      incomplete = true
+    activities.set(id, row)
+  })
+
+  async function storeStreams(
+    id: string,
+    row: SqlRow,
+    bundle: ActivityStreamsBundle,
+    metrics = deriveStreamMetrics(bundle),
+  ) {
+    written.add(`streams/${id}.json.gz`)
+    written.add(`streams/${id}.gps.json.gz`)
+    row.stream_hash = (await db.writeActivityStreams(id, bundle)).hash
+    row.has_gps = Number(metrics.routePreview.length >= 2)
+    row.route_preview_json = row.has_gps ? JSON.stringify(metrics.routePreview) : null
+    tiles.set(
+      id,
+      metrics.explorerTiles.map(([tile_x, tile_y]) => ({ activity_id: id, tile_x, tile_y })),
+    )
+    bests.set(
+      id,
+      Object.entries(metrics.powerBests).map(([duration, watts]) => ({
+        activity_id: id,
+        duration_seconds: Number(duration),
+        watts,
+      })),
+    )
+  }
+
+  for (const [id, entry] of tracks) {
+    const row = activities.get(id)
+    try {
+      const bytes = await archive.readEntry(entry)
+      if (!bytes) invalidBackup('Missing activity file')
+      const filename = entry.normalizedName.split('/')[1]!
+      const parsed = await parseActivityFileInWorker(bytes, filename, {
+        transferBytes: true,
+        defaultTimezone: stringField(row?.timezone ?? timezone),
+      })
+      // A retained multi-session file can belong to more than one exported activity.
+      const match = parsed.payloads.find(
+        (payload) =>
+          parseTimestampMs(payload.activity.start_time) ===
+          parseTimestampMs(String(row?.start_time)),
+      )
+      const payloads = row ? [match ?? parsed.payloads[0]!] : parsed.payloads
+      for (const [i, payload] of payloads.entries()) {
+        const key = i === 0 ? id : db.newId()
+        const activity = row ?? activityRow({ ...payload.activity, id: key }, timezone)
+        activity.dedup_key = payload.dedupKey
+        for (const [field, value] of Object.entries(payload.activity)) {
+          if (field === 'description' || field === 'workout_feeling' || field === 'workout_rpe')
+            continue
+          activity[field] ??= sqlValue(value)
+        }
+        activities.set(key, activity)
+        if (!index.add(activity)) continue
+        added.set(key, activity)
+        const raw = await db.writeRawFile(parsed.decompressedBytes, parsed.fileExt)
+        if (raw.created) written.add(raw.path)
+        activity.raw_file_hash = raw.hash
+        activity.raw_file_ext = parsed.fileExt
+        activity.raw_file_name = filename
+        await storeStreams(key, activity, payload.streams, payload)
+        laps.set(
+          key,
+          payload.laps.map((lap, lap_index) => ({
+            ...lap,
+            lap_index,
+            activity_id: key,
+            id: db.newId(),
+            updated_at: new Date().toISOString(),
+          })),
+        )
+      }
+    } catch (error) {
+      report(error)
+    }
+  }
+  for (const [id, row] of activities) {
+    row.distance ??= 0
+    if (index.add(row)) added.set(id, row)
+  }
+  records.activities = [...added.values()]
+  const known = (id: string) => index.ids.has(id) || index.aliases.has(id)
+
+  // A server shard can end mid-activity. Only reopen streams written by this restore.
+  const bundles = new Map<string, ActivityStreamsBundle>()
+  await each(
+    'activity_streams',
+    async (input) => {
+      const id = stringField(input.activity_id)
+      if (!known(id)) invalidBackup('Unknown activity')
+      const row = added.get(id)
+      if (!row || row.raw_file_hash) return
+      const bundle =
+        bundles.get(id) ?? (row.stream_hash ? await db.readActivityStreams(id) : null) ?? {}
+      appendStream(bundle, input, stringField(row.start_time))
+      bundles.set(id, bundle)
+    },
+    {
+      afterShard: async () => {
+        for (const [id, bundle] of bundles) await storeStreams(id, added.get(id)!, bundle)
+        bundles.clear()
+      },
+    },
+  )
+  const explicitLaps = new Set<string>()
+  const explicitBests = new Set<string>()
+  for (const table of ['activity_laps', 'activity_power_bests'] as const) {
+    await each(table, (input) => {
+      const id = stringField(input.activity_id)
+      if (!known(id)) invalidBackup('Unknown activity')
+      const row = record(table, input)
+      if (table === 'activity_laps') {
+        const rows = explicitLaps.has(id) ? laps.get(id)! : []
+        row.id ??= db.newId()
+        row.lap_index ??= rows.length
+        if (!Number.isInteger(row.lap_index)) invalidBackup('Invalid lap index')
+        rows.push(row)
+        laps.set(id, rows)
+        explicitLaps.add(id)
+      } else {
+        if (typeof row.duration_seconds !== 'number' || typeof row.watts !== 'number')
+          invalidBackup('Invalid power best')
+        const rows = explicitBests.has(id) ? bests.get(id)! : []
+        rows.push(row)
+        bests.set(id, rows)
+        explicitBests.add(id)
+      }
+    })
+  }
+  records.activity_laps = [...laps.values()].flat()
+  records.activity_power_bests = [...bests.values()].flat()
+  records.explorer_tiles = [...tiles.values()].flat()
+
+  const mediaFiles = new Set<ZipEntry>()
+  async function media(input: Input) {
+    const id = stringField(input.activity_id)
+    if (!known(id)) invalidBackup('Unknown activity')
+    const key = stringField(input.media_path ?? input.file_path)
+      .split('/')
+      .pop()!
+    const file = archive.getEntry('activity_media/' + key)
+    if (file) mediaFiles.add(file)
+    const row = record('activity_media', input)
+    row.id ??= db.newId()
+    Object.assign(row, await image(file))
+    ;(records.activity_media ??= []).push(row)
+  }
+  await each('activity_media', media)
+  for (const file of archive.entries) {
+    const match = /^activity_media\/([^/_]+)_[^/]+$/i.exec(file.normalizedName)
+    if (!match || mediaFiles.has(file)) continue
+    try {
+      await media({ activity_id: match[1], media_path: file.normalizedName })
+    } catch (error) {
+      report(error)
+    }
+  }
+  const photos = new Map<string, ZipEntry>()
+  for (const entry of archive.entries) {
+    const stem = /^footprint_photos\/([\w-]+)\.[a-z0-9]+$/i.exec(entry.normalizedName)?.[1]
+    if (stem) photos.set(stem, entry)
+  }
+  await each('footprint_photos', async (input) => {
+    const row = record('footprint_photos', input)
+    const id = stringField(row.id)
+    if (
+      typeof row.latitude !== 'number' ||
+      typeof row.longitude !== 'number' ||
+      Math.abs(row.latitude) > 90 ||
+      Math.abs(row.longitude) > 180
+    )
+      invalidBackup('Invalid photo coordinates')
+    if (row.activity_id && !known(stringField(row.activity_id))) row.activity_id = null
+    Object.assign(row, await image(photos.get(id)))
+    ;(records.footprint_photos ??= []).push(row)
+    if (input.thumb_path) {
+      const thumb = photos.get(id + '_thumb')
+      if (!thumb || !detectImageFormat((await archive.readEntry(thumb))!, thumb.name))
+        incomplete = true
+    }
+  })
+
+  try {
+    await checkCounts(archive, counts)
+  } catch (error) {
+    report(error)
+  }
+  if (!incomplete && !activities.size && !Object.values(records).some((rows) => rows.length))
+    invalidBackup('No profile records')
+  return { records, incomplete }
+}

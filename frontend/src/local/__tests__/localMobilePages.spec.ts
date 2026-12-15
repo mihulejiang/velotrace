@@ -17,9 +17,9 @@ import DataTransferCard from '@/features/profile/components/DataTransferCard.vue
 import i18n from '@/i18n'
 import { LOCAL_USER_ID } from '@/local/db/database'
 import { MemoryLocalSqlDriver, type NativeLocalStoragePlugin } from '@/local/db/driver'
-import { installLocalMobile, uninstallLocalMobile } from '@/local/install'
-import { base64ToUint8 } from '@/local/db/crypto'
+import { getLocalEngine, installLocalMobile, uninstallLocalMobile } from '@/local/install'
 import { openZipArchive } from '@/local/parsers/zipReader'
+import { createStoredZip } from '@/local/parsers/zipWriter'
 
 enableAutoUnmount(afterEach)
 
@@ -87,14 +87,56 @@ describe('mobile pages with the local HTTP dispatcher', () => {
     expect((await fetchFastingStats()).totalFasts).toBe(1)
   })
 
+  it('shows the native profile job with its actual activity and gear counts on opening the card', async () => {
+    const encoder = new TextEncoder()
+    const activity = {
+      name: 'Gravel',
+      start_time: '2026-03-09T09:00:00Z',
+      activity_type: 'gravel_ride',
+    }
+    const zip = createStoredZip(
+      new Map([
+        [
+          'data/activities.json',
+          encoder.encode(
+            JSON.stringify([
+              { ...activity, id: 'a' },
+              { ...activity, id: 'b' },
+            ]),
+          ),
+        ],
+        [
+          'data/gears.json',
+          encoder.encode(JSON.stringify([{ id: 'g', gear_type: 'bike', nickname: 'Road' }])),
+        ],
+      ]),
+    )
+    await getLocalEngine()!.importProfileBackup(zip, 'restore.zip')
+    const wrapper = mount(DataTransferCard, {
+      global: localPage(),
+      props: { userId: LOCAL_USER_ID, hasLocalPassword: false, mfaEnabled: false, resume: null },
+    })
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toBe(
+      'Import finished: 2 activities and 1 gear imported.',
+    )
+  })
+
   it('confirms an export without a server password and hands the ZIP to the share bridge', async () => {
+    const driver = getLocalEngine()!.db.driver
+    const path = 'exports/profile-export.zip'
+    const existsFile = vi.fn<NativeLocalStoragePlugin['existsFile']>(async ({ path }) => ({
+      exists: await driver.existsFile(path),
+    }))
     const shareFile = vi
       .fn<NonNullable<NativeLocalStoragePlugin['shareFile']>>()
       .mockResolvedValue({ shared: true })
     const writeFileChunk = vi
       .fn<NonNullable<NativeLocalStoragePlugin['writeFileChunk']>>()
       .mockResolvedValue({ size: 1 })
-    vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: { shareFile, writeFileChunk } } })
+    vi.stubGlobal('Capacitor', {
+      Plugins: { LocalStorage: { existsFile, shareFile, writeFileChunk } },
+    })
     const wrapper = mount(DataTransferCard, {
       global: localPage(),
       props: { userId: LOCAL_USER_ID, hasLocalPassword: false, mfaEnabled: false, resume: null },
@@ -111,17 +153,22 @@ describe('mobile pages with the local HTTP dispatcher', () => {
     expect(useToasts().toasts.value.map((toast) => toast.message)).not.toContain(
       i18n.global.t('settings.profile.dataTransfer.exportQueued'),
     )
+    const readFile = vi.spyOn(driver, 'readFile')
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'Download export')!
       .trigger('click')
     await flushPromises()
+    expect(existsFile).toHaveBeenCalledExactlyOnceWith({ path })
     expect(shareFile).toHaveBeenCalledExactlyOnceWith({
-      path: expect.stringMatching(/^exports\/velotrace_user_.*\.zip$/),
+      path,
       mimeType: 'application/zip',
       filename: expect.stringMatching(/^velotrace_user_.*\.zip$/),
     })
-    const data = base64ToUint8(writeFileChunk.mock.calls[0]![0].dataBase64)
+    expect(writeFileChunk).not.toHaveBeenCalled()
+    expect(readFile).not.toHaveBeenCalled()
+    readFile.mockRestore()
+    const data = (await driver.readFile(path))!
     expect(openZipArchive(data).has('velotrace-local-backup.json')).toBe(true)
 
     const input = wrapper.get('input[type="file"]')

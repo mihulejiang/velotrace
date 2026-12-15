@@ -135,7 +135,7 @@ interface ActivityMediaRow extends SqlRow {
   created_at: string
 }
 
-const PRIVACY_KEYS = [
+export const PRIVACY_KEYS = [
   'hide_start_time',
   'hide_location',
   'hide_map',
@@ -470,7 +470,7 @@ export async function ingestActivityFileBytes(
   })
 }
 
-function detectImageFormat(
+export function detectImageFormat(
   bytes: Uint8Array,
   filename: string,
 ): { ext: string; mimeType: string } | null {
@@ -1383,18 +1383,19 @@ export async function handleActivityRoutes(
         'SELECT file_path FROM activity_media WHERE activity_id = ?',
         [id],
       )
-      const delRes = await ctx.db.execute('DELETE FROM activities WHERE id = ? AND version = ?', [
-        id,
-        row.version,
-      ])
-      if (delRes.changes !== 1) return preconditionFailedResponse()
-
-      await ctx.db.executeBatch([
+      // The router holds the write lock from the version check through this transaction.
+      const deletion = await ctx.db.executeBatch([
+        { sql: 'DELETE FROM activities WHERE id = ? AND version = ?', params: [id, row.version] },
+        {
+          sql: 'UPDATE footprint_photos SET activity_id = ?, updated_at = ?, sync_seq = ? WHERE activity_id = ?',
+          params: [null, new Date().toISOString(), await ctx.db.nextSyncSeq(), id],
+        },
         { sql: 'DELETE FROM activity_laps WHERE activity_id = ?', params: [id] },
         { sql: 'DELETE FROM activity_power_bests WHERE activity_id = ?', params: [id] },
         { sql: 'DELETE FROM explorer_tiles WHERE activity_id = ?', params: [id] },
         { sql: 'DELETE FROM activity_media WHERE activity_id = ?', params: [id] },
       ])
+      if (deletion.totalChanges === 0) return preconditionFailedResponse()
       await ctx.db.deleteActivityStreams(id)
       await ctx.db.recordTombstone('activity', id)
       for (const mediaRow of mediaRows) {

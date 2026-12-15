@@ -15,7 +15,7 @@ import {
   handleBulkImportRoutes,
 } from './handlers/bulkImport'
 import { type LocalEngineContext, problemResponse, withLocalWrite } from './handlers/httpHelpers'
-import { handleProfileAndAuthRoutes } from './handlers/profile'
+import { handleProfileAndAuthRoutes, transferProfile } from './handlers/profile'
 import { handleResourceRoutes } from './handlers/resources'
 
 const API_PREFIX = '/api/v1'
@@ -47,6 +47,19 @@ export class LocalApiEngine {
     source: 'strava' | 'generic' | 'auto' = 'auto',
   ): Promise<BulkImportArchiveResult> {
     return bulkImportArchiveBytes(this.context, archive, filename, source)
+  }
+
+  /** Restores a native share in place and records the same job the profile card follows. */
+  async importProfileBackup(zipSource: Uint8Array | Blob, filename: string) {
+    const result = await transferProfile(
+      this.context,
+      { source: zipSource, filename },
+      'profile_import',
+    )
+    if (result instanceof Response || result.kind !== 'profile_import') {
+      throw new Error('Profile import already in progress')
+    }
+    return result
   }
 
   /** Dispatches a single `/api/v1/*` request and returns an OpenAPI-compatible `Response`. */

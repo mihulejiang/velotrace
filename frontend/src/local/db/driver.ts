@@ -12,6 +12,10 @@ import { base64ToUint8, uint8ToBase64 } from './crypto'
 export type SqlValue = string | number | null
 export type SqlRow = Record<string, SqlValue>
 
+/** Each call passes ownership of a chunk to the sink, starting with append=false. */
+export type FileChunkWriter = (chunk: Uint8Array, append: boolean) => Promise<void>
+export type FileStreamSource = (writeChunk: FileChunkWriter) => Promise<unknown>
+
 export interface SqlStatement {
   sql: string
   params?: readonly SqlValue[]
@@ -26,7 +30,8 @@ export interface LocalSqlDriver {
   query<T extends SqlRow = SqlRow>(sql: string, params?: readonly SqlValue[]): Promise<T[]>
   executeBatch(statements: readonly SqlStatement[]): Promise<{ totalChanges: number }>
   writeFile(relPath: string, data: Uint8Array): Promise<{ size: number }>
-  readFile(relPath: string): Promise<Uint8Array | null>
+  writeFileStream(relPath: string, produce: FileStreamSource): Promise<{ size: number }>
+  readFile(relPath: string, maxBytes?: number): Promise<Uint8Array | null>
   deleteFile(relPath: string): Promise<boolean>
   existsFile(relPath: string): Promise<boolean>
   setSecret(key: string, value: string): Promise<void>
@@ -36,6 +41,9 @@ export interface LocalSqlDriver {
 
 /** Maximum binary payload per native file bridge call. */
 export const NATIVE_FILE_CHUNK_BYTES = 512 * 1024
+
+/** Sandbox path shared by the local profile export and the native share sheet. */
+export const PROFILE_EXPORT_PATH = 'exports/profile-export.zip'
 
 export interface NativeLocalStoragePlugin {
   open(options: { dbName?: string }): Promise<{ path: string; walMode: boolean }>
@@ -92,6 +100,26 @@ export function normalizeSandboxPath(relPath: string): string {
   return cleaned
 }
 
+async function collectChunks(produce: FileStreamSource) {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  await produce(async (chunk) => {
+    chunks.push(chunk)
+    size += chunk.byteLength
+  })
+  return { chunks, size }
+}
+
+function joinChunks(chunks: Uint8Array[], size: number): Uint8Array {
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}
+
 /** Native iOS / Android driver calling Capacitor's `LocalStorage` plugin. */
 export class CapacitorLocalSqlDriver implements LocalSqlDriver {
   constructor(private readonly plugin: NativeLocalStoragePlugin) {}
@@ -146,39 +174,60 @@ export class CapacitorLocalSqlDriver implements LocalSqlDriver {
     return this.plugin.writeFile({ path: safePath, dataBase64: uint8ToBase64(data) })
   }
 
-  async readFile(relPath: string): Promise<Uint8Array | null> {
+  async writeFileStream(relPath: string, produce: FileStreamSource): Promise<{ size: number }> {
+    const path = normalizeSandboxPath(relPath)
+    const write = this.plugin.writeFileChunk?.bind(this.plugin)
+    if (!write) {
+      const { chunks, size } = await collectChunks(produce)
+      return this.plugin.writeFile({ path, dataBase64: uint8ToBase64(joinChunks(chunks, size)) })
+    }
+    let size = 0
+    let started = false
+    try {
+      await produce(async (chunk, append) => {
+        started = true
+        const result = await write({ path, append, dataBase64: uint8ToBase64(chunk) })
+        size = result.size
+      })
+      return { size }
+    } catch (error) {
+      if (started) await this.deleteFile(path)
+      throw error
+    }
+  }
+
+  async readFile(relPath: string, maxBytes = Infinity): Promise<Uint8Array | null> {
     const safePath = normalizeSandboxPath(relPath)
     if (typeof this.plugin.readFileChunk === 'function') {
-      const chunks: Uint8Array[] = []
+      let bytes: Uint8Array | undefined
       let offset = 0
       for (;;) {
         const res = await this.plugin.readFileChunk({
           path: safePath,
           offset,
-          length: NATIVE_FILE_CHUNK_BYTES,
+          length: Math.min(NATIVE_FILE_CHUNK_BYTES, maxBytes - offset),
         })
         if (!res.exists || res.dataBase64 === null) {
           if (offset === 0) return null
           throw new Error('File disappeared during native read')
         }
-        if (offset === 0 && res.totalSize === 0 && res.dataBase64 === '') return new Uint8Array(0)
+        if (res.totalSize > maxBytes) throw new RangeError('File exceeds maximum size')
+        bytes ??= new Uint8Array(res.totalSize)
+        if (res.totalSize !== bytes.length) throw new Error('File size changed during native read')
+        if (!bytes.length && res.dataBase64 === '') return bytes
         const chunk = base64ToUint8(res.dataBase64)
         if (!chunk.byteLength && !res.eof) throw new Error('Empty native file chunk before EOF')
-        chunks.push(chunk)
+        bytes.set(chunk, offset)
         offset += chunk.byteLength
-        if (res.eof || offset >= res.totalSize) break
+        if (offset === bytes.length) return bytes
+        if (res.eof) throw new Error('File truncated during native read')
       }
-      const bytes = new Uint8Array(offset)
-      let cursor = 0
-      for (const chunk of chunks) {
-        bytes.set(chunk, cursor)
-        cursor += chunk.byteLength
-      }
-      return bytes
     }
     const res = await this.plugin.readFile({ path: safePath })
     if (!res.exists || res.dataBase64 === null) return null
-    return base64ToUint8(res.dataBase64)
+    const bytes = base64ToUint8(res.dataBase64)
+    if (bytes.length > maxBytes) throw new RangeError('File exceeds maximum size')
+    return bytes
   }
 
   async deleteFile(relPath: string): Promise<boolean> {
@@ -246,7 +295,7 @@ function splitTopLevelCommas(input: string): string[] {
  */
 export class MemoryLocalSqlDriver implements LocalSqlDriver {
   private tables = new Map<string, TableSchema>()
-  private files = new Map<string, Uint8Array>()
+  private files = new Map<string, { chunks: Uint8Array[]; size: number }>()
   private secrets = new Map<string, string>()
   private readonly persistKey: string | null
 
@@ -262,7 +311,10 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
           const parsed = JSON.parse(raw) as PersistedMemoryState
           this.tables = new Map(Object.entries(parsed.tables ?? {}))
           this.files = new Map(
-            Object.entries(parsed.files ?? {}).map(([k, v]) => [k, base64ToUint8(v)]),
+            Object.entries(parsed.files ?? {}).map(([k, v]) => {
+              const bytes = base64ToUint8(v)
+              return [k, { chunks: [bytes], size: bytes.byteLength }]
+            }),
           )
           this.secrets = new Map(Object.entries(parsed.secrets ?? {}))
         }
@@ -279,7 +331,10 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
       const state: PersistedMemoryState = {
         tables: Object.fromEntries(this.tables.entries()),
         files: Object.fromEntries(
-          Array.from(this.files.entries()).map(([k, v]) => [k, uint8ToBase64(v)]),
+          Array.from(this.files, ([key, { chunks, size }]) => [
+            key,
+            uint8ToBase64(chunks.length === 1 ? chunks[0]! : joinChunks(chunks, size)),
+          ]),
         ),
         secrets: Object.fromEntries(this.secrets.entries()),
       }
@@ -587,18 +642,25 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     const safePath = normalizeSandboxPath(relPath)
     const copy = new Uint8Array(data.byteLength)
     copy.set(data)
-    this.files.set(safePath, copy)
+    this.files.set(safePath, { chunks: [copy], size: copy.byteLength })
     this.persist()
     return { size: copy.byteLength }
   }
 
-  async readFile(relPath: string): Promise<Uint8Array | null> {
+  async writeFileStream(relPath: string, produce: FileStreamSource): Promise<{ size: number }> {
+    const safePath = normalizeSandboxPath(relPath)
+    const file = await collectChunks(produce)
+    this.files.set(safePath, file)
+    this.persist()
+    return { size: file.size }
+  }
+
+  async readFile(relPath: string, maxBytes = Infinity): Promise<Uint8Array | null> {
     const safePath = normalizeSandboxPath(relPath)
     const existing = this.files.get(safePath)
     if (!existing) return null
-    const copy = new Uint8Array(existing.byteLength)
-    copy.set(existing)
-    return copy
+    if (existing.size > maxBytes) throw new RangeError('File exceeds maximum size')
+    return joinChunks(existing.chunks, existing.size)
   }
 
   async deleteFile(relPath: string): Promise<boolean> {

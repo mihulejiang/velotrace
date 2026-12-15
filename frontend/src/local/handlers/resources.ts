@@ -13,6 +13,7 @@ import type { SqlRow } from '../db/driver'
 import { parseFieldClocks, serializeFieldClocks, stampFieldClocks } from '../db/hlc'
 import type { ActivityRow } from './activities'
 import { healthIntervalCutoff } from './dateWindows'
+import { fastingDuration, fastingOverlaps, type FastingInterval } from './fasting'
 import {
   addDaysIsoDate,
   buildPage,
@@ -334,7 +335,7 @@ function fastingFields(
   body: Record<string, unknown>,
   row: HealthFastingRow | null,
   complete: boolean,
-): FastingFields | null {
+): FastingFields | Response | null {
   const {
     fast_start_time = row?.fast_start_time,
     fast_end_time = row?.fast_end_time ?? null,
@@ -344,30 +345,29 @@ function fastingFields(
     status = complete ? 'completed' : row?.status,
   } = body
   const start = eventTime(complete ? row?.fast_start_time : fast_start_time)
-  const end = row && fast_end_time !== null ? eventTime(fast_end_time) : null
-  const state = row ? status : 'in_progress'
+  const end = fast_end_time !== null ? eventTime(fast_end_time) : null
+  const state = row ? status : (status ?? 'in_progress')
   const target = complete ? row?.target_duration_seconds : target_duration_seconds
   const type = complete ? row?.fasting_type : fasting_type
   if (
     !start ||
     !validNotes(notes) ||
     !isChoice(state, FASTING_STATUSES) ||
-    (row && fast_end_time !== null && !end) ||
+    (fast_end_time !== null && !end) ||
     (complete && (!end || state === 'in_progress')) ||
     (type !== null && !isChoice(type, FASTING_TYPES)) ||
     (target !== null &&
       (typeof target !== 'number' || !Number.isInteger(target) || target < 0 || target > 259200))
   )
     return null
+  const interval = { fast_start_time: start, fast_end_time: end, status: state }
+  const duration = fastingDuration(interval)
+  if (typeof duration === 'string') return problemResponse(400, 'invalid-input', duration)
   return {
-    fast_start_time: start,
-    fast_end_time: end,
+    ...interval,
     fasting_type: type,
     target_duration_seconds: target,
-    actual_duration_seconds: end
-      ? Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 1000))
-      : null,
-    status: state,
+    actual_duration_seconds: duration,
     notes,
   }
 }
@@ -386,17 +386,23 @@ function activeFastConflict(): Response {
 async function saveHealthEvent(
   ctx: LocalEngineContext,
   row: HealthEventRow | null,
-  fields: PoopFields | FastingFields | null,
+  fields: PoopFields | FastingFields | Response | null,
 ): Promise<Response> {
+  if (fields instanceof Response) return fields
   if (!fields) return problemResponse(422, 'validation-failed', 'Invalid health event fields')
   const table = 'date_time' in fields ? 'health_poop' : 'health_fasting'
   const starting = 'status' in fields && fields.status === 'in_progress'
-  if (
-    starting &&
-    (!row || ('status' in row && row.status !== 'in_progress')) &&
-    (await activeFast(ctx))
-  ) {
-    return activeFastConflict()
+  if ('status' in fields) {
+    const fasts = await ctx.db.query<FastingInterval & { id: string }>(
+      'SELECT id, fast_start_time, fast_end_time, status FROM health_fasting',
+    )
+    for (const fast of fasts) {
+      if (fast.id === row?.id) continue
+      if ((!row || starting) && fast.status === 'in_progress') return activeFastConflict()
+      if (fastingOverlaps(fields, fast)) {
+        return problemResponse(409, 'conflict', 'Another fasting session overlaps these times')
+      }
+    }
   }
   const previous: SqlRow | null = row
   const edited = Object.entries(fields)

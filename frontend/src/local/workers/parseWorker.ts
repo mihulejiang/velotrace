@@ -37,23 +37,30 @@ export type ParseWorkerResponse =
       message: string
     }
 
-self.addEventListener('message', async (event: MessageEvent<ParseWorkerRequest>) => {
-  const { id, bytes, filename, options } = event.data
-  try {
-    const result = await parseActivityFileBytes(bytes, filename, options)
-    const decompressed = transferableBytes(result.decompressedBytes)
-    const response: ParseWorkerResponse = {
-      id,
-      ok: true,
-      payloads: result.payloads,
-      decompressedBytes: decompressed,
-      fileExt: result.fileExt,
+self.addEventListener(
+  'message',
+  async (event: MessageEvent<ParseWorkerRequest | { type: 'ping' }>) => {
+    if ('type' in event.data) {
+      self.postMessage({ type: 'pong' })
+      return
     }
-    self.postMessage(response, [decompressed.buffer])
-  } catch (error) {
-    const code = error instanceof ActivityParseError ? error.code : 'processing_failed'
-    const message = error instanceof Error ? error.message : String(error)
-    const response: ParseWorkerResponse = { id, ok: false, code, message }
-    self.postMessage(response)
-  }
-})
+    const { id, bytes, filename, options } = event.data
+    try {
+      const result = await parseActivityFileBytes(bytes, filename, options)
+      const decompressed = transferableBytes(result.decompressedBytes)
+      const response: ParseWorkerResponse = {
+        id,
+        ok: true,
+        payloads: result.payloads,
+        decompressedBytes: decompressed,
+        fileExt: result.fileExt,
+      }
+      self.postMessage(response, [decompressed.buffer])
+    } catch (error) {
+      const code = error instanceof ActivityParseError ? error.code : 'processing_failed'
+      const message = error instanceof Error ? error.message : String(error)
+      const response: ParseWorkerResponse = { id, ok: false, code, message }
+      self.postMessage(response)
+    }
+  },
+)

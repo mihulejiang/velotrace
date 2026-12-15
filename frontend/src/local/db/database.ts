@@ -212,7 +212,7 @@ export class LocalDatabase {
   async writeRawFile(
     bytes: Uint8Array,
     ext: string,
-  ): Promise<{ hash: string; path: string; size: number }> {
+  ): Promise<{ hash: string; path: string; size: number; created: boolean }> {
     const cleanExt = ext.toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin'
     const hash = await sha256Hex(bytes)
     const path = `raw/${hash}.${cleanExt}`
@@ -220,7 +220,7 @@ export class LocalDatabase {
     if (!exists) {
       await this.driver.writeFile(path, bytes)
     }
-    return { hash, path, size: bytes.byteLength }
+    return { hash, path, size: bytes.byteLength, created: !exists }
   }
 
   async readRawFile(hash: string, ext: string): Promise<Uint8Array | null> {
@@ -315,14 +315,15 @@ export class LocalDatabase {
   async writeMediaFile(
     bytes: Uint8Array,
     ext: string,
-  ): Promise<{ hash: string; path: string; size: number }> {
+  ): Promise<{ hash: string; path: string; size: number; created: boolean }> {
     const cleanExt = ext.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
     const hash = await sha256Hex(bytes)
     const path = `media/${hash}.${cleanExt}`
-    if (!(await this.driver.existsFile(path))) {
+    const exists = await this.driver.existsFile(path)
+    if (!exists) {
       await this.driver.writeFile(path, bytes)
     }
-    return { hash, path, size: bytes.byteLength }
+    return { hash, path, size: bytes.byteLength, created: !exists }
   }
 
   async readMediaFile(relPath: string): Promise<Uint8Array | null> {

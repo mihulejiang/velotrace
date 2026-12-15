@@ -11,6 +11,7 @@ import { canonicalDemoKey, createDemoDateConstructor, installDemo } from '@/demo
 import { useLocale } from '@/composables/useLocale'
 import ActivitiesView from '@/features/activities/views/ActivitiesView.vue'
 import { useAuthStore } from '@/features/auth/stores/auth'
+import GoalsSettingsView from '@/features/goals/views/GoalsSettingsView.vue'
 import i18n from '@/i18n'
 import { removeStorageItem } from '@/lib/storage'
 import type { Schemas } from '@/types'
@@ -55,6 +56,7 @@ const fixtures = JSON.parse(readFileSync(join(fixtureDir, 'manifest.json'), 'utf
 const baseList =
   'GET /api/v1/activities?sort_by=start_time&sort_order=desc&page_number=1&num_records=25'
 const newestId = '14ffbfa8-46f1-46a0-bcf3-a0fa865cc5d5'
+const riderId = 'cfbeb2d7-1e42-41ab-9c67-ba82dcb47eb0'
 const lastRideDay = 'start_date=2026-12-02&end_date=2026-12-02'
 const latest = 'Xiangshan–Badachu Climbing Loop'
 
@@ -132,6 +134,255 @@ describe('installed read-only demo', () => {
       total: 2,
       items: [{ activity_type: 'gravel_ride' }, { activity_type: 'gravel_ride' }],
     })
+  })
+
+  it('intersects goal filters before paging and pages goal progress independently', async () => {
+    await scope.run(installDemo)
+    const url = 'profile/goals?activity_type=bike&interval=weekly&num_records=1'
+    const first = await get<Schemas['Page_UserGoalRead_']>(url)
+    expect(first).toMatchObject({
+      total: 2,
+      page: 1,
+      num_records: 1,
+      next: 2,
+      items: [{ goal_type: 'distance', goal_distance: 80000 }],
+    })
+    expect(await get(url + '&page_number=2')).toMatchObject({
+      page: 2,
+      next: null,
+      items: [{ goal_type: 'activities' }],
+    })
+    expect(await get(url + '&goal_type=activities')).toMatchObject({
+      total: 1,
+      next: null,
+      items: [{ goal_activities_number: 3 }],
+    })
+    expect(await get('profile/goals?activity_type=run')).toMatchObject({ total: 0, items: [] })
+    expect(await get('profile/goals/results?page_number=2&num_records=2')).toMatchObject({
+      total: 4,
+      next: null,
+      items: [{ goal_type: 'activities' }, { goal_type: 'elevation' }],
+    })
+  })
+
+  it('serves every recorded paginated GET when the requested page size changes', async () => {
+    await scope.run(installDemo)
+    for (const key of Object.keys(fixtures)) {
+      if (!key.startsWith('GET ') || !key.includes('num_records=')) continue
+      const url = new URL(key.slice(4), 'https://demo.test')
+      url.searchParams.set('num_records', '3')
+      if (url.searchParams.has('page_number')) url.searchParams.set('page_number', '10')
+      const response = await window.fetch(url)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ num_records: 3, items: expect.any(Array) })
+    }
+  })
+
+  it('updates the rendered goals list when visitors combine filters, then clear them', async () => {
+    await scope.run(installDemo)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const pinia = createPinia()
+    useAuthStore(pinia).isAuthenticated = true
+    const wrapper = mount(GoalsSettingsView, {
+      attachTo: document.body,
+      global: { plugins: [i18n, pinia, [VueQueryPlugin, { queryClient: client }]] },
+    })
+    try {
+      await vi.waitFor(() => expect(wrapper.findAll('li')).toHaveLength(4))
+      await wrapper.get('button[aria-haspopup="dialog"]').trigger('click')
+      await flushPromises()
+      const panel = new DOMWrapper(document.body).get('[role="dialog"]')
+      const [interval, metric] = panel.findAll('select')
+      await interval!.setValue('weekly')
+      await vi.waitFor(() => expect(wrapper.findAll('li')).toHaveLength(2))
+      await metric!.setValue('elevation')
+      await vi.waitFor(() =>
+        expect(wrapper.text()).toContain(i18n.global.t('settings.goals.noMatch.title')),
+      )
+      await panel.get('button').trigger('click')
+      await vi.waitFor(() => expect(wrapper.findAll('li')).toHaveLength(4))
+    } finally {
+      wrapper.unmount()
+      client.clear()
+    }
+  })
+
+  it('searches the rider directory and keeps account filters and pages consistent', async () => {
+    await scope.run(installDemo)
+    const query =
+      'users?username_contains=RiD&active=true&email_verified=true&pending_approval=false&external_auth=false'
+    expect(await get(query)).toMatchObject({
+      items: [{ id: riderId, username: 'rider' }],
+      total: 1,
+    })
+    expect(await get('users?username=RIDER')).toMatchObject({ items: [{ id: riderId }] })
+    expect(await get(query + '&page_number=2')).toMatchObject({ items: [], total: 1, next: null })
+    for (const filter of [
+      'username_contains=missing',
+      'active=false',
+      'email_verified=false',
+      'pending_approval=true',
+      'external_auth=true',
+    ]) {
+      expect(await get('users?' + filter)).toMatchObject({ items: [], total: 0 })
+    }
+    expect(await get('users/' + riderId)).toMatchObject({ id: riderId, username: 'rider' })
+  })
+
+  it('uses local activity dates in the user week list, per-sport stats and overview', async () => {
+    await scope.run(installDemo)
+    const user = 'users/' + riderId
+    expect(await get(user + '/activities?' + lastRideDay + '&num_records=200')).toEqual(
+      await get('activities?' + lastRideDay + '&num_records=200'),
+    )
+    const week = await get(user + '/activities/stats?period=week&date=2026-11-30')
+    const month = await get(user + '/activities/stats?period=month&date=2026-11-30')
+    expect(week).toMatchObject({ bike: { distance: 21431, time: 3706, calories: 0 } })
+    expect(month).toMatchObject({ bike: { distance: 212401 } })
+    const overview = await get<Schemas['UserProfileOverviewRead']>(
+      user + '/overview?date=2026-11-30',
+    )
+    expect(overview).toMatchObject({
+      user: { id: riderId, name: 'Rider' },
+      week_stats: week,
+      month_stats: month,
+      month_activity_count: 8,
+    })
+    expect(overview.user).not.toHaveProperty('email')
+    expect(await get(user + '/activities/stats?date=2025-01-01')).toMatchObject({
+      bike: { distance: 0 },
+    })
+  })
+
+  it('walks recorded feed and job cursors after applying scope, kind and status', async () => {
+    record('jobs?num_records=25', {
+      items: [
+        { id: 'one', kind: 'profile_import', status: 'succeeded' },
+        { id: 'two', kind: 'profile_import', status: 'failed' },
+        { id: 'three', kind: 'profile_export', status: 'succeeded' },
+        { id: 'four', kind: 'profile_import', status: 'succeeded' },
+      ],
+    })
+    await scope.run(installDemo)
+    const feed = 'activities/feed?scope=mine&num_records=1'
+    const first = await get<Schemas['ActivityFeedPage']>(feed)
+    expect(first).toMatchObject({
+      items: [{ id: newestId }],
+      users: { [riderId]: { name: 'Rider' } },
+    })
+    expect(first.next_cursor).toBeTruthy()
+    const next = await get<Schemas['ActivityFeedPage']>(feed + '&cursor=' + first.next_cursor)
+    expect(next.items[0]?.id).toBe('4c700a96-69d0-4e60-8d6e-085ac8a76b4c')
+    expect(await get('activities/feed?scope=following')).toEqual({
+      items: [],
+      num_records: 25,
+      next_cursor: null,
+      users: {},
+    })
+    const jobs = 'jobs?kind=profile_import&status=succeeded&num_records=1'
+    const page = await get<Schemas['JobPage']>(jobs)
+    expect(page).toMatchObject({ items: [{ id: 'one' }], num_records: 1 })
+    expect(await get(jobs + '&cursor=' + page.next_cursor)).toMatchObject({
+      items: [{ id: 'four' }],
+      next_cursor: null,
+    })
+  })
+
+  it('repaginates nested recorded resources and derives missing pages from the ride detail', async () => {
+    await scope.run(installDemo)
+    const ride = 'activities/' + newestId + '/'
+    expect(await get(ride + 'streams?page_number=2&num_records=1')).toMatchObject({
+      items: [{ stream_type: 'power' }],
+      total: 7,
+      next: 3,
+    })
+    expect(await get(ride + 'laps?num_records=20&page_number=2')).toMatchObject({
+      items: [{ activity_id: newestId }, { activity_id: newestId }],
+      total: 22,
+      next: null,
+    })
+    for (const route of [
+      ride + 'sets',
+      ride + 'workout-steps',
+      ride + 'media',
+      'activities/4c700a96-69d0-4e60-8d6e-085ac8a76b4c/media',
+    ]) {
+      expect(await get(route + '?num_records=2')).toMatchObject({ items: [], total: 0 })
+    }
+    const gears = await get<Schemas['Page_GearRead_']>(
+      'gears?nickname_contains=commuter&active=true&gear_type=bike',
+    )
+    expect(gears).toMatchObject({ items: [{ nickname: 'Commuter Bike' }], total: 1 })
+    expect(
+      await get('gears/' + gears.items[0]!.id + '/components?active=false&num_records=10'),
+    ).toMatchObject({ items: [], total: 0 })
+  })
+
+  it('computes Eddington scores per ride type and handles empty windows', async () => {
+    await scope.run(installDemo)
+    expect(await get('activities/summaries/eddington?type=gravel_ride')).toMatchObject({
+      ride_days: 2,
+      km: { number: 2 },
+      mi: { number: 2 },
+    })
+    expect(await get('activities/summaries/eddington?type=run')).toMatchObject({
+      ride_days: 0,
+      km: { number: 0 },
+      mi: { number: 0 },
+    })
+  })
+
+  it('applies date and resting heart rate filters before paging sleep records', async () => {
+    record('health/sleep?interval=all_time', {
+      items: [
+        { date: '2026-12-04', resting_heart_rate: 55 },
+        { date: '2026-12-03', resting_heart_rate: null },
+        { date: '2026-12-02', resting_heart_rate: 59 },
+      ],
+    })
+    await scope.run(installDemo)
+    const query = 'health/sleep?start_date=2026-12-03&num_records=1&has_resting_heart_rate='
+    expect(await get(query + 'true')).toMatchObject({ items: [{ date: '2026-12-04' }], total: 1 })
+    expect(await get(query + 'false')).toMatchObject({ items: [{ date: '2026-12-03' }], total: 1 })
+  })
+
+  it('serves empty list envelopes for the recorded account without linked resources or server logs', async () => {
+    await scope.run(installDemo)
+    for (const path of [
+      'profile/sessions',
+      'profile/devices',
+      'profile/api-keys',
+      'profile/identity-providers',
+      'identity-providers',
+      'public/idp',
+      'activities/exercise-titles',
+      ...['sessions', 'api-keys', 'identity-providers'].map(
+        (name) => 'users/' + riderId + '/' + name,
+      ),
+    ]) {
+      expect(await get(path + '?page_number=2&num_records=3')).toEqual({
+        items: [],
+        page: 2,
+        num_records: 3,
+        total: 0,
+        next: null,
+      })
+    }
+    expect(
+      await get('server-settings/logs?level=INFO&message_contains=velo&num_records=5'),
+    ).toEqual({
+      items: [],
+      num_records: 5,
+      next_cursor: null,
+    })
+    for (const path of [
+      'users/missing/overview?date=2026-12-04',
+      'users/missing/activities',
+      'activities/missing/laps',
+      'gears/missing/components',
+    ]) {
+      expect((await window.fetch('/api/v1/' + path)).status).toBe(404)
+    }
   })
 
   it('matches gear, both languages and the date in the activity timezone, re-localizing every response', async () => {

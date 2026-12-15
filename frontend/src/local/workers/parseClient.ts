@@ -19,7 +19,7 @@ export interface ParsedFileResult {
   fileExt: 'fit' | 'gpx' | 'tcx'
 }
 
-let workerInstance: Worker | null = null
+let workerReady: Promise<Worker | null> | null = null
 let workerFailed = false
 let nextRequestId = 1
 
@@ -28,39 +28,50 @@ const pending = new Map<
   { resolve: (value: ParsedFileResult) => void; reject: (err: unknown) => void }
 >()
 
-function getWorker(): Worker | null {
+function getWorker(): Promise<Worker | null> | null {
   if (workerFailed || typeof Worker === 'undefined') return null
-  if (workerInstance) return workerInstance
+  if (workerReady) return workerReady
   try {
     const worker = new Worker(new URL('./parseWorker.ts', import.meta.url), { type: 'module' })
-    worker.addEventListener('message', (event: MessageEvent<ParseWorkerResponse>) => {
-      const data = event.data
-      const entry = pending.get(data.id)
-      if (!entry) return
-      pending.delete(data.id)
-      if (data.ok) {
-        entry.resolve({
-          payloads: data.payloads,
-          decompressedBytes: data.decompressedBytes,
-          fileExt: data.fileExt,
-        })
-      } else if (data.code !== 'processing_failed') {
-        entry.reject(new ActivityParseError(data.code, data.message))
-      } else {
-        entry.reject(new Error(data.message))
-      }
+    // A WebView can construct a worker and then fail to load the module asynchronously.
+    // Share one startup check across simultaneous imports before transferring any files.
+    workerReady = new Promise((resolve) => {
+      worker.addEventListener(
+        'message',
+        (event: MessageEvent<ParseWorkerResponse | { type: 'pong' }>) => {
+          const data = event.data
+          if ('type' in data) {
+            if (data.type === 'pong') resolve(worker)
+            return
+          }
+          const entry = pending.get(data.id)
+          if (!entry) return
+          pending.delete(data.id)
+          if (data.ok) {
+            entry.resolve({
+              payloads: data.payloads,
+              decompressedBytes: data.decompressedBytes,
+              fileExt: data.fileExt,
+            })
+          } else if (data.code !== 'processing_failed') {
+            entry.reject(new ActivityParseError(data.code, data.message))
+          } else {
+            entry.reject(new Error(data.message))
+          }
+        },
+      )
+      worker.addEventListener('error', () => {
+        workerFailed = true
+        worker.terminate()
+        resolve(null)
+        for (const [, entry] of pending) {
+          entry.reject(new Error('Parse worker crashed'))
+        }
+        pending.clear()
+      })
     })
-    worker.addEventListener('error', () => {
-      workerFailed = true
-      worker.terminate()
-      workerInstance = null
-      for (const [, entry] of pending) {
-        entry.reject(new Error('Parse worker crashed'))
-      }
-      pending.clear()
-    })
-    workerInstance = worker
-    return worker
+    worker.postMessage({ type: 'ping' })
+    return workerReady
   } catch {
     workerFailed = true
     return null
@@ -81,7 +92,7 @@ export async function parseActivityFileInWorker(
   filename: string,
   { transferBytes = false, ...options }: ParseActivityOptions & { transferBytes?: boolean } = {},
 ): Promise<ParsedFileResult> {
-  const worker = getWorker()
+  const worker = await getWorker()
   if (!worker) {
     return parseActivityFileBytes(bytes, filename, options)
   }

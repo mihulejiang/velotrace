@@ -306,6 +306,16 @@ function generateDistanceLaps(
   return laps
 }
 
+/** Derives the same map and power summaries for tracks and archived sensor streams. */
+export function deriveStreamMetrics(streams: ActivityStreamsBundle) {
+  const powerBests = streams.power?.length ? computePowerBests(streams.power) : {}
+  const gpsPairs = gpsCoordinates(streams.lat_lon ?? [])
+  const explorerTiles = gpsPairs.length > 0 ? tilesOfTrack(gpsPairs) : []
+  const routePreview =
+    gpsPairs.length >= 2 ? resampleTrackByDistance(gpsPairs, ROUTE_PREVIEW_MAX_POINTS) : []
+  return { powerBests, explorerTiles, routePreview }
+}
+
 function finalizePayload(
   activity: ParsedActivitySummary,
   laps: ParsedLap[],
@@ -314,19 +324,12 @@ function finalizePayload(
   sessionIndex: number,
   fileExt: 'fit' | 'gpx' | 'tcx',
 ): ParsedActivityPayload {
-  const powerBests = streams.power?.length ? computePowerBests(streams.power) : {}
-  const gpsPairs = gpsCoordinates(streams.lat_lon ?? [])
-  const explorerTiles = gpsPairs.length > 0 ? tilesOfTrack(gpsPairs) : []
-  const routePreview =
-    gpsPairs.length >= 2 ? resampleTrackByDistance(gpsPairs, ROUTE_PREVIEW_MAX_POINTS) : []
   const dedupKey = sessionIndex === 0 ? `file:${rawHash}` : `file:${rawHash}#${sessionIndex}`
   return {
     activity,
     laps,
     streams,
-    powerBests,
-    explorerTiles,
-    routePreview,
+    ...deriveStreamMetrics(streams),
     dedupKey,
     fileExt,
   }

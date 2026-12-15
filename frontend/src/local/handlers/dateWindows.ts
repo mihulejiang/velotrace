@@ -2,7 +2,7 @@ import { addDaysIsoDate, problemResponse } from './httpHelpers'
 
 const MAX_TRAINING_LOAD_DAYS = 2 * 366
 
-function validWindowDate(value: string): boolean {
+export function validWindowDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) {
     return false
   }

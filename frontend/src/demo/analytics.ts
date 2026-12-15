@@ -1,7 +1,9 @@
 import type { Schemas } from '@/types'
 import {
+  ACTIVITY_TYPES_BY_SPORT,
   analyzeExplorerTiles,
   computeDailyTrainingLoads,
+  computeEddingtonScore,
   computeRideLoad,
   DEFAULT_RESTING_HEART_RATE,
   EXPLORER_ZOOM,
@@ -93,6 +95,40 @@ function groupBy<K>(rows: Activity[], key: (row: Activity) => K) {
     else groups.set(index, [row])
   }
   return groups
+}
+
+/** Count local ride days, adding together multiple rides on the same day. */
+export function demoEddington(rows: Activity[]): Schemas['EddingtonResponse'] {
+  const distances = Array.from(
+    groupBy(rows, rideDate).values(),
+    (day) => totals(day).total_distance,
+  )
+  return {
+    ride_days: distances.length,
+    km: computeEddingtonScore(distances, 'km'),
+    mi: computeEddingtonScore(distances, 'mi'),
+  }
+}
+
+/** Build the per-sport totals shared by a user's overview and stats. */
+export function demoStats(activities: Activity[], period: Schemas['StatsPeriod'], date: string) {
+  const first = period === 'week' ? startOfWeekIso(date, 'monday') : date.slice(0, 7)
+  const rows = activities.filter((row) => {
+    if (row.is_hidden) return false
+    const day = rideDate(row)
+    return period === 'week' ? startOfWeekIso(day, 'monday') === first : day.startsWith(first)
+  })
+  const groups = groupBy(rows, (row) => sportOfActivityType(row.activity_type))
+  const stats: Record<string, Schemas['ActivitySportStats']> = {}
+  for (const sport of [...Object.keys(ACTIVITY_TYPES_BY_SPORT), 'other']) {
+    const aggregate = totals(groups.get(sport) ?? [])
+    stats[sport] = {
+      distance: aggregate.total_distance,
+      time: aggregate.total_duration,
+      calories: aggregate.total_calories,
+    }
+  }
+  return { stats, count: rows.length }
 }
 
 function best(rows: Activity[], metric: 'distance' | 'elevation_gain' | 'total_timer_time') {

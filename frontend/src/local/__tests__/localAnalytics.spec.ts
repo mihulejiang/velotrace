@@ -5,6 +5,7 @@ import { LocalDatabase, LOCAL_USER_ID } from '@/local/db/database'
 import { MemoryLocalSqlDriver } from '@/local/db/driver'
 import { buildLocalRequest } from '@/local/handlers/httpHelpers'
 import { LocalApiEngine } from '@/local/router'
+import { ifMatchHeaders } from '@/services/ifMatch'
 import type { Schemas } from '@/types'
 
 import { NodeSqliteDriver } from './nodeSqliteDriver'
@@ -244,6 +245,55 @@ describe('local analytics endpoints', () => {
       { activity_id: 'spring', taken_at: '2026-03-08T10:15:00.125Z' },
       { activity_id: null, taken_at: null },
     ])
+  })
+
+  it('unlinks only the deleted ride from map photos and keeps its media and sync metadata', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-03T00:00:00Z'))
+    await ride('first')
+    await ride('later', '2026-06-02T18:00:00Z', '2026-06-02T19:00:00Z')
+    await uploadPhoto(png)
+    await uploadPhoto([1], { taken_local: '2026-06-03T00:00:00' })
+    const original = await db.queryOne<{ file_path: string; sync_seq: number }>(
+      'SELECT file_path, sync_seq FROM footprint_photos WHERE activity_id = ?',
+      ['first'],
+    )
+    const remove = (version: number) =>
+      request('/activities/first', { method: 'DELETE', headers: ifMatchHeaders(version) })
+    expect((await remove(2)).status).toBe(412)
+    expect(
+      await db.queryOne('SELECT activity_id FROM footprint_photos WHERE file_path = ?', [
+        original!.file_path,
+      ]),
+    ).toEqual({ activity_id: 'first' })
+    vi.setSystemTime(new Date('2026-06-04T00:00:00Z'))
+    expect((await remove(1)).status).toBe(204)
+    const result: Schemas['FootprintPhotoList'] = await (await request(photosPath)).json()
+    expect(result.photos).toMatchObject([
+      { activity_id: 'later', activity_name: 'later' },
+      { activity_id: null, activity_name: null },
+    ])
+    const unlinked = await db.queryOne<{ updated_at: string; sync_seq: number }>(
+      'SELECT updated_at, sync_seq FROM footprint_photos WHERE file_path = ?',
+      [original!.file_path],
+    )
+    expect(unlinked?.updated_at).toBe(new Date().toISOString())
+    expect(unlinked!.sync_seq).toBeGreaterThan(original!.sync_seq)
+    expect(await driver.existsFile(original!.file_path)).toBe(true)
+  })
+
+  it('rolls back the ride deletion if unlinking a map photo fails', async () => {
+    await ride('ride')
+    await uploadPhoto(png)
+    await db.execute(`CREATE TRIGGER reject_unlink BEFORE UPDATE ON footprint_photos
+      BEGIN SELECT RAISE(ABORT, 'photo update failed'); END`)
+    const res = await request('/activities/ride', { method: 'DELETE', headers: ifMatchHeaders(1) })
+    expect(res.status).toBe(500)
+    expect(await db.queryOne('SELECT id FROM activities')).toEqual({ id: 'ride' })
+    expect(await db.queryOne('SELECT activity_id FROM footprint_photos')).toEqual({
+      activity_id: 'ride',
+    })
+    expect(await db.queryOne('SELECT * FROM sync_tombstones')).toBeNull()
   })
 
   it('keeps one media file for concurrent uploads sharing a source hash', async () => {

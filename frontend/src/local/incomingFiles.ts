@@ -4,6 +4,8 @@
  */
 
 import { recordSubmittedBulkJob } from '@/features/import/composables/useImport'
+import { recordProfileImport } from '@/features/profile/composables/useDataTransfer'
+import type { ProfileImportStatus } from '@/features/profile/types'
 import type { ActivityIngestionJob } from '@/features/upload/types'
 import { readBlobBytes } from '@/lib/blob'
 import { queryClient } from '@/plugins/vueQuery'
@@ -11,8 +13,9 @@ import { queryKeys } from '@/services/queryKeys'
 
 import { base64ToUint8 } from './db/crypto'
 import type { BulkImportArchiveResult } from './handlers/bulkImport'
+import { isProfileArchive } from './handlers/profileBackup'
 import { getLocalEngine, getNativeFetch } from './install'
-import { isZipBlob, isZipBytes } from './parsers/zipReader'
+import { isZipBlob, isZipBytes, openZipArchive, openZipBlob } from './parsers/zipReader'
 import type { LocalApiEngine } from './router'
 
 export interface NativeIncomingFilePayload {
@@ -47,7 +50,7 @@ export interface NativeIncomingFilePlugin {
 }
 
 export interface IncomingFileRouter {
-  push(to: { name: string; params?: { id: string } }): Promise<unknown>
+  push(to: { name: string; params?: { id: string }; query?: { tab: 'privacy' } }): Promise<unknown>
 }
 
 export interface IncomingCrashStorage {
@@ -64,6 +67,8 @@ export interface InstallIncomingFileOptions {
   convertFileSrc?: (nativePath: string) => string
   crashStorage?: IncomingCrashStorage | null
   onSuccess?: (activityId: string, duplicate: boolean) => void
+  confirmProfileRestore?: (filename: string) => boolean | Promise<boolean>
+  onProfileImport?: (job: ProfileImportStatus) => void
   onArchiveSuccess?: (result: BulkImportArchiveResult, filename: string) => void
   onError?: (error: unknown, filename: string) => void
   onRejected?: (filename: string, reason: NativeRejectedFile['reason']) => void
@@ -191,6 +196,7 @@ export function installIncomingFileListener(
 
     let lastActivityId: string | null = null
     let lastWasDuplicate = false
+    let restoredProfile = false
     let lastArchiveResult: { result: BulkImportArchiveResult; filename: string } | null = null
 
     for (const item of files) {
@@ -215,9 +221,27 @@ export function installIncomingFileListener(
           isZipFilename(item.name) ||
           (ArrayBuffer.isView(source) ? isZipBytes(source) : await isZipBlob(source))
         ) {
-          const archiveResult = await engine.ingestArchive(source, item.name, 'auto')
-          lastArchiveResult = { result: archiveResult, filename: item.name }
-          recordSubmittedBulkJob(queryClient, archiveResult.job as unknown as ActivityIngestionJob)
+          const archive = ArrayBuffer.isView(source)
+            ? openZipArchive(source)
+            : await openZipBlob(source)
+          if (isProfileArchive(archive)) {
+            if (
+              !options.confirmProfileRestore ||
+              (await options.confirmProfileRestore(item.name))
+            ) {
+              const job = await engine.importProfileBackup(source, item.name)
+              recordProfileImport(queryClient, job)
+              restoredProfile = true
+              options.onProfileImport?.(job)
+            }
+          } else {
+            const archiveResult = await engine.ingestArchive(source, item.name, 'auto')
+            lastArchiveResult = { result: archiveResult, filename: item.name }
+            recordSubmittedBulkJob(
+              queryClient,
+              archiveResult.job as unknown as ActivityIngestionJob,
+            )
+          }
         } else {
           const bytes = ArrayBuffer.isView(source) ? source : await readBlobBytes(source)
           const result = await engine.ingestFile(bytes, item.name, { transferBytes: true })
@@ -236,23 +260,22 @@ export function installIncomingFileListener(
       }
     }
 
-    if (lastArchiveResult) {
+    if (lastArchiveResult || lastActivityId) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.activities.all() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.gears.all() }),
+        lastArchiveResult && queryClient.invalidateQueries({ queryKey: queryKeys.gears.all() }),
         queryClient.invalidateQueries({ queryKey: queryKeys.goals.results() }),
       ])
-      options.onArchiveSuccess?.(lastArchiveResult.result, lastArchiveResult.filename)
-      await options.router.push({ name: 'settings-import' })
-      return
+      if (lastArchiveResult)
+        options.onArchiveSuccess?.(lastArchiveResult.result, lastArchiveResult.filename)
+      if (lastActivityId) options.onSuccess?.(lastActivityId, lastWasDuplicate)
     }
 
-    if (lastActivityId) {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.activities.all() }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.goals.results() }),
-      ])
-      options.onSuccess?.(lastActivityId, lastWasDuplicate)
+    if (restoredProfile) {
+      await options.router.push({ name: 'settings-profile', query: { tab: 'privacy' } })
+    } else if (lastArchiveResult) {
+      await options.router.push({ name: 'settings-import' })
+    } else if (lastActivityId) {
       await options.router.push({ name: 'activity', params: { id: lastActivityId } })
     }
   }

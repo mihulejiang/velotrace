@@ -1,108 +1,29 @@
-import { toLocalDateString } from '../compute/metrics'
 import { LOCAL_HEALTH_TARGETS_ID, LOCAL_USER_ID, type LocalDatabase } from '../db/database'
 import type { SqlRow, SqlStatement, SqlValue } from '../db/driver'
-import { serializeFieldClocks, stampFieldClocks } from '../db/hlc'
+import { parseFieldClocks, serializeFieldClocks, stampFieldClocks } from '../db/hlc'
 import { LOCAL_SCHEMA_VERSION } from '../db/schema'
-import { ActivityParseError } from '../parsers/activityParsers'
-import { openZipArchive, openZipBlob, type ZipArchive, ZipFormatError } from '../parsers/zipReader'
-import { createStoredZip } from '../parsers/zipWriter'
-import { ingestActivityFileBytes } from './activities'
+import { openZipArchive, openZipBlob, type ZipArchive } from '../parsers/zipReader'
+import { writeStoredZipStream } from '../parsers/zipWriter'
+import { fastingOverlaps, type FastingInterval } from './fasting'
 import { bulkImportArchiveBytes } from './bulkImport'
 import { type LocalEngineContext, withLocalWrite } from './httpHelpers'
 
+import {
+  columns,
+  invalidBackup,
+  isObject,
+  parseJson,
+  type Records,
+  sqlValue,
+  stringField,
+  tables,
+  type Table,
+  indexActivities,
+  jsonObject,
+} from './profileRecords'
+import { readServerRecords, serverSection } from './serverProfile'
+
 const MANIFEST = 'velotrace-local-backup.json'
-
-// Only these tables and columns cross the backup boundary. Device and sync credentials stay local.
-const columns = {
-  gears: `id user_id version gear_type nickname brand model active acquired_on initial_distance
-    purchase_value strava_gear_id garminconnect_gear_id created_at updated_at sync_seq
-    field_clocks_json`.split(/\s+/),
-  gear_components: `id user_id gear_id version type brand model purchase_date retired_date active
-    expected_usage purchase_value created_at updated_at sync_seq field_clocks_json`.split(/\s+/),
-  user_profile: `id version name username email city birthdate gender units weight_units currency
-    height weight_kg max_hr ftp preferred_language first_day_of_week timezone photo_path
-    preferences_json privacy_json default_gear_json sync_seq updated_at field_clocks_json`.split(
-    /\s+/,
-  ),
-  goals: `id user_id version interval activity_type goal_type goal_calories
-    goal_activities_number goal_distance goal_elevation goal_duration created_at
-    updated_at sync_seq field_clocks_json`.split(/\s+/),
-  health_targets:
-    `id user_id version sleep_seconds steps weight_kg fasting_seconds water_ml poop_count
-    updated_at sync_seq field_clocks_json`.split(/\s+/),
-  health_weight: `id user_id version date weight_kg bmi body_fat_percent body_water_percent
-    bone_mass_kg muscle_mass_kg source updated_at sync_seq field_clocks_json`.split(/\s+/),
-  health_sleep: `id user_id version date total_sleep_seconds deep_sleep_seconds light_sleep_seconds
-    rem_sleep_seconds awake_seconds resting_heart_rate avg_spo2 avg_respiration hrv_status
-    avg_skin_temp_deviation sleep_score sleep_stages_json source updated_at sync_seq
-    field_clocks_json`.split(/\s+/),
-  health_steps: `id user_id version date steps source updated_at sync_seq field_clocks_json`.split(
-    /\s+/,
-  ),
-  health_water:
-    `id user_id version date amount_ml source updated_at sync_seq field_clocks_json`.split(/\s+/),
-  health_fasting:
-    `id user_id version fast_start_time fast_end_time fasting_type target_duration_seconds
-    actual_duration_seconds status notes source updated_at sync_seq field_clocks_json`.split(/\s+/),
-  health_poop: `id user_id version date_time bristol_type color notes source updated_at sync_seq
-    field_clocks_json`.split(/\s+/),
-  activities: `id dedup_key version user_id name description private_notes activity_type visibility
-    is_hidden gear_id start_time end_time timezone local_date city town country distance
-    total_elapsed_time total_timer_time elevation_gain elevation_loss pace average_speed
-    max_speed average_hr max_hr average_power max_power normalized_power average_cad
-    max_cad calories total_cycles workout_feeling workout_rpe tracker_manufacturer
-    tracker_model strava_activity_id garminconnect_activity_id privacy_json raw_file_hash
-    raw_file_ext raw_file_name stream_hash has_gps route_preview_json created_at
-    updated_at sync_seq field_clocks_json`.split(/\s+/),
-  activity_laps: `id activity_id lap_index start_time start_position_lat start_position_long
-    end_position_lat end_position_long total_elapsed_time total_timer_time total_distance
-    total_calories total_cycles avg_heart_rate max_heart_rate avg_cadence max_cadence
-    avg_power max_power normalized_power total_ascent total_descent enhanced_avg_pace
-    enhanced_avg_speed enhanced_max_pace enhanced_max_speed intensity sync_seq updated_at`.split(
-    /\s+/,
-  ),
-  activity_media: `id activity_id content_hash mime_type file_path taken_at lat lon width height
-    created_at updated_at sync_seq`.split(/\s+/),
-  footprint_photos: `id activity_id content_hash source_hash mime_type file_path latitude longitude
-    taken_at taken_local width height created_at updated_at sync_seq`.split(/\s+/),
-  activity_power_bests: `activity_id duration_seconds watts`.split(/\s+/),
-  explorer_tiles: `activity_id tile_x tile_y`.split(/\s+/),
-}
-
-type Table = keyof typeof columns
-type Records = Partial<Record<Table, SqlRow[]>>
-const tables = Object.keys(columns) as Table[]
-
-function invalidBackup(reason: string): never {
-  throw new ZipFormatError('invalid_zip', reason)
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-function sqlValue(value: unknown): SqlValue {
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    (typeof value === 'number' && Number.isFinite(value))
-  )
-    return value
-  return invalidBackup('Invalid field in backup')
-}
-
-function stringField(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) invalidBackup('Missing backup field')
-  return value
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return invalidBackup('Malformed JSON in profile archive')
-  }
-}
 
 function readSnapshot(bytes: Uint8Array): Records {
   const payload = parseJson(new TextDecoder().decode(bytes))
@@ -176,232 +97,256 @@ function referencedFiles(records: Records, activityIds?: Map<string, string>): S
 }
 
 /** Snapshots user-owned records and their referenced sandbox files, excluding device state. */
-export async function createProfileBackup(db: LocalDatabase): Promise<Uint8Array<ArrayBuffer>> {
-  const records: Records = {}
-  for (const table of tables) {
-    records[table] = await db.query(`SELECT ${columns[table].join(', ')} FROM ${table}`)
+export async function createProfileBackupToFile(db: LocalDatabase, outputPath: string) {
+  async function* entries() {
+    const records: Records = {}
+    for (const table of tables) {
+      records[table] = await db.query(`SELECT ${columns[table].join(', ')} FROM ${table}`)
+    }
+    const paths = referencedFiles(records)
+    const json = JSON.stringify({ schemaVersion: LOCAL_SCHEMA_VERSION, tables: records })
+    yield { name: MANIFEST, data: new TextEncoder().encode(json) }
+    for (const name of paths) {
+      yield { name, data: (limit: number) => db.driver.readFile(name, limit) }
+    }
   }
-  const json = JSON.stringify({ schemaVersion: LOCAL_SCHEMA_VERSION, tables: records })
-  const files = new Map<string, Uint8Array>([[MANIFEST, new TextEncoder().encode(json)]])
-  for (const path of referencedFiles(records)) {
-    const bytes = await db.driver.readFile(path)
-    if (!bytes) throw new Error('Missing file referenced by local profile')
-    files.set(path, bytes)
-  }
-  return createStoredZip(files)
+  return db.driver.writeFileStream(outputPath, (write) => writeStoredZipStream(entries(), write))
 }
 
-function deduplicate(
-  existing: SqlRow[],
-  incoming: SqlRow[],
-  key: (row: SqlRow) => SqlValue | undefined,
-) {
+function gearKey(row: SqlRow) {
+  return JSON.stringify([
+    stringField(row.gear_type),
+    stringField(row.nickname).trim(),
+    row.brand ?? '',
+    row.model ?? '',
+    Boolean(row.active),
+  ])
+}
+
+function matchGears(existing: SqlRow[], incoming: SqlRow[]) {
   const ids = new Set(existing.map((row) => stringField(row.id)))
-  const keys = new Map(existing.map((row) => [key(row), stringField(row.id)]))
+  const unique = new Map<string, string | null>()
+  for (const row of existing) {
+    const key = gearKey(row)
+    unique.set(key, unique.has(key) ? null : stringField(row.id))
+  }
+  // Exact matches own their targets even if a look-alike precedes them in the archive.
+  const claimed = new Set(incoming.map((row) => stringField(row.id)).filter((id) => ids.has(id)))
   const aliases = new Map<string, string>()
   const added = incoming.filter((row) => {
     const id = stringField(row.id)
-    const value = key(row)
-    const match = ids.has(id) ? id : value != null ? keys.get(value) : undefined
-    if (match) {
+    if (ids.has(id) || aliases.has(id)) return false
+    const match = unique.get(gearKey(row))
+    if (match && !claimed.has(match)) {
+      claimed.add(match)
       aliases.set(id, match)
       return false
     }
     ids.add(id)
-    keys.set(value, id)
     return true
   })
   return { added, aliases }
 }
 
-function remapGear(row: Record<string, unknown>, aliases: Map<string, string>) {
-  for (const key of Object.keys(row)) {
-    const value = row[key]
-    if ((key === 'gear_id' || key.endsWith('_gear_id')) && typeof value === 'string') {
-      row[key] = aliases.get(value) ?? value
+function mergeSettings(profile: SqlRow, current: SqlRow, gearIds: Map<string, string>) {
+  for (const field of ['privacy_json', 'default_gear_json']) {
+    const before = jsonObject(current[field])
+    const next = jsonObject(profile[field])
+    if (field === 'default_gear_json') {
+      for (const [key, value] of Object.entries(next)) {
+        if (key.endsWith('_gear_id') && typeof value === 'string')
+          next[key] = gearIds.get(value) ?? value
+      }
+    }
+    const changed = [...new Set([...Object.keys(before), ...Object.keys(next)])].some(
+      (key) => key !== 'version' && before[key] !== next[key],
+    )
+    if (changed) {
+      next.version = Math.max(Number(before.version ?? 1), Number(next.version ?? 1)) + 1
+      profile[field] = JSON.stringify(next)
+    } else {
+      profile[field] = current[field]!
     }
   }
 }
 
-async function mergeRecords(db: LocalDatabase, records: Records, archive: ZipArchive) {
-  const gears = deduplicate(
-    await db.query('SELECT id, gear_type, nickname FROM gears'),
-    records.gears ?? [],
-    (row) => JSON.stringify([stringField(row.gear_type), stringField(row.nickname).trim()]),
-  )
-  const activities = deduplicate(
-    await db.query('SELECT id, dedup_key FROM activities'),
-    records.activities ?? [],
-    (row) => row.dedup_key,
-  )
-  const paths = referencedFiles(records, activities.aliases)
-  records.gears = gears.added
-  records.activities = activities.added
-  for (const profile of records.user_profile ?? []) {
-    const defaults = parseJson(stringField(profile.default_gear_json))
-    if (!isObject(defaults)) invalidBackup('Invalid default gear')
-    remapGear(defaults, gears.aliases)
-    profile.default_gear_json = JSON.stringify(defaults)
+async function deduplicateEvents(db: LocalDatabase, records: Records) {
+  if (records.health_poop?.length) {
+    const existing = await db.query('SELECT id, date_time FROM health_poop')
+    const ids = new Set(existing.map((row) => row.id))
+    const times = new Set(existing.map((row) => Date.parse(stringField(row.date_time))))
+    records.health_poop = records.health_poop.filter((row) => {
+      const time = Date.parse(stringField(row.date_time))
+      if (ids.has(row.id) || times.has(time)) return false
+      ids.add(row.id)
+      times.add(time)
+      return true
+    })
   }
+  if (records.health_fasting?.length) {
+    const existing = await db.query<FastingInterval & { id: string }>(
+      'SELECT id, fast_start_time, fast_end_time, status FROM health_fasting',
+    )
+    const ids = new Set(existing.map((row) => row.id))
+    const starts = new Set(existing.map((row) => Date.parse(row.fast_start_time)))
+    records.health_fasting = records.health_fasting.filter((row) => {
+      const fast = {
+        id: stringField(row.id),
+        status: stringField(row.status),
+        fast_start_time: stringField(row.fast_start_time),
+        fast_end_time: row.fast_end_time == null ? null : stringField(row.fast_end_time),
+      }
+      const start = Date.parse(fast.fast_start_time)
+      if (
+        ids.has(fast.id) ||
+        starts.has(start) ||
+        existing.some((other) => fastingOverlaps(other, fast))
+      )
+        return false
+      existing.push(fast)
+      ids.add(fast.id)
+      starts.add(start)
+      return true
+    })
+  }
+}
+
+async function deduplicateChildren(db: LocalDatabase, records: Records) {
+  for (const table of ['activity_laps', 'activity_media'] as const) {
+    if (!records[table]?.length) continue
+    const field = table === 'activity_laps' ? 'lap_index' : 'content_hash'
+    const key = (row: SqlRow) => JSON.stringify([row.activity_id, row[field]])
+    const existing = await db.query(`SELECT activity_id, ${field} FROM ${table}`)
+    const seen = new Set(existing.map(key))
+    records[table] = records[table].filter((row) => {
+      const value = key(row)
+      if (seen.has(value)) return false
+      seen.add(value)
+      return true
+    })
+  }
+}
+
+const dailyTables = new Set<Table>([
+  'health_weight',
+  'health_sleep',
+  'health_steps',
+  'health_water',
+])
+const bookkeeping = new Set([
+  'id',
+  'user_id',
+  'version',
+  'sync_seq',
+  'updated_at',
+  'field_clocks_json',
+])
+
+async function mergeRecords(
+  db: LocalDatabase,
+  records: Records,
+  activityAliases: Map<string, string>,
+) {
+  const gears = matchGears(
+    await db.query('SELECT id, gear_type, nickname, brand, model, active FROM gears'),
+    records.gears ?? [],
+  )
+  records.gears = gears.added
+  for (const rows of Object.values(records)) {
+    for (const row of rows) {
+      if (typeof row.activity_id === 'string')
+        row.activity_id = activityAliases.get(row.activity_id) ?? row.activity_id
+      if (typeof row.gear_id === 'string')
+        row.gear_id = gears.aliases.get(row.gear_id) ?? row.gear_id
+    }
+  }
+  await deduplicateChildren(db, records)
+  await deduplicateEvents(db, records)
 
   const statements: SqlStatement[] = []
   const seq = await db.nextSyncSeq()
-  for (const table of tables) {
-    const fields = columns[table]
-    const singleton = table === 'user_profile' || table === 'health_targets'
-    const mode = singleton ? 'REPLACE' : 'IGNORE'
-    const sql = `INSERT OR ${mode} INTO ${table} (${fields.join(', ')}) VALUES (${fields.map(() => '?').join(', ')})`
-    for (const row of records[table] ?? []) {
-      if (typeof row.activity_id === 'string')
-        row.activity_id = activities.aliases.get(row.activity_id) ?? row.activity_id
-      if (typeof row.gear_id === 'string')
-        row.gear_id = gears.aliases.get(row.gear_id) ?? row.gear_id
-      if (singleton) {
-        const current = await db.queryOne(`SELECT * FROM ${table} WHERE id = ?`, [row.id!])
-        if (current) {
-          const changed = fields.filter(
-            (key) =>
-              !['version', 'sync_seq', 'updated_at', 'field_clocks_json'].includes(key) &&
-              row[key] !== current[key],
-          )
-          if (!changed.length) continue
-          row.version = Math.max(Number(row.version), Number(current.version) + 1)
-        }
-      }
-      if (fields.includes('sync_seq')) row.sync_seq = seq
-      statements.push({ sql, params: fields.map((field) => row[field] ?? null) })
-    }
-  }
-
-  // Only write referenced files, and roll back new files if the SQLite transaction fails.
-  const written: string[] = []
-  try {
-    for (const path of paths) {
-      if (await db.driver.existsFile(path)) continue
-      const bytes = await archive.readEntry(path)
-      if (!bytes) invalidBackup('Missing file in local backup')
-      written.push(path)
-      if (path.startsWith('streams/')) {
-        const activityId = path.slice('streams/'.length, -'.json.gz'.length)
-        written.push(`streams/${activityId}.gps.json.gz`)
-        await db.restoreActivityStreams(activityId, bytes)
-      } else {
-        await db.driver.writeFile(path, bytes)
-      }
-    }
-    await db.executeBatch(statements)
-  } catch (error) {
-    await Promise.allSettled(written.map((path) => db.driver.deleteFile(path)))
-    throw error
-  }
-  return { activities: activities.added.length, gears: gears.added.length, gearIds: gears.aliases }
-}
-
-/** Converts the server's JSON array sections into the local schema. */
-async function readServerRecords(db: LocalDatabase, archive: ZipArchive) {
-  const records: Records = {}
-  const now = new Date().toISOString()
   const stamp = await db.tickHlc()
-  const profile = await db.queryOne('SELECT timezone FROM user_profile WHERE id = ?', [
-    LOCAL_USER_ID,
-  ])
-  for (const table of ['gears', 'goals', 'activities'] as const) {
-    const data = await archive.readEntry(`data/${table === 'goals' ? 'user_goals' : table}.json`)
-    if (!data) continue
-    const rows = parseJson(new TextDecoder().decode(data))
-    if (!Array.isArray(rows)) invalidBackup('Expected an array in server profile archive')
-    records[table] = rows.map((input: unknown) => {
-      if (!isObject(input)) invalidBackup('Invalid server profile record')
-      const row: SqlRow = {}
-      for (const key of columns[table]) {
-        const value = input[key]
-        row[key] = typeof value === 'boolean' ? Number(value) : sqlValue(value ?? null)
-      }
-      row.id = stringField(row.id)
-      row.user_id = LOCAL_USER_ID
-      row.version = 1
-      row.created_at ??= now
-      row.updated_at = now
-      row.field_clocks_json = serializeFieldClocks(stampFieldClocks({}, columns[table], stamp))
-      if (table === 'gears') {
-        row.active ??= 1
-      } else if (table === 'goals') {
-        stringField(row.interval)
-        stringField(row.goal_type)
-        stringField(row.activity_type)
-      } else {
-        const start = stringField(row.start_time)
-        if (!Number.isFinite(Date.parse(start))) invalidBackup('Invalid activity start time')
-        const timezone = stringField(row.timezone ?? profile?.timezone)
-        row.name = stringField(row.name)
-        row.activity_type = stringField(row.activity_type)
-        row.timezone = timezone
-        row.local_date = toLocalDateString(start, timezone)
-        row.distance ??= 0
-        row.is_hidden ??= 0
-        row.visibility ??= 'private'
-        row.privacy_json = JSON.stringify(
-          Object.fromEntries(
-            Object.entries(input).filter(
-              ([key, value]) => key.startsWith('hide_') && typeof value === 'boolean',
-            ),
+  const now = new Date().toISOString()
+  for (const table of tables) {
+    const rows = records[table]
+    if (!rows?.length) continue
+    const fields = columns[table]
+    const values = fields.filter((key) => !bookkeeping.has(key))
+    const daily = dailyTables.has(table)
+    const singleton = table === 'user_profile' || table === 'health_targets'
+    const by = daily ? 'date' : 'id'
+    const existing = new Map(
+      (daily || singleton ? await db.query(`SELECT * FROM ${table}`) : []).map((row) => [
+        row[by],
+        row,
+      ]),
+    )
+    const insert = `INSERT OR IGNORE INTO ${table} (${fields.join(', ')}) VALUES (${fields.map(() => '?').join(', ')})`
+    for (const row of rows) {
+      const current = existing.get(row[by])
+      if (fields.includes('sync_seq')) row.sync_seq = seq
+      if (current) {
+        if (table === 'user_profile') mergeSettings(row, current, gears.aliases)
+        const edited = daily ? values : values.filter((key) => row[key] !== current[key])
+        if (!edited.length) continue
+        row.id = current.id!
+        row.version =
+          table === 'user_profile'
+            ? Math.max(Number(current.version), Number(row.version)) + 1
+            : Number(current.version) + 1
+        row.updated_at = now
+        const clockKeys = edited.map((field) =>
+          field === 'privacy_json' || field === 'default_gear_json' ? field.slice(0, -5) : field,
+        )
+        row.field_clocks_json = serializeFieldClocks(
+          stampFieldClocks(
+            parseFieldClocks(stringField(current.field_clocks_json)),
+            clockKeys,
+            stamp,
           ),
         )
-        row.raw_file_hash = null
-        row.raw_file_ext = null
-        row.raw_file_name = null
-        row.stream_hash = null
-        row.route_preview_json = null
-        row.has_gps = 0
+        const updates = [...edited, 'version', 'updated_at', 'field_clocks_json', 'sync_seq']
+        statements.push({
+          sql: `UPDATE ${table} SET ${updates.map((field) => field + ' = ?').join(', ')} WHERE id = ?`,
+          params: [...updates.map((field) => row[field] ?? null), current.id!],
+        })
+      } else {
+        if (fields.includes('field_clocks_json') && !row.field_clocks_json) {
+          row.field_clocks_json = serializeFieldClocks(stampFieldClocks({}, values, stamp))
+        }
+        statements.push({ sql: insert, params: fields.map((field) => row[field] ?? null) })
       }
-      return row
-    })
-  }
-  return records
-}
-
-async function importServerArchive(ctx: LocalEngineContext, archive: ZipArchive) {
-  const records = await readServerRecords(ctx.db, archive)
-  const tracks = archive.entries.filter((entry) =>
-    /^activity_files\/[^/]+\.(fit|gpx|tcx)(\.gz)?$/i.test(entry.normalizedName),
-  )
-  const byId = new Map(
-    tracks.map((entry) => [entry.normalizedName.split('/')[1]!.split('.')[0]!, entry]),
-  )
-  const activities = new Map(records.activities?.map((row) => [stringField(row.id), row]))
-  // Restore manual entries directly. Retained tracks go through the normal parser for streams and metrics.
-  records.activities = [...activities.entries()]
-    .filter(([id]) => !byId.has(id))
-    .map(([, row]) => row)
-  const merged = await mergeRecords(ctx.db, records, archive)
-  let incomplete = false
-  for (const [id, entry] of byId) {
-    if (await ctx.db.queryOne('SELECT id FROM activities WHERE id = ?', [id])) continue
-    const row = activities.get(id)
-    const gear = row?.gear_id
-    try {
-      const bytes = await archive.readEntry(entry)
-      if (!bytes) invalidBackup('Missing source track')
-      const ingested = await ingestActivityFileBytes(
-        ctx,
-        bytes,
-        entry.normalizedName.split('/')[1]!,
-        {
-          transferBytes: true,
-          nameOverride: typeof row?.name === 'string' ? row.name : null,
-          descriptionOverride: typeof row?.description === 'string' ? row.description : null,
-          gearIdOverride: typeof gear === 'string' ? (merged.gearIds.get(gear) ?? gear) : null,
-        },
-      )
-      merged.activities += ingested.activityIds.length
-    } catch (error) {
-      if (!(error instanceof ActivityParseError || error instanceof ZipFormatError)) throw error
-      incomplete = true
+      if (daily) existing.set(row[by], row)
     }
   }
-  if (incomplete && !merged.activities && !merged.gears && !records.goals?.length)
-    invalidBackup('No valid activity files')
-  return { imported: { activities: merged.activities, gears: merged.gears }, incomplete }
+  await db.executeBatch(statements)
+  return { activities: records.activities?.length ?? 0, gears: gears.added.length }
+}
+
+async function restoreLocalFiles(
+  db: LocalDatabase,
+  archive: ZipArchive,
+  paths: Set<string>,
+  written: Set<string>,
+) {
+  for (const path of paths) {
+    if (await db.driver.existsFile(path)) continue
+    const bytes = await archive.readEntry(path)
+    if (!bytes) invalidBackup('Missing file in local backup')
+    written.add(path)
+    if (path.startsWith('streams/')) {
+      const activityId = path.slice('streams/'.length, -'.json.gz'.length)
+      written.add(`streams/${activityId}.gps.json.gz`)
+      await db.restoreActivityStreams(activityId, bytes)
+    } else {
+      await db.driver.writeFile(path, bytes)
+    }
+  }
+}
+
+/** Checks only the directory, including shards and archives with just a data/ folder. */
+export function isProfileArchive(archive: ZipArchive) {
+  return archive.has(MANIFEST) || archive.entries.some((entry) => serverSection(entry) !== null)
 }
 
 /** Restores a local backup or imports an existing server, Strava or generic activity archive. */
@@ -411,32 +356,39 @@ export async function importProfileArchive(
   filename: string,
 ) {
   const archive = bytes instanceof Uint8Array ? openZipArchive(bytes) : await openZipBlob(bytes)
-  return withLocalWrite(ctx, (locked) => restoreArchive(locked, archive, bytes, filename))
-}
-
-async function restoreArchive(
-  ctx: LocalEngineContext,
-  archive: ZipArchive,
-  bytes: Uint8Array | Blob,
-  filename: string,
-) {
-  const snapshot = await archive.readEntry(MANIFEST)
-  if (snapshot) {
-    const { activities, gears } = await mergeRecords(ctx.db, readSnapshot(snapshot), archive)
-    return { imported: { activities, gears }, incomplete: false }
-  }
-  if (
-    ['data/gears.json', 'data/user_goals.json', 'data/activities.json'].some((path) =>
-      archive.has(path),
-    )
-  ) {
-    return importServerArchive(ctx, archive)
-  }
-  const result = await bulkImportArchiveBytes(ctx, bytes, filename, 'auto')
-  if (result.failedCount && !result.createdCount && !result.duplicateCount && !result.gearsCreated)
-    invalidBackup('No valid activity files')
-  return {
-    imported: { activities: result.createdCount, gears: result.gearsCreated },
-    incomplete: result.failedCount > 0,
-  }
+  return withLocalWrite(ctx, async (locked) => {
+    if (!isProfileArchive(archive)) {
+      const result = await bulkImportArchiveBytes(locked, bytes, filename, 'auto')
+      if (
+        result.failedCount &&
+        !result.createdCount &&
+        !result.duplicateCount &&
+        !result.gearsCreated
+      )
+        invalidBackup('No valid activity files')
+      return {
+        imported: { activities: result.createdCount, gears: result.gearsCreated },
+        incomplete: result.failedCount > 0,
+      }
+    }
+    const db = locked.db
+    const index = indexActivities(await db.query('SELECT id, dedup_key FROM activities'))
+    const written = new Set<string>()
+    try {
+      const snapshot = await archive.readEntry(MANIFEST)
+      if (snapshot) {
+        const records = readSnapshot(snapshot)
+        const added = records.activities!.filter(index.add)
+        const paths = referencedFiles(records, index.aliases)
+        records.activities = added
+        await restoreLocalFiles(db, archive, paths, written)
+        return { imported: await mergeRecords(db, records, index.aliases), incomplete: false }
+      }
+      const { records, incomplete } = await readServerRecords(db, archive, index, written)
+      return { imported: await mergeRecords(db, records, index.aliases), incomplete }
+    } catch (error) {
+      await Promise.allSettled(Array.from(written, (path) => db.driver.deleteFile(path)))
+      throw error
+    }
+  })
 }

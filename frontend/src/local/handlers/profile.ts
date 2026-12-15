@@ -11,7 +11,7 @@ import type { Schemas } from '@/types'
 
 import { sportOfActivityType } from '../compute/metrics'
 import { LOCAL_USER_ID } from '../db/database'
-import type { SqlRow } from '../db/driver'
+import { PROFILE_EXPORT_PATH, type SqlRow } from '../db/driver'
 import { parseFieldClocks, serializeFieldClocks, stampFieldClocks } from '../db/hlc'
 import { ZipFormatError } from '../parsers/zipReader'
 import { BulkImportError } from './bulkImport'
@@ -33,15 +33,30 @@ import {
   todayLocalDate,
   versionedJsonResponse,
 } from './httpHelpers'
-import { createProfileBackup, importProfileArchive } from './profileBackup'
+import { createProfileBackupToFile, importProfileArchive } from './profileBackup'
 
-const PROFILE_EXPORT_PATH = 'exports/profile-export.zip'
+interface ProfileArchiveFile {
+  source: Blob | Uint8Array
+  filename: string
+}
 
-async function transferProfile(
+async function uploadedArchive(request: Request): Promise<ProfileArchiveFile> {
+  let file
+  try {
+    file = asUploadedFile((await readFormData(request)).get('file'))
+  } catch {
+    throw new BulkImportError(422, 'invalid-input', 'Invalid multipart upload')
+  }
+  if (!file) throw new BulkImportError(422, 'invalid-input', 'Missing file field')
+  return { source: file.blob ?? new Uint8Array(await file.arrayBuffer()), filename: file.name }
+}
+
+/** Runs HTTP and native profile transfers through the same exclusive job slot. */
+export async function transferProfile(
   ctx: LocalEngineContext,
-  request: Request,
+  request: Request | ProfileArchiveFile,
   kind: 'profile_export' | 'profile_import',
-): Promise<Response> {
+) {
   for (const existing of ctx.jobs.values()) {
     if (
       existing.kind === kind &&
@@ -64,22 +79,13 @@ async function transferProfile(
   ctx.jobs.set(job.id, job)
   try {
     if (job.kind === 'profile_export') {
-      const bytes = await ctx.db.withWriteLock(() => createProfileBackup(ctx.db))
-      await ctx.db.driver.writeFile(PROFILE_EXPORT_PATH, bytes)
-      job.size_bytes = bytes.byteLength
-    } else {
-      let file
-      try {
-        file = asUploadedFile((await readFormData(request)).get('file'))
-      } catch {
-        throw new BulkImportError(422, 'invalid-input', 'Invalid multipart upload')
-      }
-      if (!file) throw new BulkImportError(422, 'invalid-input', 'Missing file field')
-      const { imported, incomplete } = await importProfileArchive(
-        ctx,
-        file.blob ?? new Uint8Array(await file.arrayBuffer()),
-        file.name,
+      const result = await ctx.db.withWriteLock(() =>
+        createProfileBackupToFile(ctx.db, PROFILE_EXPORT_PATH),
       )
+      job.size_bytes = result.size
+    } else {
+      const file = request instanceof Request ? await uploadedArchive(request) : request
+      const { imported, incomplete } = await importProfileArchive(ctx, file.source, file.filename)
       job.imported = imported
       if (incomplete) job.error_code = 'files_incomplete'
     }
@@ -93,6 +99,7 @@ async function transferProfile(
       const tooLarge =
         error instanceof ZipFormatError ? error.code === 'too_large' : error.status === 413
       job.error_code = tooLarge ? 'too_large' : 'invalid_file'
+      if (!(request instanceof Request)) return job
       if (error instanceof BulkImportError)
         return problemResponse(error.status, error.problemSlug, error.message)
       return problemResponse(
@@ -105,7 +112,7 @@ async function transferProfile(
   } finally {
     job.finished_at = new Date().toISOString()
   }
-  return jsonResponse(job, 202)
+  return job
 }
 
 export interface UserProfileRow extends SqlRow {
@@ -350,11 +357,12 @@ export async function handleProfileAndAuthRoutes(
   }
 
   if (method === 'POST' && (path === '/profile/export' || path === '/profile/import')) {
-    return transferProfile(
+    const result = await transferProfile(
       ctx,
       request,
       path === '/profile/export' ? 'profile_export' : 'profile_import',
     )
+    return result instanceof Response ? result : jsonResponse(result, 202)
   }
   if (method === 'GET' && path === '/profile/export/download') {
     const bytes = await ctx.db.driver.readFile(PROFILE_EXPORT_PATH)

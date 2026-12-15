@@ -235,6 +235,186 @@ describe.each(['sqlite', 'memory'])('local health events (%s)', (driverType) => 
     expect(await read(request('fasting'))).toMatchObject({ total: 1, items: [{ version: 2 }] })
   })
 
+  it.each(['completed', 'broken'])(
+    'requires an end on %s fasts, including partial edits',
+    async (status) => {
+      const start = { fast_start_time: now, status }
+      const missingEnd = {
+        type: 'urn:velotrace:error:invalid-input',
+        detail: 'A completed or broken fasting session needs an end time',
+      }
+      for (const body of [start, { ...start, fast_end_time: null }]) {
+        expect(await read(request('fasting', 'POST', body), 400)).toMatchObject(missingEnd)
+      }
+      const fast = await read<Fast>(
+        request('fasting', 'POST', { ...start, fast_end_time: now }),
+        201,
+        1,
+      )
+      const path = 'fasting/' + fast.id
+      expect(await read(request(path, 'PATCH', { fast_end_time: null }, 1), 400)).toMatchObject(
+        missingEnd,
+      )
+      expect(await read(request(path), 200, 1)).toEqual(fast)
+    },
+  )
+
+  it.each(['completed', 'broken', 'cancelled'])(
+    'accepts equal timestamps on %s fasts and validates partial edits',
+    async (status) => {
+      const start = { fast_start_time: now, status }
+      const invalid = { type: 'urn:velotrace:error:invalid-input' }
+      const fast = await read<Fast>(
+        request('fasting', 'POST', { ...start, fast_end_time: '2026-12-14T20:00:00-08:00' }),
+        201,
+        1,
+      )
+      expect(fast).toMatchObject({ ...start, fast_end_time: now, actual_duration_seconds: 0 })
+      const path = 'fasting/' + fast.id
+      for (const patch of [
+        { status: 'in_progress' },
+        { fast_start_time: '2026-12-15T04:00:00.001Z' },
+      ]) {
+        expect(await read(request(path, 'PATCH', patch, 1), 400)).toMatchObject(invalid)
+      }
+      expect(await read(request(path), 200, 1)).toEqual(fast)
+    },
+  )
+
+  it('only counts cancelled fasts with an end time in overlap checks', async () => {
+    const cancelled = {
+      fast_start_time: '2026-12-15T03:00:00.000Z',
+      fast_end_time: null,
+      status: 'cancelled',
+    }
+    const fast = await read<Fast>(request('fasting', 'POST', cancelled), 201, 1)
+    expect(fast).toMatchObject({ ...cancelled, actual_duration_seconds: null })
+    const enclosing = {
+      fast_start_time: '2026-12-15T02:00:00.000Z',
+      fast_end_time: now,
+      status: 'cancelled',
+    }
+    expect(await read(request('fasting', 'POST', enclosing), 201, 1)).toMatchObject({
+      ...enclosing,
+      actual_duration_seconds: 7200,
+    })
+    const path = 'fasting/' + fast.id
+    expect(await read(request(path, 'PATCH', { fast_end_time: now }, 1), 409)).toMatchObject({
+      type: 'urn:velotrace:error:conflict',
+    })
+  })
+
+  it('validates fast timestamps separately from status and duration before writing', async () => {
+    const start = { fast_start_time: now }
+    const malformed = { type: 'urn:velotrace:error:validation-failed' }
+    const invalid = { type: 'urn:velotrace:error:invalid-input' }
+    const reversed = { fast_end_time: '2026-12-15T03:59:59.999Z', status: 'completed' }
+    const badEnd = { fast_end_time: '2026-02-29T12:00:00Z' }
+    expect(await read(request('fasting', 'POST', { ...start, ...badEnd }), 422)).toMatchObject(
+      malformed,
+    )
+    for (const fields of [
+      { ...start, ...reversed },
+      { ...start, fast_end_time: now },
+      { fast_start_time: '1950-01-01T00:00:00Z', fast_end_time: now, status: 'completed' },
+    ]) {
+      expect(await read(request('fasting', 'POST', fields), 400)).toMatchObject(invalid)
+    }
+    const fast = await read<Fast>(request('fasting', 'POST', start), 201, 1)
+    const path = 'fasting/' + fast.id
+    const before = engine.db.getCurrentSyncSeq()
+    expect(await read(request(path, 'PATCH', { fast_end_time: now }, 1), 400)).toMatchObject(
+      invalid,
+    )
+    expect(await read(request(path, 'PATCH', { status: 'broken' }, 1), 400)).toMatchObject(invalid)
+    const cancel = { status: 'cancelled' }
+    for (const body of [cancel, { ...cancel, fast_end_time: null }]) {
+      expect(await read(request(path + '/complete', 'POST', body, 1), 422)).toMatchObject(malformed)
+    }
+    for (const [url, method] of [
+      [path, 'PATCH'],
+      [path + '/complete', 'POST'],
+    ] as const) {
+      expect(await read(request(url, method, badEnd, 1), 422)).toMatchObject(malformed)
+      expect(await read(request(url, method, reversed, 1), 400)).toMatchObject(invalid)
+    }
+    expect(engine.db.getCurrentSyncSeq()).toBe(before)
+    expect(await read(request(path), 200, 1)).toEqual(fast)
+  })
+
+  it('uses elapsed whole seconds at the database duration limit', async () => {
+    const end = new Date(Date.parse(now) - 1).toISOString()
+    const value = {
+      fast_start_time: new Date(Date.parse(end) - 2147483647999).toISOString(),
+      fast_end_time: end,
+      status: 'completed',
+    }
+    const created = await read<Fast>(request('fasting', 'POST', value), 201, 1)
+    expect(created.actual_duration_seconds).toBe(2147483647)
+    const overflow = new Date(Date.parse(end) + 1).toISOString()
+    expect(
+      await read(request('fasting/' + created.id, 'PATCH', { fast_end_time: overflow }, 1), 400),
+    ).toMatchObject({ type: 'urn:velotrace:error:invalid-input' })
+  })
+
+  it('serializes overlap checks, allows touching endpoints and excludes the edited fast', async () => {
+    const first = {
+      fast_start_time: '2026-12-14T00:00:00Z',
+      fast_end_time: '2026-12-14T01:00:00Z',
+      status: 'cancelled',
+    }
+    const creates = await Promise.all([
+      request('fasting', 'POST', first),
+      request('fasting', 'POST', first),
+    ])
+    expect(creates.map((r) => r.status).sort()).toEqual([201, 409])
+    const conflict = { type: 'urn:velotrace:error:conflict' }
+    const overlaps = { fast_start_time: '2026-12-13T16:59:59-08:00' }
+    expect(await read(request('fasting', 'POST', overlaps), 409)).toMatchObject(conflict)
+    const second = await read<Fast>(
+      request('fasting', 'POST', {
+        fast_start_time: first.fast_end_time,
+        fast_end_time: '2026-12-14T02:00:00Z',
+        status: 'completed',
+      }),
+      201,
+      1,
+    )
+    const path = 'fasting/' + second.id
+    expect(await read(request(path, 'PATCH', overlaps, 1), 409)).toMatchObject(conflict)
+    await read(request(path, 'PATCH', { notes: 'edited' }, 1), 200, 2)
+    const active = await read<Fast>(
+      request('fasting', 'POST', { fast_start_time: second.fast_end_time }),
+      201,
+      1,
+    )
+    expect(await read(request(path, 'PATCH', { fast_end_time: now }, 2), 409)).toMatchObject(
+      conflict,
+    )
+    // A legacy record can have been saved across the active interval.
+    await engine.db.execute('UPDATE health_fasting SET fast_end_time = ? WHERE id = ?', [
+      now,
+      second.id,
+    ])
+    const complete = request(
+      'fasting/' + active.id + '/complete',
+      'POST',
+      { fast_end_time: now },
+      1,
+    )
+    expect(await read(complete, 409)).toMatchObject(conflict)
+    const cancelled = { status: 'cancelled', fast_end_time: null }
+    expect(await read(request(path, 'PATCH', cancelled, 2), 200, 3)).toMatchObject({
+      ...cancelled,
+      actual_duration_seconds: null,
+    })
+    await read(
+      request('fasting/' + active.id + '/complete', 'POST', { fast_end_time: now }, 1),
+      200,
+      2,
+    )
+  })
+
   it('versions fasting edits, completion and deletion, and keeps today’s ended fast on the dashboard', async () => {
     const start: Schemas['HealthFastingCreate'] = {
       fast_start_time: '2026-12-14T03:00:00.000Z',
@@ -281,13 +461,13 @@ describe.each(['sqlite', 'memory'])('local health events (%s)', (driverType) => 
     expect((await request(path + '/complete', 'POST', complete, 1)).status).toBe(412)
     expect((await request(path + '/complete', 'POST', { status: 'completed' }, 2)).status).toBe(422)
     const done = await read<Fast>(request(path + '/complete', 'POST', complete, 2), 200, 3)
-    expect(done).toMatchObject({ ...edit, ...complete, actual_duration_seconds: 57601, version: 3 })
+    expect(done).toMatchObject({ ...edit, ...complete, actual_duration_seconds: 57600, version: 3 })
     expect(await read(request('fasting/active'))).toBeNull()
     expect(await read(request('stats/daily'))).toMatchObject({
       fasting: {
         fast_start_time: edit.fast_start_time,
         status: 'completed',
-        actual_duration_seconds: 57601,
+        actual_duration_seconds: 57600,
       },
     })
     const corrected = await read<Fast>(

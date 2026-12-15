@@ -19,6 +19,7 @@ import { onMfaEnrolmentRequired } from './services/mfaEnrolment'
 import { onSessionExpired } from './services/sessionExpiry'
 import { isLocalMobileMode } from './services/runtime'
 import { useAuthStore } from './features/auth/stores/auth'
+import { profileImportMessage } from './features/profile/utils/importMessage'
 
 // Apply the theme synchronously, before any async work, to avoid a flash of
 // the wrong color scheme on first paint.
@@ -101,6 +102,11 @@ async function bootstrap(): Promise<void> {
     installIncomingFileListener({
       router,
       onSuccess: () => useToasts().success(i18n.global.t('home.upload.success')),
+      onProfileImport: (job) => {
+        const message = profileImportMessage(job, i18n.global.t)
+        if (job.status === 'succeeded') useToasts().success(message)
+        else useToasts().error(message)
+      },
       onArchiveSuccess: (result) =>
         useToasts().success(
           i18n.global.t('settings.import.incomingArchiveSummary', {

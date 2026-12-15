@@ -1,0 +1,120 @@
+import type { SqlRow, SqlValue } from '../db/driver'
+import { ZipFormatError } from '../parsers/zipReader'
+
+// Only these tables and columns cross the backup boundary. Device and sync credentials stay local.
+export const columns = {
+  gears: `id user_id version gear_type nickname brand model active acquired_on initial_distance
+    purchase_value strava_gear_id garminconnect_gear_id created_at updated_at sync_seq
+    field_clocks_json`.split(/\s+/),
+  gear_components: `id user_id gear_id version type brand model purchase_date retired_date active
+    expected_usage purchase_value created_at updated_at sync_seq field_clocks_json`.split(/\s+/),
+  user_profile: `id version name username email city birthdate gender units weight_units currency
+    height weight_kg max_hr ftp preferred_language first_day_of_week timezone photo_path
+    preferences_json privacy_json default_gear_json sync_seq updated_at field_clocks_json`.split(
+    /\s+/,
+  ),
+  goals: `id user_id version interval activity_type goal_type goal_calories
+    goal_activities_number goal_distance goal_elevation goal_duration created_at
+    updated_at sync_seq field_clocks_json`.split(/\s+/),
+  health_targets:
+    `id user_id version sleep_seconds steps weight_kg fasting_seconds water_ml poop_count
+    updated_at sync_seq field_clocks_json`.split(/\s+/),
+  health_weight: `id user_id version date weight_kg bmi body_fat_percent body_water_percent
+    bone_mass_kg muscle_mass_kg source updated_at sync_seq field_clocks_json`.split(/\s+/),
+  health_sleep: `id user_id version date total_sleep_seconds deep_sleep_seconds light_sleep_seconds
+    rem_sleep_seconds awake_seconds resting_heart_rate avg_spo2 avg_respiration hrv_status
+    avg_skin_temp_deviation sleep_score sleep_stages_json source updated_at sync_seq
+    field_clocks_json`.split(/\s+/),
+  health_steps: `id user_id version date steps source updated_at sync_seq field_clocks_json`.split(
+    /\s+/,
+  ),
+  health_water:
+    `id user_id version date amount_ml source updated_at sync_seq field_clocks_json`.split(/\s+/),
+  health_fasting:
+    `id user_id version fast_start_time fast_end_time fasting_type target_duration_seconds
+    actual_duration_seconds status notes source updated_at sync_seq field_clocks_json`.split(/\s+/),
+  health_poop: `id user_id version date_time bristol_type color notes source updated_at sync_seq
+    field_clocks_json`.split(/\s+/),
+  activities: `id dedup_key version user_id name description private_notes activity_type visibility
+    is_hidden gear_id start_time end_time timezone local_date city town country distance
+    total_elapsed_time total_timer_time elevation_gain elevation_loss pace average_speed
+    max_speed average_hr max_hr average_power max_power normalized_power average_cad
+    max_cad calories total_cycles workout_feeling workout_rpe tracker_manufacturer
+    tracker_model strava_activity_id garminconnect_activity_id privacy_json raw_file_hash
+    raw_file_ext raw_file_name stream_hash has_gps route_preview_json created_at
+    updated_at sync_seq field_clocks_json`.split(/\s+/),
+  activity_laps: `id activity_id lap_index start_time start_position_lat start_position_long
+    end_position_lat end_position_long total_elapsed_time total_timer_time total_distance
+    total_calories total_cycles avg_heart_rate max_heart_rate avg_cadence max_cadence
+    avg_power max_power normalized_power total_ascent total_descent enhanced_avg_pace
+    enhanced_avg_speed enhanced_max_pace enhanced_max_speed intensity sync_seq updated_at`.split(
+    /\s+/,
+  ),
+  activity_media: `id activity_id content_hash mime_type file_path taken_at lat lon width height
+    created_at updated_at sync_seq`.split(/\s+/),
+  footprint_photos: `id activity_id content_hash source_hash mime_type file_path latitude longitude
+    taken_at taken_local width height created_at updated_at sync_seq`.split(/\s+/),
+  activity_power_bests: `activity_id duration_seconds watts`.split(/\s+/),
+  explorer_tiles: `activity_id tile_x tile_y`.split(/\s+/),
+}
+
+export type Table = keyof typeof columns
+export type Records = Partial<Record<Table, SqlRow[]>>
+export const tables = Object.keys(columns) as Table[]
+
+export function invalidBackup(reason: string): never {
+  throw new ZipFormatError('invalid_zip', reason)
+}
+
+export function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+export function sqlValue(value: unknown): SqlValue {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  )
+    return value
+  return invalidBackup('Invalid field in backup')
+}
+
+export function stringField(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) invalidBackup('Missing backup field')
+  return value
+}
+
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return invalidBackup('Malformed JSON in profile archive')
+  }
+}
+
+export function jsonObject(value: unknown) {
+  const result = parseJson(stringField(value))
+  if (!isObject(result)) invalidBackup('Invalid profile settings')
+  return result
+}
+
+/** Register each activity before staging its streams so aliases never acquire separate files. */
+export function indexActivities(existing: SqlRow[]) {
+  const ids = new Set(existing.map((row) => stringField(row.id)))
+  const keys = new Map(existing.map((row) => [row.dedup_key, stringField(row.id)]))
+  const aliases = new Map<string, string>()
+  function add(row: SqlRow): boolean {
+    const id = stringField(row.id)
+    if (ids.has(id)) return false
+    const match = row.dedup_key != null ? keys.get(row.dedup_key) : undefined
+    if (match) {
+      aliases.set(id, match)
+      return false
+    }
+    ids.add(id)
+    if (row.dedup_key != null) keys.set(row.dedup_key, id)
+    return true
+  }
+  return { ids, aliases, add }
+}

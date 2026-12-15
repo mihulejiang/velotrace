@@ -2,15 +2,19 @@ import { deflateRawSync } from 'node:zlib'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { ProfileImportStatus } from '@/features/profile/types'
 import { uint8ToBase64 } from '@/local/db/crypto'
 import { LocalDatabase } from '@/local/db/database'
 import { MemoryLocalSqlDriver } from '@/local/db/driver'
 import type { BulkImportArchiveResult } from '@/local/handlers/bulkImport'
+import { createProfileBackupToFile } from '@/local/handlers/profileBackup'
 import {
   installIncomingFileListener,
   type NativeIncomingFilePayload,
   type NativeIncomingFilePlugin,
 } from '@/local/incomingFiles'
+import { queryClient } from '@/plugins/vueQuery'
+import { queryKeys } from '@/services/queryKeys'
 import { LocalApiEngine } from '@/local/router'
 
 function crc32(bytes: Uint8Array): number {
@@ -325,6 +329,170 @@ describe('installIncomingFileListener', () => {
     expect(archiveResults[1]!.createdCount).toBe(1)
 
     handle!.dispose()
+  })
+
+  it.each(['inline', 'native'])(
+    'restores a %s profile ZIP, seeds the job and opens the privacy tab',
+    async (source) => {
+      const db = new LocalDatabase(new MemoryLocalSqlDriver())
+      await db.init()
+      const engine = new LocalApiEngine(db)
+      const generic = vi.spyOn(engine, 'ingestArchive')
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+      const zip = makeZip([
+        {
+          name: 'data/health_weight_001.json',
+          data: JSON.stringify([{ id: 'w', date: '2026-12-12', weight_kg: 75 }]),
+        },
+      ])
+      const pending = makeMockIncomingPlugin([
+        {
+          id: 'backup',
+          name: 'restore.zip',
+          size: zip.length,
+          mimeType: 'application/zip',
+          ...(source === 'inline'
+            ? { dataBase64: uint8ToBase64(zip) }
+            : { nativePath: '/restore.zip' }),
+        },
+      ])
+      const push = vi.fn<() => Promise<void>>()
+      const onError = vi.fn<(error: unknown, filename: string) => void>()
+      const onProfileImport = vi.fn<(job: ProfileImportStatus) => void>()
+      const handle = installIncomingFileListener({
+        engine,
+        plugin: pending.plugin,
+        router: { push },
+        onError,
+        onProfileImport,
+        fetchBinary: async () => new Response(new Uint8Array(zip)),
+      })!
+      await handle.drainNow()
+      handle.dispose()
+      expect(generic).not.toHaveBeenCalled()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(onError).not.toHaveBeenCalled()
+      const job = [...engine.context.jobs.values()][0]!
+      expect(job).toMatchObject({
+        kind: 'profile_import',
+        status: 'succeeded',
+        imported: { activities: 0, gears: 0 },
+      })
+      expect(queryClient.getQueryData(queryKeys.jobs.latest('profile_import'))).toEqual(job)
+      expect(onProfileImport).toHaveBeenCalledWith(job)
+      for (const queryKey of [
+        queryKeys.profile.detail(),
+        queryKeys.profile.defaultGear(),
+        queryKeys.gears.all(),
+        queryKeys.activities.all(),
+        queryKeys.goals.all(),
+        queryKeys.health.all(),
+        queryKeys.currentUser(),
+      ]) {
+        expect(invalidate).toHaveBeenCalledWith(expect.objectContaining({ queryKey }))
+      }
+      expect(await db.query('SELECT weight_kg FROM health_weight')).toEqual([{ weight_kg: 75 }])
+      expect(push).toHaveBeenCalledWith({ name: 'settings-profile', query: { tab: 'privacy' } })
+      expect(pending.deletedIds).toEqual(['backup'])
+      queryClient.clear()
+    },
+  )
+
+  it('refreshes a ride shared after a local backup and keeps the profile job in view', async () => {
+    const db = new LocalDatabase(new MemoryLocalSqlDriver())
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    await createProfileBackupToFile(db, 'backup.zip')
+    const zip = (await db.driver.readFile('backup.zip'))!
+    const ride = new TextEncoder().encode(SAMPLE_GPX)
+    const pending = makeMockIncomingPlugin([
+      {
+        id: 'backup',
+        name: 'backup.zip',
+        size: zip.length,
+        mimeType: 'application/zip',
+        dataBase64: uint8ToBase64(zip),
+      },
+      {
+        id: 'ride',
+        name: 'ride.gpx',
+        size: ride.length,
+        mimeType: 'application/gpx+xml',
+        dataBase64: uint8ToBase64(ride),
+      },
+    ])
+    const push = vi.fn<() => Promise<void>>()
+    const onSuccess = vi.fn<(id: string, duplicate: boolean) => void>()
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    const handle = installIncomingFileListener({
+      engine,
+      plugin: pending.plugin,
+      router: { push },
+      onSuccess,
+      onProfileImport: () => invalidate.mockClear(),
+    })!
+    await handle.drainNow()
+    handle.dispose()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.activities.all() })
+    expect(onSuccess).toHaveBeenCalledWith(expect.any(String), false)
+    expect(push).toHaveBeenCalledExactlyOnceWith({
+      name: 'settings-profile',
+      query: { tab: 'privacy' },
+    })
+    expect(pending.deletedIds).toEqual(['backup', 'ride'])
+  })
+
+  it('reports a damaged deflated entry without discarding readable profile data', async () => {
+    const db = new LocalDatabase(new MemoryLocalSqlDriver())
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    const name = 'data/health_sleep.json'
+    const zip = makeZip([
+      { name, data: '[]' },
+      { name: 'data/user.json', data: '[{"name":"Restored"}]' },
+    ])
+    zip[30 + name.length] = 0xff
+    const job = await engine.importProfileBackup(zip, 'broken.zip')
+    expect(job).toMatchObject({
+      kind: 'profile_import',
+      status: 'failed',
+      error_code: 'files_incomplete',
+    })
+    expect(engine.context.jobs.get(job.id)).toEqual(job)
+    expect(await db.query('SELECT name FROM user_profile')).toEqual([{ name: 'Restored' }])
+  })
+
+  it('recognizes a local backup before bulk ingestion and honors an explicit restore decision', async () => {
+    const db = new LocalDatabase(new MemoryLocalSqlDriver())
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    const generic = vi.spyOn(engine, 'ingestArchive')
+    const zip = makeZip([{ name: 'velotrace-local-backup.json', data: '{}' }])
+    const pending = makeMockIncomingPlugin([
+      {
+        id: 'local',
+        name: 'local.zip',
+        size: zip.length,
+        mimeType: 'application/zip',
+        dataBase64: uint8ToBase64(zip),
+      },
+    ])
+    const confirmProfileRestore = vi.fn<(filename: string) => Promise<boolean>>(async () => false)
+    const push = vi.fn<() => Promise<void>>()
+    const handle = installIncomingFileListener({
+      engine,
+      plugin: pending.plugin,
+      router: { push },
+      confirmProfileRestore,
+    })!
+    await handle.drainNow()
+    handle.dispose()
+    expect(confirmProfileRestore).toHaveBeenCalledWith('local.zip')
+    expect(generic).not.toHaveBeenCalled()
+    expect(engine.context.jobs.size).toBe(0)
+    expect(push).not.toHaveBeenCalled()
+    expect(pending.deletedIds).toEqual(['local'])
   })
 
   it('re-drains concurrent warm-resume files without dropping them and aborts crash-looping pending ids', async () => {

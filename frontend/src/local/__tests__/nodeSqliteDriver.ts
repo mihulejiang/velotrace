@@ -10,6 +10,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import {
+  type FileStreamSource,
   type LocalSqlDriver,
   normalizeSandboxPath,
   type SqlRow,
@@ -103,10 +104,27 @@ export class NodeSqliteDriver implements LocalSqlDriver {
     return { size: data.byteLength }
   }
 
-  async readFile(relPath: string): Promise<Uint8Array | null> {
+  async writeFileStream(relPath: string, produce: FileStreamSource): Promise<{ size: number }> {
+    const safe = normalizeSandboxPath(relPath)
+    let size = 0
+    try {
+      await produce(async (chunk, append) => {
+        if (append) fs.appendFileSync(path.join(this.rootDir, safe), chunk)
+        else await this.writeFile(safe, chunk)
+        size += chunk.length
+      })
+      return { size }
+    } catch (error) {
+      if (size > 0) await this.deleteFile(safe)
+      throw error
+    }
+  }
+
+  async readFile(relPath: string, maxBytes = Infinity): Promise<Uint8Array | null> {
     const safe = normalizeSandboxPath(relPath)
     const full = path.join(this.rootDir, safe)
     if (!fs.existsSync(full)) return null
+    if (fs.statSync(full).size > maxBytes) throw new RangeError('File exceeds maximum size')
     return new Uint8Array(fs.readFileSync(full))
   }
 

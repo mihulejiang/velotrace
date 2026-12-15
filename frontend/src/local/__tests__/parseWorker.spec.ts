@@ -89,3 +89,27 @@ describe('activity parser transfer lists', () => {
     expect(result.decompressedBytes).toEqual(gpx)
   })
 })
+
+it('keeps the first disposable file intact when module startup fails asynchronously', async () => {
+  vi.resetModules()
+  const posted = vi.fn<(message: unknown) => void>()
+  class BrokenModuleWorker extends EventTarget {
+    postMessage(message: unknown, transfer: ArrayBuffer[] = []) {
+      posted(structuredClone(message, { transfer }))
+      queueMicrotask(() => this.dispatchEvent(new Event('error')))
+    }
+    terminate() {}
+  }
+  vi.stubGlobal('Worker', BrokenModuleWorker)
+  try {
+    const { parseActivityFileInWorker } = await import('@/local/workers/parseClient')
+    const bytes = gpx.slice()
+    const parsed = await parseActivityFileInWorker(bytes, 'ride.gpx', { transferBytes: true })
+    expect(posted).toHaveBeenCalledOnce()
+    expect(bytes).toEqual(gpx)
+    expect(parsed.decompressedBytes).toEqual(gpx)
+    expect(parsed.payloads[0]?.streams.lat_lon).toHaveLength(2)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

@@ -19,6 +19,7 @@ import {
   useIdpReauthChallenge,
 } from '@/features/security/composables/useIdpStepUp'
 import { isTerminalJobState } from '@/services/jobStatus'
+import { profileImportMessage } from '@/features/profile/utils/importMessage'
 import {
   useDownloadProfileExportMutation,
   useExportProfileMutation,
@@ -93,23 +94,9 @@ const isImportActive = computed(
 )
 
 /** The one-line progress or outcome of the latest import. */
-const importMessage = computed<string | null>(() => {
-  const status = importStatus.value
-  if (!status) {
-    return null
-  }
-  if (status.status === 'failed') {
-    const reason = t(
-      `settings.profile.dataTransfer.failure.${status.error_code ?? 'processing_failed'}`,
-    )
-    return t('settings.profile.dataTransfer.status.failed', { reason })
-  }
-  return t(`settings.profile.dataTransfer.status.${status.status}`, {
-    activities: status.imported?.activities ?? 0,
-    count: status.imported?.activities ?? 0,
-    gears: status.imported?.gears ?? 0,
-  })
-})
+const importMessage = computed(() =>
+  importStatus.value ? profileImportMessage(importStatus.value, t) : null,
+)
 
 const fileInput = ref<HTMLInputElement | null>(null)
 

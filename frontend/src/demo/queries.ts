@@ -4,9 +4,11 @@ import { healthIntervalCutoff, trainingLoadWindow } from '@/local/handlers/dateW
 import { buildPage, parseIntParam } from '@/local/handlers/httpHelpers'
 
 import {
+  demoEddington,
   demoExplorer,
   demoHeatmap,
   demoPowerCurve,
+  demoStats,
   demoSummary,
   demoTrainingLoad,
   rideDate,
@@ -14,6 +16,19 @@ import {
 
 const ACTIVITIES = '/api/v1/activities'
 const GEARS = '/api/v1/gears'
+const USERS = '/api/v1/users'
+const GOALS = '/api/v1/profile/goals'
+const PAGED_LISTS = new Set([
+  GOALS + '/results',
+  ACTIVITIES + '/exercise-titles',
+  '/api/v1/public/activities/exercise-titles',
+  '/api/v1/public/idp',
+  '/api/v1/identity-providers',
+  '/api/v1/profile/identity-providers',
+  '/api/v1/profile/api-keys',
+  '/api/v1/profile/devices',
+  '/api/v1/profile/sessions',
+])
 const HEATMAP = ACTIVITIES + '/heatmap'
 const PHOTOS = HEATMAP + '/photos'
 const TRAINING = ACTIVITIES + '/summaries/training-load'
@@ -28,6 +43,39 @@ function paginate<T>(rows: T[], search: URLSearchParams) {
     parseIntParam(search, 'num_records', 25),
   )
   return { items, total, page, num_records: page_size, next }
+}
+
+function cursorPage<T extends { id: string }>(rows: T[], search: URLSearchParams) {
+  const cursor = search.get('cursor')
+  const index = cursor ? rows.findIndex((row) => row.id === cursor) : -1
+  const remaining = cursor && index < 0 ? [] : rows.slice(index + 1)
+  const { items, next, page_size } = buildPage(
+    remaining,
+    1,
+    parseIntParam(search, 'num_records', 25),
+  )
+  return { items, num_records: page_size, next_cursor: next ? items.at(-1)!.id : null }
+}
+
+function matchesParam(search: URLSearchParams, key: string, value: string | boolean) {
+  return !search.has(key) || search.get(key) === String(value)
+}
+
+function userList(users: Schemas['UserRead'][], search: URLSearchParams) {
+  const exact = search.get('username')?.toLowerCase()
+  const term = search.get('username_contains')?.toLowerCase()
+  return paginate(
+    users.filter(
+      (user) =>
+        (!exact || user.username.toLowerCase() === exact) &&
+        (!term || user.username.toLowerCase().includes(term)) &&
+        matchesParam(search, 'active', user.active) &&
+        matchesParam(search, 'email_verified', user.email_verified) &&
+        matchesParam(search, 'pending_approval', user.pending_admin_approval) &&
+        matchesParam(search, 'external_auth', user.external_auth_count > 0),
+    ),
+    search,
+  )
 }
 
 function sortValue(row: Activity, field: string | null, displayName: (value: string) => string) {
@@ -123,6 +171,20 @@ export function createDemoQueries(
     return source && load<T>(source)
   }
 
+  function pagesFor(path: string) {
+    return sources
+      .filter((entry) => entry.path === path)
+      .sort(
+        (a, b) =>
+          parseIntParam(a.search, 'page_number', 1) - parseIntParam(b.search, 'page_number', 1),
+      )
+  }
+
+  async function pageItems<T>(pages: Recording[]) {
+    const data = await Promise.all(pages.map((source) => load<{ items: T[] }>(source)))
+    return data.flatMap((page) => page.items)
+  }
+
   // A gear or date-filtered recording may be first in the manifest. Only unfiltered pages
   // together form the source list, regardless of their original display order.
   const activityPages = sources.filter(
@@ -133,23 +195,24 @@ export function createDemoQueries(
       ),
   )
   async function distinctItems<T extends { id: string }>(pages: Recording[]): Promise<T[]> {
-    const data = await Promise.all(pages.map((source) => load<{ items: T[] }>(source)))
     const rows = new Map<string, T>()
-    for (const page of data) {
-      for (const row of page.items) rows.set(row.id, row)
-    }
+    for (const row of await pageItems<T>(pages)) rows.set(row.id, row)
     return [...rows.values()]
   }
   const activities = () => distinctItems<Activity>(activityPages)
   const englishName = (name: string) => names[name] ?? name
 
   async function health(path: string, search: URLSearchParams) {
-    const cutoff = healthIntervalCutoff(search.get('interval'), today)
-    const within = (date: string) => (!cutoff || date >= cutoff) && date <= today
+    const explicit = search.has('start_date') || search.has('end_date')
+    const cutoff = explicit
+      ? search.get('start_date')
+      : healthIntervalCutoff(search.get('interval'), today)
+    const end = search.get('end_date') ?? today
+    const within = (date: string) => (!cutoff || date >= cutoff) && date <= end
     const start = (entry: Recording) =>
       healthIntervalCutoff(entry.search.get('interval'), today) ?? ''
-    const available = sources
-      .filter((entry) => entry.path === path && !entry.search.has('has_resting_heart_rate'))
+    const available = pagesFor(path)
+      .filter((entry) => !entry.search.has('has_resting_heart_rate'))
       .sort((a, b) => start(a).localeCompare(start(b)))
     const widest = available[0]
     if (path.includes('/chart')) {
@@ -166,21 +229,50 @@ export function createDemoQueries(
       resting_heart_rate?: number | null
     }
     const pages = widest ? available.filter((entry) => start(entry) === start(widest)) : []
-    pages.sort(
-      (a, b) =>
-        parseIntParam(a.search, 'page_number', 1) - parseIntParam(b.search, 'page_number', 1),
-    )
     type HealthRecording = { items: HealthItem[] } | Schemas['HealthTargetsRead']
     const data = await Promise.all(pages.map((entry) => load<HealthRecording>(entry)))
     const rows = data
       .flatMap((recording) => ('items' in recording ? recording.items : []))
       .filter((item) => {
-        if (search.get('has_resting_heart_rate') === 'true' && item.resting_heart_rate == null)
+        if (!matchesParam(search, 'has_resting_heart_rate', item.resting_heart_rate != null))
           return false
         const date = item.date ?? item.date_time ?? item.fast_start_time
         return date && within(date.slice(0, 10))
       })
     return paginate(rows, search)
+  }
+
+  async function feed(path: string, search: URLSearchParams): Promise<Schemas['ActivityFeedPage']> {
+    const scope = search.get('scope') ?? 'following'
+    const pages = pagesFor(path).filter(
+      (entry) => (entry.search.get('scope') ?? 'following') === scope,
+    )
+    const page = cursorPage(await distinctItems<Activity>(pages), search)
+    const owners = new Set(page.items.map((item) => item.user_id))
+    const users: Record<string, Schemas['UserPublicRead']> = {}
+    for (const entry of pages) {
+      const source = await load<Schemas['ActivityFeedPage']>(entry)
+      for (const [id, user] of Object.entries(source.users ?? {})) {
+        if (owners.has(id)) users[id] = user
+      }
+    }
+    return { ...page, users }
+  }
+
+  async function childPage(
+    path: string,
+    search: URLSearchParams,
+    parent: string,
+    resource: string,
+  ) {
+    const pages = pagesFor(path)
+    if (pages.length) return paginate(await pageItems(pages), search)
+    const detail = await base<Schemas['ActivityDetailRead']>(parent + '/detail')
+    if (!detail) return undefined
+    if (resource === 'media') return paginate(detail.activity.media ?? [], search)
+    if (resource === 'streams') return paginate([], search)
+    const key = resource === 'laps' || resource === 'sets' ? resource : 'workout_steps'
+    return paginate<unknown>(detail[key].items, search)
   }
 
   return async (path: string, search: URLSearchParams, locale: string) => {
@@ -194,14 +286,80 @@ export function createDemoQueries(
     const inRange = (from: string, to = from) => (!start || to >= start) && (!end || from <= end)
     const selected = (row: Activity | Track) => matches(row) && inRange(rideDate(row))
 
+    if (path === GOALS) {
+      const goals = await distinctItems<Schemas['UserGoalRead']>(pagesFor(path))
+      return paginate(
+        goals.filter(
+          (goal) =>
+            matchesParam(search, 'interval', goal.interval) &&
+            matchesParam(search, 'activity_type', goal.activity_type) &&
+            matchesParam(search, 'goal_type', goal.goal_type),
+        ),
+        search,
+      )
+    }
+    if (PAGED_LISTS.has(path)) return paginate(await pageItems(pagesFor(path)), search)
+    if (path === '/api/v1/jobs') {
+      const jobs = await distinctItems<Schemas['JobPage']['items'][number]>(pagesFor(path))
+      return cursorPage(
+        jobs.filter(
+          (job) =>
+            matchesParam(search, 'kind', job.kind) && matchesParam(search, 'status', job.status),
+        ),
+        search,
+      )
+    }
+    // The static demo has no running server or corresponding log records.
+    if (path === '/api/v1/server-settings/logs') {
+      return {
+        items: [],
+        num_records: parseIntParam(search, 'num_records', 200),
+        next_cursor: null,
+      }
+    }
+    if (path === ACTIVITIES + '/feed') return feed(path, search)
+    const child =
+      /^(\/api\/v1\/(?:public\/)?activities\/[^/]+)\/(streams|laps|sets|workout-steps|media)$/.exec(
+        path,
+      )
+    if (child) return childPage(path, search, child[1]!, child[2]!)
+    if (path === USERS || path.startsWith(USERS + '/')) {
+      const users = await distinctItems<Schemas['UserRead']>(pagesFor(USERS))
+      if (path === USERS) return userList(users, search)
+      const [id, ...rest] = path.slice(USERS.length + 1).split('/')
+      const user = users.find((entry) => entry.id === id)
+      if (!user) return undefined
+      const route = rest.join('/')
+      if (!route) return user
+      if (['sessions', 'api-keys', 'identity-providers'].includes(route)) {
+        return paginate(await pageItems(pagesFor(path)), search)
+      }
+      const rides = (await activities()).filter((row) => row.user_id === id && selected(row))
+      if (route === 'activities') return activityList(rides, search, englishName, locale)
+      const date = search.get('date') ?? today
+      if (route === 'activities/stats') {
+        return demoStats(rides, search.get('period') === 'month' ? 'month' : 'week', date).stats
+      }
+      if (route === 'overview') {
+        const { id, name, username, city, photo_path } = user
+        const month = demoStats(rides, 'month', date)
+        return {
+          user: { id, name, username, city, photo_path },
+          week_stats: demoStats(rides, 'week', date).stats,
+          month_stats: month.stats,
+          month_activity_count: month.count,
+          followers_count: null,
+          following_count: null,
+        } satisfies Schemas['UserProfileOverviewRead']
+      }
+      return undefined
+    }
     if (path === ACTIVITIES) {
       return activityList((await activities()).filter(selected), search, englishName, locale)
     }
     if (path === GEARS) {
       // The activity filter requests all gear, while the recording has overlapping active and bike lists.
-      const gears = await distinctItems<Schemas['GearRead']>(
-        sources.filter((entry) => entry.path === GEARS),
-      )
+      const gears = await distinctItems<Schemas['GearRead']>(pagesFor(path))
       const active = search.get('active')
       const gearType = search.get('gear_type')
       const term = search.get('nickname_contains')?.trim().toLowerCase()
@@ -215,6 +373,15 @@ export function createDemoQueries(
             englishName(gear.nickname).toLowerCase().includes(term)
           )
         }),
+        search,
+      )
+    }
+    if (/^\/api\/v1\/gears\/[^/]+\/components$/.test(path)) {
+      const pages = pagesFor(path)
+      if (!pages.length) return undefined
+      const items = await distinctItems<Schemas['GearComponentUsageRead']>(pages)
+      return paginate(
+        items.filter((item) => matchesParam(search, 'active', item.active ?? true)),
         search,
       )
     }
@@ -258,6 +425,9 @@ export function createDemoQueries(
     }
     if (path === ACTIVITIES + '/summaries') {
       return demoSummary((await activities()).filter(selected), search, today)
+    }
+    if (path === ACTIVITIES + '/summaries/eddington') {
+      return demoEddington((await activities()).filter((row) => !row.is_hidden && selected(row)))
     }
     if (path === TRAINING) {
       const window = trainingLoadWindow(search, today)
