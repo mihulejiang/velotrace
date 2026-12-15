@@ -34,7 +34,7 @@ Because an import cannot be undone, back up your database first if you are unsur
 
 ### Limits
 
-Upload validation limits a portable ZIP to **500 MiB** compressed, **2 GiB** uncompressed and **10,000 total entries**. A ZIP with more entries is rejected before it reaches the importer, which has an internal limit of 100,000 entries.
+Upload validation limits a portable ZIP to **500 MiB** compressed, **2 GiB** uncompressed in total, **500 MiB** uncompressed per entry and **10,000 total entries**. The compression ratio must not exceed **100:1** for any entry or the archive as a whole. VeloTrace **rejects the entire ZIP before import** if it exceeds any of these limits. The importer's internal limit of 100,000 entries does not raise the upload limit.
 
 VeloTrace monitors memory use and sets the batch size and limits below based on available memory when the import starts.
 
@@ -47,7 +47,7 @@ VeloTrace monitors memory use and sets the batch size and limits below based on 
 VeloTrace also limits **cumulative uncompressed reads to 2 GiB**. It rereads every activity stream JSON file for each batch of up to 250 activities. With a large ride history, even a ZIP under 500 MiB can exceed this limit.
 
 - **Import rolled back (`too_large`).** Exceeding the read limit before commit rolls back all database changes from the import. When stream reads exhaust the limit, VeloTrace can no longer read `data/user_default_gear.json`, which every export includes.
-- **Missing streams after a successful import.** If one stream file exceeds the JSON entry limit in the table but cumulative reads stay within 2 GiB, VeloTrace skips only that file. Affected activities may lack GPS or sensor streams.
+- **Missing streams after a successful import.** A stream JSON file of up to 500 MiB uncompressed can still exceed the JSON entry limit in the table. If the ZIP passes upload validation and cumulative reads stay within 2 GiB, VeloTrace skips only that file. Affected activities may lack GPS or sensor streams.
 - **Incomplete files (`files_incomplete`).** After the database commit, VeloTrace restores the original activity files, media and profile photo. If it exceeds the read limit, encounters a storage error or times out during this step, the records remain in the database. **Do not re-import the same ZIP into this database.** Doing so can duplicate activities and gear components.
 
 Check the restored routes, sensor streams and files before deleting the originals.

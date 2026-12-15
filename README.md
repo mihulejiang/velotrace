@@ -19,7 +19,7 @@ VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同
 - **渲染**：「足迹点」（默认）、「发光轨迹」与「3D 轨迹」三种模式，以及单次骑行的海拔起伏立体视图（`mode=elevation`）；可调不透明度和点大小；底部时间轴可拖动或播放回放（3D 轨迹模式下隐藏）；筛选、底图和模式写入 URL；滚轮直接缩放地图。
 - **3D 轨迹**（`mode=lines3d`）：轨迹贴在 3D 地形上，按每段被多少次不同骑行经过着色（紫色到暖白），经过次数较多的路段加发光；次数按当前缩放层级的六边形网格统计，同一次骑行在同一格只计一次。
 - 在图层面板开启**社区热力图叠加**，使用已获授权的 XYZ 栅格图源并调节不透明度。配置有效预设后，图源设置只显示开关，关闭叠加层也不会显示地址输入框。
-  - **Docker** 启动时，`docker/start.sh` 读取 `COMMUNITY_HEATMAP_PATH`，只将以 `/` 开头的同源根相对路径（如 `/rides/{z}/{x}/{y}.png`）写入 `frontend/dist/env.js` 的运行时副本。其他值会记入日志并忽略。
+  - **Docker** 的 `COMMUNITY_HEATMAP_PATH` 必须是以单个 `/` 开头的同源路径，且只能使用 `[A-Za-z0-9/._{}-]` 中的字符。`docker/start.sh` 将有效路径写入 `frontend/dist/env.js` 的运行时副本。其他值会记入日志并忽略，包括带 `@`、`%` 或查询参数的路径。若图源需要 `@2x` 或查询参数，可用 `/rides/{z}/{x}/{y}.png` 作为预设，由反向代理改写为完整的上游地址。
   - [裸机网页版](docs/getting-started/bare-metal.md#5-build-the-frontend) 不运行该脚本。仅设置后端环境变量无法传递预设，请在 `frontend/dist/env.js` 的 `window.env` 中加入 `COMMUNITY_HEATMAP_PATH: "/rides/{z}/{x}/{y}.png"`。
   - [桌面版](docs/getting-started/desktop-app.md#community-heatmap) 还接受本机回环地址，如 `http://127.0.0.1:4269/rides/{z}/{x}/{y}.png`，主机也可用 `localhost`。环境变量 `COMMUNITY_HEATMAP_PATH` 优先于 `launcher.json` 中的 `community_heatmap_url`。仅在 `DESKTOP_MODE=true` 时，后端才动态生成 `/env.js`。
   - 要手动输入 URL 模板，先清除预设。桌面版移除环境变量 `COMMUNITY_HEATMAP_PATH` 和 `launcher.json` 中的 `community_heatmap_url` 后重启应用。Docker 移除 `COMMUNITY_HEATMAP_PATH` 后重建容器，裸机版从 `frontend/dist/env.js` 中删除该项，随后刷新网页。手填地址只在本页使用。
@@ -28,6 +28,7 @@ VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同
   - 手动直连列表外的图源时，生产版的后端响应头和 `frontend/dist/index.html` 中的 `<meta>` 都要在内容安全策略（CSP）的 `connect-src` 中放行该源。`[::1]` 虽能通过桌面版预设校验，也受两份策略约束。[`CSP_ADDITIONAL_CONNECT_SRC`](docs/getting-started/advanced-setup.md#supported-environment-variables) 只扩展响应头。非 Docker 部署保留构建时的 `<meta>` 策略，需在 `frontend/vite.config.ts` 中加入该源并重新构建前端。
   - **Docker** 中，若 `VELOTRACE_HOST` 使用主机名或 IPv4 地址，`docker/start.sh` 会在启动时用 `'self'`、`VELOTRACE_HOST` 及其 WebSocket 源、固定列表 `EXTERNAL_CONNECT` 和可选的 `VELOCUT_URL` 源替换 `<meta>` 中的整条 `connect-src`。此时需将新源加入 `EXTERNAL_CONNECT`，否则启动时会覆盖构建时的改动。
   - 若 `VELOTRACE_HOST` 使用带方括号的 IPv6 地址（如 `http://[::1]:8080`），`docker/start.sh` 会跳过改写，保留 `frontend/vite.config.ts` 在构建时生成的 `<meta>` 策略。`EXTERNAL_CONNECT` 和 `VELOCUT_URL` 均不会改变该策略。
+  - 在 HTTPS 或 `localhost` 上，Workbox 按构建时的哈希预缓存 `/index.html`，不预缓存 `/env.js`。更改 `EXTERNAL_CONNECT` 或 `VELOCUT_URL` 后，Docker 启动时改写 `<meta>` 的 `connect-src` 不会更新 `sw.js` 中的哈希。如果浏览器已有生效的 Service Worker，普通刷新仍会加载旧策略。请重新构建并部署前端，确保 `/index.html` 的预缓存哈希更新，或在每个受影响的浏览器中注销 VeloTrace 的 Service Worker，清空该源的 Cache Storage 后再刷新。
 - **探索格**：`GET /api/v1/activities/heatmap/explorer` 按 14 级地图瓦片统计骑过的格子，给出已探索格数、最大连通区和最大正方形。
 - **骑行途中照片**：在浏览器内读取照片 EXIF 的位置与拍摄时间，只保留骑行期间拍的照片，压缩后上传并标在地图上。
 

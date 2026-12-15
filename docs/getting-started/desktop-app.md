@@ -53,12 +53,14 @@ If the portable archive exceeds the [import limits](../features/export-import.md
 
 - **Export Portable Archive (Recommended)** opens the privacy tab at `/settings/profile?tab=privacy`. Choose **Export data**, then **Download export** when the ZIP is ready. You can [import the archive](../features/export-import.md#import) to restore rides, media, footprint photos, gear and health records.
 
-    Upload validation limits the ZIP to **500 MiB** compressed, **2 GiB** uncompressed and **10,000 total entries**. The target account's username or email must match the exported profile. Memory, activity-count and time limits also apply.
+    Upload validation limits the ZIP to **500 MiB** compressed, **2 GiB** uncompressed in total, **500 MiB** uncompressed per entry and **10,000 total entries**. The compression ratio must not exceed **100:1** for any entry or the archive as a whole. VeloTrace **rejects the entire ZIP before import** if it exceeds any of these limits.
+
+    The target account's username or email must match the exported profile. Memory, activity-count and time limits also apply.
 
     VeloTrace rereads every activity stream JSON file for each batch of up to 250 activities. Even a ZIP under 500 MiB can exceed the **2 GiB limit on cumulative uncompressed reads**.
 
     - If VeloTrace exceeds the read limit before the database commit, it reports `too_large` and rolls back the entire import.
-    - If reads stay within 2 GiB but one stream file exceeds the JSON entry limit (256, 128 or 64 MiB depending on memory), VeloTrace skips only that file. The import can succeed even if affected activities lack GPS or sensor streams.
+    - A stream JSON file of up to 500 MiB uncompressed can still exceed the JSON entry limit (256, 128 or 64 MiB depending on memory). If the ZIP passes upload validation and cumulative reads stay within 2 GiB, VeloTrace skips only that file. The import can succeed with some GPS or sensor streams missing.
     - VeloTrace restores original activity files, media and your profile photo after the database commit. If it exceeds the read limit, encounters a storage error or times out here, it reports `files_incomplete`. **Do not re-import the same ZIP into this database.** The records are already saved, so a second import can duplicate activities and gear components.
 
 - If **Save Consistent Snapshot…** is available and you need to keep VeloTrace running, choose a destination outside the data folder and **back up `secrets.json` separately**. VeloTrace runs `pg_dump -F c` against PostgreSQL on `127.0.0.1` to create `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json`. The snapshot excludes `pgdata/` and `secrets.json`.
@@ -91,7 +93,9 @@ To offer a preset in the heatmap layers panel, set `community_heatmap_url` in `<
 
 Restart the app after editing the file. The environment variable `COMMUNITY_HEATMAP_PATH` takes precedence. Only desktop mode (`DESKTOP_MODE=true`) generates `/env.js` dynamically to pass the selected XYZ template to the app.
 
-In Docker, `docker/start.sh` writes the preset to the runtime copy of `frontend/dist/env.js` only for same-origin paths starting with `/`. It logs and ignores other values. On [bare-metal web servers](bare-metal.md#5-build-the-frontend), add `COMMUNITY_HEATMAP_PATH` to `window.env` in `frontend/dist/env.js` yourself. The backend variable alone has no effect there.
+In Docker, `COMMUNITY_HEATMAP_PATH` must be a same-origin path starting with exactly one `/` and using only characters in `[A-Za-z0-9/._{}-]`. `docker/start.sh` writes valid paths to the runtime copy of `frontend/dist/env.js`. It logs and ignores other values, including paths with `@`, `%` or query strings. If your tile provider requires `@2x` or query parameters, have your reverse proxy rewrite a path such as `/rides/{z}/{x}/{y}.png` to the full upstream URL.
+
+On [bare-metal web servers](bare-metal.md#5-build-the-frontend), add `COMMUNITY_HEATMAP_PATH` to `window.env` in `frontend/dist/env.js` yourself. The backend variable alone has no effect there.
 
 A desktop preset can be a same-origin root-relative path such as `/rides/{z}/{x}/{y}.png` or an HTTP loopback URL on any port of `127.0.0.1` or `localhost`. A URL on `[::1]` also passes the preset check, but both content security policies (CSPs) must allow the tile origin. External hosts cannot be presets. To use remote tiles without source changes, serve them through a same-origin reverse proxy or a local HTTP proxy on `127.0.0.1` or `localhost`.
 
@@ -108,6 +112,8 @@ Use an HTTPS template to connect directly to a remote host. For hosts outside th
 - **Desktop and bare-metal builds** keep the `<meta>` policy compiled by `frontend/vite.config.ts`. Add the origin there and rebuild the frontend.
 - In **Docker**, when `VELOTRACE_HOST` uses a hostname or IPv4 address, `docker/start.sh` replaces the entire `<meta>` `connect-src` directive at startup with `'self'`, the API and WebSocket origins from `VELOTRACE_HOST`, the fixed `EXTERNAL_CONNECT` list and the optional `VELOCUT_URL` origin. Add custom origins to `EXTERNAL_CONNECT` or the rewrite will discard them.
 - When `VELOTRACE_HOST` uses a **bracketed IPv6 literal** such as `http://[::1]:8080`, `docker/start.sh` skips the rewrite. Neither `EXTERNAL_CONNECT` nor `VELOCUT_URL` changes the build-time `<meta>` policy. Add custom origins to `frontend/vite.config.ts` and rebuild the frontend.
+
+On HTTPS or `localhost`, the Service Worker uses Workbox to precache `/index.html` and excludes `/env.js`. If Docker rewrites `<meta>` `connect-src` at startup after a change to `EXTERNAL_CONNECT` or `VELOCUT_URL`, the build-time revision in `sw.js` stays the same. Browsers with an active Service Worker keep the old policy across normal reloads. Rebuild and deploy the frontend with a new precache revision for `/index.html`, or unregister the Service Worker and clear Cache Storage for the VeloTrace origin in each affected browser before reloading.
 
 ## Updates
 

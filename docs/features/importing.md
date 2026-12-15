@@ -11,7 +11,7 @@ Generic and Strava bulk imports limit each ZIP entry to **200 MiB** uncompressed
 
 | Import method | ZIP size | Total uncompressed | Total entries | Files per extension |
 | --- | --- | --- | --- | --- |
-| **Upload a ZIP** to the server | 500 MiB | 2 GiB | 10,000 | 2,000 |
+| **Upload a ZIP** to the server (maximum compression ratio **100:1** per entry and overall) | 500 MiB | 2 GiB | 10,000 | 2,000 |
 | **Import from your folder on the server** | — | 8 GiB | 20,000 | No separate limit |
 | Local mobile importer (Open With or Share) | 500 MiB (shown as **500 MB**) | 2 GiB | 20,000 | No separate limit |
 
