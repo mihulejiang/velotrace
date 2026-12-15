@@ -922,6 +922,7 @@ class _FailedRetention:
     initialized: bool = False
     remaining_bytes: int = 0
     known_sizes: dict[str, int] = field(default_factory=dict)
+    succeeded_keys: set[str] = field(default_factory=set)
 
     @property
     def cap_reached(self) -> bool:
@@ -940,7 +941,37 @@ class _FailedRetention:
                 raise ValueError("Invalid bulk import retention manifest")
         else:
             files = {}
+        stale = [key for key in self.succeeded_keys if key in files]
+        self.succeeded_keys.clear()
+        if stale:
+            for key in stale:
+                storage.delete(_FAILED_AREA, key)
+                del files[key]
+            self.save(storage, prefix, files)
+            return
         self._set_sizes(files)
+
+    def reclaim_on_success(
+        self, storage: platform_providers.StorageProvider, user_id: uuid.UUID, job_id: uuid.UUID, member_name: str
+    ) -> None:
+        """Free a retry's reservation without reading the manifest on an all-success batch."""
+        prefix, target_key = _failed_member_location(user_id, job_id, member_name)
+        if not self.initialized:
+            self.succeeded_keys.add(target_key)
+        elif target_key in self.known_sizes:
+            try:
+                storage.delete(_FAILED_AREA, target_key)
+                next_sizes = self.known_sizes.copy()
+                del next_sizes[target_key]
+                self.save(storage, prefix, next_sizes)
+            except _OUTAGE_ERRORS as err:
+                if activity_ingestion_dispatch_service.worker_retries():
+                    raise
+                logger.warning(
+                    "Bulk import: could not reclaim a failed file reservation",
+                    exc_info=err,
+                    extra=core_logger.context(console=True, user_id=user_id, job_id=job_id),
+                )
 
     def _set_sizes(self, sizes: dict[str, int]) -> None:
         """Use the persisted reservations as the batch's budget."""
@@ -991,8 +1022,8 @@ def _import_member(
     """Import one archive member; a bad file is counted failed, an outage is raised.
 
     One bad file must not stop the rest, so any failure of the file itself is logged and its bytes are
-    kept within the job's retention policy. A database or storage outage would fail every following file
-    too, so it is raised for the batch's caller to retry from its cursor.
+    kept within the job's retention policy. Import outages stop the batch. Retention outages only
+    stop it when a worker can retry from the cursor.
 
     Args:
         archive: The open archive.
@@ -1032,14 +1063,8 @@ def _import_member(
             _keep_failed_member(archive, member, user_id, job_id, storage, retention)
             return False
 
-    if retention is not None and retention.enforce_cap and retention.initialized:
-        prefix, target_key = _failed_member_location(user_id, job_id, member.name)
-        if target_key in retention.known_sizes:
-            # A retry succeeded. Free the reservation only after removing any earlier copy.
-            storage.delete(_FAILED_AREA, target_key)
-            next_sizes = retention.known_sizes.copy()
-            del next_sizes[target_key]
-            retention.save(storage, prefix, next_sizes)
+    if retention is not None and retention.enforce_cap:
+        retention.reclaim_on_success(storage, user_id, job_id, member.name)
     return True
 
 
@@ -1089,9 +1114,9 @@ def _keep_failed_member(
             written = core_file_uploads.copy_zip_member(archive, member.stored_name, path, max_bytes=available)
             with open(path, "rb") as handle, retention.reserve(storage, prefix, target_key, written):
                 storage.save_stream(_FAILED_AREA, target_key, handle, max_bytes=available)
-    except _OUTAGE_ERRORS:
-        raise
-    except (core_exceptions.DomainError, *_UNREADABLE_MEMBER_ERRORS, OSError, ValueError) as err:
+    except (*_OUTAGE_ERRORS, core_exceptions.DomainError, *_UNREADABLE_MEMBER_ERRORS, OSError, ValueError) as err:
+        if isinstance(err, _OUTAGE_ERRORS) and activity_ingestion_dispatch_service.worker_retries():
+            raise
         # Best-effort: an escape here would abort the batch for one file's leftovers.
         logger.warning(
             "Bulk import: could not keep a failed file",

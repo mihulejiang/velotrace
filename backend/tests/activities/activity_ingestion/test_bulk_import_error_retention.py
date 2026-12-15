@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import time
 import uuid
 import zipfile
@@ -247,6 +248,37 @@ class TestFailedMemberRetention:
             key = prefix + "bad.fit" if name == "bad.fit" else _expected_hashed_key(prefix, name, "bad.fit")
             assert plain_storage.get(_AREA, key) == data
 
+    @pytest.mark.parametrize("durable", [False, True])
+    def test_server_directory_retention_outage_only_interrupts_a_retryable_job(
+        self, durable, tmp_path, factory, plain_storage, monkeypatch, caplog
+    ):
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", durable)
+        files = {"bad.fit": b"bad", "good.fit": b"ok"}
+        job_id = _stage_upload(tmp_path, factory, plain_storage, files, filename=None)
+        outage = platform_providers.StorageBackendUnavailableError("down")
+        with (
+            patch.object(
+                bulk.activity_ingestion_pipeline_service,
+                "validate_prepare_and_store_file",
+                side_effect=[core_exceptions.InvalidInputError("bad file"), []],
+            ) as process,
+            patch.object(plain_storage, "save_stream", side_effect=outage) as write,
+        ):
+            if durable:
+                with pytest.raises(platform_providers.StorageBackendUnavailableError):
+                    bulk.run_bulk_import_job(job_id, plain_storage)
+                row = _job(factory, job_id)
+                assert (row.status, row.cursor, row.staged_key) == ("pending", None, bulk._archive_key(job_id))
+                assert process.call_count == 1
+                return
+            assert bulk.run_bulk_import_job(job_id, plain_storage) is False
+
+        assert write.call_args.args[:2] == (_AREA, f"{MOCK_USER_ID}/{job_id}/bad.fit")
+        assert (bulk.logger.name, logging.WARNING, "Bulk import: could not keep a failed file") in caplog.record_tuples
+        assert process.call_args.args[1].endswith("good.fit")
+        row = _job(factory, job_id)
+        assert (row.status, row.files_done, row.files_failed, row.cursor) == ("completed", 1, 1, "good.fit")
+
     def test_retry_before_first_checkpoint_does_not_charge_a_retained_file_twice(
         self, tmp_path, factory, _publish_local_platform, monkeypatch
     ):
@@ -325,10 +357,11 @@ class TestFailedMemberRetention:
         assert plain_storage.get(_AREA, prefix + "b.fit") == files["b.fit"]
         assert plain_storage.get(_AREA, prefix + "c.fit") is None
 
-    def test_interrupted_blob_write_stays_accounted_when_the_retry_succeeds(
-        self, tmp_path, factory, plain_storage, monkeypatch
+    @pytest.mark.parametrize("wrote_blob", [False, True], ids=["reservation-only", "lost-acknowledgement"])
+    def test_success_before_first_failure_reclaims_the_interrupted_reservation(
+        self, wrote_blob, tmp_path, factory, plain_storage, monkeypatch
     ):
-        files = {"a.fit": b"aaaa", "b.fit": b"bb", "c.fit": b"cccc"}
+        files = {"a.fit": b"aaaa", "b.fit": b"bbb", "c.fit": b"cccc"}
         job_id = _stage_upload(tmp_path, factory, plain_storage, files)
         prefix = f"{MOCK_USER_ID}/{job_id}/"
         manifest = prefix + "_retention.json"
@@ -336,9 +369,10 @@ class TestFailedMemberRetention:
         monkeypatch.setattr(bulk, "MAX_FAILED_RETENTION_BYTES_PER_JOB", 6)
         save_stream = plain_storage.save_stream
 
-        def interrupt_after_write(*args, **kwargs):
-            save_stream(*args, **kwargs)
-            raise platform_providers.StorageBackendUnavailableError("lost acknowledgement")
+        def interrupt_write(*args, **kwargs):
+            if wrote_blob:
+                save_stream(*args, **kwargs)
+            raise platform_providers.StorageBackendUnavailableError("interrupted write")
 
         failure = core_exceptions.InvalidInputError("bad file")
         with patch.object(
@@ -347,12 +381,12 @@ class TestFailedMemberRetention:
             side_effect=[failure, [], failure, failure],
         ):
             with (
-                patch.object(plain_storage, "save_stream", side_effect=interrupt_after_write),
+                patch.object(plain_storage, "save_stream", side_effect=interrupt_write),
                 pytest.raises(platform_providers.StorageBackendUnavailableError),
             ):
                 bulk.run_bulk_import_job(job_id, plain_storage)
 
-            assert plain_storage.get(_AREA, prefix + "a.fit") == files["a.fit"]
+            assert plain_storage.get(_AREA, prefix + "a.fit") == (files["a.fit"] if wrote_blob else None)
             assert json.loads(plain_storage.get(_AREA, manifest)) == {"files": {prefix + "a.fit": 4}}
             assert bulk.run_bulk_import_job(job_id, plain_storage) is False
 
@@ -360,7 +394,8 @@ class TestFailedMemberRetention:
         assert (row.status, row.files_done, row.files_failed) == ("completed", 1, 2)
         retained = {p.name: p.stat().st_size for p in (tmp_path / _AREA / prefix).glob("*.fit")}
         assert sum(retained.values()) <= bulk.MAX_FAILED_RETENTION_BYTES_PER_JOB
-        assert retained == {"a.fit": 4, "b.fit": 2}
+        assert retained == {"b.fit": 3}
+        assert plain_storage.get(_AREA, prefix + "b.fit") == files["b.fit"]
         assert json.loads(plain_storage.get(_AREA, manifest)) == {"files": {prefix + k: v for k, v in retained.items()}}
 
     @pytest.mark.parametrize("initialized", [False, True])
@@ -391,8 +426,32 @@ class TestFailedMemberRetention:
         else:
             assert storage.mock_calls == []
 
-    def test_local_manifest_outage_propagates_before_charging_or_writing_the_blob(
-        self, tmp_path, plain_storage, monkeypatch
+    @pytest.mark.parametrize("operation", ["delete", "save"])
+    def test_success_cleanup_outage_only_interrupts_a_retryable_job(self, operation, tmp_path, factory, caplog):
+        job_id = uuid.uuid4()
+        key = f"{MOCK_USER_ID}/{job_id}/a.fit"
+        retention = bulk._FailedRetention(initialized=True, known_sizes={key: 4}, remaining_bytes=_CAP - 4)
+        member = core_file_uploads.ZipMember(name="a.fit", size=4, stored_name="a.fit")
+        storage = MagicMock()
+        getattr(storage, operation).side_effect = platform_providers.StorageBackendUnavailableError("down")
+        with (
+            zipfile.ZipFile(_zip(tmp_path, {"a.fit": b"aaaa"})) as archive,
+            patch.object(bulk.activity_ingestion_pipeline_service, "validate_prepare_and_store_file", return_value=[]),
+        ):
+            with (
+                patch.object(bulk.core_config.settings, "JOBS_ENABLED", True),
+                pytest.raises(platform_providers.StorageBackendUnavailableError),
+            ):
+                bulk._import_member(archive, member, MOCK_USER_ID, MagicMock(), job_id, storage, retention)
+            with patch.object(bulk.core_config.settings, "JOBS_ENABLED", False):
+                assert bulk._import_member(archive, member, MOCK_USER_ID, MagicMock(), job_id, storage, retention)
+
+        assert "could not reclaim" in caplog.text
+        assert retention.known_sizes == {key: 4}
+        assert retention.remaining_bytes == _CAP - 4
+
+    def test_local_manifest_outage_warns_without_charging_or_writing_the_blob(
+        self, tmp_path, plain_storage, monkeypatch, caplog
     ):
         monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", False)
         job_id = uuid.uuid4()
@@ -402,10 +461,10 @@ class TestFailedMemberRetention:
         with (
             zipfile.ZipFile(_zip(tmp_path, {"bad.fit": b"bad"})) as archive,
             patch.object(plain_storage, "save", side_effect=outage),
-            pytest.raises(platform_providers.StorageBackendUnavailableError),
         ):
             bulk._keep_failed_member(archive, member, MOCK_USER_ID, job_id, plain_storage, retention)
 
+        assert (bulk.logger.name, logging.WARNING, "Bulk import: could not keep a failed file") in caplog.record_tuples
         assert retention.remaining_bytes == _CAP
         assert retention.known_sizes == {}
         assert plain_storage.get(_AREA, f"{MOCK_USER_ID}/{job_id}/bad.fit") is None
