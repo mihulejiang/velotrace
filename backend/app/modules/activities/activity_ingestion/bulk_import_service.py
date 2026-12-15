@@ -31,7 +31,7 @@ import uuid
 import zipfile
 import zlib
 from collections.abc import Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import jasil.audit as jasil_audit
 import jasil.providers as platform_providers
@@ -85,7 +85,8 @@ _UNREADABLE_MEMBER_ERRORS = (
 
 _ARCHIVE_KEY_PREFIX = "bulk-"
 
-#: Total size of failed members kept for one import, including earlier batches.
+#: Failed members kept across all batches of an uploaded ZIP. A consumed folder has no other copy.
+MAX_FAILED_RETENTION_FILES_PER_JOB = 100
 MAX_FAILED_RETENTION_BYTES_PER_JOB = 100 * 1024 * 1024
 
 # One batch: stop at whichever comes first. The time budget is a fraction of the
@@ -344,7 +345,7 @@ def accept_archive(
     db.commit()
 
     incoming_path = save_upload(
-        kind=core_file_uploads.UploadKind.ZIP,
+        kind=core_file_uploads.UploadKind.STAGED_ZIP,
         upload_dir=core_config.FILES_UPLOAD_INCOMING_DIR,
         filename=f"{uuid.uuid4().hex}.zip",
     )
@@ -723,9 +724,6 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
         )
         return False
 
-    max_files, seconds = _batch_budget()
-    deadline = None if seconds is None else time.monotonic() + seconds
-
     with tempfile.TemporaryDirectory(prefix="bulk-import-") as work_dir:
         archive_path = os.path.join(work_dir, "archive.zip")
         if not activity_ingestion_staging.copy_blob_to_path(
@@ -739,13 +737,14 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
             )
             return False
 
-        # Members match and resume by their normalised name; the archive opens them by the name it stores.
-        listed = {member.name: member for member in core_file_uploads.list_zip_members(archive_path)}
-        members = sorted(name for name in listed if bulk_format.is_activity_member(name))
-        pending = [name for name in members if state.cursor is None or name > state.cursor]
-
-        with zipfile.ZipFile(archive_path) as archive:
+        with contextlib.ExitStack() as files:
             try:
+                # Only uploaded ZIPs defer content validation. The server packs and measures its own
+                # folder archives, whose limits differ from uploads and whose originals are consumed.
+                if state.cursor is None and state.filename is not None:
+                    core_file_uploads.verify_zip_archive_sync(archive_path)
+                listed = {member.name: member for member in core_file_uploads.list_zip_members(archive_path)}
+                archive = files.enter_context(zipfile.ZipFile(archive_path))
                 source = bulk_format.build_source(
                     state.user_id, state.created_at.isoformat(), _member_reader(archive, listed)
                 )
@@ -759,8 +758,13 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
                 )
                 return False
 
+            # Start the per-file budget after verification so the first batch can advance its cursor.
+            max_files, seconds = _batch_budget()
+            deadline = None if seconds is None else time.monotonic() + seconds
+            members = sorted(name for name in listed if bulk_format.is_activity_member(name))
+            pending = [name for name in members if state.cursor is None or name > state.cursor]
             done, failed, cursor, handled = state.files_done, state.files_failed, state.cursor, 0
-            retention = _FailedRetention()
+            retention = _FailedRetention(enforce_cap=state.filename is not None)
             for name in pending:
                 if handled >= max_files or (deadline is not None and time.monotonic() >= deadline):
                     break
@@ -872,25 +876,37 @@ def _log_bulk_failure(message: str, err: Exception, **fields: object) -> None:
 
 @dataclass
 class _FailedRetention:
-    """Space left for a job's failed files, measured on its first failure in each batch."""
+    """Budget shared by the failed members of a batch, including writes ahead of the job cursor."""
 
-    remaining_bytes: int | None = None
+    enforce_cap: bool = True
+    initialized: bool = False
+    remaining_bytes: int = 0
+    known_sizes: dict[str, int] = field(default_factory=dict)
 
+    @property
+    def cap_reached(self) -> bool:
+        """Whether the job already holds the maximum number of files."""
+        return len(self.known_sizes) >= MAX_FAILED_RETENTION_FILES_PER_JOB
 
-def _remaining_retention_bytes(storage: platform_providers.StorageProvider, prefix: str) -> int:
-    """Count objects already kept by a previous batch or an interrupted attempt."""
-    area = activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA
-    remaining = MAX_FAILED_RETENTION_BYTES_PER_JOB
-    for key, _ in storage.iter_objects(area, prefix):
-        info = storage.stat(area, key)
-        if info is None:
-            continue
-        if not isinstance(info.size, int) or info.size < 0:
-            raise ValueError("Invalid retained file size")
-        remaining -= info.size
-        if remaining <= 0:
-            return 0
-    return remaining
+    def initialize(self, storage: platform_providers.StorageProvider, prefix: str) -> None:
+        """List once on the first failure, even if a crash left no saved progress."""
+        area = activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA
+        keys = storage.list_keys(area, prefix)
+        if len(keys) >= MAX_FAILED_RETENTION_FILES_PER_JOB:
+            # The file limit alone rules out further writes, so S3 needs no per-key HEAD requests.
+            self.known_sizes = dict.fromkeys(keys, 0)
+        else:
+            sizes: dict[str, int] = {}
+            for key in keys:
+                info = storage.stat(area, key)
+                if info is None:
+                    continue
+                if not isinstance(info.size, int) or info.size < 0:
+                    raise ValueError("Invalid retained file size")
+                sizes[key] = info.size
+            self.known_sizes = sizes
+            self.remaining_bytes = max(0, MAX_FAILED_RETENTION_BYTES_PER_JOB - sum(sizes.values()))
+        self.initialized = True
 
 
 def _import_member(
@@ -905,7 +921,7 @@ def _import_member(
     """Import one archive member; a bad file is counted failed, an outage is raised.
 
     One bad file must not stop the rest, so any failure of the file itself is logged and its bytes are
-    kept within the job's byte limit. A database or storage outage would fail every following file
+    kept within the job's retention policy. A database or storage outage would fail every following file
     too, so it is raised for the batch's caller to retry from its cursor.
 
     Args:
@@ -967,32 +983,39 @@ def _keep_failed_member(
         retention: Space shared by the failed members of this batch.
     """
     prefix = f"{activity_ingestion_constants.bulk_import_error_prefix(user_id)}{job_id}/"
+    # The validated, normalized path distinguishes equal basenames in different folders.
+    target_key = f"{prefix}{member.name}"
     if retention is None:
         retention = _FailedRetention()
     try:
-        if retention.remaining_bytes is None:
-            retention.remaining_bytes = _remaining_retention_bytes(storage, prefix)
-        remaining = retention.remaining_bytes
-        if remaining == 0 or member.size > remaining:
-            logger.warning(
-                "Bulk import: skipped failed file at the job retention limit",
-                extra=core_logger.context(
-                    console=True, user_id=user_id, job_id=job_id, remaining_bytes=remaining, member_bytes=member.size
-                ),
-            )
-            return
-        limit = min(core_file_uploads.max_bytes_for(core_file_uploads.UploadKind.ACTIVITY), remaining)
+        available = core_file_uploads.max_bytes_for(core_file_uploads.UploadKind.ACTIVITY)
+        if retention.enforce_cap:
+            if not retention.initialized:
+                retention.initialize(storage, prefix)
+            # A retry replaces the same object atomically, so its existing bytes are available again.
+            available = min(available, retention.remaining_bytes + retention.known_sizes.get(target_key, 0))
+            if retention.cap_reached or available == 0 or member.size > available:
+                logger.warning(
+                    "Bulk import: skipped failed file at the job retention limit",
+                    extra=core_logger.context(
+                        console=True,
+                        user_id=user_id,
+                        job_id=job_id,
+                        remaining_bytes=available,
+                        member_bytes=member.size,
+                    ),
+                )
+                return
         with tempfile.TemporaryDirectory(prefix="bulk-failed-") as work_dir:
             path = os.path.join(work_dir, "member")
-            written = core_file_uploads.copy_zip_member(archive, member.stored_name, path, max_bytes=limit)
+            written = core_file_uploads.copy_zip_member(archive, member.stored_name, path, max_bytes=available)
             with open(path, "rb") as handle:
                 storage.save_stream(
-                    activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA,
-                    f"{prefix}{os.path.basename(member.name)}",
-                    handle,
-                    max_bytes=limit,
+                    activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA, target_key, handle, max_bytes=available
                 )
-            retention.remaining_bytes = remaining - written
+            if retention.enforce_cap:
+                retention.remaining_bytes = max(0, available - written)
+                retention.known_sizes[target_key] = written
     except (
         core_exceptions.DomainError,
         *_UNREADABLE_MEMBER_ERRORS,

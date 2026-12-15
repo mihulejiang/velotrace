@@ -24,8 +24,20 @@ import modules.notifications.schema as notifications_schema
 import modules.server_settings.integration_service as server_settings_integration
 import modules.users.users.integration_service as users_integration
 import modules.users.users.schema as users_schema
+import modules.websocket.integration_service as websocket_integration
 
 logger = core_logger.get_logger(__name__)
+
+
+def push_notification(user_id: uuid.UUID, notification: notifications_schema.NotificationRead, ws_message: str) -> None:
+    """Tell a user's browser that a committed notification awaits.
+
+    Args:
+        user_id: The recipient.
+        notification: The committed notification.
+        ws_message: The websocket message type.
+    """
+    websocket_integration.push_to_user(user_id, {"message": ws_message, "notification_id": str(notification.id)})
 
 
 def user_reference_options(user: users_schema.UserRead) -> dict[str, object]:

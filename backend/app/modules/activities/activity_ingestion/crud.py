@@ -381,6 +381,7 @@ def get_bulk_import_state(job_id: uuid.UUID, db: Session) -> activity_ingestion_
     return activity_ingestion_contracts.BulkImportState(
         user_id=orm_job.user_id,
         import_source=orm_job.import_source or "",
+        filename=orm_job.filename,
         staged_key=orm_job.staged_key,
         cursor=orm_job.cursor,
         files_total=orm_job.files_total or 0,

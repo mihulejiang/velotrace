@@ -3,7 +3,7 @@
 import time
 import uuid
 import zipfile
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import jasil.providers as platform_providers
 import pytest
@@ -25,34 +25,46 @@ _DAY = 86400
 _CAP = 100 * 1024 * 1024
 
 
+@pytest.fixture
+def factory(monkeypatch):
+    session_factory = create_sqlite_session_factory()
+    ensure_user(session_factory, MOCK_USER_ID)
+    monkeypatch.setattr(bulk.core_database, "SessionLocal", session_factory)
+    yield session_factory
+    session_factory.kw["bind"].dispose()
+
+
+def _stage_upload(tmp_path, factory, storage, files):
+    job_id = uuid.uuid4()
+    staged_key = bulk._archive_key(job_id)
+    storage.save(
+        upload_entry_service.UPLOAD_STAGING_STORAGE_AREA,
+        upload_entry_service.upload_staging_storage_key(staged_key),
+        _zip(tmp_path, files).read_bytes(),
+    )
+    with factory.begin() as db:
+        ingestion_crud.create_ingestion_job(
+            job_id,
+            MOCK_USER_ID,
+            activity_ingestion_constants.IngestionJobKind.BULK_IMPORT,
+            db,
+            filename="export.zip",
+            staged_key=staged_key,
+            import_source="generic",
+            files_total=len(files),
+        )
+    return job_id
+
+
 class TestFailedMemberRetention:
     @pytest.mark.parametrize("batch_size", [2, 20])
     def test_retention_is_capped_per_job_across_batches_and_import_continues(
-        self, batch_size, tmp_path, _publish_local_platform, monkeypatch, caplog
+        self, batch_size, tmp_path, factory, _publish_local_platform, monkeypatch, caplog
     ):
-        factory = create_sqlite_session_factory()
-        ensure_user(factory, MOCK_USER_ID)
-        job_id = uuid.uuid4()
-        staged_key = bulk._archive_key(job_id)
         files = {f"bad{i}.fit": b"x" * size for i, size in enumerate([3, 4, 3, 1, 1])}
         files["good.fit"] = b"ok"
-        archive = _zip(tmp_path, files)
         storage = _publish_local_platform.storage
-        storage.save(
-            upload_entry_service.UPLOAD_STAGING_STORAGE_AREA,
-            upload_entry_service.upload_staging_storage_key(staged_key),
-            archive.read_bytes(),
-        )
-        with factory.begin() as db:
-            ingestion_crud.create_ingestion_job(
-                job_id,
-                MOCK_USER_ID,
-                activity_ingestion_constants.IngestionJobKind.BULK_IMPORT,
-                db,
-                staged_key=staged_key,
-                import_source="generic",
-                files_total=len(files),
-            )
+        job_id = _stage_upload(tmp_path, factory, storage, files)
         prefix = f"{MOCK_USER_ID}/{job_id}/"
         prior = prefix + "prior.fit"
         storage.save(_AREA, prior, b"prior")
@@ -65,7 +77,6 @@ class TestFailedMemberRetention:
                 return platform_providers.ObjectStat(size=_CAP - 6, modified_epoch=time.time())
             return real_stat(area, key)
 
-        monkeypatch.setattr(bulk.core_database, "SessionLocal", factory)
         monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
         monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", batch_size)
         failures = [core_exceptions.InvalidInputError("bad file") for _ in range(5)]
@@ -84,12 +95,105 @@ class TestFailedMemberRetention:
         assert process.call_args.args[1].endswith("good.fit")
         assert storage.list_keys(_AREA, prefix) == [prefix + "bad0.fit", prefix + "bad2.fit", prior]
         assert "retention limit" in caplog.text
-        factory.kw["bind"].dispose()
+
+    def test_consumed_folder_keeps_all_failures_even_beyond_both_upload_limits(
+        self, tmp_path, factory, _publish_local_platform, monkeypatch
+    ):
+        storage = _publish_local_platform.storage
+        folder = tmp_path / "drop"
+        files = {"2025/bad.fit": b"first", "2026/bad.fit": b"second"}
+        for name, data in files.items():
+            path = folder / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(data)
+        monkeypatch.setattr(bulk.core_config, "bulk_import_dir_for", lambda user_id: str(folder))
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", False)
+        # Scale the upload caps down to the first file's size and count.
+        monkeypatch.setattr(bulk, "MAX_FAILED_RETENTION_BYTES_PER_JOB", len(b"first"))
+        monkeypatch.setattr(bulk, "MAX_FAILED_RETENTION_FILES_PER_JOB", 1)
+        with (
+            patch.object(bulk.activity_ingestion_dispatch_service.activity_ingestion_background, "submit") as submit,
+            patch.object(
+                bulk.activity_ingestion_pipeline_service,
+                "validate_prepare_and_store_file",
+                side_effect=core_exceptions.InvalidInputError("bad file"),
+            ),
+            patch.object(storage, "list_keys", wraps=storage.list_keys) as listing,
+            factory() as db,
+        ):
+            job = bulk.start_from_directory(MOCK_USER_ID, "generic", storage, db)
+            run, *args = submit.call_args.args
+            run(*args)
+
+        row = _job(factory, job.id)
+        assert (row.filename, row.status, row.files_failed, row.staged_key) == (None, "completed", 2, None)
+        listing.assert_not_called()
+        for name, data in files.items():
+            assert not (folder / name).exists()
+            assert storage.get(_AREA, f"{MOCK_USER_ID}/{job.id}/{name}") == data
+
+    def test_retry_before_first_checkpoint_does_not_charge_a_retained_file_twice(
+        self, tmp_path, factory, _publish_local_platform, monkeypatch
+    ):
+        storage = _publish_local_platform.storage
+        files = {"a.fit": b"a" * 4, "b.fit": b"b" * 6, "c.fit": b"c"}
+        job_id = _stage_upload(tmp_path, factory, storage, files)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        monkeypatch.setattr(bulk, "MAX_FAILED_RETENTION_BYTES_PER_JOB", 10)
+        failure = core_exceptions.InvalidInputError("bad file")
+        outage = platform_providers.StorageBackendUnavailableError("down")
+        with (
+            patch.object(
+                bulk.activity_ingestion_pipeline_service,
+                "validate_prepare_and_store_file",
+                side_effect=[failure, outage, failure, failure, failure],
+            ),
+            patch.object(storage, "list_keys", wraps=storage.list_keys) as listing,
+            patch.object(storage, "stat", wraps=storage.stat) as stat,
+        ):
+            with pytest.raises(platform_providers.StorageBackendUnavailableError):
+                bulk.run_bulk_import_job(job_id, storage)
+            row = _job(factory, job_id)
+            assert (row.cursor, row.files_failed) == (None, 0)
+            assert storage.get(_AREA, prefix + "a.fit") == files["a.fit"]
+            assert bulk.run_bulk_import_job(job_id, storage) is False
+
+        assert storage.list_keys(_AREA, prefix) == [prefix + "a.fit", prefix + "b.fit"]
+        assert listing.call_args_list == [call(_AREA, prefix)] * 2
+        stat.assert_called_once_with(_AREA, prefix + "a.fit")
+        assert _job(factory, job_id).files_failed == 3
+
+    def test_full_file_cap_needs_one_listing_and_no_stats_per_batch(
+        self, tmp_path, factory, _publish_local_platform, monkeypatch
+    ):
+        storage = _publish_local_platform.storage
+        files = {f"{i:03}.fit": b"x" for i in range(104)}
+        job_id = _stage_upload(tmp_path, factory, storage, files)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", True)
+        monkeypatch.setattr(bulk, "_BATCH_MAX_FILES", 102)
+        with (
+            patch.object(
+                bulk.activity_ingestion_pipeline_service,
+                "validate_prepare_and_store_file",
+                side_effect=core_exceptions.InvalidInputError("bad file"),
+            ),
+            patch.object(storage, "list_keys", wraps=storage.list_keys) as listing,
+            patch.object(storage, "stat", wraps=storage.stat) as stat,
+        ):
+            assert bulk.run_bulk_import_job(job_id, storage) is True
+            assert bulk.run_bulk_import_job(job_id, storage) is False
+
+        assert storage.list_keys(_AREA, prefix) == [prefix + f"{i:03}.fit" for i in range(100)]
+        assert listing.call_args_list == [call(_AREA, prefix)] * 2
+        stat.assert_not_called()
+        assert _job(factory, job_id).files_failed == len(files)
 
     def test_an_understated_member_cannot_overrun_the_remaining_space(self, tmp_path):
         storage = MagicMock()
         job_id = uuid.uuid4()
-        storage.iter_objects.return_value = [(f"{MOCK_USER_ID}/{job_id}/prior.fit", time.time())]
+        storage.list_keys.return_value = [f"{MOCK_USER_ID}/{job_id}/prior.fit"]
         storage.stat.return_value = platform_providers.ObjectStat(size=_CAP - 1, modified_epoch=time.time())
         member = core_file_uploads.ZipMember(name="bad.fit", size=1, stored_name="bad.fit")
         with zipfile.ZipFile(_zip(tmp_path, {"bad.fit": b"two"})) as archive:

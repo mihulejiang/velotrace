@@ -14,7 +14,6 @@ from stravalib.exc import AccessUnauthorized, ObjectNotFound, RateLimitExceeded
 from stravalib.exc import Fault as StravaFault
 
 import core.exceptions as core_exceptions
-import modules.notifications.constants as notifications_constants
 import modules.strava.client_service as strava_utils
 import modules.strava.rate_limit_store as strava_rate_limit_store
 from tests._helpers.auth import MOCK_USER_ID
@@ -522,7 +521,7 @@ class TestHandleRejectedToken:
 
         unlink.assert_called_once_with(MOCK_USER_ID, "enc-refresh", db, revoked_at=None)
         db.commit.assert_called_once()
-        push.assert_called_once_with(MOCK_USER_ID, {"message": notifications_constants.STRAVA_UNLINKED_WS_MESSAGE})
+        push.assert_called_once_with(MOCK_USER_ID, {"message": "STRAVA_ACCOUNT_UNLINKED"})
 
     def test_a_revocation_stores_its_time_with_the_tokens_and_names_the_day_the_data_goes(self):
         before = datetime.now(UTC)
@@ -533,7 +532,7 @@ class TestHandleRejectedToken:
         push.assert_called_once_with(
             MOCK_USER_ID,
             {
-                "message": notifications_constants.STRAVA_UNLINKED_WS_MESSAGE,
+                "message": "STRAVA_ACCOUNT_UNLINKED",
                 "delete_on": (revoked_at + timedelta(days=7)).date().isoformat(),
             },
         )

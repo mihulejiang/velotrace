@@ -210,8 +210,30 @@ def test_a_cursor_is_bound_to_its_user_even_on_an_empty_page(db):
         sync_service.sync(OTHER_USER, HEALTH, db, cursor=cursor, types=None, num_records=100, now=NOW)
 
 
-@pytest.mark.parametrize("widened", [None, [sync_schema.SyncType.ACTIVITY, sync_schema.SyncType.GEAR]])
-def test_a_cursor_can_narrow_but_cannot_regain_types(db, widened):
+def test_omitting_types_continues_only_the_filtered_walk(db):
+    scopes = {source.scope for source in sync_service._TYPES}
+    first_id, second_id = uuid.uuid4(), uuid.uuid4()
+    db.add(activity_models.ActivityDeletion(user_id=USER, record_id=first_id, deleted_at=T1))
+    db.add(activity_models.ActivityDeletion(user_id=USER, record_id=second_id, deleted_at=T3))
+    _weight(db, 1, T2)
+
+    first = _sync(db, scopes=scopes, types=[sync_schema.SyncType.ACTIVITY], num_records=1)
+    assert _keys(first) == [("activity", first_id, True)]
+    assert first.has_more is True
+    second = _sync(db, first.next_cursor, scopes=scopes)
+
+    assert _keys(second) == [("activity", second_id, True)]
+    assert second.has_more is False
+    assert sync_service._decode(second.next_cursor).types == {"activity"}
+
+
+def test_inherited_types_still_need_their_scopes(db):
+    cursor = _sync(db, scopes={"activities:read"}, types=[sync_schema.SyncType.ACTIVITY]).next_cursor
+    with pytest.raises(core_exceptions.PermissionDeniedError, match="Syncing these types needs activities:read"):
+        _sync(db, cursor, scopes=set())
+
+
+def test_a_cursor_can_narrow_but_cannot_regain_types(db):
     scopes = {"activities:read", "gears:read"}
     activities = [sync_schema.SyncType.ACTIVITY]
     all_types = _sync(db, scopes=scopes).next_cursor
@@ -219,7 +241,7 @@ def test_a_cursor_can_narrow_but_cannot_regain_types(db, widened):
 
     assert _sync(db, narrowed, scopes=scopes, types=activities).changes == []
     with pytest.raises(core_exceptions.InvalidInputError, match="Invalid sync cursor"):
-        _sync(db, narrowed, scopes=scopes, types=widened)
+        _sync(db, narrowed, scopes=scopes, types=[sync_schema.SyncType.ACTIVITY, sync_schema.SyncType.GEAR])
 
 
 @pytest.mark.parametrize(

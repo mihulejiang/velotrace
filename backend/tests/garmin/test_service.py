@@ -8,7 +8,6 @@ import sqlalchemy.exc
 
 import core.exceptions as core_exceptions
 import modules.garmin.service as garmin_service
-import modules.notifications.constants as notifications_constants
 from tests._helpers import garmin as garmin_helpers
 from tests._helpers.auth import MOCK_USER_ID
 
@@ -50,7 +49,7 @@ class TestUnlinkExpiredAccount:
         unlink.assert_called_once_with(MOCK_USER_ID, {"di_token": "old"}, db)
         db.commit.assert_called_once()
         create.assert_not_called()
-        push.assert_called_once_with(MOCK_USER_ID, {"message": notifications_constants.GARMIN_UNLINKED_WS_MESSAGE})
+        push.assert_called_once_with(MOCK_USER_ID, {"message": "GARMIN_ACCOUNT_UNLINKED"})
 
     def test_a_token_linked_since_is_left_alone_and_nobody_is_notified(self):
         db = MagicMock()

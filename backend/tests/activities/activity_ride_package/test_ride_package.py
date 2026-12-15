@@ -19,7 +19,16 @@ import modules.auth.dependencies as auth_dependencies
 _USER = uuid.uuid4()
 _RIDE = uuid.uuid4()
 _START = datetime(2026, 11, 28, 3, 15, 38, tzinfo=UTC)
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_PRIVACY_FLAGS = (
+    "hide_hr",
+    "hide_power",
+    "hide_speed",
+    "hide_cadence",
+    "hide_elevation",
+    "hide_map",
+    "hide_location",
+    "hide_start_time",
+)
 
 
 @pytest.fixture
@@ -73,10 +82,12 @@ def ride(monkeypatch, weight_lookup):
     return activity
 
 
+@pytest.mark.parametrize("mask_hidden", [False, True])
 @pytest.mark.parametrize(
     ("scopes", "weight_kg"), [({"activities:read"}, None), ({"activities:read", "health:read"}, 66.4)]
 )
-def test_route_only_looks_up_weight_with_health_scope(ride, mock_db, weight_lookup, scopes, weight_kg):
+def test_route_only_looks_up_weight_with_health_scope(ride, mock_db, weight_lookup, scopes, weight_kg, mask_hidden):
+    ride.hide_start_time = True
     app = FastAPI()
     app.include_router(ride_package_router.router, prefix="/activities/{activity_id}")
     app.dependency_overrides[auth_dependencies.check_scopes] = lambda: None
@@ -84,49 +95,81 @@ def test_route_only_looks_up_weight_with_health_scope(ride, mock_db, weight_look
     app.dependency_overrides[auth_dependencies.get_current_scopes] = lambda: frozenset(scopes)
     app.dependency_overrides[core_database.get_db] = lambda: mock_db
 
-    response = TestClient(app).get(f"/activities/{_RIDE}/ride-package")
+    params = {"mask_hidden": "true"} if mask_hidden else {}
+    response = TestClient(app).get(f"/activities/{_RIDE}/ride-package", params=params)
 
     assert response.status_code == 200
-    assert response.json()["athlete"] == {"ftp": 275, "max_heart_rate": 188, "weight_kg": weight_kg}
+    body = response.json()
+    assert body["activity"]["hide_start_time"] is True
+    if mask_hidden:
+        assert body["points"] == []
+        assert body["activity"]["start_time"] is body["activity"]["end_time"] is None
+    else:
+        assert body["points"][0]["time"] == "2026-11-28T03:15:40Z"
+    assert body["athlete"] == {"ftp": 275, "max_heart_rate": 188, "weight_kg": weight_kg}
     if weight_kg is None:
         weight_lookup.assert_not_called()
     else:
         weight_lookup.assert_called_once_with(_USER, _START.date(), mock_db)
 
 
-def test_hidden_fields_are_removed_before_exporting_and_only_relative_times_remain(ride, mock_db):
-    flags = (
-        "hide_hr",
-        "hide_power",
-        "hide_speed",
-        "hide_cadence",
-        "hide_elevation",
-        "hide_map",
-        "hide_location",
-        "hide_start_time",
-    )
-    for flag in flags:
+def test_default_owner_export_preserves_flags_metrics_and_utc_times(ride, mock_db, weight_lookup):
+    for flag in _PRIVACY_FLAGS:
         setattr(ride, flag, True)
     ride.start_time = _START.replace(tzinfo=None)
 
     package = service.build_ride_package(_RIDE, _USER, mock_db, scopes={"activities:read"})
 
     summary = package.activity
-    assert all(getattr(summary, flag) is True for flag in flags)
-    assert summary.start_time is summary.end_time is summary.timezone is None
+    assert package.format_version == 1
+    assert all(getattr(summary, flag) is True for flag in _PRIVACY_FLAGS)
+    assert (summary.start_time, summary.end_time, summary.timezone) == (ride.start_time, ride.end_time, ride.timezone)
+    assert (summary.average_hr_bpm, summary.average_power_w, summary.average_speed_mps, summary.elevation_gain_m) == (
+        138,
+        180,
+        5.9,
+        320,
+    )
+    assert package.athlete is not None
+    assert (package.athlete.max_heart_rate, package.athlete.ftp, package.athlete.weight_kg) == (188, 275, None)
+    weight_lookup.assert_not_called()
+    assert [point.time for point in package.points] == [_START + timedelta(seconds=s) for s in (2, 5, 10)]
+    assert package.points[0].model_dump(exclude_none=True) == {
+        "time": _START + timedelta(seconds=2),
+        "lat": 23.5,
+        "lon": 113.6,
+        "elevation_m": 210,
+        "speed_mps": 7.2,
+        "heart_rate_bpm": 152,
+        "power_w": 220,
+        "cadence_rpm": 81,
+    }
+
+
+def test_masked_export_omits_hidden_metrics_and_preserves_visible_samples_in_utc(ride, mock_db):
+    for flag in _PRIVACY_FLAGS:
+        setattr(ride, flag, flag != "hide_start_time")
+
+    package = service.build_ride_package(_RIDE, _USER, mock_db, scopes={"activities:read"}, mask_hidden=True)
+
+    summary = package.activity
+    assert (summary.start_time, summary.end_time) == (ride.start_time, ride.end_time)
+    assert summary.timezone is None
     assert summary.average_hr_bpm is summary.average_power_w is None
     assert summary.average_speed_mps is summary.elevation_gain_m is None
     assert package.athlete is None
     assert [point.model_dump(exclude_none=True) for point in package.points] == [
-        {"time": _EPOCH + timedelta(seconds=5), "temperature_c": 21},
-        {"time": _EPOCH + timedelta(seconds=10), "temperature_c": 22},
+        {"time": _START + timedelta(seconds=5), "temperature_c": 21},
+        {"time": _START + timedelta(seconds=10), "temperature_c": 22},
     ]
 
 
 def test_hiding_heart_rate_preserves_unrelated_channels_and_references(ride, mock_db):
     ride.hide_hr = True
 
-    package = service.build_ride_package(_RIDE, _USER, mock_db, scopes={"activities:read", "health:read"})
+    package = service.build_ride_package(
+        _RIDE, _USER, mock_db, scopes={"activities:read", "health:read"}, mask_hidden=True
+    )
 
     assert package.activity.hide_hr and not package.activity.hide_power
     assert package.activity.average_hr_bpm is None
@@ -138,11 +181,11 @@ def test_hiding_heart_rate_preserves_unrelated_channels_and_references(ride, moc
     assert package.points[0].time == _START + timedelta(seconds=2)
 
 
-def test_hidden_start_uses_first_absolute_sample_if_start_time_is_missing(ride, mock_db):
+def test_masking_hidden_start_omits_absolute_samples_even_without_a_start_time(ride, mock_db):
     ride.hide_start_time = True
     ride.start_time = None
 
-    package = service.build_ride_package(_RIDE, _USER, mock_db)
+    package = service.build_ride_package(_RIDE, _USER, mock_db, mask_hidden=True)
 
     assert package.activity.start_time is package.activity.end_time is None
-    assert [point.time for point in package.points] == [_EPOCH]
+    assert package.points == []

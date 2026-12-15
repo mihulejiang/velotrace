@@ -3,16 +3,22 @@
 import os
 import time
 import uuid
+from functools import partial
+from io import BytesIO
 from unittest.mock import MagicMock, patch
 
 import jasil.providers as platform_providers
 import pytest
+from fastapi import UploadFile
 from jasil.backends.state_memory import MemoryState
+from jasil.backends.storage_local import LocalStorage
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.exc import OperationalError
+from tests._helpers.archives import understated_zip
 
 import core.attempt_state as core_attempt_state
 import core.exceptions as core_exceptions
+import core.file_uploads as file_uploads
 import modules.users.users_profile.constants as profile_constants
 import modules.users.users_profile.events as profile_events
 import modules.users.users_profile.exceptions as profile_exceptions
@@ -210,6 +216,8 @@ class TestRunImport:
             (_validation_error(), _Failure.INVALID_FILE),
             (ValueError("x"), _Failure.PROCESSING_FAILED),
             (core_exceptions.InvalidInputError("x"), _Failure.INVALID_FILE),
+            (core_exceptions.UnsupportedMediaTypeError("x"), _Failure.INVALID_FILE),
+            (core_exceptions.PayloadTooLargeError("x"), _Failure.TOO_LARGE),
             (profile_exceptions.FileSizeError("x"), _Failure.TOO_LARGE),
             (profile_exceptions.ActivityLimitError("x"), _Failure.TOO_MANY_ACTIVITIES),
             (profile_exceptions.ImportTimeoutError("x"), _Failure.TIMED_OUT),
@@ -342,6 +350,27 @@ class TestRunImport:
 
 
 class TestRunImporter:
+    def test_an_understated_entry_is_rejected_by_the_worker_before_restoring(self, states, tmp_path, mock_db):
+        storage = LocalStorage(base_dir=str(tmp_path), url_prefix="/files")
+        upload = UploadFile(filename="profile.zip", file=BytesIO(understated_zip("data/user.json")))
+        save = partial(file_uploads.save_validated_upload_sync, upload)
+        with patch(f"{_MODULE}.profile_event_publishers.publish_import_requested") as publish:
+            state = job_service.request_import(_USER_ID, save, states, storage, mock_db)
+
+        assert state.status == _Status.QUEUED
+        user_id, job_id, key = publish.call_args.args[:3]
+        with (
+            patch(f"{_MODULE}.core_database.SessionLocal"),
+            patch(f"{_MODULE}.profile_import_service.profile_utils.check_memory_usage"),
+            patch(f"{_MODULE}.profile_import_service.profile_utils.ZipArchiveReader") as reader,
+        ):
+            job_service.run_import(_payload(job_id, user_id, key), states, storage, will_retry=True)
+
+        reader.assert_not_called()
+        state = states.get(user_id, job_id=job_id)
+        assert (state.status, state.error_code) == (_Status.FAILED, _Failure.INVALID_FILE)
+        assert storage.get(_AREA, key) is None
+
     def test_it_flips_the_state_once_the_rows_are_committed(self, states, storage):
         job = _queued(states)
         seen = []

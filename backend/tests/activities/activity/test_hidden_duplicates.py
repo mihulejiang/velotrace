@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import delete, insert
@@ -12,6 +13,7 @@ import modules.activities.activity.crud as activity_crud
 import modules.activities.activity.footprint_photo_crud as footprint_photo_crud
 import modules.activities.activity.heatmap_crud as heatmap_crud
 import modules.activities.activity.models as activity_models
+import modules.activities.activity.service as activity_service
 import modules.activities.activity.summary_crud as summary_crud
 import modules.activities.activity.training_crud as training_crud
 import modules.gears.contracts as gears_contracts
@@ -97,6 +99,17 @@ def test_owner_stats_count_the_ride_once(db):
     totals = activity_crud.sum_user_activities_per_timeframe_by_type(_USER, _START, _START, db, user_is_owner=True)
 
     assert [(row.activity_type, row.distance, row.time) for row in totals] == [(4, 40000, 7000)]
+
+
+def test_owner_profile_excludes_duplicates_while_the_activity_list_counts_both(db, monkeypatch):
+    monkeypatch.setattr(
+        activity_service.users_integration, "get_user", lambda *_: SimpleNamespace(first_day_of_week="monday")
+    )
+
+    summary = activity_service.user_profile_summary(_USER, _USER, db, anchor=_START.date())
+
+    assert (summary.month_activity_count, summary.month_stats.bike.distance) == (1, 40000)
+    assert activity_crud.count_user_activities(_USER, db, user_is_owner=True) == 2
 
 
 def test_gear_usage_counts_the_ride_once(db):

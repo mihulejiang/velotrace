@@ -1,7 +1,7 @@
 """Reading a bulk-import archive member by member: listing, capped copy, text uploads."""
 
+import gzip
 import io
-import struct
 import zipfile
 import zlib
 from pathlib import Path
@@ -12,6 +12,7 @@ from fastapi import UploadFile
 
 import core.exceptions as core_exceptions
 import core.file_uploads as file_uploads
+from tests._helpers.archives import understated_zip
 
 
 def _zip(tmp_path: Path, members: dict[str, bytes], *, symlink: str | None = None) -> Path:
@@ -86,11 +87,83 @@ class TestListZipMembers:
             file_uploads.list_zip_members(path)
 
 
-class TestReadZipMemberBytes:
-    def test_upload_validators_verify_decompression(self):
+class TestZipValidation:
+    def test_direct_zip_validation_verifies_decompression(self):
         assert file_uploads._build_security_config().limits.verify_zip_decompression is True
-        assert file_uploads._profile_archive_validator.config.limits.verify_zip_decompression is True
+        assert file_uploads.file_validator.config.limits.verify_zip_decompression is True
+        with pytest.raises(core_exceptions.InvalidInputError):
+            file_uploads.validate_bytes_sync(
+                understated_zip("a.fit"), kind=file_uploads.UploadKind.ZIP, filename="a.zip"
+            )
 
+    @pytest.fixture(params=[file_uploads.UploadKind.STAGED_ZIP, file_uploads.UploadKind.PROFILE_ARCHIVE])
+    def staged_kind(self, request):
+        return request.param
+
+    @pytest.mark.parametrize("streamed", [False, True])
+    def test_staging_checks_headers_without_decompressing_entries(self, tmp_path, staged_kind, streamed):
+        class Stream(io.BytesIO):
+            def seek(self, *args):
+                raise io.UnsupportedOperation
+
+        # A non-seekable writer emits data descriptors after the compressed bytes.
+        buf = Stream() if streamed else io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as writer:
+            writer.writestr("nested/ride.fit.gz", gzip.compress(b"fit"))
+        upload = UploadFile(filename="export.zip", file=io.BytesIO(buf.getvalue()))
+        with (
+            patch.object(zipfile.ZipFile, "open", side_effect=AssertionError) as member,
+            patch.object(zlib, "decompressobj", side_effect=AssertionError) as decompress,
+        ):
+            path = file_uploads.save_validated_upload_sync(
+                upload, kind=staged_kind, upload_dir=str(tmp_path), filename="archive.zip"
+            )
+        member.assert_not_called()
+        decompress.assert_not_called()
+        assert Path(path).read_bytes() == buf.getvalue()
+        assert file_uploads.max_bytes_for(staged_kind) == file_uploads.max_bytes_for(file_uploads.UploadKind.ZIP)
+        file_uploads.verify_zip_archive_sync(
+            path, profile_archive=staged_kind is file_uploads.UploadKind.PROFILE_ARCHIVE
+        )
+
+    def test_staging_refuses_wrong_upload_extension_and_signature(self, staged_kind, tmp_path):
+        path = _zip(tmp_path, {"ride.fit": b"data"})
+        with pytest.raises(core_exceptions.UnsupportedMediaTypeError):
+            file_uploads.validate_local_file_sync(path, kind=staged_kind, filename="export.png")
+        with pytest.raises(core_exceptions.UnsupportedMediaTypeError):
+            file_uploads.validate_bytes_sync(b"not a zip", kind=staged_kind, filename="export.zip")
+
+    def test_only_profile_archives_allow_more_than_two_thousand_entries_of_one_type(self, tmp_path):
+        path = _zip(tmp_path, {f"{i}.fit": b"x" for i in range(2001)})
+        with pytest.raises(core_exceptions.InvalidInputError):
+            file_uploads.validate_local_file_sync(path, kind=file_uploads.UploadKind.STAGED_ZIP)
+        file_uploads.validate_local_file_sync(path, kind=file_uploads.UploadKind.PROFILE_ARCHIVE)
+        file_uploads.verify_zip_archive_sync(path, profile_archive=True)
+
+    @pytest.mark.parametrize("name", ["../bad.fit", "file.exe"])
+    def test_staging_refuses_unsafe_member_names(self, staged_kind, tmp_path, name):
+        path = _zip(tmp_path, {name: b"data"})
+        with pytest.raises(core_exceptions.InvalidInputError):
+            file_uploads.validate_local_file_sync(path, kind=staged_kind)
+
+    def test_staging_refuses_excessive_declared_compression(self, staged_kind):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as writer:
+            writer.writestr("ride.fit", b"x" * 8192)
+        with pytest.raises(core_exceptions.InvalidInputError):
+            file_uploads.validate_bytes_sync(buf.getvalue(), kind=staged_kind, filename="archive.zip")
+
+    def test_worker_refuses_understated_member_sizes(self, staged_kind, tmp_path):
+        path = tmp_path / "archive.zip"
+        path.write_bytes(understated_zip("ride.fit"))
+        file_uploads.validate_local_file_sync(path, kind=staged_kind)
+        with pytest.raises(core_exceptions.InvalidInputError):
+            file_uploads.verify_zip_archive_sync(
+                path, profile_archive=staged_kind is file_uploads.UploadKind.PROFILE_ARCHIVE
+            )
+
+
+class TestReadZipMemberBytes:
     def test_reads_up_to_the_exact_limit(self, tmp_path):
         data = b"x" * (64 * 1024 + 1)
         path = _zip(tmp_path, {"photo.jpg": data, "empty": b""})
@@ -109,13 +182,7 @@ class TestReadZipMemberBytes:
 
     def test_underreported_size_stops_on_first_chunk_over_the_limit(self, monkeypatch):
         chunk_size = 64 * 1024
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as writer:
-            writer.writestr("activities.csv", b"x" * (3 * chunk_size))
-        # Set the uncompressed size in both the local header and the central directory.
-        data = bytearray(buf.getvalue())
-        struct.pack_into("<I", data, 22, 64)
-        struct.pack_into("<I", data, data.index(b"PK\x01\x02") + 24, 64)
+        data = understated_zip("activities.csv")
         reads = []
         original_read = zipfile.ZipExtFile.read
 

@@ -15,7 +15,7 @@ RIDE_PACKAGE_VERSION: Final = 1
 
 
 class RidePackageActivity(BaseModel):
-    """The ride a package describes.
+    """The ride a package describes, including what the owner hides from others.
 
     Attributes:
         id: The activity identifier.
@@ -31,7 +31,7 @@ class RidePackageActivity(BaseModel):
         average_speed_mps: Average speed.
         average_hr_bpm: Average heart rate.
         average_power_w: Average power.
-        hide_start_time: Whether start and end times are hidden and samples use relative times.
+        hide_start_time: Whether ride and sample times are hidden from others.
         hide_location: Whether the ride's time zone is hidden.
         hide_map: Whether the route coordinates are hidden.
         hide_hr: Whether heart rate and the rider's maximum heart rate are hidden.
@@ -55,15 +55,15 @@ class RidePackageActivity(BaseModel):
     average_hr_bpm: int | None = Field(default=None, description="Average heart rate in beats per minute")
     average_power_w: int | None = Field(default=None, description="Average power in watts")
     hide_start_time: bool = Field(
-        default=False, description="Whether ride times are hidden and samples use relative times"
+        default=False, description="Whether the owner hides ride and sample times from others"
     )
-    hide_location: bool = Field(default=False, description="Whether the ride's time zone is hidden")
-    hide_map: bool = Field(default=False, description="Whether route coordinates are hidden")
-    hide_hr: bool = Field(default=False, description="Whether heart rate and the rider's maximum heart rate are hidden")
-    hide_power: bool = Field(default=False, description="Whether power and the rider's FTP are hidden")
-    hide_cadence: bool = Field(default=False, description="Whether cadence is hidden")
-    hide_elevation: bool = Field(default=False, description="Whether elevation is hidden")
-    hide_speed: bool = Field(default=False, description="Whether speed is hidden")
+    hide_location: bool = Field(default=False, description="Whether the owner hides the ride's time zone from others")
+    hide_map: bool = Field(default=False, description="Whether the owner hides route coordinates from others")
+    hide_hr: bool = Field(default=False, description="Whether the owner hides heart rate and maximum HR from others")
+    hide_power: bool = Field(default=False, description="Whether the owner hides power and FTP from others")
+    hide_cadence: bool = Field(default=False, description="Whether the owner hides cadence from others")
+    hide_elevation: bool = Field(default=False, description="Whether the owner hides elevation from others")
+    hide_speed: bool = Field(default=False, description="Whether the owner hides speed from others")
 
 
 class RidePackageAthlete(BaseModel):
@@ -84,7 +84,7 @@ class RidePackagePoint(BaseModel):
     """One sample of the merged track: every stream's value at one moment, absent where a stream has none.
 
     Attributes:
-        time: The sample's UTC time, relative to the Unix epoch when the start is hidden.
+        time: When the sample was taken, in UTC.
         lat: Latitude.
         lon: Longitude.
         elevation_m: Elevation.
@@ -95,7 +95,7 @@ class RidePackagePoint(BaseModel):
         temperature_c: Ambient temperature.
     """
 
-    time: datetime = Field(description="Sample time in UTC, relative to the Unix epoch when the start is hidden")
+    time: datetime = Field(description="When the sample was taken, in UTC")
     lat: float | None = Field(default=None, description="Latitude in decimal degrees (WGS 84)")
     lon: float | None = Field(default=None, description="Longitude in decimal degrees (WGS 84)")
     elevation_m: float | None = Field(default=None, description="Elevation in meters")

@@ -296,7 +296,7 @@ def sync(
         scopes: The caller's scopes; a type is synced only with the scope that reads it.
         db: Database session.
         cursor: The cursor of the previous page or sync, or None to start from the beginning.
-        types: The record types to sync, or None for every type the scopes allow.
+        types: The record types to sync. Omit to continue the cursor's types or start with all readable types.
         num_records: The most changes to return.
         now: The instant to use, defaulting to the database clock.
 
@@ -305,11 +305,16 @@ def sync(
 
     Raises:
         InvalidInputError: When the cursor is invalid, belongs to another user or omits a requested type.
-        PermissionDeniedError: When a requested type needs a scope the caller lacks.
+        PermissionDeniedError: When a requested or inherited type needs a scope the caller lacks.
         SyncExpiredError: When the cursor is older than the deletions the server remembers.
     """
-    if types is not None:
-        missing = sorted({source.scope for source in _TYPES if source.sync_type in types} - set(scopes))
+    previous = _decode(cursor) if cursor is not None else None
+    if previous is not None and previous.user_id != user_id:
+        raise core_exceptions.InvalidInputError("Invalid sync cursor")
+
+    requested = previous.types if types is None and previous is not None else types
+    if requested is not None:
+        missing = sorted({source.scope for source in _TYPES if source.sync_type in requested} - set(scopes))
         if missing:
             logger.warning(
                 "Refused a sync of types the caller's scopes cannot read",
@@ -317,10 +322,11 @@ def sync(
             )
             raise core_exceptions.PermissionDeniedError(f"Syncing these types needs {', '.join(missing)}")
     effective_types = frozenset(
-        source.sync_type for source in _TYPES if (types is None or source.sync_type in types) and source.scope in scopes
+        source.sync_type
+        for source in _TYPES
+        if (requested is None or source.sync_type in requested) and source.scope in scopes
     )
-    previous = _decode(cursor) if cursor is not None else None
-    if previous is not None and (previous.user_id != user_id or not effective_types.issubset(previous.types)):
+    if previous is not None and not effective_types.issubset(previous.types):
         raise core_exceptions.InvalidInputError("Invalid sync cursor")
 
     resolved_now = core_sync.current_database_time(db) if now is None else now

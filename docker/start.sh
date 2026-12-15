@@ -148,7 +148,7 @@ valid_connect_source() {
     hextet='[0-9A-Fa-f]{1,4}'
     groups="($hextet(:$hextet)*)?"
     ipv6="($hextet(:$hextet){7}|$groups::$groups)"
-    host_pattern="(\[$ipv6\]|$label(\.$label)*)"
+    host_pattern="(\[$ipv6\]|\*\.$label(\.$label)+|$label(\.$label)*)"
     printf '%s\n' "$1" | LC_ALL=C grep -Eq "^(https?|wss?)://$host_pattern(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?$" || return 1
 
     authority="${1#*://}"

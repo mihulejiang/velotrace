@@ -163,7 +163,7 @@ class TestAccountRevoke:
                 "unlink_garminconnect_account_if_token",
                 return_value=unlinked,
             ),
-            patch.object(garmin_service.notifications_integration, "push_notification"),
+            patch("modules.websocket.integration_service.push_to_user"),
             jasil_testing.capture_audit() as audit,
         ):
             garmin_service.unlink_expired_account(MOCK_USER_ID, {"di_token": "old"}, MagicMock())

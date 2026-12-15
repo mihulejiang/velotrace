@@ -1,6 +1,8 @@
 """Authenticated route for one ride's package."""
 
-from fastapi import APIRouter, Request, Security
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request, Security
 
 import core.dependencies as core_dependencies
 import core.rate_limit as core_rate_limit
@@ -24,11 +26,16 @@ def read_ride_package(
     token_user_id: auth_dependencies.CurrentUserId,
     scopes: auth_dependencies.CurrentScopes,
     db: core_dependencies.DbSession,
+    mask_hidden: Annotated[
+        bool, Query(description="Omit metrics, references and track samples marked hidden on the activity.")
+    ] = False,
 ) -> ride_package_schema.RidePackage:
     """Return the caller's ride with its streams merged into one track, for an outside editing tool.
 
-    Only the owner can export a ride. The package omits hidden metrics and requires
-    ``health:read`` to include weight. When the start time is hidden, point times count
-    from 1970-01-01 00:00 UTC.
+    Only the owner can export a ride. The default package includes the full ride and its privacy flags.
+    Set ``mask_hidden=true`` to apply those flags. Hiding the start time then omits the entire track.
+    Weight always requires ``health:read``.
     """
-    return ride_package_service.build_ride_package(activity_id, token_user_id, db, scopes=scopes)
+    return ride_package_service.build_ride_package(
+        activity_id, token_user_id, db, scopes=scopes, mask_hidden=mask_hidden
+    )

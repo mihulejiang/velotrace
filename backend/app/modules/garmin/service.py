@@ -28,10 +28,10 @@ import modules.garmin.audit_actions as garmin_audit_actions
 import modules.garmin.constants as garmin_constants
 import modules.garmin.rate_limit_store as garmin_rate_limit_store
 import modules.garmin.token_utils as garmin_token_utils
-import modules.notifications.constants as notifications_constants
-import modules.notifications.integration_service as notifications_integration
 import modules.users.users_integrations.integration_service as user_integrations_integration
 import modules.users.users_integrations.schema as user_integrations_schema
+import modules.websocket.constants as websocket_constants
+import modules.websocket.integration_service as websocket_integration
 
 logger = core_logger.get_logger(__name__)
 
@@ -415,7 +415,7 @@ def unlink_expired_account(user_id: uuid.UUID, token: dict[str, Any], db: Sessio
         target_owner_id=str(user_id),
     )
     db.commit()
-    notifications_integration.push_notification(user_id, None, notifications_constants.GARMIN_UNLINKED_WS_MESSAGE)
+    websocket_integration.push_to_user(user_id, {"message": websocket_constants.GARMIN_ACCOUNT_UNLINKED_MESSAGE})
     logger.info(
         "Expired Garmin Connect account unlinked",
         extra=core_logger.context(user_id=user_id),

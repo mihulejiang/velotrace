@@ -33,6 +33,7 @@ def test_profile_summary_uses_visible_month_count_and_both_period_stats(mock_db)
         end_date=date(2026, 10, 31),
         user_is_owner=False,
         followee_ids=[],
+        exclude_hidden=True,
     )
     week.assert_called_once_with(_USER_7, _USER_3, mock_db, anchor=date(2026, 10, 27))
     month.assert_called_once_with(_USER_7, _USER_3, mock_db, anchor=date(2026, 10, 27))
@@ -44,10 +45,11 @@ def test_profile_summary_resolves_the_requesters_today_once_when_no_anchor_is_gi
         patch.object(activity_service, "_followees_of", return_value=[]),
         patch.object(activity_service, "week_stats") as week,
         patch.object(activity_service, "month_stats") as month,
-        patch.object(activity_service.activity_crud, "count_user_activities", return_value=0),
+        patch.object(activity_service.activity_crud, "count_user_activities", return_value=0) as count,
     ):
         activity_service.user_profile_summary(_USER_3, _USER_3, mock_db)
 
     today.assert_called_once_with(_USER_3, mock_db)
+    assert count.call_args.kwargs["exclude_hidden"] is True
     week.assert_called_once_with(_USER_3, _USER_3, mock_db, anchor=date(2026, 10, 27))
     month.assert_called_once_with(_USER_3, _USER_3, mock_db, anchor=date(2026, 10, 27))

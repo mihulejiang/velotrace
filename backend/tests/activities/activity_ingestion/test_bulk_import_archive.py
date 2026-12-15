@@ -5,6 +5,7 @@ replaced, because what is under test is the orchestration around it: what is sta
 what is counted, where a batch stops, and what survives a crash.
 """
 
+import io
 import logging
 import lzma
 import os
@@ -13,13 +14,16 @@ import uuid
 import zipfile
 import zlib
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import jasil.providers as platform_providers
 import pytest
+from fastapi import UploadFile
 from jasil.backends.storage_local import LocalStorage
 from sqlalchemy.exc import InterfaceError, OperationalError
+from tests._helpers.archives import understated_zip
 from tests._helpers.auth import MOCK_USER_ID, OTHER_USER_ID
 from tests._helpers.db import create_sqlite_session_factory, ensure_user
 
@@ -119,6 +123,36 @@ def pipeline():
 
 
 class TestAcceptArchive:
+    def test_only_the_worker_verifies_entry_data_before_importing(self, factory, storage, pipeline):
+        upload = UploadFile(file=io.BytesIO(understated_zip("ride.fit")), filename="export.zip")
+        with (
+            patch.object(bulk.core_config.settings, "JOBS_ENABLED", True),
+            patch.object(
+                bulk.activity_ingestion_event_publishers.platform_publisher,
+                "publish_committing",
+                side_effect=_commit_through,
+            ),
+            factory() as db,
+        ):
+            with patch.object(zipfile.ZipFile, "open", side_effect=AssertionError("read in request")) as open_member:
+                job = bulk.accept_archive(
+                    _USER,
+                    upload.filename,
+                    partial(core_file_uploads.save_validated_upload_sync, upload),
+                    "generic",
+                    storage,
+                    db,
+                )
+            open_member.assert_not_called()
+            assert _job(factory, job.id).status == "pending"
+            assert bulk.run_bulk_import_job(job.id, storage) is False
+
+        row = _job(factory, job.id)
+        assert (row.status, row.error_code, row.staged_key) == ("failed", "invalid_file", None)
+        assert (row.files_done, row.files_failed) == (0, 0)
+        assert pipeline == []
+        assert storage.list_keys(upload_entry_service.UPLOAD_STAGING_STORAGE_AREA) == []
+
     def test_stages_the_archive_and_records_an_import_over_it(self, tmp_path, factory, storage):
         archive = _zip(tmp_path, {"a.fit": b"x", "nested/b.gpx": b"y", "readme.txt": b"z"})
         with (
@@ -380,6 +414,9 @@ class TestBatches:
             patch.object(bulk.core_config.settings, "JOBS_ENABLED", True),
             patch.object(bulk, "_BATCH_MAX_FILES", 2),
             patch.object(
+                core_file_uploads, "verify_zip_archive_sync", wraps=core_file_uploads.verify_zip_archive_sync
+            ) as verify,
+            patch.object(
                 bulk.activity_ingestion_event_publishers.platform_publisher,
                 "publish_committing",
                 side_effect=_commit_through,
@@ -389,6 +426,7 @@ class TestBatches:
 
         row = _job(factory, job_id)
         assert results == [True, True, False]
+        verify.assert_called_once()
         assert (row.status, row.files_done, row.files_failed) == ("completed", 5, 0)
         # Each file exactly once, in order, however the batches fell.
         assert pipeline == ["a.fit", "b.fit", "c.fit", "d.fit", "e.fit"]

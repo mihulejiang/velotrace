@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 import core.config as core_config
 import core.exceptions as core_exceptions
-import core.timezone as core_timezone
 import modules.activities.activity.integration_service as activity_integration
 import modules.activities.activity.schema as activity_schema
 import modules.activities.activity_ride_package.schema as ride_package_schema
@@ -89,9 +88,9 @@ def merge_streams(
 
 
 def _ride_summary(
-    activity_id: uuid.UUID, activity: activity_schema.ActivityRead
+    activity_id: uuid.UUID, activity: activity_schema.ActivityRead, *, mask_hidden: bool
 ) -> ride_package_schema.RidePackageActivity:
-    """Apply the owner's export preferences to the ride summary."""
+    """Include the owner's privacy flags and apply them only on request."""
     hide_start_time = bool(getattr(activity, "hide_start_time", False))
     hide_location = bool(getattr(activity, "hide_location", False))
     hide_elevation = bool(getattr(activity, "hide_elevation", False))
@@ -102,16 +101,16 @@ def _ride_summary(
         id=activity_id,
         name=activity.name,
         activity_type=activity.activity_type,
-        start_time=None if hide_start_time else activity.start_time,
-        end_time=None if hide_start_time else activity.end_time,
-        timezone=None if hide_location else activity.timezone,
+        start_time=None if mask_hidden and hide_start_time else activity.start_time,
+        end_time=None if mask_hidden and hide_start_time else activity.end_time,
+        timezone=None if mask_hidden and hide_location else activity.timezone,
         distance_m=activity.distance,
-        elevation_gain_m=None if hide_elevation else activity.elevation_gain,
+        elevation_gain_m=None if mask_hidden and hide_elevation else activity.elevation_gain,
         elapsed_time_s=activity.total_elapsed_time,
         moving_time_s=activity.total_timer_time,
-        average_speed_mps=None if hide_speed else activity.average_speed,
-        average_hr_bpm=None if hide_hr else activity.average_hr,
-        average_power_w=None if hide_power else activity.average_power,
+        average_speed_mps=None if mask_hidden and hide_speed else activity.average_speed,
+        average_hr_bpm=None if mask_hidden and hide_hr else activity.average_hr,
+        average_power_w=None if mask_hidden and hide_power else activity.average_power,
         hide_start_time=hide_start_time,
         hide_location=hide_location,
         hide_map=bool(getattr(activity, "hide_map", False)),
@@ -124,12 +123,17 @@ def _ride_summary(
 
 
 def _resolve_athlete(
-    user_id: uuid.UUID, summary: ride_package_schema.RidePackageActivity, db: Session, *, include_weight: bool
+    user_id: uuid.UUID,
+    summary: ride_package_schema.RidePackageActivity,
+    db: Session,
+    *,
+    mask_hidden: bool,
+    include_weight: bool,
 ) -> ride_package_schema.RidePackageAthlete | None:
     """Return the rider's visible physiological references, or None if none can be shared."""
     user = users_integration.get_user(user_id, db)
-    ftp = user.ftp if user is not None and not summary.hide_power else None
-    max_hr = user.max_heart_rate if user is not None and not summary.hide_hr else None
+    ftp = user.ftp if user is not None and not (mask_hidden and summary.hide_power) else None
+    max_hr = user.max_heart_rate if user is not None and not (mask_hidden and summary.hide_hr) else None
     weight_kg = None
     if include_weight:
         today = users_integration.local_today(user_id, db) if user is not None else datetime.now(UTC).date()
@@ -151,6 +155,7 @@ def build_ride_package(
     db: Session,
     *,
     scopes: Collection[str] | None = None,
+    mask_hidden: bool = False,
 ) -> ride_package_schema.RidePackage:
     """Return the owner's ride as a package.
 
@@ -159,6 +164,7 @@ def build_ride_package(
         user_id: The caller, who must own the activity.
         db: Database session.
         scopes: Caller scopes. Internal callers may omit these to include weight.
+        mask_hidden: Omit data the owner hides from others, including all points if the start time is hidden.
 
     Returns:
         The ride's summary and merged track.
@@ -169,29 +175,27 @@ def build_ride_package(
     if not activity_integration.owns_activity(activity_id, user_id, db):
         raise core_exceptions.NotFoundError("Activity not found")
     activity = activity_integration.get_readable_activity(activity_id, user_id, db)
-    summary = _ride_summary(activity_id, activity)
-    hidden = {
-        activity_streams_constants.STREAM_TYPE_MAP: summary.hide_map,
-        activity_streams_constants.STREAM_TYPE_ELEVATION: summary.hide_elevation,
-        activity_streams_constants.STREAM_TYPE_SPEED: summary.hide_speed,
-        activity_streams_constants.STREAM_TYPE_HR: summary.hide_hr,
-        activity_streams_constants.STREAM_TYPE_POWER: summary.hide_power,
-        activity_streams_constants.STREAM_TYPE_CADENCE: summary.hide_cadence,
-        activity_streams_constants.STREAM_TYPE_TEMPERATURE: False,
-    }
-    waypoints_by_type: dict[int, list[dict[str, Any]]] = {
-        stream.stream_type: stream.stream_waypoints
-        for stream in activity_streams_integration.get_streams_for_derivation(activity_id, db)
-        if not hidden.get(stream.stream_type, True)
-    }
-    # Relative and absolute samples need the original start to land on the same timeline.
-    points = merge_streams(waypoints_by_type, activity.start_time)
-    if summary.hide_start_time and points:
-        base_time = core_timezone.to_utc_aware(activity.start_time) or points[0].time
-        epoch = datetime(1970, 1, 1, tzinfo=UTC)
-        for point in points:
-            point.time = epoch + (point.time - base_time)
-    athlete = _resolve_athlete(user_id, summary, db, include_weight=scopes is None or "health:read" in scopes)
+    summary = _ride_summary(activity_id, activity, mask_hidden=mask_hidden)
+    points: list[ride_package_schema.RidePackagePoint] = []
+    if not (mask_hidden and summary.hide_start_time):
+        hidden = {
+            activity_streams_constants.STREAM_TYPE_MAP: summary.hide_map,
+            activity_streams_constants.STREAM_TYPE_ELEVATION: summary.hide_elevation,
+            activity_streams_constants.STREAM_TYPE_SPEED: summary.hide_speed,
+            activity_streams_constants.STREAM_TYPE_HR: summary.hide_hr,
+            activity_streams_constants.STREAM_TYPE_POWER: summary.hide_power,
+            activity_streams_constants.STREAM_TYPE_CADENCE: summary.hide_cadence,
+            activity_streams_constants.STREAM_TYPE_TEMPERATURE: False,
+        }
+        waypoints_by_type: dict[int, list[dict[str, Any]]] = {
+            stream.stream_type: stream.stream_waypoints
+            for stream in activity_streams_integration.get_streams_for_derivation(activity_id, db)
+            if not mask_hidden or not hidden.get(stream.stream_type, True)
+        }
+        points = merge_streams(waypoints_by_type, summary.start_time)
+    athlete = _resolve_athlete(
+        user_id, summary, db, mask_hidden=mask_hidden, include_weight=scopes is None or "health:read" in scopes
+    )
     host = core_config.settings.VELOTRACE_HOST.rstrip("/")
     return ride_package_schema.RidePackage(
         web_url=f"{host}/activity/{activity_id}",

@@ -302,6 +302,7 @@ def count_user_activities(
     user_is_owner: bool,
     gear_id: uuid.UUID | None = None,
     followee_ids: Sequence[uuid.UUID] | None = None,
+    exclude_hidden: bool = False,
 ) -> int:
     """Count activities owned by a user (with optional filters).
 
@@ -320,6 +321,7 @@ def count_user_activities(
         gear_id: Optional gear filter.
         followee_ids: The requester's accepted-followee user ids, resolved
             by the caller; ``None`` for an owner-only or anonymous read.
+        exclude_hidden: Exclude hidden activities even for the owner's profile totals.
 
     Returns:
         Number of matching activities.
@@ -335,6 +337,8 @@ def count_user_activities(
         gear_id=gear_id,
         followee_ids=followee_ids,
     )
+    if exclude_hidden:
+        stmt = stmt.where(activity_models.Activity.is_hidden.is_(False))
     count = db.execute(stmt).scalar()
     return count or 0
 

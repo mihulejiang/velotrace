@@ -17,8 +17,6 @@ import modules.activities.activity.integration_service as activity_integration
 import modules.auth.identity_providers.constants as identity_providers_constants
 import modules.auth.identity_providers.contracts as identity_providers_contracts
 import modules.gears.gear.integration_service as gears_integration
-import modules.notifications.constants as notifications_constants
-import modules.notifications.integration_service as notifications_integration
 import modules.strava.audit_actions as strava_audit_actions
 import modules.strava.client_service as strava_client_service
 import modules.strava.constants as strava_constants
@@ -27,6 +25,8 @@ import modules.strava.rate_limit_store as strava_rate_limit_store
 import modules.strava.schema as strava_schema
 import modules.users.users_integrations.constants as user_integrations_constants
 import modules.users.users_integrations.integration_service as user_integrations_integration
+import modules.websocket.constants as websocket_constants
+import modules.websocket.integration_service as websocket_integration
 
 logger = core_logger.get_logger(__name__)
 
@@ -214,7 +214,8 @@ def delete_revoked_data(user_id: uuid.UUID) -> bool:
         )
 
     deleted = _delete_strava_data(user_id, finish)
-    notifications_integration.push_notification(user_id, None, notifications_constants.STRAVA_DATA_DELETED_WS_MESSAGE)
+    websocket_integration.push_to_user(user_id, {"message": websocket_constants.STRAVA_DATA_DELETED_MESSAGE})
+    websocket_integration.push_to_user(user_id, {"message": websocket_constants.GEARS_CHANGED_MESSAGE})
     logger.info(
         "Strava data deleted after revocation", extra=core_logger.context(user_id=user_id, deleted_activities=deleted)
     )

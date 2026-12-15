@@ -176,6 +176,10 @@ def test_start_drops_a_community_heatmap_path_that_is_not_a_clean_local_path(tmp
     [
         ("https://tiles.example.com", "https://tiles.example.com"),
         (
+            "https://*.tiles.example.com,wss://*.realtime.example.com:8443",
+            "https://*.tiles.example.com wss://*.realtime.example.com:8443",
+        ),
+        (
             " http://[::1]:8090\t, ,\tws://localhost:9000, wss://stream.example.com/events/v1,",
             "http://[::1]:8090 ws://localhost:9000 wss://stream.example.com/events/v1",
         ),
@@ -193,7 +197,11 @@ def test_start_appends_connect_sources_to_the_meta_csp(tmp_path: Path, sources: 
 def test_start_warns_and_skips_invalid_connect_sources_without_dropping_neighbours(tmp_path: Path) -> None:
     invalid = [
         "*",
-        "https://*.example.com",
+        "https://*",
+        "https://*.com",
+        "https://sub.*.example.com",
+        "https://*.tiles.example.com:65536",
+        "wss://*.realtime.example.com:0",
         "https://bad.example; script-src 'unsafe-inline'",
         'https://bad.example/"><script>',
         "http://bad.example/path with spaces",

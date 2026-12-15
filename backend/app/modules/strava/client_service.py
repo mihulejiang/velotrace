@@ -18,14 +18,14 @@ import core.cryptography as core_cryptography
 import core.database as core_database
 import core.exceptions as core_exceptions
 import core.logger as core_logger
-import modules.notifications.constants as notifications_constants
-import modules.notifications.integration_service as notifications_integration
 import modules.strava.audit_actions as strava_audit_actions
 import modules.strava.constants as strava_constants
 import modules.strava.rate_limit_store as strava_rate_limit_store
 import modules.users.users_integrations.constants as user_integrations_constants
 import modules.users.users_integrations.integration_service as user_integrations_integration
 import modules.users.users_integrations.schema as user_integrations_schema
+import modules.websocket.constants as websocket_constants
+import modules.websocket.integration_service as websocket_integration
 
 if TYPE_CHECKING:
     from requests.cookies import RequestsCookieJar
@@ -248,9 +248,10 @@ def handle_rejected_token(
             target_owner_id=str(user_id),
         )
         db.commit()
-    notifications_integration.push_notification(
-        user_id, None, notifications_constants.STRAVA_UNLINKED_WS_MESSAGE, delete_on=delete_on
-    )
+    payload: dict[str, str | int] = {"message": websocket_constants.STRAVA_ACCOUNT_UNLINKED_MESSAGE}
+    if delete_on is not None:
+        payload["delete_on"] = delete_on.isoformat()
+    websocket_integration.push_to_user(user_id, payload)
     logger.info("Rejected Strava account unlinked", extra=core_logger.context(user_id=user_id, revoked=revoked))
 
 

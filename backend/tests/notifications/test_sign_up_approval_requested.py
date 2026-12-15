@@ -56,7 +56,7 @@ class TestCreateAdminSignUpApprovalNotification:
 
 
 class TestNotifyAdminSignUpApprovalForEvent:
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_creates_notification_and_pushes_to_the_admin(self, mock_notif, mock_db, mock_ws):
@@ -77,7 +77,7 @@ class TestNotifyAdminSignUpApprovalForEvent:
         mock_ws.push_to_user.assert_called_once()
         assert mock_ws.push_to_user.call_args.args[0] == _ID_2
 
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_skips_push_for_a_duplicate_event(self, mock_notif, mock_db, mock_ws):
@@ -91,7 +91,7 @@ class TestNotifyAdminSignUpApprovalForEvent:
 
         mock_ws.push_to_user.assert_not_called()
 
-    @patch("modules.notifications.integration_service.websocket_integration")
+    @patch("modules.notifications.service.websocket_integration")
     @patch("modules.notifications.subscribers.core_database")
     @patch("modules.notifications.subscribers.notifications_service")
     def test_drops_the_event_for_a_missing_user(self, mock_notif, mock_db, mock_ws):

@@ -258,6 +258,7 @@ class BulkImportState:
     Attributes:
         user_id: Owner of the import.
         import_source: The format name.
+        filename: Client-supplied archive name, or ``None`` for a consumed server folder.
         staged_key: Key of the staged archive, or ``None`` while it is still being
             assembled (or once the job is finished).
         cursor: Last member handled, or ``None`` at the start.
@@ -270,6 +271,7 @@ class BulkImportState:
 
     user_id: uuid.UUID
     import_source: str
+    filename: str | None
     staged_key: str | None
     cursor: str | None
     files_total: int

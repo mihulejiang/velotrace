@@ -106,6 +106,20 @@ def test_a_cursor_with_a_malformed_id_is_400():
     assert response.status_code == 400
 
 
+def test_a_cursor_continues_the_filtered_walk_without_repeating_types():
+    client = _client()
+    client.app.dependency_overrides[auth_dependencies.get_current_scopes] = lambda: {
+        source.scope for source in sync_service._TYPES
+    }
+    first = client.get("/sync", params={"types": "activity"})
+    assert first.status_code == 200
+
+    second = client.get("/sync", params={"cursor": first.json()["next_cursor"]})
+
+    assert second.status_code == 200
+    assert sync_service._decode(second.json()["next_cursor"]).types == {"activity"}
+
+
 def test_cursor_rejections_do_not_query_the_clock():
     client = _client()
     client.app.dependency_overrides[auth_dependencies.get_current_scopes] = lambda: {"activities:read", "gears:read"}
@@ -113,10 +127,17 @@ def test_cursor_rejections_do_not_query_the_clock():
     assert first.status_code == 200
     cursor = first.json()["next_cursor"]
     with patch.object(core_sync, "current_database_time") as clock:
-        assert client.get("/sync", params={"cursor": "bad", "types": "health_weight"}).status_code == 403
+        assert client.get("/sync", params={"cursor": "bad", "types": "health_weight"}).status_code == 400
+        assert client.get("/sync", params={"cursor": cursor, "types": "health_weight"}).status_code == 403
         assert client.get("/sync", params={"cursor": _cursor(f=4)}).status_code == 410
         assert client.get("/sync", params={"cursor": "bad"}).status_code == 400
-        assert client.get("/sync", params={"cursor": cursor}).status_code == 400
+        widened = client.get("/sync", params={"cursor": cursor, "types": ["activity", "gear"]})
+        assert widened.status_code == 400
+        assert widened.json()["detail"] == "Invalid sync cursor"
+        client.app.dependency_overrides[auth_dependencies.get_current_scopes] = lambda: {"gears:read"}
+        revoked = client.get("/sync", params={"cursor": cursor})
+        assert revoked.status_code == 403
+        assert revoked.json()["detail"] == "Syncing these types needs activities:read"
         client.app.dependency_overrides[auth_dependencies.get_current_user_id] = uuid.uuid4
         assert client.get("/sync", params={"cursor": cursor, "types": "activity"}).status_code == 400
     clock.assert_not_called()

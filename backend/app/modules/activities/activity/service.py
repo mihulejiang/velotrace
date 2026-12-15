@@ -70,8 +70,7 @@ def sum_activities_in_timeframe(
 ) -> list[activity_contracts.ActivityTypeTotals]:
     """Add up a user's activities in ``[start, end]`` per activity type, scoped to the requester.
 
-    The owner is counted with all of their activities; any other requester with only the ones visible
-    to them (the query applies the visibility filter).
+    Totals exclude hidden activities for everyone. Other requesters only see activities visible to them.
 
     Args:
         user_id: The owner of the activities.
@@ -316,6 +315,7 @@ def user_profile_summary(
         end_date=month_end.date(),
         user_is_owner=user_id == requester_user_id,
         followee_ids=followee_ids,
+        exclude_hidden=True,
     )
     return activity_contracts.UserProfileActivitySummary(
         week_stats=week_stats(user_id, requester_user_id, db, anchor=anchor),

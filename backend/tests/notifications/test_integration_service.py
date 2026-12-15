@@ -2,46 +2,15 @@
 
 import json
 import uuid
-from datetime import date
-from unittest.mock import MagicMock, patch
+from datetime import UTC, datetime
+from unittest.mock import patch
 
 import modules.notifications.constants as notifications_constants
 import modules.notifications.integration_service as notifications_integration
+import modules.notifications.schema as notifications_schema
 
 _ID_1 = uuid.uuid4()
 _ID_7 = uuid.uuid4()
-
-
-def test_garmin_unlink_pushes_only_the_realtime_message():
-    with patch.object(notifications_integration.websocket_integration, "push_to_user") as push:
-        notifications_integration.push_notification(_ID_1, None, notifications_constants.GARMIN_UNLINKED_WS_MESSAGE)
-
-    push.assert_called_once_with(_ID_1, {"message": notifications_constants.GARMIN_UNLINKED_WS_MESSAGE})
-
-
-def test_strava_token_rejection_does_not_include_a_deletion_date():
-    with patch.object(notifications_integration.websocket_integration, "push_to_user") as push:
-        notifications_integration.push_notification(_ID_1, None, notifications_constants.STRAVA_UNLINKED_WS_MESSAGE)
-
-    push.assert_called_once_with(_ID_1, {"message": notifications_constants.STRAVA_UNLINKED_WS_MESSAGE})
-
-
-def test_a_revoked_strava_notice_carries_the_day_the_data_is_deleted():
-    with patch.object(notifications_integration.websocket_integration, "push_to_user") as push:
-        notifications_integration.push_notification(
-            _ID_1, None, notifications_constants.STRAVA_UNLINKED_WS_MESSAGE, delete_on=date(2026, 11, 12)
-        )
-
-    push.assert_called_once_with(
-        _ID_1, {"message": notifications_constants.STRAVA_UNLINKED_WS_MESSAGE, "delete_on": "2026-11-12"}
-    )
-
-
-def test_strava_data_deletion_pushes_only_the_realtime_message():
-    with patch.object(notifications_integration.websocket_integration, "push_to_user") as push:
-        notifications_integration.push_notification(_ID_1, None, notifications_constants.STRAVA_DATA_DELETED_WS_MESSAGE)
-
-    push.assert_called_once_with(_ID_1, {"message": notifications_constants.STRAVA_DATA_DELETED_WS_MESSAGE})
 
 
 def test_delete_notifications_naming_user_stages_through_the_crud(mock_db):
@@ -55,9 +24,19 @@ def test_delete_notifications_naming_user_stages_through_the_crud(mock_db):
 
 
 def test_the_realtime_hint_is_json_serialisable_and_carries_the_notification_id():
-    notification = MagicMock(id=uuid.uuid4())
-    with patch("modules.notifications.integration_service.websocket_integration.push_to_user") as push:
-        notifications_integration.push_notification(_ID_1, notification, "NEW_ACTIVITY_NOTIFICATION")
+    notification = notifications_schema.ActivityNotificationRead(
+        id=uuid.uuid4(),
+        user_id=_ID_1,
+        created_at=datetime.now(UTC),
+        type=notifications_constants.NotificationType.NEW_ACTIVITY,
+        options=notifications_schema.ActivityNotificationOptions(activity_id=uuid.uuid4()),
+    )
+    with patch("modules.notifications.service.websocket_integration.push_to_user") as push:
+        notifications_integration.push_notification(
+            _ID_1, notification, notifications_constants.NEW_ACTIVITY_WS_MESSAGE
+        )
 
-    hint = push.call_args.args[1]
-    assert json.loads(json.dumps(hint))["notification_id"] == str(notification.id)
+    push.assert_called_once_with(
+        _ID_1, {"message": "NEW_ACTIVITY_NOTIFICATION", "notification_id": str(notification.id)}
+    )
+    assert json.loads(json.dumps(push.call_args.args[1]))["notification_id"] == str(notification.id)
