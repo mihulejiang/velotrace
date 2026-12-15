@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, call, patch
 
 import jasil.providers as platform_providers
 import pytest
+from jasil.backends.storage_local import LocalStorage
 from tests._helpers.auth import MOCK_USER_ID
 from tests._helpers.db import create_sqlite_session_factory, ensure_user
 from tests.activities.activity_ingestion.test_bulk_import_archive import _job, _zip
@@ -35,6 +36,16 @@ def factory(monkeypatch):
     session_factory.kw["bind"].dispose()
 
 
+@pytest.fixture
+def plain_storage(tmp_path) -> LocalStorage:
+    return LocalStorage(str(tmp_path), plain_areas=frozenset({_AREA}))
+
+
+def _expected_hashed_key(prefix, name, basename):
+    digest = hashlib.sha256(name.encode("utf-8", errors="surrogatepass")).hexdigest()[:16]
+    return f"{prefix}{digest}-{basename}"
+
+
 def _stage_upload(tmp_path, factory, storage, files, *, filename="export.zip"):
     job_id = uuid.uuid4()
     staged_key = bulk._archive_key(job_id)
@@ -58,6 +69,31 @@ def _stage_upload(tmp_path, factory, storage, files, *, filename="export.zip"):
 
 
 class TestFailedMemberRetention:
+    @pytest.mark.parametrize(
+        ("name", "basename"),
+        [
+            ("dir\twith\ttab/bad.fit", "bad.fit"),
+            ("山" + "a" * 251 + ".fit", "山" + "a" * 117 + ".fit"),
+        ],
+        ids=["tab-in-directory", "oversized-filename"],
+    )
+    def test_server_directory_keeps_nonportable_members_on_disk(self, name, basename, tmp_path, factory, plain_storage):
+        # Stage the packed folder directly so the source filesystem need not support the oversized name.
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {name: b"original"}, filename=None)
+        prefix = f"{MOCK_USER_ID}/{job_id}/"
+        with patch.object(
+            bulk.activity_ingestion_pipeline_service,
+            "validate_prepare_and_store_file",
+            side_effect=core_exceptions.InvalidInputError("bad file"),
+        ):
+            assert bulk.run_bulk_import_job(job_id, plain_storage) is False
+
+        row = _job(factory, job_id)
+        assert (row.filename, row.status, row.files_failed, row.staged_key) == (None, "completed", 1, None)
+        key = _expected_hashed_key(prefix, name, basename)
+        assert plain_storage.get(_AREA, key) == b"original"
+        assert (tmp_path / _AREA / key).read_bytes() == b"original"
+
     @pytest.mark.parametrize("filename", [None, "import.zip"], ids=["server-directory", "upload"])
     def test_deep_unicode_members_keep_distinct_bounded_keys_across_batches(
         self, filename, tmp_path, factory, _publish_local_platform, monkeypatch
@@ -83,21 +119,38 @@ class TestFailedMemberRetention:
         stat.assert_not_called()
         for name, data in files.items():
             assert len((prefix + name).encode("utf-8")) > 1024
-            digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
-            key = f"{prefix}_long/{digest}-bad.fit"
-            assert len(key.encode("utf-8")) <= 512
-            assert storage.get(_AREA, key) == data
+            assert storage.get(_AREA, _expected_hashed_key(prefix, name, "bad.fit")) == data
 
     def test_failed_member_key_uses_utf8_byte_limits_and_keeps_complete_characters(self):
         prefix = f"{MOCK_USER_ID}/{uuid.uuid4()}/"
-        name = "山/" * 108 + "ab.fit"
-        assert len((prefix + name).encode("utf-8")) == 512
+        name = "山" * 65 + "a.fit"
+        assert len(name.encode("utf-8")) == 200
         assert bulk._failed_member_key(prefix, name) == prefix + name
-        assert bulk._failed_member_key(prefix, "x" + name).startswith(prefix + "_long/")
+        over_limit = "山" * 65 + "ab.fit"
+        assert bulk._failed_member_key(prefix, over_limit) == _expected_hashed_key(
+            prefix, over_limit, "山" * 40 + ".fit"
+        )
 
         long_name = "山/" * 108 + "a" + "路" * 50 + "." + "骑" * 20
         key = bulk._failed_member_key(prefix, long_name)
-        assert key.endswith("-a" + "路" * 39 + "." + "骑" * 10)
+        assert key == _expected_hashed_key(prefix, long_name, "a" + "路" * 39 + "." + "骑" * 10)
+        assert len(key.removeprefix(prefix).encode("utf-8")) < 175
+
+    @pytest.mark.parametrize(
+        ("name", "basename"),
+        [
+            ("", "member"),
+            (".", "member"),
+            ("..", "member"),
+            (".hidden.fit", "hidden.fit"),
+            ("dir\\..bad..", "bad"),
+            ("a\tb\x7f\ufffe\uffff.fit", "a_b___.fit"),
+            ("bad\ud800.fit", "bad_.fit"),
+        ],
+    )
+    def test_failed_member_key_sanitizes_nonportable_basenames(self, name, basename):
+        prefix = f"{MOCK_USER_ID}/{uuid.uuid4()}/"
+        assert bulk._failed_member_key(prefix, name) == _expected_hashed_key(prefix, name, basename)
 
     @pytest.mark.parametrize("batch_size", [2, 20])
     def test_retention_is_capped_per_job_across_batches_and_import_continues(
@@ -139,14 +192,13 @@ class TestFailedMemberRetention:
         assert "retention limit" in caplog.text
 
     def test_consumed_folder_keeps_all_failures_even_beyond_both_upload_limits(
-        self, tmp_path, factory, _publish_local_platform, monkeypatch
+        self, tmp_path, factory, plain_storage, monkeypatch
     ):
-        storage = _publish_local_platform.storage
         folder = tmp_path / "drop"
-        files = {"2025/bad.fit": b"first", "2026/bad.fit": b"second"}
+        files = {"2025/bad.fit": b"first", "2026/bad.fit": b"second", "bad.fit": b"flat"}
         for name, data in files.items():
             path = folder / name
-            path.parent.mkdir(parents=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         monkeypatch.setattr(bulk.core_config, "bulk_import_dir_for", lambda user_id: str(folder))
         monkeypatch.setattr(bulk.core_config.settings, "JOBS_ENABLED", False)
@@ -160,19 +212,21 @@ class TestFailedMemberRetention:
                 "validate_prepare_and_store_file",
                 side_effect=core_exceptions.InvalidInputError("bad file"),
             ),
-            patch.object(storage, "list_keys", wraps=storage.list_keys) as listing,
+            patch.object(plain_storage, "list_keys", wraps=plain_storage.list_keys) as listing,
             factory() as db,
         ):
-            job = bulk.start_from_directory(MOCK_USER_ID, "generic", storage, db)
+            job = bulk.start_from_directory(MOCK_USER_ID, "generic", plain_storage, db)
             run, *args = submit.call_args.args
             run(*args)
 
         row = _job(factory, job.id)
-        assert (row.filename, row.status, row.files_failed, row.staged_key) == (None, "completed", 2, None)
+        assert (row.filename, row.status, row.files_failed, row.staged_key) == (None, "completed", 3, None)
         listing.assert_not_called()
+        prefix = f"{MOCK_USER_ID}/{job.id}/"
         for name, data in files.items():
             assert not (folder / name).exists()
-            assert storage.get(_AREA, f"{MOCK_USER_ID}/{job.id}/{name}") == data
+            key = prefix + "bad.fit" if name == "bad.fit" else _expected_hashed_key(prefix, name, "bad.fit")
+            assert plain_storage.get(_AREA, key) == data
 
     def test_retry_before_first_checkpoint_does_not_charge_a_retained_file_twice(
         self, tmp_path, factory, _publish_local_platform, monkeypatch

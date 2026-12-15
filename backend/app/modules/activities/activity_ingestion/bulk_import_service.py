@@ -24,6 +24,7 @@ import contextlib
 import hashlib
 import lzma
 import os
+import re
 import tempfile
 import threading
 import time
@@ -84,6 +85,7 @@ _UNREADABLE_MEMBER_ERRORS = (
 )
 
 _ARCHIVE_KEY_PREFIX = "bulk-"
+_UNSAFE_FILENAME_CHARS = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff\ufffe\uffff/\\]")
 
 #: Failed members kept across all batches of an uploaded ZIP. A consumed folder has no other copy.
 MAX_FAILED_RETENTION_FILES_PER_JOB = 100
@@ -874,17 +876,29 @@ def _log_bulk_failure(message: str, err: Exception, **fields: object) -> None:
     logger.error(message, exc_info=err, extra=core_logger.context(console=True, **fields))
 
 
-def _failed_member_key(prefix: str, member_name: str) -> str:
-    """Keep short archive paths readable and distinguish long ones by a digest of the full path."""
-    raw_key = f"{prefix}{member_name}"
-    if len(raw_key.encode("utf-8")) <= 512:
-        return raw_key
+def _is_portable_flat_filename(name: str) -> bool:
+    """Whether the name fits one visible filename on local and object storage."""
+    return (
+        bool(name)
+        and not name.startswith(".")
+        and not _UNSAFE_FILENAME_CHARS.search(name)
+        and len(name.encode("utf-8")) <= 200
+    )
 
-    digest = hashlib.sha256(member_name.encode("utf-8")).hexdigest()[:16]
-    stem, ext = os.path.splitext(os.path.basename(member_name))
-    stem = stem.encode("utf-8")[:120].decode("utf-8", errors="ignore")
+
+def _failed_member_key(prefix: str, member_name: str) -> str:
+    """Keep simple filenames intact and distinguish flattened names by a digest of the full path."""
+    if _is_portable_flat_filename(member_name):
+        return f"{prefix}{member_name}"
+
+    digest = hashlib.sha256(member_name.encode("utf-8", errors="surrogatepass")).hexdigest()[:16]
+    raw_base = os.path.basename(member_name.replace("\\", "/"))
+    stem, ext = os.path.splitext(_UNSAFE_FILENAME_CHARS.sub("_", raw_base))
+    stem = stem.encode("utf-8")[:120].decode("utf-8", errors="ignore").strip(".") or "member"
     ext = ext.encode("utf-8")[:32].decode("utf-8", errors="ignore")
-    return f"{prefix}_long/{digest}-{stem or 'member'}{ext}"
+    if ext == ".":
+        ext = ""
+    return f"{prefix}{digest}-{stem}{ext}"
 
 
 @dataclass
