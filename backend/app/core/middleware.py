@@ -10,7 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders, State
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
-from starlette.responses import PlainTextResponse, Response
+from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import core.config as core_config
@@ -147,7 +147,14 @@ class LocalHostHeaderMiddleware:
         elif scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
         else:
-            await PlainTextResponse("Invalid host header", status_code=400)(scope, receive, send)
+            response = core_exceptions.build_problem_response(
+                request=Request(scope),
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code="invalid-input",
+                title="Bad Request",
+                detail="Invalid host header",
+            )
+            await response(scope, receive, send)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

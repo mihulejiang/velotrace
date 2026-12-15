@@ -3,7 +3,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 import core.config as core_config
@@ -51,8 +51,19 @@ class TestLocalHostHeaderMiddleware:
         response = client.request(method, path, headers={"Host": "evil.example", "Origin": "https://evil.example"})
 
         assert response.status_code == 400
-        assert response.text == "Invalid host header"
-        assert response.headers["content-type"].startswith("text/plain")
+        assert response.headers["content-type"] == "application/problem+json"
+        assert response.headers["X-Request-ID"]
+        assert response.json() == {
+            "type": "urn:velotrace:error:invalid-input",
+            "title": "Bad Request",
+            "status": 400,
+            "detail": "Invalid host header",
+            "instance": path,
+            "request_id": response.headers["X-Request-ID"],
+        }
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.headers["X-Frame-Options"] == "DENY"
+        assert response.headers["Content-Security-Policy"] == "default-src 'none'; frame-ancestors 'none'"
 
     @pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.1:8080", "LOCALHOST:8080", "[::1]", "[::1]:8080"])
     def test_loopback_hosts_pass(self, local_app, host):
@@ -93,11 +104,22 @@ class TestLocalHostHeaderMiddleware:
     )
     async def test_invalid_or_ambiguous_headers_never_reach_the_app(self, local_app, hosts):
         app, send = AsyncMock(), AsyncMock()
-        scope = {"type": "http", "headers": [(b"host", value) for value in hosts]}
+        scope = {"type": "http", "path": ABOUT_PATH, "headers": [(b"host", value) for value in hosts]}
         await LocalHostHeaderMiddleware(app)(scope, AsyncMock(), send)
 
         app.assert_not_awaited()
         assert send.await_args_list[0].args[0]["status"] == 400
+
+    def test_full_stack_rejects_an_untrusted_websocket_host_before_routing(self, local_app):
+        client = TestClient(local_app, client=("127.0.0.1", 50000))
+        # An HTTP-only path cannot reject the handshake for a missing WebSocket ticket.
+        with (
+            pytest.raises(WebSocketDisconnect) as exc_info,
+            client.websocket_connect(ABOUT_PATH, headers={"Host": "evil.example"}),
+        ):
+            pytest.fail("WebSocket handshake accepted")
+
+        assert exc_info.value.code == 1008
 
     async def test_websocket_is_closed_before_accept_for_an_untrusted_host(self, local_app):
         app, receive, send = AsyncMock(), AsyncMock(), AsyncMock()
