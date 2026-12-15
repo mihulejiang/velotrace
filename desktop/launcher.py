@@ -21,8 +21,11 @@ the environment wins.
 from __future__ import annotations
 
 import base64
+import errno
 import getpass
 import hashlib
+import importlib.metadata
+import importlib.util
 import json
 import locale
 import os
@@ -35,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import webbrowser
 from contextlib import ExitStack, suppress
@@ -55,6 +59,9 @@ PORT_SEARCH = 20
 DB_USER = "velotrace"
 DB_NAME = "velotrace"
 BACKUPS_KEPT = 3
+LOCK_WAIT_TIMEOUT = 60.0
+WORKER_STOP_TIMEOUT = 30.0
+STARTUP_STOP_TIMEOUT = 300.0
 LAUNCHER_LOG_MAX_BYTES = 5 * 1024 * 1024
 LAUNCHER_LOG_BACKUP_COUNT = 3
 _URL_SECRET_RE = re.compile(r"([?&](?:ticket|token)=)[^&\s\"'<>]+", re.IGNORECASE)
@@ -109,11 +116,10 @@ def is_strict_loopback_http_url(raw: Any) -> bool:
         url = urllib.parse.urlsplit(raw)
         return (
             url.scheme == "http"
-            and url.username is None
-            and url.password is None
             and url.hostname in ("127.0.0.1", "localhost")
             and url.port is not None
             and 1 <= url.port <= 65535
+            and url.netloc.lower() == f"{url.hostname}:{url.port}"
         )
     except ValueError:
         return False
@@ -278,20 +284,26 @@ class Postgres:
         self.log_file.parent.mkdir(parents=True, exist_ok=True)
         with self._lock:
             # pg_ctl can time out after spawning postgres, so claim cleanup before waiting.
+            had_pid_file = (self.pgdata / "postmaster.pid").exists()
             self._started = True
-            self._run(
-                "pg_ctl",
-                "-D",
-                str(self.pgdata),
-                "-l",
-                str(self.log_file),
-                "-o",
-                f"-p {self.port}",
-                "-w",
-                "-t",
-                "60",
-                "start",
-            )
+            try:
+                self._run(
+                    "pg_ctl",
+                    "-D",
+                    str(self.pgdata),
+                    "-l",
+                    str(self.log_file),
+                    "-o",
+                    f"-p {self.port}",
+                    "-w",
+                    "-t",
+                    "60",
+                    "start",
+                )
+            except subprocess.CalledProcessError:
+                if had_pid_file or not self.is_running():
+                    self._started = False
+                raise
 
     def stop(self) -> None:
         """Stop a cluster started by this launcher at most once."""
@@ -339,14 +351,32 @@ class Postgres:
                 conn.execute(f'CREATE DATABASE "{DB_NAME}"')
 
 
-def migrations_fingerprint(migrations_dir: Path | None = None) -> str:
-    """Hash migration paths and contents independently of install location and timestamps."""
-    root = migrations_dir or BACKEND_APP / "alembic" / "versions"
+def migrations_fingerprint(
+    migrations_dir: Path | None = None, data_migrations_dir: Path | None = None, jasil_dir: Path | None = None
+) -> str:
+    """Hash the three startup migration trees independently of install location and timestamps."""
+    if jasil_dir is None:
+        with suppress(ModuleNotFoundError):
+            spec = importlib.util.find_spec("jasil.migrations")
+            if spec and spec.submodule_search_locations:
+                jasil_dir = Path(spec.submodule_search_locations[0])
+    sources = {
+        "alembic": migrations_dir or BACKEND_APP / "alembic" / "versions",
+        "migrations": data_migrations_dir or BACKEND_APP / "migrations",
+        "jasil": jasil_dir,
+    }
     digest = hashlib.sha256()
-    paths = (path.relative_to(root).as_posix() for path in root.rglob("*.py") if path.is_file())
-    for relative in sorted(paths):
-        digest.update(relative.encode("utf-8") + b"\0")
-        digest.update(hashlib.sha256((root / relative).read_bytes()).digest())
+    for label, root in sources.items():
+        digest.update(label.encode("utf-8") + b"\0")
+        files = []
+        if root is not None:
+            files = sorted((path.relative_to(root).as_posix(), path) for path in root.rglob("*.py") if path.is_file())
+        if label == "jasil" and not files:
+            with suppress(importlib.metadata.PackageNotFoundError):
+                digest.update(importlib.metadata.version("jasil").encode("utf-8"))
+        for relative, path in files:
+            digest.update(relative.encode("utf-8") + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
 
 
@@ -777,6 +807,49 @@ def _log(message: str) -> None:
     sys.stdout.flush()
 
 
+def _try_launcher_lock(fd: int) -> bool:
+    """Claim the data directory until the lock file is closed, or return False on contention."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as err:
+        if err.errno in (errno.EAGAIN, errno.EACCES):
+            return False
+        raise
+    return True
+
+
+def _handover(existing: dict[str, Any] | None, data_dir: Path, shell_stdout: Any, *, waiting: bool) -> bool:
+    """While waiting on a lock, hand over only to the launcher for this directory or a legacy record."""
+    if not existing or not is_strict_loopback_http_url(existing.get("url")):
+        return False
+    directory = existing.get("data_dir")
+    if isinstance(directory, str) and directory.strip():
+        try:
+            existing_dir = Path(directory).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            return False
+        if waiting and existing_dir != data_dir:
+            return False
+    elif waiting and "data_dir" in existing:
+        return False
+    else:
+        existing_dir = data_dir
+    if shell_stdout is not None:
+        port = existing.get("pg_port")
+        pg_port = port if isinstance(port, int) and not isinstance(port, bool) and port > 0 else None
+        announce_ready(shell_stdout, existing["url"], existing_dir, pg_port=pg_port, pg_bin=pg_bin_dir())
+    else:
+        webbrowser.open(existing["url"])
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     """Hand over to a running instance or manage a private database and API until shutdown."""
     args = list(sys.argv[1:] if argv is None else argv)
@@ -787,47 +860,48 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(BACKEND_APP))
     import core.instance_registry as core_instance_registry  # reads no settings: env is not ready yet
 
-    existing = core_instance_registry.read_instance("velotrace")
-    if existing and is_strict_loopback_http_url(existing.get("url")):
-        if shell:
-            directory = existing.get("data_dir")
-            existing_data_dir = (
-                Path(directory).expanduser().resolve()
-                if isinstance(directory, str) and directory.strip()
-                else resolve_data_dir()
-            )
-            port = existing.get("pg_port")
-            existing_pg_port = port if isinstance(port, int) and not isinstance(port, bool) and port > 0 else None
-            announce_ready(
-                shell_stdout, existing["url"], existing_data_dir, pg_port=existing_pg_port, pg_bin=pg_bin_dir()
-            )
-        else:
-            webbrowser.open(existing["url"])
-        return 0
-
     stop = threading.Event()
     install_signal_handlers(stop)
     if shell:
         stop_on_stdin_eof(shell_stdin, stop)
     data_dir = resolve_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
-    log_dir = data_dir / "logs"
-    redirect_output(log_dir)
-    preferred_port = parse_preferred_port(os.environ.get("VELOTRACE_PORT"))
-    version = app_version()
-    migrations_digest = migrations_fingerprint()
-    secret_values = load_or_create_secrets(data_dir / "secrets.json", pgdata=data_dir / "pgdata")
-
-    if stop.is_set():
-        return 0
-    pg = Postgres(data_dir, secret_values["DB_PASSWORD"], log_dir)
-    pg.stop_stale()
-    backup_before_upgrade(data_dir, pg.pgdata, version, migrations_digest=migrations_digest)
-    if not pg.exists():
-        pg.init()
-    if stop.is_set():
-        return 0
     with ExitStack() as cleanup:
+        # Keep the same inode for every contender and release the lock only after PostgreSQL stops.
+        lock_path = data_dir / "launcher.lock"
+        lock = cleanup.enter_context(lock_path.open("a+b"))
+        lock.seek(0)
+        deadline = time.monotonic() + LOCK_WAIT_TIMEOUT
+        while not stop.is_set():
+            acquired = _try_launcher_lock(lock.fileno())
+            existing = core_instance_registry.read_instance("velotrace")
+            if stop.is_set() or _handover(existing, data_dir, shell_stdout if shell else None, waiting=not acquired):
+                return 0
+            if acquired:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f"Timed out waiting for {lock_path}")
+            stop.wait(min(0.2, remaining))
+        else:
+            return 0
+
+        log_dir = data_dir / "logs"
+        redirect_output(log_dir)
+        preferred_port = parse_preferred_port(os.environ.get("VELOTRACE_PORT"))
+        version = app_version()
+        migrations_digest = migrations_fingerprint()
+        secret_values = load_or_create_secrets(data_dir / "secrets.json", pgdata=data_dir / "pgdata")
+
+        if stop.is_set():
+            return 0
+        pg = Postgres(data_dir, secret_values["DB_PASSWORD"], log_dir)
+        pg.stop_stale()
+        backup_before_upgrade(data_dir, pg.pgdata, version, migrations_digest=migrations_digest)
+        if not pg.exists():
+            pg.init()
+        if stop.is_set():
+            return 0
         cleanup.callback(pg.stop)
         pg.start()
         if stop.is_set():
@@ -875,7 +949,9 @@ def main(argv: list[str] | None = None) -> int:
         @cleanup.callback
         def stop_api() -> None:
             server.should_exit = True
-            worker.join(timeout=30)
+            worker.join(timeout=WORKER_STOP_TIMEOUT if server.started else STARTUP_STOP_TIMEOUT)
+            if worker.is_alive():
+                raise RuntimeError("VeloTrace API worker did not stop before database shutdown")
 
         while not server.started:
             if stop.is_set():

@@ -1,0 +1,105 @@
+package io.github.mihulejiang.velotrace;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+public class MobilePluginsTest {
+    @Rule public final TemporaryFolder folder = new TemporaryFolder();
+
+    @Test
+    public void failedSessionStartLeavesCallerSoundtrackIntact() throws IOException {
+        File soundtrack = folder.newFile("invalid.wav");
+        byte[] invalid = "not a WAV".getBytes(StandardCharsets.US_ASCII);
+        Files.write(soundtrack.toPath(), invalid);
+        File output = new File(folder.getRoot(), "video.mp4");
+        VideoExportPlugin.Session session = new VideoExportPlugin.Session(output, output.getName(), soundtrack, 2, 2, 30);
+        assertThrows(IOException.class, () -> session.start(500_000));
+        session.abort();
+        assertArrayEquals(invalid, Files.readAllBytes(soundtrack.toPath()));
+        assertFalse(output.exists());
+    }
+
+    @Test
+    public void videoInputIncludesPaddingButNeverExceedsCapacity() throws IOException {
+        int padded = 1088 * (1920 + 960);
+        for (int pixelStride : new int[] {1, 2}) {
+            int row = 540 * pixelStride;
+            int stride = 544 * pixelStride;
+            int lastByte = padded - (stride - row);
+            for (int capacity : new int[] {0, padded + 4096, padded, padded - 1, lastByte}) {
+                assertEquals(capacity == 0 ? padded : Math.min(padded, capacity),
+                    VideoExportPlugin.yuvInputBufferSize(1080, 1920, 1088, 1920, stride, stride, pixelStride, capacity));
+            }
+            assertThrows(IOException.class, () -> VideoExportPlugin.yuvInputBufferSize(
+                1080, 1920, 1088, 1920, stride, stride, pixelStride, lastByte - 1));
+        }
+    }
+
+    @Test
+    public void videoInputAccountsForSlicePaddingAndDistinctPlanarStrides() throws IOException {
+        int lastByte = 1088 * 1921 + 544 * 961 + 560 * 959 + 540;
+        assertEquals(lastByte, VideoExportPlugin.yuvInputBufferSize(1080, 1920, 1088, 1921, 544, 560, 1, lastByte));
+        assertEquals(1088 * 1921 + (544 + 560) * 961,
+            VideoExportPlugin.yuvInputBufferSize(1080, 1920, 1088, 1921, 544, 560, 1, 0));
+        assertThrows(IOException.class, () -> VideoExportPlugin.yuvInputBufferSize(
+            1080, 1920, 1088, 1921, 544, 560, 1, lastByte - 1));
+        assertThrows(IOException.class, () -> VideoExportPlugin.yuvInputBufferSize(
+            1080, 1920, 1088, 1920, 1088, 1088, 3, 0));
+    }
+
+    private static String format(String xml) {
+        byte[] header = xml.getBytes(StandardCharsets.UTF_8);
+        return IncomingFilePlugin.detectFormatExtension(header, header.length);
+    }
+
+    @Test
+    public void onlyXmlRootLocalNameDeterminesActivityFormat() {
+        assertEquals("gpx", format("<ns0:gpx xmlns:ns0='urn:test'>"));
+        assertEquals("tcx", format("<tcx:TrainingCenterDatabase>"));
+        assertEquals("gpx", format("\uFEFF \n<?xml version='1.0'?><?style a?> <!-- <TrainingCenterDatabase> -->"
+            + "<!DOCTYPE ns:gpx [<!ELEMENT ns:gpx ANY><!ENTITY t ']>'>]>\n<ns:GPX/>"));
+        assertEquals("tcx", format("<!DOCTYPE TrainingCenterDatabase SYSTEM 'activity.dtd'><TrainingCenterDatabase/>"));
+        for (String invalid : new String[] {"<html><gpx/></html>", "<!-- <gpx> --><kml/>", "<gpxExtra/>",
+            "<kml><TrainingCenterDatabase/></kml>", "<1:gpx/>", "<:gpx/>", "<x:y:gpx/>", "<!-- <gpx>"}) {
+            assertNull(invalid, format(invalid));
+        }
+    }
+
+    @Test
+    public void appLinksKeepTheRouteQueryAndFragment() {
+        assertEquals("/activities/42?tab=map&units=km#lap",
+            MainActivity.appLinkPath("VeloTrace://OPEN?path=%2Factivities%2F42%3Ftab%3Dmap%26units%3Dkm%23lap"));
+        assertEquals("/rides/a%20b?q=a+b", MainActivity.appLinkPath("velotrace://open?x=1&path=/rides/a%2520b%3Fq=a%2Bb"));
+        assertEquals("/rides/42", MainActivity.appLinkPath("velotrace://open?path=/rides/./42"));
+        assertEquals("/rides//42", MainActivity.appLinkPath("velotrace://open?path=/%252e/rides//42"));
+        assertEquals("/rides/%E9%9B%AA?text=%22foo%22",
+            MainActivity.appLinkPath("velotrace://open?path=/rides/%E9%9B%AA%3Ftext=%22foo%22"));
+        assertEquals("/foo%20bar?q=a%20b", MainActivity.appLinkPath("velotrace://open?path=/foo+bar%3Fq%3Da+b"));
+        assertEquals("/", MainActivity.appLinkPath("velotrace://open?path=/"));
+    }
+
+    @Test
+    public void appLinksRejectInvalidAuthorityAndUnsafePaths() {
+        for (String url : new String[] {"https://open?path=/home", "velotrace://elsewhere?path=/home",
+            "velotrace://open:443?path=/home", "velotrace://user@open?path=/home", "velotrace://open?other=/"}) {
+            assertNull(url, MainActivity.appLinkPath(url));
+        }
+        for (String path : new String[] {"", "home", "//evil", "/%252Fevil", "/%5Cevil", "/a%255Cb", "/%00",
+            "/%0A", "/%257F", "/%25ZZ", "/%25FF", "/../home", "/a/%252E%252E/b", "/a..b",
+            "/api", "/API/v1", "/%2561pi", "/api%252Fv1", "/%252e/API", "/%252E%252Fapi/users",
+            "/%25252e/api", "/%25252e%25252e/api", "/.//evil", "/%252e//evil", "/api%253Ffoo", "/api%2523bar"}) {
+            assertNull(path, MainActivity.appLinkPath("velotrace://open?path=" + path));
+        }
+    }
+}

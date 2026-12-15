@@ -1,6 +1,7 @@
 """Exercise desktop startup, packaging and Electron with isolated process and registry doubles."""
 
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -41,13 +42,19 @@ class TestDesktop(TestCase):
 
     def test_loopback_requires_http_hostname_and_port_without_credentials(self):
         """Check the full authority, including malformed ports and non-string values."""
-        for raw in ("http://127.0.0.1:1", "http://localhost:65535/path?key=value"):
+        for raw in (
+            "http://127.0.0.1:1",
+            "http://127.0.0.1:80",
+            "http://localhost:80/path",
+            "http://localhost:65535/path?key=value",
+        ):
             self.assertTrue(launcher.is_strict_loopback_http_url(raw), raw)
         for raw in (
             None,
             8888,
             "http://localhost",
             "http://localhost:0",
+            "http://localhost:080",
             "http://localhost:65536",
             "http://localhost:abc",
             "http://[broken",
@@ -92,6 +99,37 @@ class TestDesktop(TestCase):
         migration.write_text("b")
         migration.rename(versions / "002.py")
         self.assertNotEqual(launcher.migrations_fingerprint(versions), digest)
+
+    def test_fingerprint_includes_all_startup_migrations(self):
+        """Detect an independent change in any one of the three migration trees."""
+        alembic = self.root / "alembic" / "versions"
+        data = self.root / "migrations"
+        jasil = self.root / "jasil" / "migrations"
+        sources = (alembic, data, jasil)
+        for directory in sources:
+            directory.mkdir(parents=True)
+            (directory / "001.py").write_text("initial")
+        spec = SimpleNamespace(submodule_search_locations=[str(jasil)])
+        with (
+            patch.object(launcher, "BACKEND_APP", self.root),
+            patch.object(importlib.util, "find_spec", return_value=spec),
+        ):
+            original = launcher.migrations_fingerprint()
+            self.assertEqual(original, launcher.migrations_fingerprint(alembic, data, jasil))
+            for directory in sources:
+                path = directory / "001.py"
+                path.write_text("changed")
+                self.assertNotEqual(launcher.migrations_fingerprint(), original, directory)
+                path.write_text("initial")
+
+    def test_fingerprint_uses_jasil_version_when_sources_unavailable(self):
+        """Keep tracking substrate upgrades in a package without readable migration sources."""
+        with (
+            patch.object(launcher, "BACKEND_APP", self.root),
+            patch.object(importlib.util, "find_spec", return_value=None),
+            patch.object(importlib.metadata, "version", side_effect=["1.0", "1.1"]),
+        ):
+            self.assertNotEqual(launcher.migrations_fingerprint(), launcher.migrations_fingerprint())
 
     def test_backup_when_migrations_change_even_at_same_version(self):
         """Back up a closed existing cluster once per change, including a legacy state upgrade."""
@@ -145,6 +183,25 @@ class TestDesktop(TestCase):
             pg.stop()
             pg.stop()
             self.assertEqual([c.args[-1] for c in run.call_args_list], ["start", "stop"])
+
+    def test_failed_postgres_start_only_stops_a_new_running_cluster(self):
+        """Never claim an existing postmaster or stop a cluster that did not start."""
+        pg = launcher.Postgres(self.root, "", self.root / "logs")
+        pg.pgdata.mkdir()
+        pid = pg.pgdata / "postmaster.pid"
+        for existing, running, owns_cluster in ((False, False, False), (False, True, True), (True, True, False)):
+            if existing:
+                pid.touch()
+            with (
+                patch.object(launcher, "pick_port", return_value=54329),
+                patch.object(pg, "_run", side_effect=subprocess.CalledProcessError(1, "pg_ctl")),
+                patch.object(pg, "is_running", return_value=running),
+                patch.object(pg, "_stop_cluster") as stop,
+            ):
+                with pytest.raises(subprocess.CalledProcessError):
+                    pg.start()
+                pg.stop()
+                self.assertEqual(stop.call_count, int(owns_cluster))
 
     def test_postgres_commands_keep_the_same_binary_after_chdir(self):
         """Resolve relative tool overrides before switching to the API working directory."""
@@ -281,6 +338,66 @@ class TestStartup(TestCase):
             )
         self.pg.start.assert_not_called()
 
+    def _hold_launcher_lock(self):
+        handle = self.enterContext((self.root / "launcher.lock").open("a+b"))
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _assert_cluster_untouched(self):
+        launcher.load_or_create_secrets.assert_not_called()
+        launcher.backup_before_upgrade.assert_not_called()
+        self.pg.stop_stale.assert_not_called()
+        self.pg.start.assert_not_called()
+        self.pg.stop.assert_not_called()
+
+    def test_locked_launcher_waits_for_matching_registry_entry(self):
+        """Pass the primary's ready message to the shell without touching PostgreSQL."""
+        self._hold_launcher_lock()
+        url = "http://localhost:80"
+        self.registry.read_instance.side_effect = [
+            None,
+            {"url": url, "data_dir": str(self.root / "other")},
+            {"url": "http://localhost:80@example.org:80"},
+            {"url": url, "data_dir": str(self.root / "nested" / ".."), "pg_port": 54329},
+        ]
+        with patch.object(self.stop, "wait", return_value=False):
+            self.assertEqual(launcher.main(["--shell"]), 0)
+        launcher.announce_ready.assert_called_once_with(
+            sys.stdout, url, self.root, pg_port=54329, pg_bin=launcher.pg_bin_dir()
+        )
+        self._assert_cluster_untouched()
+
+    def test_locked_launcher_times_out_without_touching_cluster(self):
+        """Refuse to run while the owner of this data directory has not registered."""
+        self._hold_launcher_lock()
+        with patch.object(launcher, "LOCK_WAIT_TIMEOUT", 0.0), pytest.raises(RuntimeError, match=r"launcher\.lock"):
+            launcher.main([])
+        launcher.webbrowser.open.assert_not_called()
+        self._assert_cluster_untouched()
+
+    def test_locked_launcher_opens_registered_legacy_url(self):
+        """Hand over to a registered instance that does not publish its data directory."""
+        self._hold_launcher_lock()
+        url = "http://127.0.0.1:8081"
+        self.registry.read_instance.side_effect = [None, {"url": url}]
+        with patch.object(self.stop, "wait", return_value=False):
+            self.assertEqual(launcher.main([]), 0)
+        launcher.webbrowser.open.assert_called_once_with(url)
+        self._assert_cluster_untouched()
+
+    def test_stop_while_waiting_for_lock(self):
+        """Stop on request without disturbing the primary launcher."""
+        self._hold_launcher_lock()
+        with patch.object(self.stop, "wait", side_effect=lambda _timeout: self.stop.set()):
+            self.assertEqual(launcher.main([]), 0)
+        self._assert_cluster_untouched()
+
     def test_stop_during_postgres_start(self):
         """Install handlers before starting the database and honor a pending termination."""
 
@@ -307,6 +424,38 @@ class TestStartup(TestCase):
         launcher.record_started_version.assert_not_called()
         launcher.announce_ready.assert_not_called()
 
+    def test_slow_startup_migration_finishes_before_database_shutdown(self):
+        """Model a 45-second migration that outlasts the normal worker shutdown budget."""
+        self.server.started = False
+        self.worker.start.side_effect = self.stop.set
+        self.worker.is_alive.return_value = True
+
+        def join(timeout):
+            self.assertTrue(self.server.should_exit)
+            self.pg.stop.assert_not_called()
+            if timeout >= 45:
+                self.worker.is_alive.return_value = False
+
+        self.worker.join.side_effect = join
+        self.assertEqual(launcher.main(["--shell"]), 0)
+        self.worker.join.assert_called_once_with(timeout=300.0)
+        self.assertFalse(self.worker.is_alive())
+        self.pg.stop.assert_called_once_with()
+
+    def test_hung_worker_still_stops_database_and_reports_failure(self):
+        """Report an error when the API worker survives either shutdown timeout."""
+        self.worker.start.side_effect = self.stop.set
+        self.worker.is_alive.return_value = True
+        for started, timeout in ((False, 300.0), (True, 30.0)):
+            self.stop.clear()
+            self.worker.join.reset_mock()
+            self.pg.stop.reset_mock()
+            self.server.started = started
+            with pytest.raises(RuntimeError, match="VeloTrace API worker did not stop before database shutdown"):
+                launcher.main(["--shell"])
+            self.worker.join.assert_called_once_with(timeout=timeout)
+            self.pg.stop.assert_called_once_with()
+
     def test_late_stop_before_ready(self):
         """A stop concurrent with API readiness still suppresses registration and handover."""
         self.worker.start.side_effect = self.stop.set
@@ -324,7 +473,7 @@ class TestStartup(TestCase):
         launcher.os.replace.side_effect = OSError("read-only registry")
         with pytest.raises(OSError, match="read-only registry"):
             launcher.main(["--shell"])
-        self.assertEqual(list(self.root.iterdir()), [path])
+        self.assertEqual(set(self.root.iterdir()), {path, self.root / "launcher.lock"})
         self.assertEqual(path.read_text(), "{}")
         launcher.announce_ready.assert_not_called()
         self.registry.remove_instance.assert_called_once_with("velotrace")
@@ -370,13 +519,14 @@ const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { runInNewContext } = require('node:vm')
 const source = require('node:fs').readFileSync('main.js', 'utf8')
-const windows = [], opened = [], exits = []
+const windows = [], opened = [], exits = [], delays = []
 const lines = new EventEmitter()
 const app = Object.assign(new EventEmitter(), {
   setPath() {}, getPath: () => '.', getLocale: () => 'en', requestSingleInstanceLock: () => false,
   quit() {}, exit: code => exits.push(code),
 })
 class BrowserWindow extends EventEmitter {
+  static getAllWindows() { return windows }
   constructor(options) {
     super()
     this.options = options
@@ -397,14 +547,18 @@ const shell = {
 const modules = {
   electron: { app, BrowserWindow, nativeTheme: {}, dialog: { showErrorBox() {} }, shell },
   'node:fs': { readFileSync: () => JSON.stringify(peer) },
-  'node:child_process': { spawn: () => Object.assign(new EventEmitter(), { stderr: { pipe() {} } }) },
+  'node:child_process': { spawn: () => Object.assign(new EventEmitter(), {
+    exitCode: null, signalCode: null, stderr: { pipe() {} }, stdin: { end() {} },
+  }) },
   'node:readline': { createInterface: () => lines },
 }
-const methods = '({startBackend, createWindow, createSplashWindow, appLinkFor, openVelocutPath})'
-const api = runInNewContext(source + '\n;' + methods, {
+const methods = '({startBackend, createWindow, createSplashWindow, parseLoopbackHttpUrl, appLinkFor, openVelocutPath})'
+const createShell = () => runInNewContext(source + '\n;' + methods, {
   URL, process, __dirname: '.', require: name => modules[name] || require(name),
+  setTimeout: (_, delay) => delays.push(delay),
 })
 async function test() {
+  const api = createShell()
   api.createSplashWindow()
   assert.equal(windows[0].options.webPreferences.preload, undefined)
   const csp = `http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"`
@@ -413,8 +567,12 @@ async function test() {
   const announce = url => lines.emit('line', JSON.stringify({event:'ready', url}))
   const invalid = [null, 'http://localhost:9020@external.example:9020', 'http://user@localhost:9020',
     'http://127.0.0.1:9020@localhost:9020', 'https://localhost:9020', 'http://localhost',
-    'http://localhost:0', 'http://localhost:65536', 'malformed']
+    'http://127.0.0.1', 'http://localhost/path', 'http://localhost:080', 'http://localhost:0',
+    'http://localhost:65536', 'http://localhost:80@localhost:80', 'http://example.org:80', 'malformed']
+  assert.equal(api.parseLoopbackHttpUrl('http://127.0.0.1:80').port, '')
+  assert.equal(api.parseLoopbackHttpUrl('http://localhost:80/home').pathname, '/home')
   for (const url of invalid) {
+    assert.equal(api.parseLoopbackHttpUrl(url), null, String(url))
     announce(url)
     assert.equal(exits.pop(), 1, String(url))
   }
@@ -440,12 +598,26 @@ async function test() {
   assert.equal(api.appLinkFor(target), link)
   assert.equal(await api.openVelocutPath('/film'), true)
   assert.deepEqual(opened.splice(0), [link, 'http://localhost:9020/film'])
+  const defaultPortTarget = new URL('http://127.0.0.1:80/film')
+  peer.url = 'http://localhost:80'
+  assert.equal(api.appLinkFor(defaultPortTarget), link)
+  assert.equal(api.appLinkFor(target), null)
+  assert.equal(api.appLinkFor(new URL('http://user@localhost:80/film')), null)
+  assert.equal(api.appLinkFor(new URL('https://localhost/film')), null)
+  assert.equal(api.appLinkFor(new URL('http://example.org:80/film')), null)
   for (const url of invalid) {
     peer.url = url
+    assert.equal(api.appLinkFor(defaultPortTarget), null)
     assert.equal(api.appLinkFor(target), null)
     assert.equal(await api.openVelocutPath('/film'), false)
     assert.deepEqual(opened.splice(0), [link])
   }
+  app.emit('before-quit', {preventDefault() {}})
+  assert.deepEqual(delays.splice(0), [60_000])
+  app.removeAllListeners('before-quit')
+  createShell().startBackend()
+  app.emit('before-quit', {preventDefault() {}})
+  assert.deepEqual(delays.splice(0), [310_000])
 }
 test().then(() => process.stdout.write('ok')).catch(error => {console.error(error); process.exitCode = 1})
 """

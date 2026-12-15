@@ -220,7 +220,32 @@ public class VideoExportPlugin extends Plugin {
         }
     }
 
-    private static final class Session implements AutoCloseable {
+    /** Count the padded YUV420 span, allowing an encoder to omit padding after the final active row. */
+    static int yuvInputBufferSize(
+        int width, int height, int yRowStride, int sliceHeight, int uRowStride, int vRowStride,
+        int chromaPixelStride, int bufferCapacity
+    ) throws IOException {
+        if (chromaPixelStride != 1 && chromaPixelStride != 2) {
+            throw new IOException("Unsupported YUV chroma pixel stride");
+        }
+        int activeRowBytes = width / 2 * chromaPixelStride;
+        if (yRowStride < width || sliceHeight < height || uRowStride < activeRowBytes || vRowStride < activeRowBytes) {
+            throw new IOException("Invalid YUV plane dimensions");
+        }
+        long chromaSliceRows = (sliceHeight + 1L) / 2;
+        long lastPlaneOffset = (long) yRowStride * sliceHeight;
+        // NV12/NV21 share one interleaved plane. I420/YV12 place a full chroma slice before the final plane.
+        boolean planar = chromaPixelStride == 1;
+        if (planar) lastPlaneOffset += uRowStride * chromaSliceRows;
+        int lastRowStride = planar ? vRowStride : Math.max(uRowStride, vRowStride);
+        long minWrittenBytes = lastPlaneOffset + (height / 2L - 1) * lastRowStride + activeRowBytes;
+        long fullPaddedBytes = lastPlaneOffset + chromaSliceRows * lastRowStride;
+        long size = bufferCapacity > 0 ? Math.min(bufferCapacity, fullPaddedBytes) : fullPaddedBytes;
+        if (size < minWrittenBytes || size > Integer.MAX_VALUE) throw new IOException("Video input buffer too small");
+        return (int) size;
+    }
+
+    static final class Session implements AutoCloseable {
         private static final long WAIT_US = 10_000;
         private static final long STALL_MS = 15_000;
         final File output;
@@ -243,6 +268,7 @@ public class VideoExportPlugin extends Plugin {
         private Track audio;
         private MediaMuxer muxer;
         private boolean outputOwned;
+        private boolean soundtrackOwned;
         private boolean muxerStarted;
         private boolean finished;
 
@@ -271,6 +297,7 @@ public class VideoExportPlugin extends Plugin {
             Files.deleteIfExists(output.toPath());
             outputOwned = true;
             muxer = new MediaMuxer(output.getPath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            soundtrackOwned = true;
         }
 
         void append(int index, String base64) throws IOException {
@@ -300,33 +327,41 @@ public class VideoExportPlugin extends Plugin {
         }
 
         private int writeVideoInput(int slot) throws IOException {
+            MediaFormat format = video.codec.getInputFormat();
+            int formatStride = format.containsKey(MediaFormat.KEY_STRIDE) ? format.getInteger(MediaFormat.KEY_STRIDE) : 0;
+            int formatSlice = format.containsKey(MediaFormat.KEY_SLICE_HEIGHT) ? format.getInteger(MediaFormat.KEY_SLICE_HEIGHT) : 0;
+            int stride = Math.max(width, formatStride);
+            int slice = Math.max(height, formatSlice);
+            // getInputImage invalidates the previously obtained ByteBuffer for this slot.
+            ByteBuffer raw = video.codec.getInputBuffer(slot);
+            int capacity = raw != null ? raw.capacity() : 0;
             try (Image image = video.codec.getInputImage(slot)) {
                 if (image != null) {
                     Image.Plane[] planes = image.getPlanes();
+                    int size = yuvInputBufferSize(
+                        width, height, Math.max(stride, planes[0].getRowStride()), slice,
+                        planes[1].getRowStride(), planes[2].getRowStride(), planes[1].getPixelStride(), capacity
+                    );
                     y.bind(planes[0]);
                     u.bind(planes[1]);
                     v.bind(planes[2]);
                     convert(rgba, width, height, y, u, v);
-                    return width * height * 3 / 2;
+                    return size;
                 }
             }
             ByteBuffer buffer = video.codec.getInputBuffer(slot);
             if (buffer == null) throw new IOException("No video input buffer");
-            MediaFormat format = video.codec.getInputFormat();
-            int stride = format.containsKey(MediaFormat.KEY_STRIDE) ? format.getInteger(MediaFormat.KEY_STRIDE) : 0;
-            int slice = format.containsKey(MediaFormat.KEY_SLICE_HEIGHT) ? format.getInteger(MediaFormat.KEY_SLICE_HEIGHT) : 0;
-            stride = Math.max(width, stride);
-            slice = Math.max(height, slice);
             int color = format.getInteger(MediaFormat.KEY_COLOR_FORMAT);
             boolean semi = color == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
             int chromaStride = semi ? stride : (stride + 1) / 2;
+            int size = yuvInputBufferSize(
+                width, height, stride, slice, chromaStride, chromaStride, semi ? 2 : 1, buffer.capacity()
+            );
             int ySize = Math.multiplyExact(stride, slice);
-            int chromaSize = Math.multiplyExact(chromaStride, (slice + 1) / 2);
-            int size = Math.addExact(ySize, Math.multiplyExact(chromaSize, semi ? 1 : 2));
-            if (size > buffer.capacity()) throw new IOException("Video input buffer too small");
+            int vOffset = semi ? 1 : Math.multiplyExact(chromaStride, (slice + 1) / 2);
             y.bind(buffer, 0, stride, 1);
             u.bind(buffer, ySize, chromaStride, semi ? 2 : 1);
-            v.bind(buffer, ySize + (semi ? 1 : chromaSize), chromaStride, semi ? 2 : 1);
+            v.bind(buffer, ySize + vOffset, chromaStride, semi ? 2 : 1);
             convert(rgba, width, height, y, u, v);
             return size;
         }
@@ -451,7 +486,7 @@ public class VideoExportPlugin extends Plugin {
                         }
                     }
                 } finally {
-                    if (soundtrack != null) Files.deleteIfExists(soundtrack.toPath());
+                    if (soundtrackOwned && soundtrack != null) Files.deleteIfExists(soundtrack.toPath());
                 }
                 if (finished && (!output.isFile() || output.length() == 0)) {
                     throw new IOException("Missing MP4 output");

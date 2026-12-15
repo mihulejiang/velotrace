@@ -1,10 +1,13 @@
 package io.github.mihulejiang.velotrace;
 
 import android.app.Activity;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteCursor;
@@ -12,18 +15,25 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteProgram;
 import android.database.sqlite.SQLiteStatement;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Base64;
+import android.util.Log;
 import android.webkit.MimeTypeMap;
+import androidx.activity.result.ActivityResult;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -33,11 +43,14 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.InvalidKeyException;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.UnrecoverableKeyException;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -65,10 +78,39 @@ public class LocalStoragePlugin extends Plugin {
     private static final String AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding";
     private static final int GCM_TAG_BITS = 128;
     private static final int MAX_READ_BYTES = 16 * 1024 * 1024;
+    private static final long SHARE_STAGE_TTL_MS = 60L * 60L * 1000L;
+    private static final String SHARE_CACHE = "velotrace-share";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private SQLiteDatabase database;
     private String openedDbPath;
+
+    // Capacitor stores one lastPluginCallId per plugin. Present queued shares one at a time on the main thread.
+    private final Map<String, Share> shares = new LinkedHashMap<>();
+    private final Handler shareHandler = new Handler(Looper.getMainLooper());
+    private final BroadcastReceiver shareReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            Share share = shares.get(intent.getStringExtra("shareId"));
+            if (share != null && share.pendingIntent != null) share.markChosen();
+        }
+    };
+
+    @Override
+    public void load() {
+        super.load();
+        Context appContext = getContext().getApplicationContext();
+        IntentFilter filter = new IntentFilter(appContext.getPackageName() + ".SHARE_CHOSEN");
+        filter.addDataScheme(SHARE_CACHE);
+        ContextCompat.registerReceiver(appContext, shareReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        runOnExecutor(null, () -> {
+            try {
+                prepareShareCache(appContext);
+            } catch (IOException e) {
+                Log.w("LocalStorage", "Could not prepare the share cache", e);
+            }
+        });
+    }
 
     private synchronized void runOnExecutor(PluginCall call, Runnable task) {
         try {
@@ -82,6 +124,10 @@ public class LocalStoragePlugin extends Plugin {
 
     @Override
     protected synchronized void handleOnDestroy() {
+        getContext().getApplicationContext().unregisterReceiver(shareReceiver);
+        shareHandler.removeCallbacksAndMessages(null);
+        for (Share share : shares.values()) releaseShare(share, null);
+        shares.clear();
         runOnExecutor(null, () -> {
             if (database != null && database.isOpen()) {
                 database.close();
@@ -348,6 +394,25 @@ public class LocalStoragePlugin extends Plugin {
         });
     }
 
+    private static void writeBytes(File target, byte[] data, boolean append) throws IOException {
+        Files.createDirectories(target.toPath().getParent());
+        // A previous export may still be hard-linked to a recipient's URI. Replace its inode on the first chunk.
+        File output = append ? target : File.createTempFile("write-", ".tmp", target.getParentFile());
+        try {
+            try (FileOutputStream out = new FileOutputStream(output, append)) {
+                out.write(data);
+                out.getFD().sync();
+            }
+            if (!append) {
+                Files.move(
+                    output.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING
+                );
+            }
+        } finally {
+            if (!append) Files.deleteIfExists(output.toPath());
+        }
+    }
+
     @PluginMethod
     public void writeFile(final PluginCall call) {
         final String relPath = call.getString("path");
@@ -357,36 +422,14 @@ public class LocalStoragePlugin extends Plugin {
             return;
         }
         runOnExecutor(call, () -> {
-            File tmp = null;
             try {
                 byte[] data = Base64.decode(b64, Base64.DEFAULT);
                 File target = resolveSandboxFile(getContext(), relPath);
-                File parent = target.getParentFile();
-                if (parent != null && !parent.exists() && !parent.mkdirs()) {
-                    throw new IOException("Unable to create parent directory");
-                }
-                tmp = new File(parent, target.getName() + "." + UUID.randomUUID().toString() + ".tmp");
-                try (FileOutputStream out = new FileOutputStream(tmp)) {
-                    out.write(data);
-                    out.getFD().sync();
-                }
-                // Atomic same-directory rename on POSIX; only fall back to delete+rename if renameTo refuses overwrite.
-                if (!tmp.renameTo(target)) {
-                    if (target.exists() && (!target.delete() || !tmp.renameTo(target))) {
-                        throw new IOException("Unable to finalize target file");
-                    }
-                    if (!target.exists() && !tmp.renameTo(target)) {
-                        throw new IOException("Unable to finalize target file");
-                    }
-                }
-                tmp = null;
+                writeBytes(target, data, false);
                 JSObject result = new JSObject();
                 result.put("size", data.length);
                 call.resolve(result);
             } catch (Exception e) {
-                if (tmp != null && tmp.exists()) {
-                    tmp.delete();
-                }
                 call.reject(e.getMessage(), e);
             }
         });
@@ -409,11 +452,7 @@ public class LocalStoragePlugin extends Plugin {
                 }
                 // android.util.Base64 silently skips non-alphabet characters.
                 byte[] data = java.util.Base64.getDecoder().decode(b64);
-                Files.createDirectories(target.toPath().getParent());
-                try (FileOutputStream out = new FileOutputStream(target, append)) {
-                    out.write(data);
-                    out.getFD().sync();
-                }
+                writeBytes(target, data, append);
                 call.resolve(new JSObject().put("size", target.length()));
             } catch (Exception e) {
                 call.reject(e.getMessage(), e);
@@ -480,15 +519,37 @@ public class LocalStoragePlugin extends Plugin {
         return clean.isEmpty() ? target.getName() : clean;
     }
 
-    private static File stageShareFile(Context context, File target, String safeFilename) throws IOException {
-        if (safeFilename.equals(target.getName())) return target;
-        File dir = new File(getSandboxRoot(context), ".share-staging");
-        if (Files.isSymbolicLink(dir.toPath())) {
+    private static void removeShareDirectory(File entry) {
+        if (!Files.isSymbolicLink(entry.toPath()) && entry.isDirectory()) {
+            File[] files = entry.listFiles();
+            if (files != null) {
+                for (File child : files) removeShareDirectory(child);
+            }
+        }
+        if (!entry.delete() && entry.exists()) {
+            Log.w("LocalStorage", "Could not remove a share cache entry");
+        }
+    }
+
+    private static File prepareShareCache(Context context) throws IOException {
+        removeShareDirectory(new File(getSandboxRoot(context), ".share-staging"));
+        File cache = new File(context.getCacheDir(), SHARE_CACHE);
+        if (Files.isSymbolicLink(cache.toPath())) {
             throw new IOException("Invalid share staging directory");
         }
-        Files.createDirectories(dir.toPath());
-        File staged = new File(dir, safeFilename);
-        Files.deleteIfExists(staged.toPath());
+        Files.createDirectories(cache.toPath());
+        long cutoff = System.currentTimeMillis() - SHARE_STAGE_TTL_MS;
+        File[] entries = cache.listFiles();
+        if (entries != null) {
+            for (File entry : entries) {
+                if (entry.lastModified() < cutoff) removeShareDirectory(entry);
+            }
+        }
+        return cache;
+    }
+
+    private static File stageShareFile(File shareDir, File target, String safeFilename) throws IOException {
+        File staged = new File(shareDir, safeFilename);
         try {
             Os.link(target.getPath(), staged.getPath());
         } catch (ErrnoException linkFailure) {
@@ -499,9 +560,6 @@ public class LocalStoragePlugin extends Plugin {
                     out.write(buffer, 0, n);
                 }
                 out.getFD().sync();
-            } catch (IOException e) {
-                Files.deleteIfExists(staged.toPath());
-                throw e;
             }
         }
         return staged;
@@ -518,43 +576,120 @@ public class LocalStoragePlugin extends Plugin {
     @PluginMethod
     public void shareFile(final PluginCall call) {
         runOnExecutor(call, () -> {
+            File shareDir = null;
             try {
-                Context context = getContext();
+                Context context = getContext().getApplicationContext();
+                File cache = prepareShareCache(context);
                 File target = resolveSandboxFile(context, call.getString("path"));
                 if (!target.isFile()) {
                     call.reject("File to share does not exist or is not a regular file");
                     return;
                 }
                 String safeFilename = shareFilename(call.getString("filename"), target);
-                File shareTarget = stageShareFile(context, target, safeFilename);
+                String shareId = UUID.randomUUID().toString();
+                shareDir = Files.createDirectory(new File(cache, shareId).toPath()).toFile();
+                File shareTarget = stageShareFile(shareDir, target, safeFilename);
                 String mime = shareMimeType(call.getString("mimeType"), safeFilename);
                 Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", shareTarget);
+                Share share = new Share(call, shareTarget, uri, mime);
                 getBridge().executeOnMainThread(() -> {
-                    Activity activity = getActivity();
-                    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-                        call.resolve(new JSObject().put("shared", false));
-                        return;
-                    }
-                    try {
-                        Intent send = new Intent(Intent.ACTION_SEND);
-                        send.setType(mime);
-                        send.putExtra(Intent.EXTRA_STREAM, uri);
-                        send.setClipData(ClipData.newRawUri(safeFilename, uri));
-                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        Intent chooser = Intent.createChooser(send, safeFilename);
-                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        activity.startActivity(chooser);
-                        call.resolve(new JSObject().put("shared", true));
-                    } catch (ActivityNotFoundException e) {
-                        call.resolve(new JSObject().put("shared", false));
-                    } catch (RuntimeException e) {
-                        call.reject(e.getMessage(), e);
-                    }
+                    shares.put(shareId, share);
+                    if (shares.size() == 1) presentNextShare();
                 });
             } catch (Exception e) {
+                if (shareDir != null) removeShareDirectory(shareDir);
                 call.reject(e.getMessage(), e);
             }
         });
+    }
+
+    private static final class Share {
+        final PluginCall call;
+        final File file;
+        final Uri uri;
+        final String mime;
+        PendingIntent pendingIntent;
+        boolean chosen;
+
+        Share(PluginCall call, File file, Uri uri, String mime) {
+            this.call = call;
+            this.file = file;
+            this.uri = uri;
+            this.mime = mime;
+        }
+
+        void markChosen() {
+            if (chosen) return;
+            chosen = true;
+            call.resolve(new JSObject().put("shared", true));
+        }
+    }
+
+    private void presentNextShare() {
+        if (shares.isEmpty()) return;
+        Map.Entry<String, Share> first = shares.entrySet().iterator().next();
+        String shareId = first.getKey();
+        Share share = first.getValue();
+        Activity activity = getActivity();
+        if (executor.isShutdown() || activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            finishShare(share, null);
+            return;
+        }
+        try {
+            Context appContext = getContext().getApplicationContext();
+            Intent callbackIntent = new Intent(appContext.getPackageName() + ".SHARE_CHOSEN");
+            callbackIntent.setPackage(appContext.getPackageName());
+            // Extras alone don't distinguish PendingIntents.
+            callbackIntent.setData(Uri.fromParts(SHARE_CACHE, shareId, null));
+            callbackIntent.putExtra("shareId", shareId);
+            int flags = PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags |= PendingIntent.FLAG_MUTABLE;
+            share.pendingIntent = PendingIntent.getBroadcast(appContext, 0, callbackIntent, flags);
+            String safeFilename = share.file.getName();
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType(share.mime);
+            send.putExtra(Intent.EXTRA_STREAM, share.uri);
+            send.setClipData(ClipData.newRawUri(safeFilename, share.uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(send, safeFilename, share.pendingIntent.getIntentSender());
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(share.call, chooser, "onShareActivityResult");
+        } catch (ActivityNotFoundException e) {
+            finishShare(share, null);
+        } catch (RuntimeException e) {
+            finishShare(share, e);
+        }
+    }
+
+    @ActivityCallback
+    private void onShareActivityResult(PluginCall call, ActivityResult result) {
+        if (shares.isEmpty()) return;
+        Share share = shares.values().iterator().next();
+        // Resolving from the broadcast releases Capacitor's saved call before the chooser returns.
+        if (share.pendingIntent == null || (call != null && call != share.call && !share.chosen)) return;
+        if (result.getResultCode() == Activity.RESULT_OK || share.chosen) {
+            share.markChosen();
+            finishShare(share, null);
+        } else {
+            // A cancelled result can precede the target-selection broadcast on the main looper.
+            shareHandler.postDelayed(() -> finishShare(share, null), 150);
+        }
+    }
+
+    private void finishShare(Share share, RuntimeException error) {
+        if (!shares.remove(share.file.getParentFile().getName(), share)) return;
+        releaseShare(share, error);
+        if (!shares.isEmpty()) shareHandler.post(this::presentNextShare);
+    }
+
+    private void releaseShare(Share share, RuntimeException error) {
+        if (share.pendingIntent != null) share.pendingIntent.cancel();
+        // Chosen recipients can open the URI asynchronously. Retain their copy until the TTL sweep.
+        if (share.chosen) return;
+        getContext().getApplicationContext().revokeUriPermission(share.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        removeShareDirectory(share.file.getParentFile());
+        if (error != null) share.call.reject(error.getMessage(), error);
+        else share.call.resolve(new JSObject().put("shared", false));
     }
 
     @PluginMethod

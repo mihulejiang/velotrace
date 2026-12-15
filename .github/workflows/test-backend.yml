@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - backend/**
+      - desktop/**
       - .github/workflows/test-backend.yml
   pull_request:
     branches:
@@ -14,6 +15,7 @@ on:
       - main
     paths:
       - backend/**
+      - desktop/**
       - .github/workflows/test-backend.yml
 
 concurrency:
@@ -68,3 +70,7 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql+psycopg://velotrace:test@localhost:5432/velotrace_test
         run: uv run --no-sync pytest
+
+      - name: Run desktop tests
+        working-directory: backend
+        run: uv run --no-sync pytest --no-cov ../desktop/tests

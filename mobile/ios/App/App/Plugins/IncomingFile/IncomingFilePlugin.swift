@@ -14,12 +14,14 @@ final class IncomingFileStore {
     private static let maxFileBytes: Int64 = 500 * 1024 * 1024
     private static let inlineBase64MaxBytes: Int64 = 4 * 1024 * 1024
     private static let streamChunkBytes = 64 * 1024
-    private static let maxRejectedItems = 32
+    private static let maxPendingNotices = 32
     private static let allowedExtensions: Set<String> = ["fit", "gpx", "tcx", "gz", "zip"]
     private let queue = DispatchQueue(label: "io.velotrace.incomingfile.serial")
     private var cleanedStaleParts = false
     /// Files refused since the last `getPending`, reported once so the user learns why nothing was imported.
     private var rejected: [[String: Any]] = []
+    /// Entries without a readable payload go through the JS per-file error handler.
+    private var failedStaging: [[String: Any]] = []
 
     private init() {}
 
@@ -52,6 +54,14 @@ final class IncomingFileStore {
         }
     }
 
+    private func isPrivateFile(_ url: URL) -> Bool {
+        // OS-delivered copies in Documents/Inbox are the only imports inside this app's container.
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath()
+        let source = url.resolvingSymlinksInPath().pathComponents
+        return source.starts(with: home.pathComponents) &&
+            !source.starts(with: home.appendingPathComponent("Documents/Inbox", isDirectory: true).pathComponents)
+    }
+
     private func detectFormatExtension(header: Data) -> String? {
         if header.count >= 4,
            header[0] == 0x50,
@@ -72,12 +82,48 @@ final class IncomingFileStore {
             return "gz"
         }
         // A bounded read can end in the middle of a UTF-8 character.
-        let prefix = String(decoding: header, as: UTF8.self)
-            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
-            .lowercased()
-        guard prefix.hasPrefix("<") else { return nil }
-        if prefix.contains("<trainingcenterdatabase") { return "tcx" }
-        if prefix.contains("<gpx") { return "gpx" }
+        switch xmlRootLocalName(String(decoding: header, as: UTF8.self)) {
+        case "trainingcenterdatabase": return "tcx"
+        case "gpx": return "gpx"
+        default: return nil
+        }
+    }
+
+    /// Scan the bounded header without expanding entities or loading external DTDs.
+    private func xmlRootLocalName(_ text: String) -> String? {
+        var remaining = text.dropFirst(text.hasPrefix("\u{FEFF}") ? 1 : 0)
+        var inDoctype = false
+        var subsetDepth = 0
+        while let ch = remaining.first {
+            if ch.isWhitespace {
+                remaining.removeFirst()
+            } else if remaining.hasPrefix("<!--") || remaining.hasPrefix("<?") {
+                let comment = remaining.hasPrefix("<!--")
+                remaining.removeFirst(comment ? 4 : 2)
+                guard let end = remaining.range(of: comment ? "-->" : "?>") else { return nil }
+                remaining = remaining[end.upperBound...]
+            } else if inDoctype {
+                remaining.removeFirst()
+                if ch == "\"" || ch == "'" {
+                    guard let end = remaining.firstIndex(of: ch) else { return nil }
+                    remaining = remaining[remaining.index(after: end)...]
+                } else if ch == "[" {
+                    subsetDepth += 1
+                } else if ch == "]" && subsetDepth > 0 {
+                    subsetDepth -= 1
+                } else if ch == ">" && subsetDepth == 0 {
+                    inDoctype = false
+                }
+            } else if remaining.hasPrefix("<!DOCTYPE") {
+                remaining.removeFirst("<!DOCTYPE".count)
+                guard remaining.first?.isWhitespace == true else { return nil }
+                inDoctype = true
+            } else {
+                let startTag = #"^<(?:[\p{L}_][\p{L}\p{M}\p{N}_.·-]*:)?[a-zA-Z]+(?=[\s/>])"#
+                guard let tag = remaining.range(of: startTag, options: .regularExpression) else { return nil }
+                return remaining[tag].dropFirst().split(separator: ":").last?.lowercased()
+            }
+        }
         return nil
     }
 
@@ -114,7 +160,17 @@ final class IncomingFileStore {
         queue.async {
             let scoped = url.startAccessingSecurityScopedResource()
             defer {
+                self.removeInboxCopyIfNeeded(url)
                 if scoped { url.stopAccessingSecurityScopedResource() }
+                let count = max(1, self.pendingCountOnQueue())
+                // A synchronous main-queue observer could deadlock while we hold the store queue.
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(
+                        name: .velotraceIncomingFilesAvailable,
+                        object: nil,
+                        userInfo: ["count": count]
+                    )
+                }
             }
             var coordinationError: NSError?
             var didCoordinate = false
@@ -122,7 +178,16 @@ final class IncomingFileStore {
             coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
                 didCoordinate = true
                 var tempDest: URL?
+                defer {
+                    if let part = tempDest {
+                        try? FileManager.default.removeItem(at: part)
+                    }
+                }
                 do {
+                    guard !self.isPrivateFile(coordinatedURL) else {
+                        self.rejectOnQueue(url, reason: "unsupported")
+                        return
+                    }
                     let values = try coordinatedURL.resourceValues(forKeys: [.fileSizeKey])
                     if let fileSize = values.fileSize, fileSize == 0 || Int64(fileSize) > Self.maxFileBytes {
                         self.rejectOnQueue(url, reason: fileSize == 0 ? "unsupported" : "tooLarge")
@@ -132,8 +197,12 @@ final class IncomingFileStore {
                     let reader = try FileHandle(forReadingFrom: coordinatedURL)
                     defer { try? reader.close() }
 
-                    guard let headerData = try reader.read(upToCount: 4096), !headerData.isEmpty,
-                          let detectedExt = self.detectFormatExtension(header: headerData) else {
+                    var headerData = Data()
+                    while headerData.count < 4096,
+                          let bytes = try reader.read(upToCount: 4096 - headerData.count), !bytes.isEmpty {
+                        headerData.append(bytes)
+                    }
+                    guard let detectedExt = self.detectFormatExtension(header: headerData) else {
                         self.rejectOnQueue(url, reason: "unsupported")
                         return
                     }
@@ -145,7 +214,9 @@ final class IncomingFileStore {
                     let part = dir.appendingPathComponent("\(id)__\(safeName).part")
                     tempDest = part
 
-                    FileManager.default.createFile(atPath: part.path, contents: nil)
+                    guard FileManager.default.createFile(atPath: part.path, contents: nil) else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
                     let writer = try FileHandle(forWritingTo: part)
                     var totalBytes: Int64 = 0
                     do {
@@ -158,7 +229,6 @@ final class IncomingFileStore {
                             totalBytes += Int64(chunk.count)
                             if totalBytes > Self.maxFileBytes {
                                 try? writer.close()
-                                try? FileManager.default.removeItem(at: part)
                                 self.rejectOnQueue(url, reason: "tooLarge")
                                 return
                             }
@@ -172,50 +242,33 @@ final class IncomingFileStore {
 
                     try FileManager.default.moveItem(at: part, to: dest)
                     tempDest = nil
-                    self.removeInboxCopyIfNeeded(url)
-                    let count = max(1, self.pendingCountOnQueue())
-                    // Post asynchronously on the main queue outside `self.queue`: `NotificationCenter.post`
-                    // synchronously waits for `OperationQueue.main` observers, which would deadlock if
-                    // invoked while holding `self.queue`.
-                    DispatchQueue.main.async {
-                        NotificationCenter.default.post(
-                            name: .velotraceIncomingFilesAvailable,
-                            object: nil,
-                            userInfo: ["count": count]
-                        )
-                    }
                 } catch {
-                    if let part = tempDest {
-                        try? FileManager.default.removeItem(at: part)
-                    }
-                    self.rejectOnQueue(url, reason: "unsupported")
+                    self.recordFailedStagingOnQueue(url)
                 }
             }
-            if coordinationError != nil && !didCoordinate {
-                self.rejectOnQueue(url, reason: "unsupported")
+            if !didCoordinate {
+                self.recordFailedStagingOnQueue(url)
             }
         }
     }
 
-    /// Records a refused file, drops its `Documents/Inbox` copy and wakes the JS drain, which reads the refusal.
     private func rejectOnQueue(_ url: URL, reason: String) {
-        if rejected.count == Self.maxRejectedItems {
+        if rejected.count == Self.maxPendingNotices {
             rejected.removeFirst()
         }
         rejected.append(["name": url.lastPathComponent, "reason": reason])
-        removeInboxCopyIfNeeded(url)
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: .velotraceIncomingFilesAvailable, object: nil, userInfo: ["count": 1])
-        }
     }
 
-    /// The refusals since the last call, each returned once.
-    func takeRejected() -> [[String: Any]] {
-        queue.sync {
-            let taken = rejected
-            rejected = []
-            return taken
+    private func recordFailedStagingOnQueue(_ url: URL) {
+        if failedStaging.count == Self.maxPendingNotices {
+            failedStaging.removeFirst()
         }
+        failedStaging.append([
+            "id": "ioerror-" + UUID().uuidString.lowercased(),
+            "name": url.lastPathComponent,
+            "mimeType": "application/octet-stream",
+            "size": 0,
+        ])
     }
 
     private func pendingCountOnQueue() -> Int {
@@ -239,21 +292,26 @@ final class IncomingFileStore {
         }
     }
 
-    func listPending() throws -> [[String: Any]] {
+    func getPending() throws -> (files: [[String: Any]], rejected: [[String: Any]]) {
         try queue.sync {
-            let dir = try incomingDirectory()
-            let urls = try FileManager.default.contentsOfDirectory(
-                at: dir,
-                includingPropertiesForKeys: [.creationDateKey, .fileSizeKey],
-                options: [.skipsHiddenFiles]
-            ).sorted { lhs, rhs in
+            let urls: [URL]
+            do {
+                urls = try FileManager.default.contentsOfDirectory(
+                    at: incomingDirectory(),
+                    includingPropertiesForKeys: [.creationDateKey, .fileSizeKey],
+                    options: [.skipsHiddenFiles]
+                )
+            } catch {
+                // If staging ran out of space creating the directory, still deliver its per-file errors.
+                guard !failedStaging.isEmpty else { throw error }
+                urls = []
+            }
+            var out: [[String: Any]] = []
+            for fileURL in urls.sorted(by: { lhs, rhs in
                 let ld = (try? lhs.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
                 let rd = (try? rhs.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
                 return ld < rd
-            }
-
-            var out: [[String: Any]] = []
-            for fileURL in urls {
+            }) {
                 let filename = fileURL.lastPathComponent
                 if filename.hasSuffix(".part") { continue }
                 guard let sep = filename.range(of: "__") else { continue }
@@ -277,7 +335,10 @@ final class IncomingFileStore {
                 }
                 out.append(entry)
             }
-            return out
+            out.append(contentsOf: failedStaging)
+            failedStaging.removeAll()
+            defer { rejected.removeAll() }
+            return (out, rejected)
         }
     }
 
@@ -328,8 +389,8 @@ public final class IncomingFilePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc public func getPending(_ call: CAPPluginCall) {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let files = try IncomingFileStore.shared.listPending()
-                call.resolve(["files": files, "rejected": IncomingFileStore.shared.takeRejected()])
+                let pending = try IncomingFileStore.shared.getPending()
+                call.resolve(["files": pending.files, "rejected": pending.rejected])
             } catch {
                 call.reject(error.localizedDescription)
             }

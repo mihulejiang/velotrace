@@ -30,8 +30,19 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private static let keychainService = "io.github.mihulejiang.velotrace.secrets"
+    private static let shareStageTTL: TimeInterval = 60 * 60
     private let queue = DispatchQueue(label: "io.velotrace.localstorage.serial")
     private var db: OpaquePointer?
+
+    override public func load() {
+        queue.async {
+            do {
+                _ = try Self.prepareShareCache()
+            } catch {
+                NSLog("LocalStorage: could not prepare the share cache: %@", error.localizedDescription)
+            }
+        }
+    }
 
     deinit {
         if let handle = db {
@@ -371,34 +382,63 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private static func stageShareFile(_ target: URL, filename: String?) throws -> URL {
-        guard let filename else { return target }
+    private static func removeShareDirectory(_ directory: URL) {
+        do {
+            try FileManager.default.removeItem(at: directory)
+        } catch CocoaError.fileNoSuchFile {
+            // A completed share or the system cache sweep already removed it.
+        } catch {
+            NSLog("LocalStorage: could not remove share directory: %@", error.localizedDescription)
+        }
+    }
+
+    private static func prepareShareCache() throws -> URL {
+        let fm = FileManager.default
+        let legacy = try rootDirectory().appendingPathComponent(".share-staging", isDirectory: true)
+        if fm.fileExists(atPath: legacy.path) {
+            removeShareDirectory(legacy)
+        }
+        let cache = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("velotrace-share", isDirectory: true)
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        guard try cache.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw NSError(domain: "LocalStorage", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid share directory"])
+        }
+        let cutoff = Date().addingTimeInterval(-shareStageTTL)
+        for item in try fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: [.contentModificationDateKey]) {
+            if let modified = try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               modified < cutoff {
+                removeShareDirectory(item)
+            }
+        }
+        return cache
+    }
+
+    private static func stageShareFile(_ target: URL, filename: String?, cache: URL) throws -> URL {
         let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\"))
-        let safeFilename = String(filename.components(separatedBy: forbidden).joined()
+        let clean = String((filename ?? "").components(separatedBy: forbidden).joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .drop(while: { $0 == "." || $0.isWhitespace }))
-        guard !safeFilename.isEmpty, safeFilename != target.lastPathComponent else { return target }
+        let safeFilename = clean.isEmpty ? target.lastPathComponent : clean
 
         let fm = FileManager.default
-        let staged = try resolveSandboxFile(".share-staging/" + safeFilename)
-        try fm.createDirectory(at: staged.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if try isRegularFile(staged) {
-            try fm.removeItem(at: staged)
-        }
+        let shareDir = cache.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: shareDir, withIntermediateDirectories: false)
+        let staged = shareDir.appendingPathComponent(safeFilename)
         do {
             try fm.linkItem(at: target, to: staged)
         } catch {
-            let input = try FileHandle(forReadingFrom: target)
-            defer { try? input.close() }
-            try Data().write(to: staged, options: .withoutOverwriting)
             do {
+                let input = try FileHandle(forReadingFrom: target)
+                defer { try? input.close() }
+                try Data().write(to: staged, options: .withoutOverwriting)
                 try withWriteHandle(at: staged) { output in
                     while let chunk = try input.read(upToCount: 64 * 1024), !chunk.isEmpty {
                         try output.write(contentsOf: chunk)
                     }
                 }
             } catch {
-                try? fm.removeItem(at: staged)
+                removeShareDirectory(shareDir)
                 throw error
             }
         }
@@ -406,19 +446,21 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc public func shareFile(_ call: CAPPluginCall) {
-        guard let relPath = call.getString("path") else {
-            call.reject("Missing path")
-            return
-        }
+        let relPath = call.getString("path")
         let filename = call.getString("filename")
         queue.async {
             do {
+                let cache = try Self.prepareShareCache()
+                guard let relPath else {
+                    call.reject("Missing path")
+                    return
+                }
                 let target = try Self.resolveSandboxFile(relPath)
                 guard try Self.isRegularFile(target) else {
                     call.reject("File to share does not exist or is not a regular file")
                     return
                 }
-                let shareURL = try Self.stageShareFile(target, filename: filename)
+                let shareURL = try Self.stageShareFile(target, filename: filename, cache: cache)
                 DispatchQueue.main.async {
                     self.presentShareSheet(shareURL, call: call)
                 }
@@ -429,8 +471,13 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @MainActor private func presentShareSheet(_ shareURL: URL, call: CAPPluginCall) {
-        guard var presenter = bridge?.viewController else {
+        let shareDir = shareURL.deletingLastPathComponent()
+        func presentationFailed() {
+            Self.removeShareDirectory(shareDir)
             call.reject("Share presenter unavailable")
+        }
+        guard var presenter = bridge?.viewController else {
+            presentationFailed()
             return
         }
         while let next = presenter.presentedViewController, !next.isBeingDismissed {
@@ -438,7 +485,7 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         guard !presenter.isBeingDismissed, !presenter.isBeingPresented,
               presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil else {
-            call.reject("Share presenter unavailable")
+            presentationFailed()
             return
         }
         let sheet = UIActivityViewController(activityItems: [shareURL], applicationActivities: nil)
@@ -451,9 +498,14 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         sheet.completionWithItemsHandler = { _, completed, _, _ in
             guard !didComplete else { return }
             didComplete = true
+            Self.removeShareDirectory(shareDir)
             call.resolve(["shared": completed])
         }
         presenter.present(sheet, animated: true)
+        if sheet.presentingViewController == nil && !didComplete {
+            sheet.completionWithItemsHandler = nil
+            presentationFailed()
+        }
     }
 
     @objc public func readFile(_ call: CAPPluginCall) {

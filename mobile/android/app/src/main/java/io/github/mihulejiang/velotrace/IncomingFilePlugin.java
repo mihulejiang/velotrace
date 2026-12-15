@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.util.Log;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -32,6 +33,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Receives `.fit`/`.gpx`/`.tcx`/`.gz`/`.zip` files via Android `ACTION_VIEW` / `ACTION_SEND` intents
@@ -47,13 +50,18 @@ public class IncomingFilePlugin extends Plugin {
     private static final long INLINE_BASE64_MAX_BYTES = 4L * 1024L * 1024L;
     private static final long STALE_PART_MAX_AGE_MS = 10L * 60L * 1000L;
     private static final int STREAM_CHUNK_BYTES = 64 * 1024;
-    private static final int MAX_REJECTED_ITEMS = 32;
+    private static final int MAX_PENDING_NOTICES = 32;
+    private static final Pattern XML_START_TAG = Pattern.compile(
+        "<(?:[\\p{L}_][\\p{L}\\p{M}\\p{N}_.·-]*:)?([a-zA-Z]+)(?=[\\s/>])"
+    );
     private static final Set<String> ALLOWED_EXTENSIONS = new HashSet<>(Arrays.asList("fit", "gpx", "tcx", "gz", "zip"));
     private static final Object STORE_LOCK = new Object();
     private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor();
     private static volatile WeakReference<IncomingFilePlugin> activeInstance = new WeakReference<>(null);
     /** Files refused since the last `getPending`, reported once so the user learns why nothing was imported. */
     private static final List<JSObject> REJECTED = new ArrayList<>();
+    /** A file without a readable payload goes through the JS per-file error handler. */
+    private static final List<JSObject> FAILED_STAGING = new ArrayList<>();
 
     @Override
     public void load() {
@@ -130,17 +138,12 @@ public class IncomingFilePlugin extends Plugin {
                 }
             }
 
-            boolean hasRejected;
-            synchronized (STORE_LOCK) {
-                hasRejected = !REJECTED.isEmpty();
-            }
-            if (stagedCount > 0 || hasRejected) {
-                IncomingFilePlugin plugin = activeInstance.get();
-                if (plugin != null) {
-                    JSObject payload = new JSObject();
-                    payload.put("count", stagedCount);
-                    plugin.notifyListeners("incomingFilesAvailable", payload, true);
-                }
+            // A batch with only refusals or I/O failures still needs a JS drain.
+            IncomingFilePlugin plugin = activeInstance.get();
+            if (plugin != null) {
+                JSObject payload = new JSObject();
+                payload.put("count", Math.max(1, stagedCount));
+                plugin.notifyListeners("incomingFilesAvailable", payload, true);
             }
         });
     }
@@ -186,12 +189,8 @@ public class IncomingFilePlugin extends Plugin {
         return list != null ? list : new ArrayList<>();
     }
 
-    private static File incomingDir(Context context) throws IOException {
-        File dir = new File(context.getFilesDir(), "velotrace/incoming");
-        if (!dir.exists() && !dir.mkdirs()) {
-            throw new IOException("Unable to create incoming staging folder");
-        }
-        return dir;
+    private static File incomingDir(Context context) {
+        return new File(context.getFilesDir(), "velotrace/incoming");
     }
 
     private static String resolveDisplayName(ContentResolver resolver, Uri uri) {
@@ -223,7 +222,7 @@ public class IncomingFilePlugin extends Plugin {
         return dot >= 0 ? filename.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
     }
 
-    private static String detectFormatExtension(byte[] header, int headerLen) {
+    static String detectFormatExtension(byte[] header, int headerLen) {
         if (headerLen >= 4
             && (header[0] & 0xFF) == 0x50
             && (header[1] & 0xFF) == 0x4B
@@ -245,16 +244,46 @@ public class IncomingFilePlugin extends Plugin {
         if (headerLen >= 2 && (header[0] & 0xFF) == 0x1F && (header[1] & 0xFF) == 0x8B) {
             return "gz";
         }
-        String prefix = new String(header, 0, headerLen, StandardCharsets.UTF_8)
-            .replace("\uFEFF", "")
-            .trim();
-        if (prefix.startsWith("<")) {
-            String lower = prefix.toLowerCase(Locale.ROOT);
-            if (lower.contains("<trainingcenterdatabase")) {
-                return "tcx";
-            }
-            if (lower.contains("<gpx")) {
-                return "gpx";
+        String root = xmlRootLocalName(new String(header, 0, headerLen, StandardCharsets.UTF_8));
+        if ("gpx".equals(root)) return "gpx";
+        if ("trainingcenterdatabase".equals(root)) return "tcx";
+        return null;
+    }
+
+    /** Scan the bounded header without expanding entities or loading external DTDs. */
+    private static String xmlRootLocalName(String text) {
+        int cursor = text.startsWith("\uFEFF") ? 1 : 0;
+        boolean inDoctype = false;
+        int subsetDepth = 0;
+        while (cursor < text.length()) {
+            char ch = text.charAt(cursor);
+            if (Character.isWhitespace(ch)) {
+                cursor++;
+            } else if (text.startsWith("<!--", cursor) || text.startsWith("<?", cursor)) {
+                boolean comment = text.startsWith("<!--", cursor);
+                String terminator = comment ? "-->" : "?>";
+                int end = text.indexOf(terminator, cursor + (comment ? 4 : 2));
+                if (end < 0) return null;
+                cursor = end + terminator.length();
+            } else if (inDoctype) {
+                if (ch == '"' || ch == '\'') {
+                    cursor = text.indexOf(ch, cursor + 1);
+                    if (cursor < 0) return null;
+                } else if (ch == '[') {
+                    subsetDepth++;
+                } else if (ch == ']' && subsetDepth > 0) {
+                    subsetDepth--;
+                } else if (ch == '>' && subsetDepth == 0) {
+                    inDoctype = false;
+                }
+                cursor++;
+            } else if (text.startsWith("<!DOCTYPE", cursor)) {
+                cursor += "<!DOCTYPE".length();
+                if (cursor == text.length() || !Character.isWhitespace(text.charAt(cursor))) return null;
+                inDoctype = true;
+            } else {
+                Matcher root = XML_START_TAG.matcher(text).region(cursor, text.length());
+                return root.lookingAt() ? root.group(1).toLowerCase(Locale.ROOT) : null;
             }
         }
         return null;
@@ -293,21 +322,36 @@ public class IncomingFilePlugin extends Plugin {
         JSObject item = new JSObject();
         item.put("name", name);
         item.put("reason", reason);
+        recordNotice(REJECTED, item);
+    }
+
+    private static void recordFailedStaging(String name) {
+        JSObject item = new JSObject();
+        item.put("id", "ioerror-" + UUID.randomUUID());
+        item.put("name", name);
+        item.put("mimeType", "application/octet-stream");
+        item.put("size", 0);
+        recordNotice(FAILED_STAGING, item);
+    }
+
+    private static void recordNotice(List<JSObject> queue, JSObject item) {
         synchronized (STORE_LOCK) {
-            if (REJECTED.size() == MAX_REJECTED_ITEMS) {
-                REJECTED.remove(0);
+            if (queue.size() == MAX_PENDING_NOTICES) {
+                queue.remove(0);
             }
-            REJECTED.add(item);
+            queue.add(item);
         }
     }
 
     private static InputStream openIncomingStream(Context context, Uri uri) throws IOException {
         if (ContentResolver.SCHEME_CONTENT.equalsIgnoreCase(uri.getScheme())) {
-            return context.getContentResolver().openInputStream(uri);
+            InputStream stream = context.getContentResolver().openInputStream(uri);
+            if (stream == null) throw new IOException("Content provider did not return a stream");
+            return stream;
         }
         String path = uri.getPath();
         if (!ContentResolver.SCHEME_FILE.equalsIgnoreCase(uri.getScheme()) || path == null || !new File(path).isAbsolute()) {
-            return null;
+            throw new IOException("Invalid incoming file path");
         }
         // Resolve links before comparing directory components and open the same canonical target.
         File target = new File(path).getCanonicalFile();
@@ -321,66 +365,60 @@ public class IncomingFilePlugin extends Plugin {
 
     private static boolean stageUri(Context context, Uri uri) {
         String displayName = resolveDisplayName(context.getContentResolver(), uri);
+        try {
+            String refusal = copyIncomingFile(context, uri, displayName);
+            if (refusal == null) return true;
+            recordRejection(displayName, refusal);
+        } catch (IOException | RuntimeException e) {
+            recordFailedStaging(displayName);
+        }
+        return false;
+    }
+
+    /** Return a refusal reason or null on success, and propagate stream errors before reporting the result. */
+    private static String copyIncomingFile(Context context, Uri uri, String displayName) throws IOException {
         File partFile = null;
-        try (InputStream in = openIncomingStream(context, uri)) {
-            if (in == null) {
-                recordRejection(displayName, "unsupported");
-                return false;
-            }
-            byte[] headerBuf = new byte[4096];
-            int headerLen = 0;
-            while (headerLen < headerBuf.length) {
-                int n = in.read(headerBuf, headerLen, headerBuf.length - headerLen);
-                if (n <= 0) break;
-                headerLen += n;
-            }
-            if (headerLen == 0) {
-                recordRejection(displayName, "unsupported");
-                return false;
-            }
-
-            String detectedExt = detectFormatExtension(headerBuf, headerLen);
-            if (detectedExt == null) {
-                recordRejection(displayName, "unsupported");
-                return false;
-            }
-            String safeName = sanitizeFilename(displayName, detectedExt);
-            String id = UUID.randomUUID().toString().toLowerCase(Locale.ROOT);
-
-            File dir;
-            synchronized (STORE_LOCK) {
-                dir = incomingDir(context);
-            }
-            File dest = new File(dir, id + "__" + safeName);
-            partFile = new File(dir, id + "__" + safeName + ".part");
-
-            long total = 0;
-            try (FileOutputStream out = new FileOutputStream(partFile)) {
-                out.write(headerBuf, 0, headerLen);
-                total += headerLen;
-                byte[] chunk = new byte[STREAM_CHUNK_BYTES];
-                int read;
-                while ((read = in.read(chunk)) >= 0) {
-                    total += read;
-                    if (total > MAX_FILE_BYTES) {
-                        recordRejection(displayName, "tooLarge");
-                        return false;
+        try {
+            File dest;
+            try (InputStream in = openIncomingStream(context, uri)) {
+                if (in == null) return "unsupported";
+                byte[] headerBuf = new byte[4096];
+                int headerLen = 0;
+                while (headerLen < headerBuf.length) {
+                    int n = in.read(headerBuf, headerLen, headerBuf.length - headerLen);
+                    if (n < 0) break;
+                    if (n == 0) throw new IOException("Incoming file stream stalled");
+                    headerLen += n;
+                }
+                String detectedExt = detectFormatExtension(headerBuf, headerLen);
+                if (detectedExt == null) return "unsupported";
+                String safeName = sanitizeFilename(displayName, detectedExt);
+                File dir = incomingDir(context);
+                if (!dir.isDirectory() && !dir.mkdirs()) {
+                    throw new IOException("Unable to create incoming staging folder");
+                }
+                String filename = UUID.randomUUID() + "__" + safeName;
+                dest = new File(dir, filename);
+                partFile = new File(dir, filename + ".part");
+                try (FileOutputStream out = new FileOutputStream(partFile)) {
+                    out.write(headerBuf, 0, headerLen);
+                    long total = headerLen;
+                    byte[] chunk = new byte[STREAM_CHUNK_BYTES];
+                    int read;
+                    while ((read = in.read(chunk)) >= 0) {
+                        if (read == 0) throw new IOException("Incoming file stream stalled");
+                        total += read;
+                        if (total > MAX_FILE_BYTES) return "tooLarge";
+                        out.write(chunk, 0, read);
                     }
-                    out.write(chunk, 0, read);
                 }
             }
-
-            synchronized (STORE_LOCK) {
-                if (!partFile.renameTo(dest)) {
-                    recordRejection(displayName, "unsupported");
-                    return false;
-                }
+            // Publish only after both streams close successfully.
+            if (!partFile.renameTo(dest)) {
+                throw new IOException("Unable to finish staging the incoming file");
             }
             partFile = null;
-            return true;
-        } catch (Exception e) {
-            recordRejection(displayName, "unsupported");
-            return false;
+            return null;
         } finally {
             if (partFile != null) {
                 partFile.delete();
@@ -394,6 +432,7 @@ public class IncomingFilePlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             try {
                 JSArray files = new JSArray();
+                JSArray rejected = new JSArray();
                 synchronized (STORE_LOCK) {
                     File dir = incomingDir(appContext);
                     File[] listed = dir.listFiles();
@@ -420,15 +459,18 @@ public class IncomingFilePlugin extends Plugin {
                             item.put("nativePath", file.getAbsolutePath());
                             // Keep inline base64 only for small non-ZIP files; large archives read via Capacitor.convertFileSrc.
                             if (!"zip".equals(ext) && size <= INLINE_BASE64_MAX_BYTES) {
-                                byte[] bytes = readAllBytes(file);
-                                item.put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                                try {
+                                    byte[] bytes = readAllBytes(file);
+                                    item.put("dataBase64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                                } catch (IOException | SecurityException e) {
+                                    Log.w("IncomingFile", "Optional inline data unavailable, using nativePath");
+                                }
                             }
                             files.put(item);
                         }
                     }
-                }
-                JSArray rejected = new JSArray();
-                synchronized (STORE_LOCK) {
+                    for (JSObject item : FAILED_STAGING) files.put(item);
+                    FAILED_STAGING.clear();
                     for (JSObject item : REJECTED) rejected.put(item);
                     REJECTED.clear();
                 }

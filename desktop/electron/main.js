@@ -9,6 +9,7 @@ const readline = require('node:readline')
 const isMac = process.platform === 'darwin'
 const isWin = process.platform === 'win32'
 const SHUTDOWN_TIMEOUT_MS = 60_000
+const STARTUP_SHUTDOWN_TIMEOUT_MS = 310_000
 const SHUTDOWN_SIGKILL_GRACE_MS = 5_000
 const UPDATE_CHECK_TIMEOUT_MS = 10_000
 const VELOCUT_DEFAULT_PORT = 8765
@@ -156,23 +157,11 @@ function registryDir() {
   return path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'Velo', 'instances')
 }
 
-// Parse both launcher and registry addresses before trusting the origin or comparing peer ports.
+// URL discards an explicit :80. Check the raw authority first, then let URL enforce the port range.
 function parseLoopbackHttpUrl(raw) {
-  if (typeof raw !== 'string') return null
+  if (typeof raw !== 'string' || !/^http:\/\/(?:127\.0\.0\.1|localhost):[1-9]\d{0,4}(?=[/?#]|$)/i.test(raw)) return null
   try {
-    const url = new URL(raw)
-    const port = Number(url.port)
-    if (
-      url.protocol !== 'http:' ||
-      url.username !== '' ||
-      url.password !== '' ||
-      !['127.0.0.1', 'localhost'].includes(url.hostname) ||
-      !Number.isInteger(port) ||
-      port < 1 ||
-      port > 65535 ||
-      String(port) !== url.port
-    ) return null
-    return url
+    return new URL(raw)
   } catch {
     return null
   }
@@ -207,9 +196,16 @@ function looksLikePeerUrl(target, port) {
 
 // The peer's app link for a URL its desktop backend serves (per its registry record or known VeloCut port), else null.
 function appLinkFor(target) {
-  if (!parseLoopbackHttpUrl(target.href) || (ready && target.origin === new URL(ready.url).origin)) return null
+  if (
+    target.protocol !== 'http:' ||
+    target.username || target.password ||
+    !['127.0.0.1', 'localhost'].includes(target.hostname) ||
+    (ready && target.origin === new URL(ready.url).origin)
+  ) return null
+  const peer = peerUrl()
+  const port = Number(target.port || 80)
   const peerPath = target.pathname + target.search + target.hash
-  if (peerUrl()?.port === target.port || looksLikePeerUrl(target, target.port)) {
+  if ((peer && Number(peer.port || 80) === port) || looksLikePeerUrl(target, port)) {
     return `${PEER}://open?path=${encodeURIComponent(peerPath)}`
   }
   return null
@@ -770,7 +766,7 @@ app.on('before-quit', (event) => {
       } catch {}
       setTimeout(() => app.exit(1), 1_000)
     }, SHUTDOWN_SIGKILL_GRACE_MS)
-  }, SHUTDOWN_TIMEOUT_MS)
+  }, ready ? SHUTDOWN_TIMEOUT_MS : STARTUP_SHUTDOWN_TIMEOUT_MS)
   backend.once('exit', () => {
     clearTimeout(timer)
     if (killTimer) clearTimeout(killTimer)
