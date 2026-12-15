@@ -47,11 +47,11 @@ Choose **File → Back Up Data Folder…**. On Windows, press Alt to show the me
 
     VeloTrace cannot import a ZIP larger than **500 MiB** (500 × 1024 × 1024 bytes). The target account's username or email must match the exported profile. On another computer, the app creates an account using your OS username. If that name differs from the exported username, the email must match.
 
-- **Save Consistent Snapshot…** asks for a destination outside the data folder. The app refuses the data folder itself and any folder inside it. It runs `pg_dump -F c` against the running PostgreSQL server on `127.0.0.1` and writes `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json` alongside the dump. The snapshot excludes `pgdata/` and `secrets.json`.
+- **Save Consistent Snapshot…** requires a destination outside the data folder. Use it if the ZIP exceeds the import limit or neither the username nor the email matches. VeloTrace runs `pg_dump -F c` against PostgreSQL on `127.0.0.1` to create `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json`. The snapshot excludes `pgdata/` and `secrets.json`. Back up `secrets.json` separately.
 
-For full disaster recovery, choose **Save Consistent Snapshot…** and back up `secrets.json` separately. Use this option too if your ZIP exceeds the import limit or neither the username nor the email matches.
+    **Avoid importing, editing or deleting rides or photos until the snapshot finishes.** Only `velotrace.dump` captures a single point in time. VeloTrace continues to accept writes, so the files copied from `data/` can differ from the records in the dump.
 
-Alternatively, quit VeloTrace and copy the entire data folder. You can do this even if the launcher shows **Open Backups Folder** instead of the snapshot option because it cannot find `pg_dump` or the live database port.
+For full disaster recovery, **quit VeloTrace and copy the entire data folder**. This gives you an exact point-in-time copy of `pgdata/`, `data/` and `secrets.json` together. This also works if the launcher shows **Open Backups Folder** because it cannot find `pg_dump` or the live database port.
 
 ## Community heatmap
 
@@ -66,13 +66,16 @@ To offer a preset in the heatmap layers panel, set `community_heatmap_url` in `<
 }
 ```
 
-Restart the app after editing the file. The environment variable `COMMUNITY_HEATMAP_PATH` takes precedence. Desktop `/env.js` passes the selected XYZ template to the app as `COMMUNITY_HEATMAP_PATH`.
+Restart the app after editing the file. The environment variable `COMMUNITY_HEATMAP_PATH` takes precedence. Only desktop mode (`DESKTOP_MODE=true`) generates `/env.js` dynamically to pass the selected XYZ template to the app.
 
-A preset can be a same-origin root-relative path such as `/rides/{z}/{x}/{y}.png` or an HTTP loopback URL on any port of `127.0.0.1` or `localhost`, which the desktop policies allow by default. A URL on `[::1]` also passes the preset check, but the browser loads tiles from it only if both policies below allow that origin. External hosts are never loaded as presets. To use remote tiles without rebuilding the frontend, serve them through a same-origin reverse proxy or a local HTTP proxy on `127.0.0.1` or `localhost`.
+In Docker, `docker/start.sh` writes the preset to the runtime copy of `frontend/dist/env.js` only for same-origin paths starting with `/`. It logs and ignores other values. On [bare-metal web servers](bare-metal.md#5-build-the-frontend), add `COMMUNITY_HEATMAP_PATH` to `window.env` in `frontend/dist/env.js` yourself. The backend variable alone has no effect there.
 
-In production builds, the browser enforces both the backend's `Content-Security-Policy` response header and the `<meta http-equiv="Content-Security-Policy">` tag in `index.html`. Both `connect-src` directives must allow the tile origin. [`CSP_ADDITIONAL_CONNECT_SRC`](advanced-setup.md#supported-environment-variables) extends only the header. In Docker, `docker/start.sh` updates the tag only for `VELOTRACE_HOST` and `VELOCUT_URL`.
+A desktop preset can be a same-origin root-relative path such as `/rides/{z}/{x}/{y}.png` or an HTTP loopback URL on any port of `127.0.0.1` or `localhost`. A URL on `[::1]` also passes the preset check, but the browser loads tiles from it only if both policies below allow that origin. External hosts cannot be presets. To use remote tiles without source changes, serve them through a same-origin reverse proxy or a local HTTP proxy on `127.0.0.1` or `localhost`.
 
-To connect directly to a host on the built-in tile allowlist, enter its HTTPS template manually. For any other remote origin, first add it to `CSP_ADDITIONAL_CONNECT_SRC` and rebuild the frontend with that origin in the `<meta>` policy.
+To connect directly to a remote host, enter its HTTPS template manually. For hosts outside the built-in tile allowlist, add the origin to both production `connect-src` directives. [`CSP_ADDITIONAL_CONNECT_SRC`](advanced-setup.md#supported-environment-variables) extends only the backend's `Content-Security-Policy` response header. Update the `<meta>` policy in `frontend/dist/index.html` separately.
+
+- **Desktop and bare-metal builds** keep the `<meta>` policy compiled by `frontend/vite.config.ts`. Add the origin there and rebuild the frontend.
+- **Docker with `VELOTRACE_HOST` set** replaces the entire `<meta>` `connect-src` directive at startup. `docker/start.sh` uses `'self'`, the API and WebSocket origins from `VELOTRACE_HOST`, its fixed `EXTERNAL_CONNECT` list and the optional `VELOCUT_URL` origin. Add the origin to `EXTERNAL_CONNECT` too, or startup will discard the build-time change.
 
 ## Updates
 

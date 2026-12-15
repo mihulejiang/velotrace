@@ -64,7 +64,9 @@ To import gear separately, choose **More → Import bikes** or **More → Import
 
 ### Activities and photos
 
-On a self-hosted server you can also extract the ZIP into `data/activity_files/strava_import/<your user id>/` and choose **More → Import activities (server folder)**. For a small test, keep only a few files in `activities/` and leave the CSV files and `media/` intact.
+On a self-hosted server you can also extract the ZIP into `data/activity_files/strava_import/<your user id>/` and choose **More → Import activities (server folder)**.
+
+For a small test, work on a **copy of the export**. Keep only a few files in `activities/` and leave `activities.csv` and `media/` intact. Trim or omit `bikes.csv` and `shoes.csv` unless you want all new gear created up front. The server commits the gear separately before processing `activities/`, so it stays in your account even if an activity fails to import.
 
 - VeloTrace matches files to `activities.csv` by filename (`Filename`, `文件名` or `檔案名稱`). It applies the name, description and matched gear, and keeps the Strava ID in the server's import record.
 - For a FIT file containing multiple activities, the start time identifies the matching activity. The importer reads localized dates in English and Chinese, including 24-hour times and `AM`/`PM` or `上午`/`下午`, as well as ISO 8601 timestamps.

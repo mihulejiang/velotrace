@@ -36,7 +36,7 @@ An administrator controls public links in **Settings → Server settings → Acc
 
 Anonymous access requires an active, approved owner, a shareable Public activity that is not hidden, and public links enabled on the server. Viewers can see laps, sets, streams and workout steps only when those details are visible.
 
-Opening `/activity/<id>` directly returns the web app shell with `200 OK`. For anonymous viewers, the page then requests `GET /api/v1/public/activities/{id}`. If the activity cannot be shared, the API returns `404` and the page shows a not-found message.
+Opening `/activity/<id>` directly returns the web app shell with `200 OK`. For anonymous viewers, the page then requests `GET /api/v1/public/activities/{id}/detail` for the activity, visible laps, sets and workout steps, and the owner's profile if enabled. If the activity cannot be shared, the API returns `404` and the page shows a not-found message.
 
 !!! warning
     Anyone who has a public link can open it and pass it on. Treat a public activity as published.

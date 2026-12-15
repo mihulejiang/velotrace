@@ -176,13 +176,15 @@ Every enumerated value is a string. The API refuses the number the database stor
 
 | Field | Values |
 | ----- | ------ |
-| `visibility` of an activity, the `visibility` of the bulk edit and `default_activity_visibility` of the profile | `private` (default), `public`, `followers` (legacy value, see [Sharing and privacy](../features/sharing-and-privacy.md#followers)) |
+| Activity and bulk edit `visibility`, profile `default_activity_visibility` | `private`, `public`, `followers` (legacy value, see [Sharing and privacy](../features/sharing-and-privacy.md#followers)) |
 | `media_type` of an activity photo | `photo` |
 | `bristol_type` of a bowel movement | `type_1` to `type_7` |
 | `stage_type` of a sleep stage | `deep`, `light`, `rem`, `awake` |
 | `period` of `GET /users/{user_id}/activities/stats` | `week`, `month` |
 | `period` of `GET /activities/summaries` | `week`, `month`, `year`, `lifetime` |
 | `stream_type` of an activity stream | `heart_rate`, `power`, `cadence`, `elevation`, `speed`, `pace`, `map`, `temperature` |
+
+New accounts start with `default_activity_visibility` set to `private`. Regular activities inherit the user's current setting when created or imported. Omitting `visibility` in a single-activity edit or bulk edit leaves each activity's visibility unchanged.
 
 `is_strava_linked` and `is_garminconnect_linked` of the signed-in user are booleans.
 
