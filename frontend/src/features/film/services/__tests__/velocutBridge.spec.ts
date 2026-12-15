@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { readBlobBytes } from '@/lib/blob'
+import { createNativeFileBlob } from '@/lib/download'
+import type { NativeLocalStoragePlugin } from '@/local/db/driver'
+
 import {
   bridgeErrorMessage,
   checkBridge,
@@ -150,6 +154,25 @@ describe('VeloCut bridge', () => {
 
     const recapEpisodes = await listEpisodes(BASE, null)
     expect(recapEpisodes.map((ep) => ep.name)).toEqual(['other', 'lake'])
+  })
+
+  it('posts the sandbox file contents and never uploads a missing native film', async () => {
+    const readFile = vi
+      .fn<NativeLocalStoragePlugin['readFile']>()
+      .mockResolvedValueOnce({ exists: true, dataBase64: 'AAH/' })
+      .mockResolvedValueOnce({ exists: false, dataBase64: null })
+    vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: { readFile } } })
+    const fetch = mockFetch(() => json({ ok: true }))
+    const film = createNativeFileBlob('exports/film.mp4', 'video/mp4')
+    await sendFilm(BASE, 'lake', 'film.mp4', film)
+    const body = fetch.mock.calls[0]![1]!.body as Blob
+    expect(body).toMatchObject({ type: 'video/mp4', size: 3 })
+    expect(await readBlobBytes(body)).toEqual(new Uint8Array([0, 1, 255]))
+    expect(readFile).toHaveBeenCalledExactlyOnceWith({ path: 'exports/film.mp4' })
+    await expect(sendFilm(BASE, 'lake', 'film.mp4', film)).rejects.toThrow(
+      'Native export file not found: exports/film.mp4',
+    )
+    expect(fetch).toHaveBeenCalledOnce()
   })
 
   it('posts the film to the episode', async () => {

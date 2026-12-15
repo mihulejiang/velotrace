@@ -106,5 +106,6 @@ export async function fetchRideWindows(range: ImportRange): Promise<RideWindow[]
     endTime: w.end_time,
     startLocal: w.start_local,
     endLocal: w.end_local,
+    ...('timezone' in w && typeof w.timezone === 'string' ? { timezone: w.timezone } : {}),
   }))
 }

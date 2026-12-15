@@ -7,7 +7,7 @@
  * so M3 bidirectional LAN sync needs no destructive schema migration.
  */
 
-export const LOCAL_SCHEMA_VERSION = 2
+export const LOCAL_SCHEMA_VERSION = 3
 
 export interface SqlMigration {
   version: number
@@ -383,5 +383,9 @@ export const LOCAL_MIGRATIONS: readonly SqlMigration[] = [
       )`,
       `CREATE INDEX IF NOT EXISTS idx_health_poop_datetime ON health_poop (date_time DESC)`,
     ],
+  },
+  {
+    version: 3,
+    statements: ['ALTER TABLE health_sleep ADD COLUMN sleep_extra_json TEXT'],
   },
 ]

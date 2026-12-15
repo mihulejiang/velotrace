@@ -35,7 +35,8 @@ vi.mock('@/features/security/composables/useLinkedAccounts', () => ({
     isError: computed(() => false),
   }),
 }))
-vi.mock('@/features/profile/composables/useDataTransfer', () => ({
+vi.mock('@/features/profile/composables/useDataTransfer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/profile/composables/useDataTransfer')>()),
   useExportProfileMutation: () => ({ mutate: exportMutate, isPending: ref(false) }),
   useDownloadProfileExportMutation: () => ({ mutate: downloadMutate, isPending: ref(false) }),
   useImportProfileMutation: () => ({ mutate: vi.fn<() => void>(), isPending: ref(false) }),

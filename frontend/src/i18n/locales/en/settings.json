@@ -1281,6 +1281,12 @@
         "timed_out": "it took too long. You can try again.",
         "processing_failed": "something went wrong. You can try again."
       },
+      "confirmIncoming": {
+        "title": "Restore this backup?",
+        "description": "Restoring “{name}” will update your profile and privacy settings, default gear, health targets and health records for matching dates.",
+        "confirm": "Restore backup",
+        "cancel": "Cancel"
+      },
       "importQueued": "Import started. You can leave this page.",
       "importError": "Couldn't start the import. Please check the file and try again.",
       "importInProgress": "An import is already in progress.",

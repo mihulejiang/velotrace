@@ -12,7 +12,7 @@ import { LOCAL_HEALTH_TARGETS_ID, LOCAL_USER_ID } from '../db/database'
 import type { SqlRow } from '../db/driver'
 import { parseFieldClocks, serializeFieldClocks, stampFieldClocks } from '../db/hlc'
 import type { ActivityRow } from './activities'
-import { healthIntervalCutoff } from './dateWindows'
+import { healthChart, healthWindow } from './dateWindows'
 import { fastingDuration, fastingOverlaps, type FastingInterval } from './fasting'
 import {
   addDaysIsoDate,
@@ -30,6 +30,7 @@ import {
   versionedJsonResponse,
 } from './httpHelpers'
 import { getLocalProfileRow } from './profile'
+import { sleepExtras, sleepFields } from './sleep'
 
 const GEAR_COMPONENT_TYPES = {
   bike: [
@@ -151,6 +152,14 @@ interface GoalRow extends SqlRow {
   field_clocks_json: string
 }
 
+const HEALTH_CHARTS = new Map<string, [string, string]>([
+  ['/health/weight/chart', ['health_weight', 'weight_kg']],
+  ['/health/steps/chart', ['health_steps', 'steps']],
+  ['/health/water/chart', ['health_water', 'amount_ml']],
+  ['/health/sleep/chart', ['health_sleep', 'total_sleep_seconds']],
+  ['/health/sleep/chart/resting-heart-rate', ['health_sleep', 'resting_heart_rate']],
+])
+
 interface HealthTargetsRow extends SqlRow {
   id: string
   user_id: string
@@ -192,12 +201,49 @@ interface HealthSleepRow extends SqlRow {
   resting_heart_rate: number | null
   avg_spo2: number | null
   avg_respiration: number | null
-  hrv_status: string | null
+  hrv_status: Schemas['HRVStatus'] | null
   avg_skin_temp_deviation: number | null
   sleep_score: number | null
   sleep_stages_json: string | null
-  source: string | null
+  sleep_extra_json: string | null
+  source: Schemas['HealthSleepRead']['source'] | null
+  updated_at: string
   field_clocks_json: string
+}
+
+function mapSleepFields(row: HealthSleepRow) {
+  return {
+    ...sleepExtras(row.sleep_extra_json),
+    id: row.id,
+    user_id: row.user_id,
+    version: row.version,
+    date: row.date,
+    total_sleep_seconds: row.total_sleep_seconds,
+    deep_sleep_seconds: row.deep_sleep_seconds,
+    light_sleep_seconds: row.light_sleep_seconds,
+    rem_sleep_seconds: row.rem_sleep_seconds,
+    awake_sleep_seconds: row.awake_seconds,
+    resting_heart_rate: row.resting_heart_rate,
+    avg_spo2_percent: row.avg_spo2,
+    avg_respiration: row.avg_respiration,
+    hrv_status: row.hrv_status,
+    avg_skin_temp_deviation: row.avg_skin_temp_deviation,
+    sleep_score_overall: row.sleep_score,
+    source: row.source ?? 'manual',
+    updated_at: row.updated_at,
+  }
+}
+
+function sleepStages(row: HealthSleepRow): Schemas['HealthSleepStage'][] {
+  return row.sleep_stages_json ? JSON.parse(row.sleep_stages_json) : []
+}
+
+function mapSleepListDto(row: HealthSleepRow): Schemas['HealthSleepListItem'] {
+  return { ...mapSleepFields(row), has_sleep_stages: sleepStages(row).length > 0 }
+}
+
+function mapSleepReadDto(row: HealthSleepRow): Schemas['HealthSleepRead'] {
+  return { ...mapSleepFields(row), sleep_stages: sleepStages(row) }
 }
 
 interface HealthStepsRow extends SqlRow {
@@ -1221,26 +1267,27 @@ export async function handleResourceRoutes(
     })
   }
 
-  // Health Weight CRUD & chart
-  if (method === 'GET' && path === '/health/weight/chart') {
-    const profile = await getLocalProfileRow(ctx)
-    const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(profile.timezone))
-    const rows = (
-      await ctx.db.query<HealthWeightRow>('SELECT * FROM health_weight ORDER BY date ASC')
-    ).filter((r) => !cutoff || r.date >= cutoff)
-    return jsonResponse({
-      bucket: 'day',
-      points: rows.map((r) => ({ date: r.date, value: r.weight_kg })),
-    })
+  const chart = method === 'GET' && HEALTH_CHARTS.get(path)
+  if (chart) {
+    const { timezone } = await getLocalProfileRow(ctx)
+    const window = healthWindow(search, todayLocalDate(timezone), 'chart')
+    if (window instanceof Response) return window
+    const [table, column] = chart
+    const rows = await ctx.db.query<SqlRow & { date: string }>(
+      `SELECT date, ${column} FROM ${table}`,
+    )
+    const points = rows.map((row) => ({ date: row.date, value: row[column] as number | null }))
+    return jsonResponse(healthChart(points, window, 'mean'))
   }
 
   if (path === '/health/weight') {
     const profile = await getLocalProfileRow(ctx)
     if (method === 'GET') {
-      const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(profile.timezone))
+      const window = healthWindow(search, todayLocalDate(profile.timezone), 'list')
+      if (window instanceof Response) return window
       const rows = (
         await ctx.db.query<HealthWeightRow>('SELECT * FROM health_weight ORDER BY date DESC')
-      ).filter((r) => !cutoff || r.date >= cutoff)
+      ).filter((r) => window.includes(r.date))
       const page = buildPage(
         rows,
         parseIntParam(search, 'page_number', 1),
@@ -1363,48 +1410,25 @@ export async function handleResourceRoutes(
     }
   }
 
-  // Health Sleep CRUD & chart
-  if (method === 'GET' && path === '/health/sleep/chart') {
-    const profile = await getLocalProfileRow(ctx)
-    const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(profile.timezone))
-    const rows = (
-      await ctx.db.query<HealthSleepRow>('SELECT * FROM health_sleep ORDER BY date ASC')
-    ).filter((r) => (!cutoff || r.date >= cutoff) && r.total_sleep_seconds !== null)
-    return jsonResponse({
-      bucket: 'day',
-      points: rows.map((r) => ({ date: r.date, value: r.total_sleep_seconds! })),
-    })
-  }
-  if (method === 'GET' && path === '/health/sleep/chart/resting-heart-rate') {
-    const profile = await getLocalProfileRow(ctx)
-    const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(profile.timezone))
-    const rows = (
-      await ctx.db.query<HealthSleepRow>('SELECT * FROM health_sleep ORDER BY date ASC')
-    ).filter((r) => (!cutoff || r.date >= cutoff) && r.resting_heart_rate !== null)
-    return jsonResponse({
-      bucket: 'day',
-      points: rows.map((r) => ({ date: r.date, value: r.resting_heart_rate! })),
-    })
-  }
-
   if (path === '/health/sleep') {
     const profile = await getLocalProfileRow(ctx)
     if (method === 'GET') {
-      const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(profile.timezone))
-      const hasRhr = search.get('has_resting_heart_rate') === 'true'
+      const window = healthWindow(search, todayLocalDate(profile.timezone), 'list')
+      if (window instanceof Response) return window
+      const hasRhr = search.get('has_resting_heart_rate')
       const rows = (
         await ctx.db.query<HealthSleepRow>('SELECT * FROM health_sleep ORDER BY date DESC')
-      ).filter((r) => (!cutoff || r.date >= cutoff) && (!hasRhr || r.resting_heart_rate !== null))
-      const items = rows.map((r) => ({
-        ...r,
-        has_sleep_stages: Boolean(r.sleep_stages_json),
-      }))
+      ).filter(
+        (r) =>
+          window.includes(r.date) &&
+          (hasRhr === null || String(r.resting_heart_rate !== null) === hasRhr),
+      )
       const page = buildPage(
-        items,
+        rows,
         parseIntParam(search, 'page_number', 1),
         parseIntParam(search, 'num_records', 25),
       )
-      return jsonResponse({ total: page.total, items: page.items })
+      return jsonResponse({ total: page.total, items: page.items.map(mapSleepListDto) })
     }
     if (method === 'POST') {
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
@@ -1415,36 +1439,25 @@ export async function handleResourceRoutes(
       )
       if (existing)
         return problemResponse(409, 'conflict', 'A sleep entry already exists for this day')
+      delete body.garminconnect_sleep_id
+      const fields = sleepFields(body)
+      if (!fields) return problemResponse(422, 'validation-failed', 'Invalid sleep metrics')
       const id = ctx.db.newId()
       const seq = await ctx.db.nextSyncSeq()
       const stamp = await ctx.db.tickHlc()
-      const nowIso = new Date().toISOString()
+      const columns = Object.keys(fields)
       await ctx.db.execute(
         `INSERT INTO health_sleep (
-          id, user_id, version, date, total_sleep_seconds, deep_sleep_seconds,
-          light_sleep_seconds, rem_sleep_seconds, awake_seconds, resting_heart_rate,
-          avg_spo2, avg_respiration, hrv_status, avg_skin_temp_deviation, sleep_score,
-          sleep_stages_json, source, updated_at, sync_seq, field_clocks_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, user_id, version, date, ${columns.join(', ')}, source, updated_at, sync_seq, field_clocks_json
+        ) VALUES (?, ?, ?, ?, ${columns.map(() => '?').join(', ')}, ?, ?, ?, ?)`,
         [
           id,
           LOCAL_USER_ID,
           1,
           date,
-          body.total_sleep_seconds != null ? Number(body.total_sleep_seconds) : null,
-          body.deep_sleep_seconds != null ? Number(body.deep_sleep_seconds) : null,
-          body.light_sleep_seconds != null ? Number(body.light_sleep_seconds) : null,
-          body.rem_sleep_seconds != null ? Number(body.rem_sleep_seconds) : null,
-          body.awake_seconds != null ? Number(body.awake_seconds) : null,
-          body.resting_heart_rate != null ? Number(body.resting_heart_rate) : null,
-          body.avg_spo2 != null ? Number(body.avg_spo2) : null,
-          body.avg_respiration != null ? Number(body.avg_respiration) : null,
-          (body.hrv_status as string | null) ?? null,
-          body.avg_skin_temp_deviation != null ? Number(body.avg_skin_temp_deviation) : null,
-          body.sleep_score != null ? Number(body.sleep_score) : null,
-          body.sleep_stages ? JSON.stringify(body.sleep_stages) : null,
+          ...Object.values(fields),
           'manual',
-          nowIso,
+          new Date().toISOString(),
           seq,
           serializeFieldClocks(stampFieldClocks({}, Object.keys(body), stamp)),
         ],
@@ -1453,14 +1466,7 @@ export async function handleResourceRoutes(
         'SELECT * FROM health_sleep WHERE id = ?',
         [id],
       ))!
-      return versionedJsonResponse(
-        {
-          ...created,
-          sleep_stages: created.sleep_stages_json ? JSON.parse(created.sleep_stages_json) : [],
-        },
-        created.version,
-        201,
-      )
+      return versionedJsonResponse(mapSleepReadDto(created), created.version, 201)
     }
   }
 
@@ -1472,18 +1478,15 @@ export async function handleResourceRoutes(
     ])
     if (!row) return problemResponse(404, 'not-found', 'Sleep entry not found')
     if (method === 'GET') {
-      return versionedJsonResponse(
-        {
-          ...row,
-          sleep_stages: row.sleep_stages_json ? JSON.parse(row.sleep_stages_json) : [],
-        },
-        row.version,
-      )
+      return versionedJsonResponse(mapSleepReadDto(row), row.version)
     }
     if (method === 'PATCH') {
       const stale = checkIfMatch(request.headers, row.version)
       if (stale) return stale
       const body = (await readJsonBody<Record<string, unknown>>(request)) ?? {}
+      delete body.garminconnect_sleep_id
+      const fields = sleepFields(body, row)
+      if (!fields) return problemResponse(422, 'validation-failed', 'Invalid sleep metrics')
       const seq = await ctx.db.nextSyncSeq()
       const stamp = await ctx.db.tickHlc()
       const clocks = stampFieldClocks(
@@ -1493,41 +1496,15 @@ export async function handleResourceRoutes(
       )
       const res = await ctx.db.execute(
         `UPDATE health_sleep SET
-          version = ?, date = ?, total_sleep_seconds = ?, deep_sleep_seconds = ?,
-          light_sleep_seconds = ?, rem_sleep_seconds = ?, awake_seconds = ?,
-          resting_heart_rate = ?, avg_spo2 = ?, avg_respiration = ?, hrv_status = ?,
-          avg_skin_temp_deviation = ?, sleep_score = ?, updated_at = ?, sync_seq = ?, field_clocks_json = ?
+          version = ?, date = ?, ${Object.keys(fields)
+            .map((column) => column + ' = ?')
+            .join(', ')},
+          updated_at = ?, sync_seq = ?, field_clocks_json = ?
          WHERE id = ? AND version = ?`,
         [
           row.version + 1,
           typeof body.date === 'string' ? body.date : row.date,
-          'total_sleep_seconds' in body
-            ? ((body.total_sleep_seconds as number | null) ?? null)
-            : row.total_sleep_seconds,
-          'deep_sleep_seconds' in body
-            ? ((body.deep_sleep_seconds as number | null) ?? null)
-            : row.deep_sleep_seconds,
-          'light_sleep_seconds' in body
-            ? ((body.light_sleep_seconds as number | null) ?? null)
-            : row.light_sleep_seconds,
-          'rem_sleep_seconds' in body
-            ? ((body.rem_sleep_seconds as number | null) ?? null)
-            : row.rem_sleep_seconds,
-          'awake_seconds' in body
-            ? ((body.awake_seconds as number | null) ?? null)
-            : row.awake_seconds,
-          'resting_heart_rate' in body
-            ? ((body.resting_heart_rate as number | null) ?? null)
-            : row.resting_heart_rate,
-          'avg_spo2' in body ? ((body.avg_spo2 as number | null) ?? null) : row.avg_spo2,
-          'avg_respiration' in body
-            ? ((body.avg_respiration as number | null) ?? null)
-            : row.avg_respiration,
-          'hrv_status' in body ? ((body.hrv_status as string | null) ?? null) : row.hrv_status,
-          'avg_skin_temp_deviation' in body
-            ? ((body.avg_skin_temp_deviation as number | null) ?? null)
-            : row.avg_skin_temp_deviation,
-          'sleep_score' in body ? ((body.sleep_score as number | null) ?? null) : row.sleep_score,
+          ...Object.values(fields),
           new Date().toISOString(),
           seq,
           serializeFieldClocks(clocks),
@@ -1540,13 +1517,7 @@ export async function handleResourceRoutes(
         'SELECT * FROM health_sleep WHERE id = ?',
         [id],
       ))!
-      return versionedJsonResponse(
-        {
-          ...updated,
-          sleep_stages: updated.sleep_stages_json ? JSON.parse(updated.sleep_stages_json) : [],
-        },
-        updated.version,
-      )
+      return versionedJsonResponse(mapSleepReadDto(updated), updated.version)
     }
     if (method === 'DELETE') {
       const stale = checkIfMatch(request.headers, row.version)
@@ -1561,25 +1532,14 @@ export async function handleResourceRoutes(
     }
   }
 
-  // Health Steps CRUD & chart
-  if (method === 'GET' && path === '/health/steps/chart') {
-    const profile = await getLocalProfileRow(ctx)
-    const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(profile.timezone))
-    const rows = (
-      await ctx.db.query<HealthStepsRow>('SELECT * FROM health_steps ORDER BY date ASC')
-    ).filter((r) => !cutoff || r.date >= cutoff)
-    return jsonResponse({
-      bucket: 'day',
-      points: rows.map((r) => ({ date: r.date, value: r.steps })),
-    })
-  }
   if (path === '/health/steps') {
     const profile = await getLocalProfileRow(ctx)
     if (method === 'GET') {
-      const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(profile.timezone))
+      const window = healthWindow(search, todayLocalDate(profile.timezone), 'list')
+      if (window instanceof Response) return window
       const rows = (
         await ctx.db.query<HealthStepsRow>('SELECT * FROM health_steps ORDER BY date DESC')
-      ).filter((r) => !cutoff || r.date >= cutoff)
+      ).filter((r) => window.includes(r.date))
       const page = buildPage(
         rows,
         parseIntParam(search, 'page_number', 1),
@@ -1690,25 +1650,14 @@ export async function handleResourceRoutes(
     }
   }
 
-  // Health Water CRUD & chart
-  if (method === 'GET' && path === '/health/water/chart') {
-    const profile = await getLocalProfileRow(ctx)
-    const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(profile.timezone))
-    const rows = (
-      await ctx.db.query<HealthWaterRow>('SELECT * FROM health_water ORDER BY date ASC')
-    ).filter((r) => !cutoff || r.date >= cutoff)
-    return jsonResponse({
-      bucket: 'day',
-      points: rows.map((r) => ({ date: r.date, value: r.amount_ml })),
-    })
-  }
   if (path === '/health/water') {
     const profile = await getLocalProfileRow(ctx)
     if (method === 'GET') {
-      const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(profile.timezone))
+      const window = healthWindow(search, todayLocalDate(profile.timezone), 'list')
+      if (window instanceof Response) return window
       const rows = (
         await ctx.db.query<HealthWaterRow>('SELECT * FROM health_water ORDER BY date DESC')
-      ).filter((r) => !cutoff || r.date >= cutoff)
+      ).filter((r) => window.includes(r.date))
       const page = buildPage(
         rows,
         parseIntParam(search, 'page_number', 1),
@@ -1815,20 +1764,19 @@ export async function handleResourceRoutes(
     (path === '/health/poop' || path === '/health/poop/chart' || path === '/health/fasting')
   ) {
     const { timezone } = await getLocalProfileRow(ctx)
-    const cutoff = healthIntervalCutoff(search.get('interval'), todayLocalDate(timezone))
+    const window = healthWindow(
+      search,
+      todayLocalDate(timezone),
+      path === '/health/poop/chart' ? 'chart' : 'list',
+    )
+    if (window instanceof Response) return window
     if (path === '/health/poop/chart') {
-      const rows = await ctx.db.query<{ date_time: string }>(
-        'SELECT date_time FROM health_poop ORDER BY date_time ASC',
-      )
-      const counts = new Map<string, number>()
-      for (const row of rows) {
-        const date = toLocalDateString(row.date_time, timezone)
-        if (!cutoff || date >= cutoff) counts.set(date, (counts.get(date) ?? 0) + 1)
-      }
-      return jsonResponse({
-        bucket: 'day',
-        points: Array.from(counts, ([date, value]) => ({ date, value })),
-      })
+      const rows = await ctx.db.query<{ date_time: string }>('SELECT date_time FROM health_poop')
+      const points = rows.map((row) => ({
+        date: toLocalDateString(row.date_time, timezone),
+        value: 1,
+      }))
+      return jsonResponse(healthChart(points, window, 'daily-rate'))
     }
     const rows =
       path === '/health/poop'
@@ -1836,11 +1784,10 @@ export async function handleResourceRoutes(
         : await ctx.db.query<HealthFastingRow>(
             'SELECT * FROM health_fasting ORDER BY fast_start_time DESC',
           )
-    const filtered = rows.filter(
-      (row) =>
-        !cutoff ||
-        toLocalDateString('date_time' in row ? row.date_time : row.fast_start_time, timezone) >=
-          cutoff,
+    const filtered = rows.filter((row) =>
+      window.includes(
+        toLocalDateString('date_time' in row ? row.date_time : row.fast_start_time, timezone),
+      ),
     )
     const { total, items } = buildPage(
       filtered,

@@ -272,6 +272,32 @@ export function toLocalDateTimeString(isoUtc: string, timezone: string): string 
   }
 }
 
+/** Returns a zone's UTC offset from its second-precision local clock at an instant. */
+export function wallClockOffsetMs(local: string, instantMs: number): number {
+  return Date.parse(local + 'Z') - Math.floor(instantMs / 1000) * 1000
+}
+
+/** Resolves an offset-less camera time to a verified instant during a ride, including DST folds. */
+export function resolveRideWallTime(
+  wallMs: number,
+  start: number,
+  end: number,
+  timezone: string,
+): string | null {
+  const margin = 30 * 3_600_000
+  if (wallMs < start - margin || wallMs > end + margin) return null
+  const wall = formatUtcSecond(wallMs)
+  // Wall times can run backwards during DST fall-back. Compare only verified UTC instants.
+  for (const utc of [start, end, (start + end) / 2]) {
+    const local = toLocalDateTimeString(new Date(utc).toISOString(), timezone)
+    const candidate = wallMs - wallClockOffsetMs(local, utc)
+    if (candidate < start || candidate > end) continue
+    const iso = new Date(candidate).toISOString()
+    if (toLocalDateTimeString(iso, timezone) === wall) return iso
+  }
+  return null
+}
+
 /**
  * Great-circle Haversine distance in metres between `(lon1, lat1)` and `(lon2, lat2)`.
  * Mirrors `heatmap_service._haversine_m`.

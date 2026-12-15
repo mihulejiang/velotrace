@@ -1,6 +1,15 @@
 import type { Schemas } from '@/types'
-import { sportOfActivityType, toLocalDateTimeString } from '@/local/compute/metrics'
-import { healthIntervalCutoff, trainingLoadWindow } from '@/local/handlers/dateWindows'
+import {
+  sportOfActivityType,
+  toLocalDateString,
+  toLocalDateTimeString,
+} from '@/local/compute/metrics'
+import {
+  healthChart,
+  healthIntervalCutoff,
+  healthWindow,
+  trainingLoadWindow,
+} from '@/local/handlers/dateWindows'
 import { buildPage, parseIntParam } from '@/local/handlers/httpHelpers'
 
 import {
@@ -202,43 +211,90 @@ export function createDemoQueries(
   const activities = () => distinctItems<Activity>(activityPages)
   const englishName = (name: string) => names[name] ?? name
 
-  async function health(path: string, search: URLSearchParams) {
-    const explicit = search.has('start_date') || search.has('end_date')
-    const cutoff = explicit
-      ? search.get('start_date')
-      : healthIntervalCutoff(search.get('interval'), today)
-    const end = search.get('end_date') ?? today
-    const within = (date: string) => (!cutoff || date >= cutoff) && date <= end
+  // The short, daily chart recordings share a local day even when one metric has no entry that day.
+  const dailyCharts = sources.filter(
+    ({ path, search }) =>
+      path.startsWith('/api/v1/health/') &&
+      path.endsWith('/chart') &&
+      search.get('interval') === 'last_7_days',
+  )
+  async function healthDay(dates: string[]) {
+    const series = await Promise.all(
+      dailyCharts.map((source) => load<Schemas['HealthChartSeries']>(source)),
+    )
+    let latest = dates.reduce((day, date) => (date > day ? date : day), today)
+    for (const { points } of series) {
+      const last = points.at(-1)?.date
+      if (last && last > latest) latest = last
+    }
+    return latest
+  }
+
+  function healthSources(path: string) {
     const start = (entry: Recording) =>
       healthIntervalCutoff(entry.search.get('interval'), today) ?? ''
     const available = pagesFor(path)
       .filter((entry) => !entry.search.has('has_resting_heart_rate'))
       .sort((a, b) => start(a).localeCompare(start(b)))
     const widest = available[0]
-    if (path.includes('/chart')) {
-      const series = widest && (await load<Schemas['HealthChartSeries']>(widest))
-      return {
-        bucket: series?.bucket ?? 'day',
-        points: series?.points.filter((p) => within(p.date)) ?? [],
+    return widest ? available.filter((entry) => start(entry) === start(widest)) : []
+  }
+
+  async function health(path: string, search: URLSearchParams) {
+    const chart = path.includes('/chart')
+    const poopChart = path === '/api/v1/health/poop/chart'
+    if (chart) {
+      const source = healthSources(path)[0]
+      const series = source && (await load<Schemas['HealthChartSeries']>(source))
+      const points = series?.points ?? []
+      if (!poopChart || points.length) {
+        const window = healthWindow(
+          search,
+          await healthDay(points.map((point) => point.date)),
+          'chart',
+        )
+        if (window instanceof Response) return window
+        if (series && series.bucket !== 'day') {
+          return {
+            bucket: series.bucket,
+            points: points.filter((point) => window.includes(point.date)),
+          }
+        }
+        return healthChart(points, window, poopChart ? 'daily-rate' : 'mean')
       }
     }
+
     type HealthItem = {
       date?: string
       date_time?: string
       fast_start_time?: string
       resting_heart_rate?: number | null
     }
-    const pages = widest ? available.filter((entry) => start(entry) === start(widest)) : []
     type HealthRecording = { items: HealthItem[] } | Schemas['HealthTargetsRead']
+    const pages = healthSources(poopChart ? '/api/v1/health/poop' : path)
     const data = await Promise.all(pages.map((entry) => load<HealthRecording>(entry)))
-    const rows = data
-      .flatMap((recording) => ('items' in recording ? recording.items : []))
-      .filter((item) => {
-        if (!matchesParam(search, 'has_resting_heart_rate', item.resting_heart_rate != null))
-          return false
-        const date = item.date ?? item.date_time ?? item.fast_start_time
-        return date && within(date.slice(0, 10))
-      })
+    const items = data.flatMap((recording) => ('items' in recording ? recording.items : []))
+    const profile = items.some((item) => item.date_time || item.fast_start_time)
+      ? await base<Schemas['UserRead']>('/api/v1/profile')
+      : undefined
+    const dates = items.map((item) => {
+      const instant = item.date_time ?? item.fast_start_time
+      return item.date ?? (instant ? toLocalDateString(instant, profile?.timezone ?? 'UTC') : '')
+    })
+    const window = healthWindow(search, await healthDay(dates), chart ? 'chart' : 'list')
+    if (window instanceof Response) return window
+    if (poopChart) {
+      return healthChart(
+        dates.map((date) => ({ date, value: 1 })),
+        window,
+        'daily-rate',
+      )
+    }
+    const rows = items.filter(
+      (item, i) =>
+        window.includes(dates[i]!) &&
+        matchesParam(search, 'has_resting_heart_rate', item.resting_heart_rate != null),
+    )
     return paginate(rows, search)
   }
 

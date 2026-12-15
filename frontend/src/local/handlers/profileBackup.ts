@@ -1,11 +1,16 @@
 import { LOCAL_HEALTH_TARGETS_ID, LOCAL_USER_ID, type LocalDatabase } from '../db/database'
 import type { SqlRow, SqlStatement, SqlValue } from '../db/driver'
-import { parseFieldClocks, serializeFieldClocks, stampFieldClocks } from '../db/hlc'
+import {
+  type HlcTimestamp,
+  parseFieldClocks,
+  serializeFieldClocks,
+  stampFieldClocks,
+} from '../db/hlc'
 import { LOCAL_SCHEMA_VERSION } from '../db/schema'
 import { openZipArchive, openZipBlob, type ZipArchive } from '../parsers/zipReader'
 import { writeStoredZipStream } from '../parsers/zipWriter'
 import { fastingOverlaps, type FastingInterval } from './fasting'
-import { bulkImportArchiveBytes } from './bulkImport'
+import { BulkImportError, bulkImportArchiveBytes } from './bulkImport'
 import { type LocalEngineContext, withLocalWrite } from './httpHelpers'
 
 import {
@@ -14,6 +19,7 @@ import {
   isObject,
   parseJson,
   type Records,
+  requiredColumn,
   sqlValue,
   stringField,
   tables,
@@ -22,6 +28,7 @@ import {
   jsonObject,
 } from './profileRecords'
 import { readServerRecords, serverSection } from './serverProfile'
+import { validSleepStages } from './sleep'
 
 const MANIFEST = 'velotrace-local-backup.json'
 
@@ -29,7 +36,7 @@ function readSnapshot(bytes: Uint8Array): Records {
   const payload = parseJson(new TextDecoder().decode(bytes))
   if (
     !isObject(payload) ||
-    payload.schemaVersion !== LOCAL_SCHEMA_VERSION ||
+    (payload.schemaVersion !== 2 && payload.schemaVersion !== LOCAL_SCHEMA_VERSION) ||
     !isObject(payload.tables)
   ) {
     invalidBackup('Invalid local backup format or version')
@@ -40,14 +47,23 @@ function readSnapshot(bytes: Uint8Array): Records {
     const fields = columns[table]
     if (!Array.isArray(rows)) invalidBackup('Missing table in local backup')
     records[table] = rows.map((row: unknown) => {
-      if (!isObject(row) || Object.keys(row).length !== fields.length)
-        invalidBackup('Invalid backup record')
+      if (!isObject(row)) invalidBackup('Invalid backup record')
+      if (payload.schemaVersion === 2 && table === 'health_sleep') row.sleep_extra_json = null
+      if (Object.keys(row).length !== fields.length) invalidBackup('Invalid backup record')
       const result: SqlRow = {}
       for (const field of fields) {
         const value = sqlValue(row[field])
+        if (value === null && requiredColumn(table, field))
+          throw new BulkImportError(400, 'invalid-input', `Missing ${table}.${field} in backup`)
         if (field === 'id') stringField(value)
         if (field === 'user_id' && value !== LOCAL_USER_ID) invalidBackup('Unexpected record owner')
-        if (field.endsWith('_json') && value !== null) parseJson(stringField(value))
+        if (field.endsWith('_json') && value !== null) {
+          const data = parseJson(stringField(value))
+          if (field === 'sleep_stages_json' && !validSleepStages(data))
+            invalidBackup('Invalid sleep stages')
+          if (field === 'sleep_extra_json' && !isObject(data))
+            invalidBackup('Invalid sleep metrics')
+        }
         result[field] = value
       }
       return result
@@ -60,6 +76,15 @@ function readSnapshot(bytes: Uint8Array): Records {
     records.health_targets[0]?.id !== LOCAL_HEALTH_TARGETS_ID
   ) {
     invalidBackup('Invalid local profile or health targets')
+  }
+  const ids = new Set(records.activities!.map((row) => row.id))
+  for (const table of [
+    'activity_laps',
+    'activity_media',
+    'activity_power_bests',
+    'explorer_tiles',
+  ] as const) {
+    if (records[table]!.some((row) => !ids.has(row.activity_id))) invalidBackup('Unknown activity')
   }
   return records
 }
@@ -170,58 +195,103 @@ function mergeSettings(profile: SqlRow, current: SqlRow, gearIds: Map<string, st
   }
 }
 
+// Reserve exact IDs first. Only rows present before the import can be claimed by value.
+function unmatchedEvents(existing: SqlRow[], incoming: SqlRow[], key: (row: SqlRow) => string) {
+  const ids = new Set(existing.map((row) => row.id))
+  const reserved = new Set(incoming.map((row) => row.id))
+  const remaining = new Map<string, number>()
+  for (const row of existing) {
+    if (reserved.has(row.id)) continue
+    const value = key(row)
+    remaining.set(value, (remaining.get(value) ?? 0) + 1)
+  }
+  return incoming.filter((row) => {
+    if (ids.has(row.id)) return false
+    ids.add(row.id)
+    const value = key(row)
+    const count = remaining.get(value) ?? 0
+    if (!count) return true
+    remaining.set(value, count - 1)
+    return false
+  })
+}
+
+function interval(row: SqlRow): FastingInterval {
+  return {
+    fast_start_time: stringField(row.fast_start_time),
+    fast_end_time: row.fast_end_time == null ? null : stringField(row.fast_end_time),
+    status: stringField(row.status),
+  }
+}
+
 async function deduplicateEvents(db: LocalDatabase, records: Records) {
   if (records.health_poop?.length) {
-    const existing = await db.query('SELECT id, date_time FROM health_poop')
-    const ids = new Set(existing.map((row) => row.id))
-    const times = new Set(existing.map((row) => Date.parse(stringField(row.date_time))))
-    records.health_poop = records.health_poop.filter((row) => {
-      const time = Date.parse(stringField(row.date_time))
-      if (ids.has(row.id) || times.has(time)) return false
-      ids.add(row.id)
-      times.add(time)
-      return true
-    })
+    const existing = await db.query(
+      'SELECT id, date_time, bristol_type, color, notes FROM health_poop',
+    )
+    records.health_poop = unmatchedEvents(existing, records.health_poop, (row) =>
+      JSON.stringify([
+        Date.parse(stringField(row.date_time)),
+        row.bristol_type,
+        row.color,
+        row.notes,
+      ]),
+    )
   }
   if (records.health_fasting?.length) {
-    const existing = await db.query<FastingInterval & { id: string }>(
+    const existing = await db.query(
       'SELECT id, fast_start_time, fast_end_time, status FROM health_fasting',
     )
-    const ids = new Set(existing.map((row) => row.id))
-    const starts = new Set(existing.map((row) => Date.parse(row.fast_start_time)))
-    records.health_fasting = records.health_fasting.filter((row) => {
-      const fast = {
-        id: stringField(row.id),
-        status: stringField(row.status),
-        fast_start_time: stringField(row.fast_start_time),
-        fast_end_time: row.fast_end_time == null ? null : stringField(row.fast_end_time),
-      }
-      const start = Date.parse(fast.fast_start_time)
-      if (
-        ids.has(fast.id) ||
-        starts.has(start) ||
-        existing.some((other) => fastingOverlaps(other, fast))
-      )
-        return false
-      existing.push(fast)
-      ids.add(fast.id)
-      starts.add(start)
+    const intervals = existing.map(interval)
+    records.health_fasting = unmatchedEvents(existing, records.health_fasting, (row) => {
+      const fast = interval(row)
+      return JSON.stringify([
+        Date.parse(fast.fast_start_time),
+        fast.fast_end_time === null ? null : Date.parse(fast.fast_end_time),
+        fast.status,
+      ])
+    }).filter((row) => {
+      const fast = interval(row)
+      if (intervals.some((other) => fastingOverlaps(other, fast))) return false
+      intervals.push(fast)
       return true
     })
   }
 }
 
-async function deduplicateChildren(db: LocalDatabase, records: Records) {
-  for (const table of ['activity_laps', 'activity_media'] as const) {
+// Each nested group is a separate identity (primary key or business key).
+const uniqueKeys = {
+  gear_components: [['id']],
+  goals: [['id']],
+  activity_laps: [['id'], ['activity_id', 'lap_index']],
+  activity_media: [['id'], ['activity_id', 'content_hash']],
+  footprint_photos: [['id'], ['content_hash']],
+  activity_power_bests: [['activity_id', 'duration_seconds']],
+  explorer_tiles: [['activity_id', 'tile_x', 'tile_y']],
+}
+
+async function deduplicateChildren(
+  db: LocalDatabase,
+  records: Records,
+  rebuilt: Map<string, SqlRow>,
+) {
+  for (const table of Object.keys(uniqueKeys) as (keyof typeof uniqueKeys)[]) {
     if (!records[table]?.length) continue
-    const field = table === 'activity_laps' ? 'lap_index' : 'content_hash'
-    const key = (row: SqlRow) => JSON.stringify([row.activity_id, row[field]])
-    const existing = await db.query(`SELECT activity_id, ${field} FROM ${table}`)
-    const seen = new Set(existing.map(key))
+    const keys = uniqueKeys[table]
+    const fields = keys.flat().join(', ')
+    const derived = table === 'activity_power_bests' || table === 'explorer_tiles'
+    const existing = await db.query(`SELECT ${fields} FROM ${table}`)
+    const seen = new Set<string>()
+    const identities = (row: SqlRow) =>
+      keys.map((key, i) => JSON.stringify([i, ...key.map((field) => row[field])]))
+    for (const row of existing) {
+      if (derived && rebuilt.has(String(row.activity_id))) continue
+      for (const value of identities(row)) seen.add(value)
+    }
     records[table] = records[table].filter((row) => {
-      const value = key(row)
-      if (seen.has(value)) return false
-      seen.add(value)
+      const values = identities(row)
+      if (values.some((value) => seen.has(value))) return false
+      for (const value of values) seen.add(value)
       return true
     })
   }
@@ -246,6 +316,7 @@ async function mergeRecords(
   db: LocalDatabase,
   records: Records,
   activityAliases: Map<string, string>,
+  rebuilt = new Map<string, SqlRow>(),
 ) {
   const gears = matchGears(
     await db.query('SELECT id, gear_type, nickname, brand, model, active FROM gears'),
@@ -260,13 +331,25 @@ async function mergeRecords(
         row.gear_id = gears.aliases.get(row.gear_id) ?? row.gear_id
     }
   }
-  await deduplicateChildren(db, records)
+  await deduplicateChildren(db, records, rebuilt)
   await deduplicateEvents(db, records)
 
   const statements: SqlStatement[] = []
-  const seq = await db.nextSyncSeq()
-  const stamp = await db.tickHlc()
+  let seq: number | undefined
+  let stamp: HlcTimestamp | undefined
   const now = new Date().toISOString()
+  for (const [id, row] of rebuilt) {
+    for (const table of ['activity_power_bests', 'explorer_tiles']) {
+      statements.push({ sql: `DELETE FROM ${table} WHERE activity_id = ?`, params: [id] })
+    }
+    const changed = ['stream_hash', 'has_gps', 'route_preview_json']
+    if (row.raw_file_hash) changed.push('raw_file_hash', 'raw_file_ext', 'raw_file_name')
+    seq ??= await db.nextSyncSeq()
+    statements.push({
+      sql: `UPDATE activities SET ${changed.map((field) => field + ' = ?').join(', ')}, sync_seq = ?, updated_at = ? WHERE id = ?`,
+      params: [...changed.map((field) => row[field] ?? null), seq, now, id],
+    })
+  }
   for (const table of tables) {
     const rows = records[table]
     if (!rows?.length) continue
@@ -274,21 +357,30 @@ async function mergeRecords(
     const values = fields.filter((key) => !bookkeeping.has(key))
     const daily = dailyTables.has(table)
     const singleton = table === 'user_profile' || table === 'health_targets'
-    const by = daily ? 'date' : 'id'
-    const existing = new Map(
-      (daily || singleton ? await db.query(`SELECT * FROM ${table}`) : []).map((row) => [
-        row[by],
-        row,
-      ]),
-    )
-    const insert = `INSERT OR IGNORE INTO ${table} (${fields.join(', ')}) VALUES (${fields.map(() => '?').join(', ')})`
+    const existing = daily || singleton ? await db.query(`SELECT * FROM ${table}`) : []
+    const byId = new Map(existing.map((row) => [row.id, row]))
+    const byDate = new Map(daily ? existing.map((row) => [row.date, row]) : [])
+    const insert = `INSERT INTO ${table} (${fields.join(', ')}) VALUES (${fields.map(() => '?').join(', ')})`
     for (const row of rows) {
-      const current = existing.get(row[by])
-      if (fields.includes('sync_seq')) row.sync_seq = seq
+      const sameId = byId.get(row.id)
+      const sameDate = daily ? byDate.get(row.date) : undefined
+      if (sameId && sameDate && sameId.id !== sameDate.id) {
+        statements.push({ sql: `DELETE FROM ${table} WHERE id = ?`, params: [sameDate.id!] })
+        byId.delete(sameDate.id)
+        byDate.delete(sameDate.date)
+      }
+      const current = sameId ?? sameDate
+      if (current && table === 'user_profile') mergeSettings(row, current, gears.aliases)
+      const edited = current
+        ? values.filter((key) => (row[key] ?? null) !== (current[key] ?? null))
+        : values
+      if (current && !edited.length) continue
+      if (fields.includes('sync_seq')) {
+        seq ??= await db.nextSyncSeq()
+        row.sync_seq = seq
+      }
       if (current) {
-        if (table === 'user_profile') mergeSettings(row, current, gears.aliases)
-        const edited = daily ? values : values.filter((key) => row[key] !== current[key])
-        if (!edited.length) continue
+        if (daily) byDate.delete(current.date)
         row.id = current.id!
         row.version =
           table === 'user_profile'
@@ -298,6 +390,7 @@ async function mergeRecords(
         const clockKeys = edited.map((field) =>
           field === 'privacy_json' || field === 'default_gear_json' ? field.slice(0, -5) : field,
         )
+        stamp ??= await db.tickHlc()
         row.field_clocks_json = serializeFieldClocks(
           stampFieldClocks(
             parseFieldClocks(stringField(current.field_clocks_json)),
@@ -312,14 +405,18 @@ async function mergeRecords(
         })
       } else {
         if (fields.includes('field_clocks_json') && !row.field_clocks_json) {
+          stamp ??= await db.tickHlc()
           row.field_clocks_json = serializeFieldClocks(stampFieldClocks({}, values, stamp))
         }
         statements.push({ sql: insert, params: fields.map((field) => row[field] ?? null) })
       }
-      if (daily) existing.set(row[by], row)
+      if (daily) {
+        byId.set(row.id, row)
+        byDate.set(row.date, row)
+      }
     }
   }
-  await db.executeBatch(statements)
+  if (statements.length) await db.executeBatch(statements)
   return { activities: records.activities?.length ?? 0, gears: gears.added.length }
 }
 
@@ -327,16 +424,17 @@ async function restoreLocalFiles(
   db: LocalDatabase,
   archive: ZipArchive,
   paths: Set<string>,
-  written: Set<string>,
+  originalFiles: Map<string, Uint8Array | null>,
 ) {
   for (const path of paths) {
     if (await db.driver.existsFile(path)) continue
     const bytes = await archive.readEntry(path)
     if (!bytes) invalidBackup('Missing file in local backup')
-    written.add(path)
+    originalFiles.set(path, null)
     if (path.startsWith('streams/')) {
       const activityId = path.slice('streams/'.length, -'.json.gz'.length)
-      written.add(`streams/${activityId}.gps.json.gz`)
+      const gps = `streams/${activityId}.gps.json.gz`
+      originalFiles.set(gps, await db.driver.readFile(gps))
       await db.restoreActivityStreams(activityId, bytes)
     } else {
       await db.driver.writeFile(path, bytes)
@@ -372,8 +470,10 @@ export async function importProfileArchive(
       }
     }
     const db = locked.db
-    const index = indexActivities(await db.query('SELECT id, dedup_key FROM activities'))
-    const written = new Set<string>()
+    const index = indexActivities(
+      await db.query('SELECT id, dedup_key, start_time, stream_hash FROM activities'),
+    )
+    const originalFiles = new Map<string, Uint8Array | null>()
     try {
       const snapshot = await archive.readEntry(MANIFEST)
       if (snapshot) {
@@ -381,13 +481,23 @@ export async function importProfileArchive(
         const added = records.activities!.filter(index.add)
         const paths = referencedFiles(records, index.aliases)
         records.activities = added
-        await restoreLocalFiles(db, archive, paths, written)
+        await restoreLocalFiles(db, archive, paths, originalFiles)
         return { imported: await mergeRecords(db, records, index.aliases), incomplete: false }
       }
-      const { records, incomplete } = await readServerRecords(db, archive, index, written)
-      return { imported: await mergeRecords(db, records, index.aliases), incomplete }
+      const { records, incomplete, rebuilt } = await readServerRecords(
+        db,
+        archive,
+        index,
+        originalFiles,
+      )
+      return { imported: await mergeRecords(db, records, index.aliases, rebuilt), incomplete }
     } catch (error) {
-      await Promise.allSettled(Array.from(written, (path) => db.driver.deleteFile(path)))
+      await Promise.all(
+        Array.from(originalFiles, async ([path, previous]) => {
+          if (previous === null) await db.driver.deleteFile(path)
+          else await db.driver.writeFile(path, previous)
+        }),
+      )
       throw error
     }
   })

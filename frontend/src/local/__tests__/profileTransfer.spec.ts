@@ -1,6 +1,9 @@
 import { crc32 } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { fetchSleepEntries, fetchSleepEntry } from '@/features/health/services/health'
+import { installLocalMobile, uninstallLocalMobile } from '@/local/install'
+import type { Schemas } from '@/types'
 import type { ProfileExportStatus, ProfileImportStatus } from '@/features/profile/types'
 import { LocalDatabase, LOCAL_USER_ID } from '@/local/db/database'
 import { MemoryLocalSqlDriver, type LocalSqlDriver } from '@/local/db/driver'
@@ -1198,5 +1201,471 @@ describe('profile restore boundaries', () => {
     expect(await target.db.query('SELECT id FROM health_fasting ORDER BY fast_start_time')).toEqual(
       [{ id: 'existing' }, { id: 'touch' }],
     )
+  })
+})
+
+describe('restoring health history', () => {
+  it('matches pre-existing events once, reserving IDs before comparing full event values', async () => {
+    const target = await createEngine()
+    const movement = { date_time: start, bristol_type: 'type_4', color: 'brown', notes: 'first' }
+    const cancelled = { fast_start_time: start, fast_end_time: null, status: 'cancelled' }
+    await importArchive(
+      target,
+      serverArchive({
+        health_poop: [
+          { ...movement, id: 'exact' },
+          { ...movement, id: 'local' },
+        ],
+        health_fasting: [{ ...cancelled, id: 'previous' }],
+      }),
+    )
+    const archive = serverArchive({
+      health_poop: [
+        { ...movement, id: 'equivalent' },
+        { ...movement, id: 'additional' },
+        { ...movement, id: 'exact' },
+        { ...movement, id: 'different', notes: 'second' },
+        { ...movement, id: 'different', notes: 'third' },
+      ],
+      health_fasting: [
+        { ...cancelled, id: 'equivalent' },
+        { ...cancelled, id: 'additional' },
+        { ...cancelled, id: 'instant', fast_end_time: start },
+        { id: 'restart', fast_start_time: start, status: 'in_progress' },
+      ],
+    })
+    for (const engine of [target, await createEngine()]) {
+      await importArchive(engine, archive)
+      await importArchive(engine, archive)
+      expect(await engine.db.query('SELECT id, notes FROM health_poop ORDER BY id')).toEqual([
+        { id: 'additional', notes: 'first' },
+        { id: 'different', notes: 'second' },
+        ...(engine === target ? [] : [{ id: 'equivalent', notes: 'first' }]),
+        { id: 'exact', notes: 'first' },
+        ...(engine === target ? [{ id: 'local', notes: 'first' }] : []),
+      ])
+      expect(await engine.db.query('SELECT id FROM health_fasting ORDER BY id')).toEqual([
+        { id: 'additional' },
+        ...(engine === target ? [] : [{ id: 'equivalent' }]),
+        { id: 'instant' },
+        ...(engine === target ? [{ id: 'previous' }] : []),
+        { id: 'restart' },
+      ])
+    }
+  })
+
+  it.each(['sqlite', 'memory'])(
+    'moves daily records by ID and resolves occupied days (%s)',
+    async (driver) => {
+      const target = await createEngine(
+        driver === 'sqlite' ? new NodeSqliteDriver() : new MemoryLocalSqlDriver(),
+      )
+      const tables = {
+        health_steps: 'steps',
+        health_water: 'amount_ml',
+        health_sleep: 'total_sleep_seconds',
+        health_weight: 'weight_kg',
+      }
+      const build = (date: string, occupied = false) =>
+        serverArchive(
+          Object.fromEntries(
+            Object.entries(tables).map(([table, field]) => [
+              table,
+              [
+                { id: 'record', date, [field]: 70 },
+                ...(occupied ? [{ id: 'other', date: '2026-12-03', [field]: 65 }] : []),
+              ],
+            ]),
+          ),
+        )
+      await importArchive(target, build('2026-12-01', true))
+      const original = await target.db.queryOne('SELECT * FROM health_steps WHERE id = ?', [
+        'record',
+      ])
+      await importArchive(target, build('2026-12-02'))
+      const moved = await target.db.queryOne('SELECT * FROM health_steps WHERE id = ?', ['record'])
+      expect(moved).toMatchObject({ version: 2, date: '2026-12-02' })
+      const before = JSON.parse(String(original?.field_clocks_json))
+      const after = JSON.parse(String(moved?.field_clocks_json))
+      expect(after.date).not.toEqual(before.date)
+      expect(after).toEqual({ ...before, date: after.date })
+      await importArchive(target, build('2026-12-03'))
+      for (const [table, field] of Object.entries(tables)) {
+        expect(await target.db.query('SELECT * FROM ' + table)).toMatchObject([
+          { id: 'record', date: '2026-12-03', version: 3, [field]: 70 },
+        ])
+      }
+    },
+  )
+
+  it('preserves versions, sync metadata and clocks on an unchanged server or local restore', async () => {
+    const target = await createEngine()
+    const date = '2026-03-08'
+    const archive = serverArchive({
+      user: [{ name: 'Test rider', version: 5 }],
+      user_privacy_settings: [{ hide_activity_hr: true }],
+      user_default_gear: [{ ride_gear_id: 'g' }],
+      gears: [{ id: 'g', nickname: 'Bike', gear_type: 'bike' }],
+      health_targets: [{ steps: 13000 }],
+      health_steps: [{ date, steps: 8000 }],
+      health_water: [{ date, amount_ml: 2000 }],
+      health_weight: [{ date, weight_kg: 70 }],
+      health_sleep: [{ date, awake_sleep_seconds: 120, sleep_score_quality: 'GOOD' }],
+    })
+    await importArchive(target, archive)
+    const readRows = () =>
+      Promise.all(
+        [
+          'user_profile',
+          'health_targets',
+          'health_steps',
+          'health_water',
+          'health_weight',
+          'health_sleep',
+          'sync_meta',
+        ].map((table) => target.db.query('SELECT * FROM ' + table)),
+      )
+    const before = await readRows()
+    const snapshot = await exportArchive(target)
+    await importArchive(target, archive)
+    expect(await readRows()).toEqual(before)
+    await importArchive(target, snapshot)
+    expect(await readRows()).toEqual(before)
+  })
+})
+
+describe('archive validation and stream recovery', () => {
+  it('rejects NULL in required snapshot columns before writing parent or child records', async () => {
+    const source = await createEngine()
+    const id = (await source.ingestFile(gpx, 'ride.gpx')).activityIds[0]!
+    await source.db.execute(
+      'INSERT INTO activity_laps (id, activity_id, lap_index, updated_at) VALUES (?, ?, ?, ?)',
+      ['lap', id, 0, start],
+    )
+    await post(source, '/gears', { gear_type: 'bike', nickname: 'test' })
+    await post(source, '/health/weight', { weight_kg: 72 })
+    const zip = openZipArchive(await exportArchive(source))
+    const files = new Map<string, Uint8Array>()
+    for (const entry of zip.entries) files.set(entry.name, (await zip.readEntry(entry))!)
+    const text = new TextDecoder().decode(files.get(manifest))
+    const target = await createEngine()
+    for (const [table, fields] of Object.entries({
+      activities: ['name', 'activity_type', 'visibility', 'start_time', 'timezone', 'local_date'],
+      gears: ['gear_type', 'nickname'],
+      health_weight: ['weight_kg'],
+      activity_laps: ['activity_id', 'lap_index'],
+      health_targets: ['version'],
+    })) {
+      for (const field of fields) {
+        const data = JSON.parse(text)
+        data.tables[table][0][field] = null
+        files.set(manifest, encoder.encode(JSON.stringify(data)))
+        expect((await upload(target, createStoredZip(files))).status).toBe(400)
+      }
+    }
+    expect(await target.db.query('SELECT * FROM activities')).toEqual([])
+    expect(await target.db.query('SELECT * FROM activity_laps')).toEqual([])
+    expect(await target.db.driver.existsFile('streams/' + id + '.json.gz')).toBe(false)
+  })
+
+  it('skips all children of a rejected server activity even if a matching raw file exists', async () => {
+    const target = await createEngine()
+    const zip = serverArchive(
+      {
+        activities: [{ ...activity, name: null }],
+        activity_laps: [{ activity_id: 'a', id: 'lap', lap_index: 0 }],
+        activity_media: [{ activity_id: 'a', id: 'image', media_path: 'a_1.jpg' }],
+        activity_streams: [
+          { activity_id: 'a', stream_type: 1, stream_waypoints: [{ time: 0, hr: 120 }] },
+        ],
+        health_steps: [{ date: '2026-03-08', steps: 20 }],
+      },
+      { 'activity_files/a.gpx': gpx, 'activity_media/a_1.jpg': jpg },
+    )
+    expect(await (await upload(target, zip)).json()).toMatchObject({
+      error_code: 'files_incomplete',
+      imported: { activities: 0, gears: 0 },
+    })
+    for (const table of ['activities', 'activity_laps', 'activity_media'])
+      expect(await target.db.query('SELECT * FROM ' + table)).toEqual([])
+    expect(await target.db.driver.existsFile('streams/a.json.gz')).toBe(false)
+    expect(await target.db.query('SELECT steps FROM health_steps')).toEqual([{ steps: 20 }])
+  })
+
+  it('rejects archives without a single valid entity and records invalid_file on the job', async () => {
+    const target = await createEngine()
+    for (const zip of [
+      serverArchive({}, { 'data/health_sleep.json': encoder.encode('[') }),
+      serverArchive({ activities: [{ ...activity, name: null }], health_steps: [{}] }),
+      serverArchive({ user: [{}], health_targets: [{}], user_default_gear: [{}] }),
+      serverArchive({ user: [{ photo_path: 'missing.jpg' }] }),
+      serverArchive({ health_sleep: [{ date: '2026-03-08', sleep_stages: [null] }] }),
+    ]) {
+      const response = await upload(target, zip)
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({
+        type: 'urn:velotrace:error:invalid-input',
+        detail: 'Archive contains no valid profile data',
+      })
+      expect([...target.context.jobs.values()].at(-1)).toMatchObject({
+        status: 'failed',
+        error_code: 'invalid_file',
+      })
+    }
+  })
+
+  it('rolls back the whole batch on an unexpected SQLite constraint and preserves existing stream files', async () => {
+    const target = await createEngine()
+    await importArchive(target, serverArchive({ activities: [activity] }))
+    await target.db.execute('CREATE UNIQUE INDEX test_unique_name ON activities (name)')
+    const previous = { heart_rate: [{ time: start, hr: 112 }] }
+    await target.db.writeActivityStreams('a', previous)
+    const response = await upload(
+      target,
+      serverArchive({
+        gears: [{ id: 'gear', gear_type: 'bike', nickname: 'Road' }],
+        activities: [activity, { ...activity, id: 'b' }],
+        activity_laps: [{ id: 'lap', activity_id: 'b', lap_index: 0 }],
+        activity_streams: [
+          { activity_id: 'a', stream_type: 1, stream_waypoints: [{ time: 0, hr: 130 }] },
+        ],
+      }),
+    )
+    expect(await response.json()).toMatchObject({
+      status: 'failed',
+      error_code: 'processing_failed',
+    })
+    expect(await target.db.query('SELECT id, stream_hash FROM activities')).toEqual([
+      { id: 'a', stream_hash: null },
+    ])
+    expect(await target.db.query('SELECT * FROM gears')).toEqual([])
+    expect(await target.db.query('SELECT * FROM activity_laps')).toEqual([])
+    expect(await target.db.readActivityStreams('a')).toEqual(previous)
+  })
+
+  it.each(['shards', 'raw file'])(
+    'backfills missing streams from %s without overwriting a healthy activity',
+    async (format) => {
+      const target = await createEngine()
+      const broken = serverArchive(
+        { activities: [activity] },
+        { 'data/activity_streams.json': encoder.encode('[') },
+      )
+      expect(await (await upload(target, broken)).json()).toMatchObject({
+        error_code: 'files_incomplete',
+        imported: { activities: 1 },
+      })
+      await target.db.execute('UPDATE activities SET name = ? WHERE id = ?', ['Local edit', 'a'])
+      const gps = {
+        activity_id: 'a',
+        stream_type: 7,
+        stream_waypoints: [
+          { time: 0, lat: 31.3, lon: 121.4 },
+          { time: 240, lat: 31.4, lon: 121.5 },
+        ],
+      }
+      const power = {
+        activity_id: 'a',
+        stream_type: 2,
+        stream_waypoints: [
+          { time: 0, power: 250 },
+          { time: 1, power: 350 },
+        ],
+      }
+      const complete =
+        format === 'shards'
+          ? serverArchive({
+              activities: [activity],
+              activity_streams_001: [gps],
+              activity_streams_002: [power],
+            })
+          : serverArchive({ activities: [activity] }, { 'activity_files/a.gpx': gpx })
+      for (const missing of ['hash', 'file']) {
+        if (missing === 'file') await target.db.driver.deleteFile('streams/a.json.gz')
+        expect(await importArchive(target, complete)).toEqual({ activities: 0, gears: 0 })
+        const record = await target.db.queryOne('SELECT * FROM activities')
+        expect(record).toMatchObject({
+          name: 'Local edit',
+          has_gps: 1,
+          route_preview_json: expect.any(String),
+          stream_hash: expect.any(String),
+        })
+        expect((await target.db.readActivityStreams('a'))?.lat_lon).toHaveLength(2)
+        expect((await target.db.query('SELECT * FROM explorer_tiles')).length).toBeGreaterThan(0)
+        const bests = await target.db.query('SELECT * FROM activity_power_bests')
+        expect(bests.length > 0).toBe(format === 'shards')
+      }
+      const original = await target.db.readActivityStreams('a')
+      await importArchive(
+        target,
+        serverArchive({ activities: [activity], activity_streams: [power] }),
+      )
+      expect(await target.db.readActivityStreams('a')).toEqual(original)
+    },
+  )
+})
+
+describe('sleep wire contract', () => {
+  const night = {
+    date: '2026-03-08',
+    sleep_start_time_local: '2026-03-07T22:00:00',
+    sleep_end_time_local: '2026-03-08T06:00:00',
+    sleep_start_time_gmt: '2026-03-07T21:00:00Z',
+    sleep_end_time_gmt: '2026-03-08T05:00:00Z',
+    total_sleep_seconds: 28700,
+    awake_sleep_seconds: 100,
+    avg_spo2_percent: 97.5,
+    sleep_score_overall: 88,
+    avg_heart_rate: 62,
+    min_heart_rate: 45,
+    max_heart_rate: 81,
+    lowest_spo2_percent: 95,
+    highest_spo2_percent: 99,
+    lowest_respiration: 12,
+    highest_respiration: 18,
+    avg_sleep_stress: 30,
+    awake_count: 4,
+    awake_count_score: 'GOOD',
+    sleep_score_duration: 'EXCELLENT',
+    sleep_score_quality: 'FAIR',
+    deep_percentage_score: 'GOOD',
+    light_percentage_score: 'GOOD',
+    rem_percentage_score: 'POOR',
+    sleep_stress_score: 'GOOD',
+    nap_time_seconds: 300,
+    restless_moments_count: 2,
+    avg_stress_level: 5,
+    unmeasurable_sleep_seconds: 120,
+    sleep_stages: [{ stage_type: 'deep', duration_seconds: 1200 }],
+  } satisfies Schemas['HealthSleepCreate']
+
+  afterEach(() => {
+    uninstallLocalMobile()
+    vi.unstubAllEnvs()
+  })
+
+  it.each(['POST', 'server backup', 'local backup'])(
+    'round-trips sleep metrics through the local %s and client service',
+    async (via) => {
+      vi.stubEnv('VITE_LOCAL_MOBILE', 'true')
+      const driver = new NodeSqliteDriver()
+      drivers.push(driver)
+      const target = await installLocalMobile({ driver })
+      let id: string
+      let created: Schemas['HealthSleepRead'] | undefined
+      if (via === 'server backup') {
+        id = 'sleep'
+        await importArchive(
+          target,
+          serverArchive({
+            health_sleep: [{ ...night, id, source: 'garmin', garminconnect_sleep_id: '1234' }],
+          }),
+        )
+      } else if (via === 'local backup') {
+        const source = await createEngine()
+        id = (await post(source, '/health/sleep', night)).id
+        await importArchive(target, await exportArchive(source))
+      } else {
+        created = (await (
+          await request(target, '/health/sleep', 'POST', JSON.stringify(night))
+        ).json()) as Schemas['HealthSleepRead']
+        id = created.id
+      }
+      const details = await (await request(target, '/health/sleep/' + id)).json()
+      for (const response of created ? [created, details] : [details]) {
+        expect(response).toMatchObject({
+          ...night,
+          source: via === 'server backup' ? 'garmin' : 'manual',
+          garminconnect_sleep_id: via === 'server backup' ? '1234' : null,
+        })
+      }
+      const list = await (await request(target, '/health/sleep')).json()
+      const { sleep_stages, ...fields } = night
+      expect(list.items).toMatchObject([{ ...fields, has_sleep_stages: true }])
+      expect(list.items[0]).not.toHaveProperty('sleep_stages')
+      expect(details).not.toHaveProperty('has_sleep_stages')
+      for (const row of [details, list.items[0]]) {
+        for (const field of [
+          'sync_seq',
+          'field_clocks_json',
+          'sleep_stages_json',
+          'sleep_extra_json',
+          'awake_seconds',
+          'sleep_score',
+          'avg_spo2',
+        ])
+          expect(row).not.toHaveProperty(field)
+      }
+      const mapped = {
+        awakeSleepSeconds: 100,
+        avgSpo2: 97.5,
+        sleepScoreOverall: 88,
+        avgHeartRate: 62,
+      }
+      expect(
+        await fetchSleepEntries({ page: 1, numRecords: 25, interval: 'all_time' }),
+      ).toMatchObject({
+        records: [{ ...mapped, hasSleepStages: true }],
+        total: 1,
+      })
+      expect(await fetchSleepEntry(id)).toMatchObject({
+        ...mapped,
+        sleepStages: [{ stageType: sleep_stages[0]!.stage_type, durationSeconds: 1200 }],
+      })
+      const patch = {
+        awake_sleep_seconds: 0,
+        avg_spo2_percent: null,
+        sleep_score_overall: 91,
+        awake_count: 0,
+        sleep_stages: [],
+      }
+      const updated = await request(target, '/health/sleep/' + id, 'PATCH', JSON.stringify(patch))
+      expect(await updated.json()).toMatchObject({ ...night, ...patch, version: 2 })
+      expect(
+        await fetchSleepEntries({ page: 1, numRecords: 25, interval: 'all_time' }),
+      ).toMatchObject({
+        records: [
+          { awakeSleepSeconds: 0, avgSpo2: null, sleepScoreOverall: 91, hasSleepStages: false },
+        ],
+      })
+      expect((await fetchSleepEntry(id)).sleepStages).toEqual([])
+    },
+  )
+
+  it('keeps the legacy input aliases and imports v2 sleep rows without the extra column', async () => {
+    const source = await createEngine(new MemoryLocalSqlDriver())
+    const { id } = await post(source, '/health/sleep', {
+      date: night.date,
+      awake_seconds: 1,
+      avg_spo2: 96,
+      sleep_score: 86,
+    })
+    const path = '/health/sleep/' + id
+    expect(await (await request(source, path)).json()).toMatchObject({
+      awake_sleep_seconds: 1,
+      avg_spo2_percent: 96,
+      sleep_score_overall: 86,
+    })
+    await request(
+      source,
+      path,
+      'PATCH',
+      JSON.stringify({ awake_seconds: 2, avg_spo2: 95, sleep_score: 87 }),
+    )
+    const zip = openZipArchive(await exportArchive(source))
+    const data = JSON.parse(new TextDecoder().decode((await zip.readEntry(manifest))!))
+    data.schemaVersion = 2
+    delete data.tables.health_sleep[0].sleep_extra_json
+    const target = await createEngine()
+    await importArchive(
+      target,
+      createStoredZip(new Map([[manifest, encoder.encode(JSON.stringify(data))]])),
+    )
+    expect(await (await request(target, path)).json()).toMatchObject({
+      awake_sleep_seconds: 2,
+      avg_spo2_percent: 95,
+      sleep_score_overall: 87,
+      sleep_stages: [],
+    })
   })
 })

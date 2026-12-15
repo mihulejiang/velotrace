@@ -1,12 +1,13 @@
 import { uint8ToBase64 } from '@/local/db/crypto'
 import {
+  createDefaultLocalDriver,
   getNativeLocalStoragePlugin,
   NATIVE_FILE_CHUNK_BYTES,
   normalizeSandboxPath,
   type NativeLocalStoragePlugin,
 } from '@/local/db/driver'
 
-import { readBlobBuffer } from './blob'
+import { readBlobBuffer, transferableBytes } from './blob'
 
 const nativeBlobPaths = new WeakMap<Blob, string>()
 
@@ -24,6 +25,21 @@ export function createNativeFileBlob(
 /** Returns the sandbox path associated with a native file handle, if any. */
 export function getNativeFileBlobPath(blob: Blob): string | undefined {
   return nativeBlobPaths.get(blob)
+}
+
+/**
+ * Resolves a sandbox handle for a consumer that needs the file contents.
+ *
+ * @param blob - Browser contents or a native file handle.
+ * @returns The original browser blob or the bytes of the native export.
+ * @throws If the native file is missing or unreadable.
+ */
+export async function materializeBlob(blob: Blob): Promise<Blob> {
+  const sandboxPath = getNativeFileBlobPath(blob)
+  if (sandboxPath === undefined) return blob
+  const bytes = await createDefaultLocalDriver().readFile(sandboxPath)
+  if (bytes === null) throw new Error(`Native export file not found: ${sandboxPath}`)
+  return new Blob([transferableBytes(bytes)], { type: blob.type || 'application/octet-stream' })
 }
 
 async function stageExport(
@@ -72,7 +88,8 @@ export async function downloadBlob(blob: Blob, filename: string): Promise<void> 
     return
   }
 
-  const url = URL.createObjectURL(blob)
+  const resolvedBlob = await materializeBlob(blob)
+  const url = URL.createObjectURL(resolvedBlob)
   const anchor = document.createElement('a')
   anchor.href = url
   anchor.download = filename

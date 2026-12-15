@@ -462,6 +462,14 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
       return { changes: 0, lastInsertRowid: 0 }
     }
 
+    const addColumn = /^ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)\s+\w+$/i.exec(sql)
+    if (addColumn) {
+      const table = this.getTable(addColumn[1]!)
+      const column = addColumn[2]!
+      for (const row of table.rows) row[column] = null
+      return { changes: 0, lastInsertRowid: 0 }
+    }
+
     const insertMatch =
       /^INSERT(?:\s+OR\s+(REPLACE|IGNORE))?\s+INTO\s+([a-zA-Z_]\w*)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)$/i.exec(
         sql,

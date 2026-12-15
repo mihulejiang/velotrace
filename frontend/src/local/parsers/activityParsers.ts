@@ -672,7 +672,9 @@ export async function parseTcxBytes(
     }
 
     const rawTps: RawTp[] = []
-    let timezone = defaultTz
+    const activityId = xmlChild(actNode, 'id')?.text ?? ''
+    let explicitZone =
+      parseTimestampMs(activityId) === null ? null : extractIsoOffsetTimezone(activityId)
     const lapNodes = xmlChildren(actNode, 'lap')
     let lapDistTotal = 0
     let lapCaloriesTotal = 0
@@ -691,9 +693,7 @@ export async function parseTcxBytes(
     for (const lapNode of lapNodes) {
       const lapStart = xmlAttr(lapNode, 'StartTime') ?? ''
       const lapStartMs = parseTimestampMs(lapStart)
-      if (!lapRawMeta.length && lapStartMs !== null) {
-        timezone = extractIsoOffsetTimezone(lapStart) ?? defaultTz
-      }
+      if (lapStartMs !== null) explicitZone ??= extractIsoOffsetTimezone(lapStart)
       const lapDist = safeFloat(xmlChild(lapNode, 'distancemeters')?.text)
       const lapTime = safeFloat(xmlChild(lapNode, 'totaltimeseconds')?.text)
       const lapCal = safeInt(xmlChild(lapNode, 'calories')?.text)
@@ -710,7 +710,7 @@ export async function parseTcxBytes(
           const rawTime = xmlChild(tpNode, 'time')?.text ?? ''
           const timeMs = parseTimestampMs(rawTime)
           if (timeMs === null) continue
-          if (!rawTps.length) timezone = extractIsoOffsetTimezone(rawTime) ?? defaultTz
+          explicitZone ??= extractIsoOffsetTimezone(rawTime)
           const posNode = xmlChild(tpNode, 'position')
           const lat = posNode ? safeFloat(xmlChild(posNode, 'latitudedegrees')?.text) : null
           const lon = posNode ? safeFloat(xmlChild(posNode, 'longitudedegrees')?.text) : null
@@ -942,6 +942,7 @@ export async function parseTcxBytes(
       }
     })
 
+    const timezone = explicitZone ?? defaultTz
     const startIso = formatUtcIso(firstMs)
     const endIso = formatUtcIso(finalMs)
     const summary: ParsedActivitySummary = {

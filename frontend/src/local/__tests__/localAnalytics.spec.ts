@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { fetchRideWindows } from '@/features/heatmap/services/footprintPhotos'
+import { isTakenDuringRide } from '@/features/heatmap/utils/photoImport'
 import { gpsCoordinates, isValidGpsPoint, resolveMaxHeartRate } from '@/local/compute/metrics'
 import { LocalDatabase, LOCAL_USER_ID } from '@/local/db/database'
 import { MemoryLocalSqlDriver } from '@/local/db/driver'
@@ -205,6 +207,27 @@ describe('local analytics endpoints', () => {
     expect(all.windows).toHaveLength(3)
   })
 
+  it('keeps valid fall-back photos in the import picker and rejects nonexistent spring times', async () => {
+    await ride('fall', '2026-11-01T05:50:00Z', '2026-11-01T06:20:00Z', {
+      timezone: 'America/New_York',
+    })
+    await ride('spring', '2026-03-08T06:50:00Z', '2026-03-08T07:20:00Z', {
+      timezone: 'America/New_York',
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
+      engine.handleRequest(
+        buildLocalRequest(new URL(String(input), 'http://local.velotrace'), init),
+      ),
+    )
+    const windows = await fetchRideWindows({ startDate: null, endDate: null })
+    expect(windows).toHaveLength(2)
+    expect(isTakenDuringRide('2026-11-01T01:55:00', null, windows)).toBe(true)
+    expect(isTakenDuringRide('2026-11-01T01:10:00', null, windows)).toBe(true)
+    expect(isTakenDuringRide('2026-11-01T01:40:00', null, windows)).toBe(false)
+    expect(isTakenDuringRide('2026-11-01T01:55:00', '-05:00', windows)).toBe(false)
+    expect(isTakenDuringRide('2026-03-08T02:15:00', null, windows)).toBe(false)
+  })
+
   it('matches exact instants to the latest visible ride and resolves wall times in the ride zone', async () => {
     await ride('first')
     await ride('later', '2026-06-01T18:30:00Z', '2026-06-01T18:45:00Z', {
@@ -245,6 +268,35 @@ describe('local analytics endpoints', () => {
       { activity_id: 'spring', taken_at: '2026-03-08T10:15:00.125Z' },
       { activity_id: null, taken_at: null },
     ])
+  })
+
+  it('matches both sides of a fall-back ride whose local end precedes its start', async () => {
+    await ride('fall', '2026-11-01T05:50:00Z', '2026-11-01T06:20:00Z', {
+      timezone: 'America/New_York',
+    })
+    await uploadPhoto([1], { taken_local: '2026-11-01T01:55:00.125' })
+    await uploadPhoto([2], { taken_local: '2026-11-01T01:10:00' })
+    await uploadPhoto([3], { taken_local: '2026-11-01T01:40:00' })
+    expect(
+      await db.query(
+        'SELECT activity_id, taken_at FROM footprint_photos ORDER BY taken_local DESC',
+      ),
+    ).toEqual([
+      { activity_id: 'fall', taken_at: '2026-11-01T05:55:00.125Z' },
+      { activity_id: null, taken_at: null },
+      { activity_id: 'fall', taken_at: '2026-11-01T06:10:00.000Z' },
+    ])
+  })
+
+  it('checks the midpoint offset when a ride spans both DST transitions', async () => {
+    await ride('long', '2026-03-08T06:00:00Z', '2026-11-01T07:00:00Z', {
+      timezone: 'America/New_York',
+    })
+    await uploadPhoto([1], { taken_local: '2026-07-01T12:30:00' })
+    expect(await db.queryOne('SELECT activity_id, taken_at FROM footprint_photos')).toEqual({
+      activity_id: 'long',
+      taken_at: '2026-07-01T16:30:00.000Z',
+    })
   })
 
   it('unlinks only the deleted ride from map photos and keeps its media and sync metadata', async () => {
@@ -401,6 +453,14 @@ describe('local analytics endpoints', () => {
     expect(scan?.[1]).toEqual([0, '2025-09-22', '2026-06-01'])
   })
 
+  async function rejectedTrainingWindow(search: string, status: number) {
+    const query = vi.spyOn(db, 'query')
+    const response = await request(trainingPath + '?' + search)
+    expect(response.status).toBe(status)
+    expect(query.mock.calls.some(([sql]) => /FROM (activities|health_sleep)/.test(sql))).toBe(false)
+    return response.json()
+  }
+
   it.each([
     'start_date=2026-02-29&end_date=2026-03-01',
     'start_date=2026-01-01&end_date=2026-02-30',
@@ -409,45 +469,67 @@ describe('local analytics endpoints', () => {
     'start_date=',
     'end_date=',
     'start_date=0000-01-01',
+    'start_date=0001-01-01',
+    'start_date=1899-12-31',
+    'end_date=1899-12-31',
+    'start_date=9999-01-01',
+    'end_date=9999-01-01',
+    'end_date=9999-12-31',
     'start_date=2026-01-01T00:00:00Z',
     'end_date=2026-13-01',
   ])('rejects invalid training windows before scanning rides or sleep rows: %s', async (search) => {
-    const query = vi.spyOn(db, 'query')
-    const response = await request(trainingPath + '?' + search)
-    expect(response.status).toBe(422)
-    expect(await response.json()).toMatchObject({
+    expect(await rejectedTrainingWindow(search, 422)).toMatchObject({
       type: 'urn:velotrace:error:validation-failed',
       detail: 'Invalid date',
     })
-    expect(query.mock.calls.some(([sql]) => /FROM (activities|health_sleep)/.test(sql))).toBe(false)
+  })
+
+  it('rejects explicitly reversed training dates before reading rides or sleep', async () => {
+    const search = 'start_date=2026-05-03&end_date=2026-05-02'
+    expect(await rejectedTrainingWindow(search, 422)).toMatchObject({
+      type: 'urn:velotrace:error:validation-failed',
+      detail: 'end_date must not be before start_date',
+    })
   })
 
   it.each([
-    ['2026-05-03', '2026-05-02', 'start_date must not be after end_date'],
-    ['2024-01-01', '2026-01-02', 'The window may span at most 732 days'],
-    ['2021-01-01', '2026-01-01', 'The window may span at most 732 days'],
-  ])(
-    'rejects an invalid span from %s to %s before reading rides or sleep',
-    async (start, end, detail) => {
-      const query = vi.spyOn(db, 'query')
-      const response = await request(trainingPath + '?start_date=' + start + '&end_date=' + end)
-      expect(response.status).toBe(400)
-      expect(await response.json()).toMatchObject({
-        type: 'urn:velotrace:error:invalid-input',
-        detail,
-      })
-      expect(query.mock.calls.some(([sql]) => /FROM (activities|health_sleep)/.test(sql))).toBe(
-        false,
-      )
-    },
-  )
+    ['2024-01-01', '2026-01-02'],
+    ['2021-01-01', '2026-01-01'],
+  ])('rejects a training span over 732 days from %s to %s', async (start, end) => {
+    const search = 'start_date=' + start + '&end_date=' + end
+    expect(await rejectedTrainingWindow(search, 400)).toMatchObject({
+      type: 'urn:velotrace:error:invalid-input',
+      detail: 'The window may span at most 732 days',
+    })
+  })
 
-  it.each(['0001-01-01', '1899-12-31', '2024-02-29', '9999-12-31'])(
-    'accepts a real calendar day %s',
+  it.each(['1900-01-01', '2024-02-29', '9998-12-31'])(
+    'accepts a single training day %s within the inclusive date bounds',
     async (date) => {
       const response = await request(trainingPath + '?start_date=' + date + '&end_date=' + date)
       expect(response.status).toBe(200)
       expect(await response.json()).toMatchObject({ days: [{ date }] })
+    },
+  )
+
+  it.each(['2026-06-02', '2026-06-03'])(
+    'returns an empty training window for future start %s without an explicit end',
+    async (start) => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-06-02T03:00:00Z'))
+      await db.execute('UPDATE user_profile SET timezone = ?, max_hr = ?', [
+        'America/Los_Angeles',
+        180,
+      ])
+      await ride('today')
+      const response = await request(trainingPath + '?start_date=' + start)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        start_date: start,
+        end_date: '2026-06-01',
+        days: [],
+        rides: [],
+      })
     },
   )
 

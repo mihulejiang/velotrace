@@ -10,8 +10,10 @@ import { ActivityParseError, deriveStreamMetrics } from '../parsers/activityPars
 import { type ZipArchive, type ZipEntry, ZipFormatError } from '../parsers/zipReader'
 import { parseActivityFileInWorker } from '../workers/parseClient'
 import { detectImageFormat, PRIVACY_KEYS } from './activities'
+import { BulkImportError } from './bulkImport'
 import { validWindowDate } from './dateWindows'
 import { fastingDuration } from './fasting'
+import { sleepFields } from './sleep'
 import {
   columns,
   type indexActivities,
@@ -169,13 +171,10 @@ function simpleRecord(
   } else {
     if (!validWindowDate(stringField(row.date))) invalidBackup('Invalid health date')
     if (table === 'health_sleep') {
-      row.awake_seconds ??= sqlValue(input.awake_sleep_seconds ?? null)
-      row.avg_spo2 ??= sqlValue(input.avg_spo2_percent ?? null)
-      row.sleep_score ??= sqlValue(input.sleep_score_overall ?? null)
-      if (input.sleep_stages != null) {
-        if (!Array.isArray(input.sleep_stages)) invalidBackup('Invalid sleep stages')
-        row.sleep_stages_json = JSON.stringify(input.sleep_stages)
-      }
+      const fields = sleepFields(input)
+      if (!fields) invalidBackup('Invalid sleep metrics')
+      Object.assign(row, fields)
+      row.source ??= 'manual'
     } else {
       const field = {
         health_weight: 'weight_kg',
@@ -198,8 +197,12 @@ function activityRow(input: Input, timezone: string) {
   row.activity_type = stringField(row.activity_type)
   row.timezone = stringField(row.timezone ?? timezone)
   row.local_date ??= toLocalDateString(start, row.timezone)
+  if (!validWindowDate(stringField(row.local_date))) invalidBackup('Invalid local date')
+  if (row.distance !== undefined && typeof row.distance !== 'number')
+    invalidBackup('Invalid distance')
   row.is_hidden ??= 0
   row.visibility ??= 'private'
+  stringField(row.visibility)
   row.privacy_json = JSON.stringify(
     Object.fromEntries(PRIVACY_KEYS.map((key) => [key, Boolean(input[key])])),
   )
@@ -268,7 +271,7 @@ export async function readServerRecords(
   db: LocalDatabase,
   archive: ZipArchive,
   index: ActivityIndex,
-  written: Set<string>,
+  originalFiles: Map<string, Uint8Array | null>,
 ) {
   const records: Records = {}
   let incomplete = false
@@ -328,7 +331,7 @@ export async function readServerRecords(
     const format = bytes && detectImageFormat(bytes, entry.name)
     if (!bytes || !format) invalidBackup('Corrupt profile image')
     const stored = await db.writeMediaFile(bytes, format.ext)
-    if (stored.created) written.add(stored.path)
+    if (stored.created) originalFiles.set(stored.path, null)
     return { file_path: stored.path, content_hash: stored.hash, mime_type: format.mimeType }
   }
 
@@ -357,8 +360,12 @@ export async function readServerRecords(
         ]) {
           if (field in fields) stringField(fields[field])
         }
-        Object.assign(profile, fields)
         photo = input.photo_path
+        if (!Object.keys(fields).some((key) => key !== 'version' && key !== 'updated_at')) {
+          if (photo) return // Count an avatar-only profile once its image is readable.
+          invalidBackup('Missing profile values')
+        }
+        Object.assign(profile, fields)
         records.user_profile = [profile]
       },
       { singleton: true },
@@ -383,13 +390,16 @@ export async function readServerRecords(
       name,
       (input) => {
         const settings = jsonObject(profile[field])
+        let hasValues = false
         for (const key of Object.keys(settings)) {
           if (key === 'id' || key === 'user_id' || !(key in input)) continue
           const value = input[key]
           if (key === 'version' && (!Number.isSafeInteger(value) || Number(value) < 1))
             invalidBackup('Invalid resource version')
+          if (key !== 'version') hasValues = true
           settings[key] = typeof value === 'boolean' ? value : sqlValue(value)
         }
+        if (!hasValues) invalidBackup('Missing settings values')
         profile[field] = JSON.stringify(settings)
         records.user_profile = [profile]
       },
@@ -399,6 +409,12 @@ export async function readServerRecords(
   await each(
     'health_targets',
     async (input) => {
+      if (
+        !['sleep_seconds', 'steps', 'weight_kg', 'fasting_seconds', 'water_ml', 'poop_count'].some(
+          (key) => key in input,
+        )
+      )
+        invalidBackup('Missing health targets')
       const current = await db.queryOne('SELECT * FROM health_targets WHERE id = ?', [
         LOCAL_HEALTH_TARGETS_ID,
       ])
@@ -424,18 +440,38 @@ export async function readServerRecords(
     if (id) tracks.set(id, file)
   }
   const activities = new Map<string, SqlRow>()
+  const invalidActivities = new Set<string>()
   const added = new Map<string, SqlRow>()
   const laps = new Map<string, SqlRow[]>()
   const bests = new Map<string, SqlRow[]>()
   const tiles = new Map<string, SqlRow[]>()
   const timezone = stringField(profile.timezone)
   await each('activities', (input) => {
+    const inputId = stringField(input.id)
+    if (!activities.has(inputId)) invalidActivities.add(inputId)
     const row = activityRow(input, timezone)
+    invalidActivities.delete(inputId)
     const id = stringField(row.id)
     if ((input.raw_file_hash || input.raw_file_name || input.file_path) && !tracks.has(id))
       incomplete = true
     activities.set(id, row)
   })
+
+  // Resolve aliases before checking the local stream file. Only reopen bundles written by this import.
+  const needsStreams = new Map<string, SqlRow | null>()
+  const rebuilt = new Map<string, SqlRow>()
+  async function streamTarget(id: string) {
+    const localId = index.aliases.get(id) ?? id
+    if (added.has(localId)) return added.get(localId)
+    if (!needsStreams.has(localId)) {
+      const existing = index.byId.get(localId)
+      const missing =
+        existing &&
+        (!existing.stream_hash || !(await db.driver.existsFile(`streams/${localId}.json.gz`)))
+      needsStreams.set(localId, missing ? { id: localId, start_time: existing.start_time! } : null)
+    }
+    return needsStreams.get(localId)
+  }
 
   async function storeStreams(
     id: string,
@@ -443,9 +479,13 @@ export async function readServerRecords(
     bundle: ActivityStreamsBundle,
     metrics = deriveStreamMetrics(bundle),
   ) {
-    written.add(`streams/${id}.json.gz`)
-    written.add(`streams/${id}.gps.json.gz`)
+    // A missing hash or bundle can leave an old bundle or GPS cache on disk.
+    for (const path of [`streams/${id}.json.gz`, `streams/${id}.gps.json.gz`]) {
+      if (!originalFiles.has(path))
+        originalFiles.set(path, added.has(id) ? null : await db.driver.readFile(path))
+    }
     row.stream_hash = (await db.writeActivityStreams(id, bundle)).hash
+    if (!added.has(id)) rebuilt.set(id, row)
     row.has_gps = Number(metrics.routePreview.length >= 2)
     row.route_preview_json = row.has_gps ? JSON.stringify(metrics.routePreview) : null
     tiles.set(
@@ -463,6 +503,7 @@ export async function readServerRecords(
   }
 
   for (const [id, entry] of tracks) {
+    if (invalidActivities.has(id)) continue
     const row = activities.get(id)
     try {
       const bytes = await archive.readEntry(entry)
@@ -489,20 +530,22 @@ export async function readServerRecords(
           activity[field] ??= sqlValue(value)
         }
         activities.set(key, activity)
-        if (!index.add(activity)) continue
-        added.set(key, activity)
+        if (index.add(activity)) added.set(key, activity)
+        const target = await streamTarget(key)
+        if (!target || target.raw_file_hash) continue
+        const localId = stringField(target.id)
         const raw = await db.writeRawFile(parsed.decompressedBytes, parsed.fileExt)
-        if (raw.created) written.add(raw.path)
-        activity.raw_file_hash = raw.hash
-        activity.raw_file_ext = parsed.fileExt
-        activity.raw_file_name = filename
-        await storeStreams(key, activity, payload.streams, payload)
+        if (raw.created) originalFiles.set(raw.path, null)
+        target.raw_file_hash = raw.hash
+        target.raw_file_ext = parsed.fileExt
+        target.raw_file_name = filename
+        await storeStreams(localId, target, payload.streams, payload)
         laps.set(
-          key,
+          localId,
           payload.laps.map((lap, lap_index) => ({
             ...lap,
             lap_index,
-            activity_id: key,
+            activity_id: localId,
             id: db.newId(),
             updated_at: new Date().toISOString(),
           })),
@@ -517,25 +560,29 @@ export async function readServerRecords(
     if (index.add(row)) added.set(id, row)
   }
   records.activities = [...added.values()]
-  const known = (id: string) => index.ids.has(id) || index.aliases.has(id)
+  const known = (id: string) =>
+    !invalidActivities.has(id) && (index.ids.has(id) || index.aliases.has(id))
 
   // A server shard can end mid-activity. Only reopen streams written by this restore.
-  const bundles = new Map<string, ActivityStreamsBundle>()
+  const bundles = new Map<string, { row: SqlRow; bundle: ActivityStreamsBundle }>()
   await each(
     'activity_streams',
     async (input) => {
       const id = stringField(input.activity_id)
       if (!known(id)) invalidBackup('Unknown activity')
-      const row = added.get(id)
+      const row = await streamTarget(id)
       if (!row || row.raw_file_hash) return
+      const localId = stringField(row.id)
       const bundle =
-        bundles.get(id) ?? (row.stream_hash ? await db.readActivityStreams(id) : null) ?? {}
+        bundles.get(localId)?.bundle ??
+        (row.stream_hash ? await db.readActivityStreams(localId) : null) ??
+        {}
       appendStream(bundle, input, stringField(row.start_time))
-      bundles.set(id, bundle)
+      bundles.set(localId, { row, bundle })
     },
     {
       afterShard: async () => {
-        for (const [id, bundle] of bundles) await storeStreams(id, added.get(id)!, bundle)
+        for (const [id, { row, bundle }] of bundles) await storeStreams(id, row, bundle)
         bundles.clear()
       },
     },
@@ -544,12 +591,14 @@ export async function readServerRecords(
   const explicitBests = new Set<string>()
   for (const table of ['activity_laps', 'activity_power_bests'] as const) {
     await each(table, (input) => {
-      const id = stringField(input.activity_id)
-      if (!known(id)) invalidBackup('Unknown activity')
+      const sourceId = stringField(input.activity_id)
+      if (!known(sourceId)) invalidBackup('Unknown activity')
+      const id = index.aliases.get(sourceId) ?? sourceId
       const row = record(table, input)
+      row.activity_id = id
       if (table === 'activity_laps') {
         const rows = explicitLaps.has(id) ? laps.get(id)! : []
-        row.id ??= db.newId()
+        row.id = stringField(row.id ?? db.newId())
         row.lap_index ??= rows.length
         if (!Number.isInteger(row.lap_index)) invalidBackup('Invalid lap index')
         rows.push(row)
@@ -579,7 +628,7 @@ export async function readServerRecords(
     const file = archive.getEntry('activity_media/' + key)
     if (file) mediaFiles.add(file)
     const row = record('activity_media', input)
-    row.id ??= db.newId()
+    row.id = stringField(row.id ?? db.newId())
     Object.assign(row, await image(file))
     ;(records.activity_media ??= []).push(row)
   }
@@ -623,7 +672,15 @@ export async function readServerRecords(
   } catch (error) {
     report(error)
   }
-  if (!incomplete && !activities.size && !Object.values(records).some((rows) => rows.length))
-    invalidBackup('No profile records')
-  return { records, incomplete }
+  // A valid, already-imported activity is still a readable entity on repeat restores.
+  const restoredEntities =
+    activities.size +
+    rebuilt.size +
+    Object.entries(records).reduce(
+      (count, [table, rows]) => count + (table === 'activities' ? 0 : rows.length),
+      0,
+    )
+  if (restoredEntities === 0)
+    throw new BulkImportError(400, 'invalid-input', 'Archive contains no valid profile data')
+  return { records, incomplete, rebuilt }
 }

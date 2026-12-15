@@ -1,4 +1,4 @@
-import { computed, watch } from 'vue'
+import { computed, shallowReactive, watch } from 'vue'
 import { useMutation, useQueryClient } from '@tanstack/vue-query'
 
 import type { ProfileExportStatus, ProfileImportStatus } from '@/features/profile/types'
@@ -15,6 +15,27 @@ import {
 } from '@/features/profile/services/dataTransfer'
 
 const POLL_MS = 3000
+
+// A native share can deliver several backups before the profile card mounts.
+const incomingBackups = shallowReactive<File[]>([])
+
+/** Keeps an OS-delivered archive in memory until the user reviews it. */
+export function stageIncomingProfileBackup(file: File): void {
+  incomingBackups.push(file)
+}
+
+/** Tracks the next archive awaiting confirmation, including on cold start. */
+export function usePendingProfileBackup() {
+  return computed(() => {
+    const file = incomingBackups[0]
+    return file ? { file, name: file.name } : null
+  })
+}
+
+/** Removes the reviewed backup on either confirmation or dismissal. */
+export function takePendingProfileBackup(): File | undefined {
+  return incomingBackups.shift()
+}
 
 /**
  * Finds a profile job of one kind and follows it to a terminal state. The latest job of the kind is

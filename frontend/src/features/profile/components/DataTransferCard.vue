@@ -9,6 +9,7 @@ import type { IdpStepUpResume } from '@/features/security/composables/useIdpStep
 import StepUpDialog from '@/features/security/components/StepUpDialog.vue'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToasts } from '@/composables/useToasts'
 import { isProblem } from '@/services/problems'
 import { isLocalMobileMode } from '@/services/runtime'
@@ -21,9 +22,11 @@ import {
 import { isTerminalJobState } from '@/services/jobStatus'
 import { profileImportMessage } from '@/features/profile/utils/importMessage'
 import {
+  takePendingProfileBackup,
   useDownloadProfileExportMutation,
   useExportProfileMutation,
   useImportProfileMutation,
+  usePendingProfileBackup,
   useProfileExportQuery,
   useProfileImportQuery,
 } from '@/features/profile/composables/useDataTransfer'
@@ -46,6 +49,7 @@ const exportJob = useProfileExportQuery()
 const downloadMutation = useDownloadProfileExportMutation()
 const importMutation = useImportProfileMutation()
 const importJob = useProfileImportQuery()
+const pendingBackup = usePendingProfileBackup()
 const handleIdpChallenge = useIdpReauthChallenge()
 
 const isStepUpOpen = ref(false)
@@ -90,8 +94,17 @@ const exportMessage = computed<string | null>(() => {
 const importStatus = importJob
 /** Whether an import is queued or running, so a second one cannot start. */
 const isImportActive = computed(
-  () => importStatus.value !== null && !isTerminalJobState(importStatus.value.status),
+  () =>
+    importMutation.isPending.value ||
+    (importStatus.value !== null && !isTerminalJobState(importStatus.value.status)),
 )
+
+const isIncomingOpen = computed({
+  get: () => pendingBackup.value !== null && !isImportActive.value,
+  set(open: boolean) {
+    if (!open) takePendingProfileBackup()
+  },
+})
 
 /** The one-line progress or outcome of the latest import. */
 const importMessage = computed(() =>
@@ -173,10 +186,23 @@ function onArchiveChange(event: Event): void {
     toasts.error(t('settings.profile.dataTransfer.invalidType'))
     return
   }
+  importArchive(file, 'picker')
+}
+
+function confirmIncomingBackup(): void {
+  const file = takePendingProfileBackup()
+  if (file) importArchive(file, 'incoming')
+}
+
+function importArchive(file: File, source: 'picker' | 'incoming'): void {
   importMutation.mutate(file, {
     onSuccess: (job) => {
       if (!isTerminalJobState(job.status)) {
         toasts.success(t('settings.profile.dataTransfer.importQueued'))
+      } else if (source === 'incoming') {
+        const message = profileImportMessage(job, t)
+        if (job.status === 'succeeded') toasts.success(message)
+        else toasts.error(message)
       }
     },
     onError: (error) =>
@@ -232,14 +258,10 @@ function onArchiveChange(event: Event): void {
       <Button
         variant="outline"
         class="w-full sm:w-auto"
-        :disabled="importMutation.isPending.value || isImportActive"
+        :disabled="isImportActive"
         @click="pickArchive"
       >
-        <LoaderCircle
-          v-if="importMutation.isPending.value || isImportActive"
-          class="size-4 animate-spin"
-          aria-hidden="true"
-        />
+        <LoaderCircle v-if="isImportActive" class="size-4 animate-spin" aria-hidden="true" />
         <Upload v-else class="size-4" aria-hidden="true" />
         {{ t('settings.profile.dataTransfer.import') }}
       </Button>
@@ -254,6 +276,19 @@ function onArchiveChange(event: Event): void {
     </p>
 
     <p class="text-hint">{{ t('settings.profile.dataTransfer.note') }}</p>
+
+    <ConfirmDialog
+      v-if="pendingBackup"
+      v-model:open="isIncomingOpen"
+      :title="t('settings.profile.dataTransfer.confirmIncoming.title')"
+      :description="
+        t('settings.profile.dataTransfer.confirmIncoming.description', { name: pendingBackup.name })
+      "
+      :confirm-label="t('settings.profile.dataTransfer.confirmIncoming.confirm')"
+      :cancel-label="t('settings.profile.dataTransfer.confirmIncoming.cancel')"
+      :close-label="t('app.close')"
+      @confirm="confirmIncomingBackup"
+    />
 
     <StepUpDialog
       v-model:open="isStepUpOpen"

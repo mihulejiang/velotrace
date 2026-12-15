@@ -1283,6 +1283,12 @@
         "timed_out": "耗时过长，您可以重试。",
         "processing_failed": "出了点问题，您可以重试。"
       },
+      "confirmIncoming": {
+        "title": "恢复此备份？",
+        "description": "恢复“{name}”将更新您的个人资料、隐私设置、默认装备、健康目标及相同日期的健康记录。",
+        "confirm": "恢复备份",
+        "cancel": "取消"
+      },
       "importQueued": "导入已开始，您可以离开此页面。",
       "importError": "无法导入压缩文件，请检查文件后重试。",
       "importInProgress": "已有导入正在进行。",

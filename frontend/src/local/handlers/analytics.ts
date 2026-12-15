@@ -16,15 +16,16 @@ import {
   computeRideLoad,
   DEFAULT_RESTING_HEART_RATE,
   EXPLORER_ZOOM,
-  formatUtcSecond,
   parseTimestampMs,
   POWER_BEST_DURATIONS_SECONDS,
   PRODUCT_ACTIVITY_TYPES,
   resampleTrackByDistance,
   resolveMaxHeartRate,
+  resolveRideWallTime,
   sportOfActivityType,
   toLocalDateTimeString,
   TRAINING_LOAD_WARMUP_DAYS,
+  wallClockOffsetMs,
 } from '../compute/metrics'
 import type { SqlRow } from '../db/driver'
 import { imageDimensions } from '../parsers/imageDimensions'
@@ -148,12 +149,22 @@ async function photoRides(ctx: LocalEngineContext): Promise<PhotoRide[]> {
   return filterByActivityType(rows, null)
 }
 
-function rideWindow(ride: PhotoRide): Schemas['RideWindow'] {
+function rideWindow(ride: PhotoRide): Schemas['RideWindow'] & { timezone?: string } {
+  const startLocal = toLocalDateTimeString(ride.start_time, ride.timezone)
+  const endLocal = toLocalDateTimeString(ride.end_time, ride.timezone)
+  const start = parseTimestampMs(ride.start_time)
+  const end = parseTimestampMs(ride.end_time)
+  // The photo picker needs the zone only when the endpoint clocks have different offsets.
+  const offsetChanged =
+    start !== null &&
+    end !== null &&
+    wallClockOffsetMs(startLocal, start) !== wallClockOffsetMs(endLocal, end)
   return {
     start_time: ride.start_time,
     end_time: ride.end_time,
-    start_local: toLocalDateTimeString(ride.start_time, ride.timezone),
-    end_local: toLocalDateTimeString(ride.end_time, ride.timezone),
+    start_local: startLocal,
+    end_local: endLocal,
+    ...(offsetChanged ? { timezone: ride.timezone } : {}),
   }
 }
 
@@ -167,33 +178,16 @@ function matchPhoto(
   if (wallMs === null) return { activityId: null, takenAt: null }
   const instant = offset ? parseTimestampMs(`${takenLocal}${offset}`) : null
   const takenAt = instant === null ? null : new Date(instant).toISOString()
-  // Only wall-clock matches need the backend's 15-hour timezone search window.
-  const center = instant ?? wallMs
-  const margin = instant === null ? 15 * 3_600_000 : 0
   for (const ride of rides) {
     const start = parseTimestampMs(ride.start_time)
     const end = parseTimestampMs(ride.end_time)
-    if (start === null || end === null || start > center + margin || end < center - margin) continue
-    if (instant !== null) return { activityId: ride.id, takenAt }
-
-    const window = rideWindow(ride)
-    const wall = formatUtcSecond(wallMs)
-    if (wall < window.start_local || wall > window.end_local) continue
-
-    // A ride can straddle a DST transition. Check both offsets against the actual local clock.
-    for (const [local, utc] of [
-      [window.start_local, start],
-      [window.end_local, end],
-    ] as const) {
-      // Local window strings are precise to the second. Preserve the camera's milliseconds.
-      const zoneShift = Date.parse(local + 'Z') - Math.floor(utc / 1000) * 1000
-      const ms = wallMs - zoneShift
-      if (ms < start || ms > end) continue
-      const iso = new Date(ms).toISOString()
-      if (toLocalDateTimeString(iso, ride.timezone) === wall) {
-        return { activityId: ride.id, takenAt: iso }
-      }
+    if (start === null || end === null) continue
+    if (instant !== null) {
+      if (start <= instant && instant <= end) return { activityId: ride.id, takenAt }
+      continue
     }
+    const candidate = resolveRideWallTime(wallMs, start, end, ride.timezone)
+    if (candidate !== null) return { activityId: ride.id, takenAt: candidate }
   }
   return { activityId: null, takenAt }
 }

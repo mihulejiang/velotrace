@@ -64,10 +64,11 @@ it('migrates an existing v1 database without losing its records and persists bot
 
     const reopened = new LocalDatabase(driver)
     await reopened.init()
-    expect(LOCAL_SCHEMA_VERSION).toBe(2)
+    expect(LOCAL_SCHEMA_VERSION).toBe(3)
     expect(await reopened.query('SELECT version FROM schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
+      { version: 3 },
     ])
     expect(await reopened.queryOne('SELECT steps FROM health_steps')).toEqual({ steps: 5432 })
     expect(await reopened.queryOne('SELECT bristol_type FROM health_poop')).toEqual({
@@ -80,6 +81,37 @@ it('migrates an existing v1 database without losing its records and persists bot
     driver.cleanup()
   }
 })
+
+it.each(['sqlite', 'memory'])(
+  'adds sleep metrics to populated v2 rows without losing stages (%s)',
+  async (type) => {
+    const driver = type === 'sqlite' ? new NodeSqliteDriver() : new MemoryLocalSqlDriver()
+    try {
+      await driver.open()
+      for (const { version, statements } of LOCAL_MIGRATIONS.slice(0, 2)) {
+        await driver.executeBatch(statements.map((sql) => ({ sql })))
+        await driver.execute('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [
+          version,
+          now,
+        ])
+      }
+      const stages = JSON.stringify([{ stage_type: 'rem', duration_seconds: 150 }])
+      await driver.execute(
+        'INSERT INTO health_sleep (id, user_id, date, sleep_stages_json, updated_at, field_clocks_json) VALUES (?, ?, ?, ?, ?, ?)',
+        ['old', LOCAL_USER_ID, '2026-12-14', stages, now, '{}'],
+      )
+      const db = new LocalDatabase(driver)
+      await db.init()
+      expect(await db.queryOne('SELECT * FROM health_sleep')).toMatchObject({
+        id: 'old',
+        sleep_stages_json: stages,
+        sleep_extra_json: null,
+      })
+    } finally {
+      if (driver instanceof NodeSqliteDriver) driver.cleanup()
+    }
+  },
+)
 
 describe.each(['sqlite', 'memory'])('local health events (%s)', (driverType) => {
   let driver: NodeSqliteDriver | MemoryLocalSqlDriver
@@ -102,8 +134,8 @@ describe.each(['sqlite', 'memory'])('local health events (%s)', (driverType) => 
   it('groups multiple movements by local day, then filters and pages newest first', async () => {
     expect(await read(request('stats/daily'))).toMatchObject({ poop: null, fasting: null })
     for (const date_time of [
-      '2026-12-08T07:59:59Z', // Dec 7, outside the last 7 days
-      '2026-12-08T08:00:00Z',
+      '2026-12-07T07:59:59Z', // Dec 6, just before the inclusive Dec 7 cutoff
+      '2026-12-07T08:00:00Z',
       '2026-12-14T18:00:00Z',
       '2026-12-15T03:00:00Z',
     ]) {
@@ -119,7 +151,7 @@ describe.each(['sqlite', 'memory'])('local health events (%s)', (driverType) => 
     expect(await read(request('poop/chart?interval=last_7_days'))).toEqual({
       bucket: 'day',
       points: [
-        { date: '2026-12-08', value: 1 },
+        { date: '2026-12-07', value: 1 },
         { date: '2026-12-14', value: 2 },
       ],
     })
@@ -523,7 +555,7 @@ describe.each(['sqlite', 'memory'])('local health events (%s)', (driverType) => 
     expect(
       await read(request('fasting?interval=last_7_days&page_number=2&num_records=1')),
     ).toMatchObject({
-      total: 6,
+      total: 8, // Both Dec 7 records are exactly seven calendar days old.
       items: [{ id: previous }],
     })
     expect(await read(request('fasting/stats'))).toEqual({

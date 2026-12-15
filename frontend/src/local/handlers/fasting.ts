@@ -12,7 +12,10 @@ function endTime(fast: FastingInterval): number {
 
 /** Fasts may touch at an endpoint, including when one is still in progress. */
 export function fastingOverlaps(a: FastingInterval, b: FastingInterval): boolean {
-  return Date.parse(a.fast_start_time) < endTime(b) && Date.parse(b.fast_start_time) < endTime(a)
+  return (
+    Math.max(Date.parse(a.fast_start_time), Date.parse(b.fast_start_time)) <
+    Math.min(endTime(a), endTime(b))
+  )
 }
 
 /** Checks the merged interval before calculating the whole seconds stored by the server. */

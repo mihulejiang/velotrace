@@ -6,6 +6,9 @@
  * photo library and a desktop folder; iPhone HEIC files are decoded natively
  * where the browser can (Safari) and through a WebAssembly decoder elsewhere.
  */
+
+import { parseTimestampMs, resolveRideWallTime } from '@/local/compute/metrics'
+
 /** Photos per upload request; matches the server's per-request cap. */
 export const IMPORT_BATCH_SIZE = 20
 /** Upload a batch early once its prepared photos reach this many bytes. */
@@ -236,6 +239,8 @@ export interface RideWindow {
   endTime: string
   startLocal: string
   endLocal: string
+  /** Provided for local rides crossing an offset change. */
+  timezone?: string
 }
 
 /**
@@ -258,5 +263,16 @@ export function isTakenDuringRide(
       )
     }
   }
-  return windows.some((w) => w.startLocal.slice(0, 19) <= local && local <= w.endLocal.slice(0, 19))
+  const wallMs = parseTimestampMs(takenLocal)
+  return windows.some((w) => {
+    if (!w.timezone) return w.startLocal.slice(0, 19) <= local && local <= w.endLocal.slice(0, 19)
+    const start = parseTimestampMs(w.startTime)
+    const end = parseTimestampMs(w.endTime)
+    return (
+      wallMs !== null &&
+      start !== null &&
+      end !== null &&
+      resolveRideWallTime(wallMs, start, end, w.timezone) !== null
+    )
+  })
 }

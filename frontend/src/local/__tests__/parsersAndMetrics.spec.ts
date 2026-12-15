@@ -245,14 +245,15 @@ function gpxTrack(points: TimedPoint[]) {
   return new TextEncoder().encode(`<gpx><trk><trkseg>${body}</trkseg></trk></gpx>`)
 }
 
-function tcxActivity(points: TimedPoint[], lapStart = '') {
+function tcxActivity(points: TimedPoint[], lapStart = '', id = '') {
   const body = points
     .map(
       ([time, lat, lon]) =>
         `<Trackpoint><Time>${time}</Time><Position><LatitudeDegrees>${lat}</LatitudeDegrees><LongitudeDegrees>${lon}</LongitudeDegrees></Position><HeartRateBpm><Value>150</Value></HeartRateBpm></Trackpoint>`,
     )
     .join('')
-  return `<Activity Sport="Biking"><Lap StartTime="${lapStart}"><Track>${body}</Track></Lap></Activity>`
+  const activityId = id ? `<Id>${id}</Id>` : ''
+  return `<Activity Sport="Biking">${activityId}<Lap StartTime="${lapStart}"><Track>${body}</Track></Lap></Activity>`
 }
 
 function tcxFile(...activities: string[]) {
@@ -289,7 +290,7 @@ describe('activity time and GPS integrity', () => {
     },
   )
 
-  it('resolves each TCX activity from its first valid timestamp, including lap-only recordings', async () => {
+  it('uses the first explicit non-zero TCX offset, including later trackpoints and lap-only recordings', async () => {
     const rides = await parseTcxBytes(
       tcxFile(
         tcxActivity([
@@ -301,6 +302,7 @@ describe('activity time and GPS integrity', () => {
           ['2026-08-15T23:30:00Z', 31, 121],
           ['2026-08-16T03:30:01+04:00', 31.0001, 121],
         ]),
+        tcxActivity([['2026-08-15T23:30:00Z', 31, 121]], '2026-08-15T23:30:00+00:00'),
         tcxActivity([], '2026-08-15T00:30:00+08:00'),
       ),
       { defaultTimezone: 'Asia/Tokyo' },
@@ -308,8 +310,25 @@ describe('activity time and GPS integrity', () => {
     expect(rides.map(({ activity }) => [activity.timezone, activity.local_date])).toEqual([
       ['UTC-04:00', '2026-08-15'],
       ['UTC+05:30', '2026-08-15'],
+      ['UTC+04:00', '2026-08-16'],
       ['Asia/Tokyo', '2026-08-16'],
       ['UTC+08:00', '2026-08-15'],
+    ])
+  })
+
+  it('preserves TCX Id or Lap offsets when the track is recorded in UTC', async () => {
+    const points: TimedPoint[] = [['2026-08-14T16:30:00Z', 31, 121]]
+    const lapStart = '2026-08-15T00:30:00+08:00'
+    const rides = await parseTcxBytes(
+      tcxFile(
+        tcxActivity(points, lapStart),
+        tcxActivity(points, lapStart, '2026-08-14T12:30:00-04:00'),
+      ),
+      { defaultTimezone: 'UTC' },
+    )
+    expect(rides.map(({ activity }) => [activity.timezone, activity.local_date])).toEqual([
+      ['UTC+08:00', '2026-08-15'],
+      ['UTC-04:00', '2026-08-14'],
     ])
   })
 

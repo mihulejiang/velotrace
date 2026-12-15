@@ -1,5 +1,11 @@
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
-import { enableAutoUnmount, flushPromises, mount, type GlobalMountOptions } from '@vue/test-utils'
+import {
+  DOMWrapper,
+  enableAutoUnmount,
+  flushPromises,
+  mount,
+  type GlobalMountOptions,
+} from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,11 +21,14 @@ import HealthFastingView from '@/features/health/views/HealthFastingView.vue'
 import HealthPoopView from '@/features/health/views/HealthPoopView.vue'
 import DataTransferCard from '@/features/profile/components/DataTransferCard.vue'
 import i18n from '@/i18n'
+import { uint8ToBase64 } from '@/local/db/crypto'
 import { LOCAL_USER_ID } from '@/local/db/database'
 import { MemoryLocalSqlDriver, type NativeLocalStoragePlugin } from '@/local/db/driver'
+import { installIncomingFileListener } from '@/local/incomingFiles'
 import { getLocalEngine, installLocalMobile, uninstallLocalMobile } from '@/local/install'
 import { openZipArchive } from '@/local/parsers/zipReader'
 import { createStoredZip } from '@/local/parsers/zipWriter'
+import { NodeSqliteDriver } from './nodeSqliteDriver'
 
 enableAutoUnmount(afterEach)
 
@@ -85,6 +94,95 @@ describe('mobile pages with the local HTTP dispatcher', () => {
     expect(wrapper.findAll('button').some((btn) => btn.text() === complete)).toBe(false)
     expect(wrapper.text()).toContain('Local fast')
     expect((await fetchFastingStats()).totalFasts).toBe(1)
+  })
+
+  it('requires a separate in-app confirmation for each cold-start backup after native cleanup', async ({
+    onTestFinished,
+  }) => {
+    const driver = new NodeSqliteDriver()
+    onTestFinished(() => driver.cleanup())
+    const engine = await installLocalMobile({ driver })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    onTestFinished(() => confirm.mockRestore())
+    const backup = (name: string) =>
+      createStoredZip(
+        new Map([['data/user.json', new TextEncoder().encode(JSON.stringify([{ name }]))]]),
+      )
+    const first = backup('Cancelled')
+    const second = backup('Restored')
+    const files = [
+      {
+        id: 'a',
+        name: 'first.zip',
+        mimeType: 'application/zip',
+        size: first.length,
+        dataBase64: uint8ToBase64(first),
+      },
+      {
+        id: 'b',
+        name: 'second.zip',
+        mimeType: 'application/zip',
+        size: second.length,
+        nativePath: '/second.zip',
+      },
+    ]
+    const initial = await engine.db.query('SELECT name FROM user_profile')
+    const push = vi.fn<() => Promise<void>>()
+    const listener = installIncomingFileListener({
+      router: { push },
+      plugin: {
+        async getPending() {
+          return { files: [...files] }
+        },
+        async deletePending({ id }) {
+          files.splice(
+            files.findIndex((file) => file.id === id),
+            1,
+          )
+          return { deleted: true }
+        },
+        async addListener() {
+          return { async remove() {} }
+        },
+      },
+      fetchBinary: async () => new Response(new Uint8Array(second)),
+    })!
+    await listener.drainNow()
+    listener.dispose()
+    expect(files).toHaveLength(0)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(push).toHaveBeenCalledExactlyOnceWith({
+      name: 'settings-profile',
+      query: { tab: 'privacy' },
+    })
+    expect(engine.context.jobs.size).toBe(0)
+    const wrapper = mount(DataTransferCard, {
+      global: { plugins: localPage().plugins },
+      attachTo: document.body,
+      props: { userId: LOCAL_USER_ID, hasLocalPassword: false, mfaEnabled: false, resume: null },
+    })
+    await flushPromises()
+    const dialog = () => new DOMWrapper(document.body).get('[role="dialog"]')
+    expect(dialog().text()).toContain('first.zip')
+    await dialog()
+      .findAll('button')
+      .find((button) => button.text() === 'Cancel')!
+      .trigger('click')
+    await flushPromises()
+    expect(engine.context.jobs.size).toBe(0)
+    expect(await engine.db.query('SELECT name FROM user_profile')).toEqual(initial)
+    expect(dialog().text()).toContain('second.zip')
+    await dialog()
+      .findAll('button')
+      .find((button) => button.text() === 'Restore backup')!
+      .trigger('click')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Import finished'))
+    expect(engine.context.jobs.size).toBe(1)
+    expect(await engine.db.query('SELECT name FROM user_profile')).toEqual([{ name: 'Restored' }])
+    expect(useToasts().toasts.value).toContainEqual(
+      expect.objectContaining({ kind: 'success', message: wrapper.get('[role="status"]').text() }),
+    )
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
 
   it('shows the native profile job with its actual activity and gear counts on opening the card', async () => {

@@ -1,9 +1,12 @@
-import { addDaysIsoDate, problemResponse } from './httpHelpers'
+import type { Schemas } from '@/types'
+
+import { roundHalfEven } from '../compute/metrics'
+import { addDaysIsoDate, problemResponse, startOfWeekIso } from './httpHelpers'
 
 const MAX_TRAINING_LOAD_DAYS = 2 * 366
 
 export function validWindowDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '1900-01-01' || value > '9998-12-31') {
     return false
   }
   // Date.parse can silently carry invalid days (such as February 30) into the next month.
@@ -11,20 +14,31 @@ export function validWindowDate(value: string): boolean {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value
 }
 
+/** Check only explicit bounds before applying a route's defaults. */
+function requestedDateRange(search: URLSearchParams) {
+  const startDate = search.get('start_date')
+  const endDate = search.get('end_date')
+  for (const date of [startDate, endDate]) {
+    if (date !== null && !validWindowDate(date)) {
+      return problemResponse(422, 'validation-failed', 'Invalid date')
+    }
+  }
+  if (startDate !== null && endDate !== null && startDate > endDate) {
+    return problemResponse(422, 'validation-failed', 'end_date must not be before start_date')
+  }
+  return { startDate, endDate }
+}
+
 /** Resolves the inclusive training chart window before reading or computing any loads. */
 export function trainingLoadWindow(
   search: URLSearchParams,
   today: string,
 ): { startDate: string; endDate: string } | Response {
-  const endDate = search.get('end_date') ?? today
-  const requestedStart = search.get('start_date')
-  if (!validWindowDate(endDate) || (requestedStart !== null && !validWindowDate(requestedStart))) {
-    return problemResponse(422, 'validation-failed', 'Invalid date')
-  }
-  const startDate = requestedStart ?? addDaysIsoDate(endDate, -89)
+  const requested = requestedDateRange(search)
+  if (requested instanceof Response) return requested
+  const endDate = requested.endDate ?? today
+  const startDate = requested.startDate ?? addDaysIsoDate(endDate, -89)
   const days = (Date.parse(endDate) - Date.parse(startDate)) / 86_400_000 + 1
-  if (days < 1)
-    return problemResponse(400, 'invalid-input', 'start_date must not be after end_date')
   if (days > MAX_TRAINING_LOAD_DAYS) {
     return problemResponse(
       400,
@@ -39,15 +53,101 @@ export function trainingLoadWindow(
 export function healthIntervalCutoff(interval: string | null, today: string): string | null {
   switch (interval) {
     case 'last_7_days':
-      return addDaysIsoDate(today, -6)
+      return addDaysIsoDate(today, -7)
     case 'last_30_days':
-      return addDaysIsoDate(today, -29)
+      return addDaysIsoDate(today, -30)
     case 'last_90_days':
-      return addDaysIsoDate(today, -89)
+      return addDaysIsoDate(today, -90)
     case 'last_year':
-      return addDaysIsoDate(today, -364)
+      return addDaysIsoDate(today, -365)
     case 'all_time':
     default:
       return null
+  }
+}
+
+interface HealthWindow {
+  startDate: string | null
+  endDate: string | null
+  today: string
+  includes: (date: string) => boolean
+}
+
+/** Either explicit bound replaces the whole rolling interval, including the chart default. */
+export function healthWindow(
+  search: URLSearchParams,
+  today: string,
+  kind: 'list' | 'chart',
+): HealthWindow | Response {
+  const requested = requestedDateRange(search)
+  if (requested instanceof Response) return requested
+  let startDate = requested.startDate
+  const endDate = requested.endDate
+  if (!startDate && !endDate) {
+    const interval = search.get('interval') ?? (kind === 'chart' ? 'last_7_days' : null)
+    startDate = healthIntervalCutoff(interval, today)
+  }
+  return {
+    startDate,
+    endDate,
+    today,
+    includes: (date) => (!startDate || date >= startDate) && (!endDate || date <= endDate),
+  }
+}
+
+const MAX_CHART_POINTS = 366
+
+function bucketDays(date: string, bucket: Schemas['ChartBucket'], endDate: string): number {
+  if (bucket === 'day') return 1
+  const start = Date.parse(date)
+  const end = new Date(date)
+  if (bucket === 'week') end.setUTCDate(end.getUTCDate() + 6)
+  else end.setUTCMonth(end.getUTCMonth() + 1, 0)
+  return Math.max(1, (Math.min(end.getTime(), Date.parse(endDate)) - start) / 86_400_000 + 1)
+}
+
+function bucketStart(date: string, bucket: Schemas['ChartBucket']) {
+  if (bucket === 'week') return startOfWeekIso(date, 'monday')
+  if (bucket === 'month') return date.slice(0, 7) + '-01'
+  return date
+}
+
+/** Match the server's finest bucket with at most 366 populated points, or months for longer histories. */
+export function healthChart(
+  rows: { date: string; value: number | null }[],
+  window: HealthWindow,
+  metric: 'mean' | 'daily-rate',
+): Schemas['HealthChartSeries'] {
+  const points = rows
+    .filter(
+      (row): row is Schemas['HealthChartPoint'] => row.value !== null && window.includes(row.date),
+    )
+    .sort((a, b) => a.date.localeCompare(b.date))
+  const since = window.startDate ?? (metric === 'daily-rate' ? points[0]?.date : null)
+  const until = window.endDate && window.endDate < window.today ? window.endDate : window.today
+  const sums = new Map<string, { sum: number; count: number }>()
+  let bucket: Schemas['ChartBucket'] = 'day'
+  for (const span of ['day', 'week', 'month'] as const) {
+    bucket = span
+    sums.clear()
+    for (const { date, value } of points) {
+      const start = bucketStart(date, bucket)
+      const label = since && start < since ? since : start
+      const group = sums.get(label) ?? { sum: 0, count: 0 }
+      group.sum += value
+      group.count++
+      sums.set(label, group)
+    }
+    if (sums.size <= MAX_CHART_POINTS) break
+  }
+  return {
+    bucket,
+    points: Array.from(sums, ([date, { sum, count }]) => {
+      const value =
+        metric === 'mean'
+          ? sum / count
+          : roundHalfEven((sum / bucketDays(date, bucket, until)) * 100) / 100
+      return { date, value }
+    }),
   }
 }

@@ -332,7 +332,7 @@ describe('installIncomingFileListener', () => {
   })
 
   it.each(['inline', 'native'])(
-    'restores a %s profile ZIP, seeds the job and opens the privacy tab',
+    'restores a %s profile ZIP after explicit approval, seeds the job and opens the privacy tab',
     async (source) => {
       const db = new LocalDatabase(new MemoryLocalSqlDriver())
       await db.init()
@@ -360,18 +360,21 @@ describe('installIncomingFileListener', () => {
       const push = vi.fn<() => Promise<void>>()
       const onError = vi.fn<(error: unknown, filename: string) => void>()
       const onProfileImport = vi.fn<(job: ProfileImportStatus) => void>()
+      const confirmProfileRestore = vi.fn<(filename: string) => Promise<boolean>>(async () => true)
       const handle = installIncomingFileListener({
         engine,
         plugin: pending.plugin,
         router: { push },
         onError,
         onProfileImport,
+        confirmProfileRestore,
         fetchBinary: async () => new Response(new Uint8Array(zip)),
       })!
       await handle.drainNow()
       handle.dispose()
       expect(generic).not.toHaveBeenCalled()
       expect(confirm).not.toHaveBeenCalled()
+      expect(confirmProfileRestore).toHaveBeenCalledExactlyOnceWith('restore.zip')
       expect(onError).not.toHaveBeenCalled()
       const job = [...engine.context.jobs.values()][0]!
       expect(job).toMatchObject({
@@ -430,6 +433,7 @@ describe('installIncomingFileListener', () => {
       plugin: pending.plugin,
       router: { push },
       onSuccess,
+      confirmProfileRestore: () => true,
       onProfileImport: () => invalidate.mockClear(),
     })!
     await handle.drainNow()

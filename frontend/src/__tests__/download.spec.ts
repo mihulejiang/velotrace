@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { readBlobBytes } from '@/lib/blob'
 import { createNativeFileBlob, downloadBlob, getNativeFileBlobPath } from '@/lib/download'
 import { base64ToUint8 } from '@/local/db/crypto'
 import type { NativeLocalStoragePlugin } from '@/local/db/driver'
@@ -20,6 +21,29 @@ afterEach(() => {
 })
 
 describe('downloadBlob', () => {
+  it('reads native file handles before a browser download and rejects missing files', async () => {
+    vi.useFakeTimers()
+    const readFile = vi
+      .fn<NativeLocalStoragePlugin['readFile']>()
+      .mockResolvedValueOnce({ exists: true, dataBase64: 'AAH/' })
+      .mockResolvedValueOnce({ exists: false, dataBase64: null })
+    vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: { readFile } } })
+    const createObjectURL = vi.fn<typeof URL.createObjectURL>().mockReturnValue('blob:film')
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn<typeof URL.revokeObjectURL>() })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const handle = createNativeFileBlob('exports/film.mp4', 'video/mp4')
+    await downloadBlob(handle, 'film.mp4')
+    const blob = createObjectURL.mock.calls[0]![0] as Blob
+    expect(blob).toMatchObject({ type: 'video/mp4', size: 3 })
+    vi.useRealTimers()
+    expect(await readBlobBytes(blob)).toEqual(new Uint8Array([0, 1, 255]))
+    expect(readFile).toHaveBeenCalledExactlyOnceWith({ path: 'exports/film.mp4' })
+    await expect(downloadBlob(handle, 'film.mp4')).rejects.toThrow(
+      'Native export file not found: exports/film.mp4',
+    )
+    expect(createObjectURL).toHaveBeenCalledOnce()
+  })
+
   it('clicks an attached link, removes it and keeps the browser URL alive for 60 seconds', async () => {
     vi.useFakeTimers()
     const blob = new Blob(['archive'])

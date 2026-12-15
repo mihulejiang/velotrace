@@ -685,21 +685,92 @@ describe('installed read-only demo', () => {
     })
   })
 
+  it('keeps every recorded sleep entry when the page size changes', async () => {
+    record('health/weight?interval=all_time', {
+      items: [{ date: '2026-12-03' }, { date: '2026-11-28' }, { date: '2026-11-27' }],
+    })
+    await scope.run(installDemo)
+    const query = 'health/sleep?interval=last_7_days&page_number=1&num_records='
+    const recorded = await get<{ items: Schemas['HealthSleepListItem'][] }>(query + '25')
+    expect(recorded.items.map((row) => row.date)).toEqual([
+      '2026-12-05',
+      '2026-12-04',
+      '2026-12-03',
+      '2026-12-02',
+      '2026-12-01',
+      '2026-11-30',
+      '2026-11-29',
+      '2026-11-28',
+    ])
+    expect(await get(query + '50')).toMatchObject({
+      items: recorded.items,
+      total: 8,
+      num_records: 50,
+    })
+    expect(await get('health/weight?interval=last_7_days&num_records=50')).toMatchObject({
+      items: [{ date: '2026-12-03' }, { date: '2026-11-28' }],
+      total: 2,
+    })
+    const past = '?interval=last_7_days&end_date=2026-11-28'
+    expect(await get('health/sleep' + past)).toMatchObject({
+      total: 1,
+      items: [{ date: '2026-11-28' }],
+    })
+    expect(await get('health/sleep/chart' + past)).toMatchObject({
+      points: [{ date: '2026-11-28' }],
+    })
+    expect((await window.fetch('/api/v1/health/sleep?start_date=2026-02-29')).status).toBe(422)
+    expect(
+      (await window.fetch('/api/v1/health/poop/chart?start_date=2026-01-02&end_date=2026-01-01'))
+        .status,
+    ).toBe(422)
+  })
+
+  it('derives a daily movement count from timestamps when only the list was recorded', async () => {
+    record('health/poop?interval=all_time', {
+      items: [
+        { date_time: '2026-12-05T11:00:00Z' },
+        { date_time: '2026-12-04T22:00:00Z' },
+        { date_time: '2026-11-27T11:00:00Z' },
+      ],
+    })
+    await scope.run(installDemo)
+    expect(await get('health/poop/chart')).toEqual({
+      bucket: 'day',
+      points: [{ date: '2026-12-05', value: 2 }],
+    })
+  })
+
+  it('buckets a long daily event series by week and filters event lists in the recorded timezone', async () => {
+    const points = Array.from({ length: 367 }, (_, i) => ({
+      date: new Date(Date.UTC(2024, 0, 3 + i)).toISOString().slice(0, 10),
+      value: 2,
+    }))
+    record('health/poop/chart?interval=all_time', { bucket: 'day', points })
+    record('health/poop?interval=all_time', { items: [{ date_time: '2024-01-02T17:00:00Z' }] })
+    await scope.run(installDemo)
+    const series = await get<Schemas['HealthChartSeries']>('health/poop/chart?end_date=2025-01-03')
+    expect(series.bucket).toBe('week')
+    expect(series.points[0]).toEqual({ date: '2024-01-03', value: 1.43 })
+    expect(series.points.at(-1)).toEqual({ date: '2024-12-30', value: 2 })
+    expect(await get('health/poop?start_date=2024-01-03')).toMatchObject({ total: 1 })
+  })
+
   it('filters and pages health history at the demo day and returns empty shapes for unrecorded metrics', async () => {
     await scope.run(installDemo)
     expect(
       await get('health/steps?interval=last_30_days&page_number=2&num_records=2'),
     ).toMatchObject({
-      total: 6,
+      total: 7,
       page: 2,
-      items: [{ date: '2026-12-02' }, { date: '2026-11-30' }],
+      items: [{ date: '2026-12-03' }, { date: '2026-12-02' }],
       next: 3,
     })
     const chart = await get<Schemas['HealthChartSeries']>(
       'health/sleep/chart?interval=last_30_days',
     )
-    expect(chart.points).toHaveLength(7)
-    expect(chart.points.at(-1)?.date).toBe('2026-12-04')
+    expect(chart.points).toHaveLength(8)
+    expect(chart.points.at(-1)?.date).toBe('2026-12-05')
     expect(await get('health/unrecorded/chart?interval=last_90_days')).toEqual({
       bucket: 'day',
       points: [],
@@ -717,11 +788,11 @@ describe('installed read-only demo', () => {
     await scope.run(installDemo)
     expect(await get('health/other/chart?interval=last_7_days')).toEqual({
       bucket: 'day',
-      points: samples.slice(1, 3),
+      points: samples.slice(1),
     })
     expect(await get('health/other?interval=last_7_days')).toMatchObject({
-      total: 2,
-      items: samples.slice(1, 3),
+      total: 3,
+      items: samples.slice(1),
     })
   })
 

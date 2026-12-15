@@ -23,7 +23,7 @@ export const columns = {
     bone_mass_kg muscle_mass_kg source updated_at sync_seq field_clocks_json`.split(/\s+/),
   health_sleep: `id user_id version date total_sleep_seconds deep_sleep_seconds light_sleep_seconds
     rem_sleep_seconds awake_seconds resting_heart_rate avg_spo2 avg_respiration hrv_status
-    avg_skin_temp_deviation sleep_score sleep_stages_json source updated_at sync_seq
+    avg_skin_temp_deviation sleep_score sleep_stages_json sleep_extra_json source updated_at sync_seq
     field_clocks_json`.split(/\s+/),
   health_steps: `id user_id version date steps source updated_at sync_seq field_clocks_json`.split(
     /\s+/,
@@ -61,6 +61,64 @@ export const columns = {
 export type Table = keyof typeof columns
 export type Records = Partial<Record<Table, SqlRow[]>>
 export const tables = Object.keys(columns) as Table[]
+
+// Non-null business columns in the local schema. Metadata is shared by every table that has it.
+const required: Record<Table, string[]> = {
+  gears: ['gear_type', 'nickname', 'active'],
+  gear_components: ['gear_id', 'type', 'brand', 'model', 'active'],
+  user_profile: [
+    'name',
+    'username',
+    'email',
+    'gender',
+    'units',
+    'currency',
+    'preferred_language',
+    'first_day_of_week',
+    'timezone',
+    'preferences_json',
+    'privacy_json',
+    'default_gear_json',
+  ],
+  goals: ['interval', 'activity_type', 'goal_type'],
+  health_targets: [],
+  health_weight: ['date', 'weight_kg'],
+  health_sleep: ['date'],
+  health_steps: ['date', 'steps'],
+  health_water: ['date', 'amount_ml'],
+  health_fasting: ['fast_start_time', 'status'],
+  health_poop: ['date_time'],
+  activities: [
+    'name',
+    'activity_type',
+    'visibility',
+    'is_hidden',
+    'start_time',
+    'timezone',
+    'local_date',
+    'distance',
+    'privacy_json',
+    'has_gps',
+  ],
+  activity_laps: ['activity_id', 'lap_index'],
+  activity_media: ['activity_id', 'content_hash', 'mime_type', 'file_path'],
+  footprint_photos: ['content_hash', 'mime_type', 'file_path', 'latitude', 'longitude'],
+  activity_power_bests: ['activity_id', 'duration_seconds', 'watts'],
+  explorer_tiles: ['activity_id', 'tile_x', 'tile_y'],
+}
+const metadata = new Set([
+  'id',
+  'user_id',
+  'version',
+  'created_at',
+  'updated_at',
+  'sync_seq',
+  'field_clocks_json',
+])
+
+export function requiredColumn(table: Table, field: string): boolean {
+  return metadata.has(field) || required[table].includes(field)
+}
 
 export function invalidBackup(reason: string): never {
   throw new ZipFormatError('invalid_zip', reason)
@@ -101,12 +159,13 @@ export function jsonObject(value: unknown) {
 
 /** Register each activity before staging its streams so aliases never acquire separate files. */
 export function indexActivities(existing: SqlRow[]) {
-  const ids = new Set(existing.map((row) => stringField(row.id)))
+  const byId = new Map(existing.map((row) => [stringField(row.id), row]))
+  const ids = new Set(byId.keys())
   const keys = new Map(existing.map((row) => [row.dedup_key, stringField(row.id)]))
   const aliases = new Map<string, string>()
   function add(row: SqlRow): boolean {
     const id = stringField(row.id)
-    if (ids.has(id)) return false
+    if (ids.has(id) || aliases.has(id)) return false
     const match = row.dedup_key != null ? keys.get(row.dedup_key) : undefined
     if (match) {
       aliases.set(id, match)
@@ -116,5 +175,5 @@ export function indexActivities(existing: SqlRow[]) {
     if (row.dedup_key != null) keys.set(row.dedup_key, id)
     return true
   }
-  return { ids, aliases, add }
+  return { byId, ids, aliases, add }
 }

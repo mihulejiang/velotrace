@@ -4,10 +4,13 @@
  */
 
 import { recordSubmittedBulkJob } from '@/features/import/composables/useImport'
-import { recordProfileImport } from '@/features/profile/composables/useDataTransfer'
+import {
+  recordProfileImport,
+  stageIncomingProfileBackup,
+} from '@/features/profile/composables/useDataTransfer'
 import type { ProfileImportStatus } from '@/features/profile/types'
 import type { ActivityIngestionJob } from '@/features/upload/types'
-import { readBlobBytes } from '@/lib/blob'
+import { readBlobBytes, transferableBytes } from '@/lib/blob'
 import { queryClient } from '@/plugins/vueQuery'
 import { queryKeys } from '@/services/queryKeys'
 
@@ -196,7 +199,7 @@ export function installIncomingFileListener(
 
     let lastActivityId: string | null = null
     let lastWasDuplicate = false
-    let restoredProfile = false
+    let showProfile = false
     let lastArchiveResult: { result: BulkImportArchiveResult; filename: string } | null = null
 
     for (const item of files) {
@@ -225,13 +228,17 @@ export function installIncomingFileListener(
             ? openZipArchive(source)
             : await openZipBlob(source)
           if (isProfileArchive(archive)) {
-            if (
-              !options.confirmProfileRestore ||
-              (await options.confirmProfileRestore(item.name))
-            ) {
+            if (!options.confirmProfileRestore) {
+              // Keep the fetched contents independent of the native path deleted below.
+              const content = ArrayBuffer.isView(source) ? transferableBytes(source) : source
+              stageIncomingProfileBackup(
+                new File([content], item.name, { type: 'application/zip' }),
+              )
+              showProfile = true
+            } else if (await options.confirmProfileRestore(item.name)) {
               const job = await engine.importProfileBackup(source, item.name)
               recordProfileImport(queryClient, job)
-              restoredProfile = true
+              showProfile = true
               options.onProfileImport?.(job)
             }
           } else {
@@ -271,7 +278,7 @@ export function installIncomingFileListener(
       if (lastActivityId) options.onSuccess?.(lastActivityId, lastWasDuplicate)
     }
 
-    if (restoredProfile) {
+    if (showProfile) {
       await options.router.push({ name: 'settings-profile', query: { tab: 'privacy' } })
     } else if (lastArchiveResult) {
       await options.router.push({ name: 'settings-import' })
