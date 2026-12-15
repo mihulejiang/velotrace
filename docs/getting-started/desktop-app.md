@@ -91,10 +91,17 @@ A desktop preset can be a same-origin root-relative path such as `/rides/{z}/{x}
 
 MapLibre GL loads raster tiles with the browser's `fetch()`. A loopback tile server or proxy on another port, such as `http://127.0.0.1:4269`, is cross-origin. Even when both CSPs allow it, the server or proxy must return the CORS header `Access-Control-Allow-Origin` set to `*` or the app's actual origin (`http://127.0.0.1:8080` or `http://localhost:8080`, with the next free port if 8080 is taken).
 
-To connect directly to a remote host, enter its HTTPS template manually. For hosts outside the built-in tile allowlist, add the origin to both production `connect-src` directives. [`CSP_ADDITIONAL_CONNECT_SRC`](advanced-setup.md#supported-environment-variables) extends only the backend's `Content-Security-Policy` response header. Update the `<meta>` policy in `frontend/dist/index.html` separately.
+With a valid preset, the layers panel shows only an on/off switch for the community heatmap. Turning it off leaves the URL editor hidden. To enter a custom URL template, first remove the preset.
+
+- On **desktop**, unset `COMMUNITY_HEATMAP_PATH`, remove `community_heatmap_url` from `launcher.json` and restart VeloTrace.
+- In **Docker**, unset `COMMUNITY_HEATMAP_PATH`, recreate the container and reload the page.
+- On **bare metal**, remove `COMMUNITY_HEATMAP_PATH` from `frontend/dist/env.js` and reload the page.
+
+Use an HTTPS template to connect directly to a remote host. For hosts outside the built-in tile allowlist, add the origin to both production `connect-src` directives. [`CSP_ADDITIONAL_CONNECT_SRC`](advanced-setup.md#supported-environment-variables) extends only the backend's `Content-Security-Policy` response header. Update the `<meta>` policy in `frontend/dist/index.html` separately.
 
 - **Desktop and bare-metal builds** keep the `<meta>` policy compiled by `frontend/vite.config.ts`. Add the origin there and rebuild the frontend.
-- **Docker with `VELOTRACE_HOST` set** replaces the entire `<meta>` `connect-src` directive at startup. `docker/start.sh` uses `'self'`, the API and WebSocket origins from `VELOTRACE_HOST`, its fixed `EXTERNAL_CONNECT` list and the optional `VELOCUT_URL` origin. Add the origin to `EXTERNAL_CONNECT` too, or startup will discard the build-time change.
+- In **Docker**, when `VELOTRACE_HOST` uses a hostname or IPv4 address, `docker/start.sh` replaces the entire `<meta>` `connect-src` directive at startup with `'self'`, the API and WebSocket origins from `VELOTRACE_HOST`, the fixed `EXTERNAL_CONNECT` list and the optional `VELOCUT_URL` origin. Add custom origins to `EXTERNAL_CONNECT` or the rewrite will discard them.
+- When `VELOTRACE_HOST` uses a **bracketed IPv6 literal** such as `http://[::1]:8080`, `docker/start.sh` skips the rewrite. Neither `EXTERNAL_CONNECT` nor `VELOCUT_URL` changes the build-time `<meta>` policy. Add custom origins to `frontend/vite.config.ts` and rebuild the frontend.
 
 ## Updates
 

@@ -18,14 +18,16 @@ VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同
 - **后端接口**：`GET /api/v1/activities/heatmap` 按当前用户隔离，支持日期区间、运动大类与具体类型筛选；默认返回全部有效原始 GPS 点，只有显式传 `max_points_per_track` 时才抽稀。
 - **渲染**：「足迹点」（默认）、「发光轨迹」与「3D 轨迹」三种模式，以及单次骑行的海拔起伏立体视图（`mode=elevation`）；可调不透明度和点大小；底部时间轴可拖动或播放回放（3D 轨迹模式下隐藏）；筛选、底图和模式写入 URL；滚轮直接缩放地图。
 - **3D 轨迹**（`mode=lines3d`）：轨迹贴在 3D 地形上，按每段被多少次不同骑行经过着色（紫色到暖白），经过次数较多的路段加发光；次数按当前缩放层级的六边形网格统计，同一次骑行在同一格只计一次。
-- 在图层面板开启**社区热力图叠加**，选择有权使用的 XYZ 栅格图源并调节不透明度。手填地址只在本页使用。
+- 在图层面板开启**社区热力图叠加**，使用已获授权的 XYZ 栅格图源并调节不透明度。配置有效预设后，图源设置只显示开关，关闭叠加层也不会显示地址输入框。
   - **Docker** 启动时，`docker/start.sh` 读取 `COMMUNITY_HEATMAP_PATH`，只将以 `/` 开头的同源根相对路径（如 `/rides/{z}/{x}/{y}.png`）写入 `frontend/dist/env.js` 的运行时副本。其他值会记入日志并忽略。
   - [裸机网页版](docs/getting-started/bare-metal.md#5-build-the-frontend) 不运行该脚本。仅设置后端环境变量无法传递预设，请在 `frontend/dist/env.js` 的 `window.env` 中加入 `COMMUNITY_HEATMAP_PATH: "/rides/{z}/{x}/{y}.png"`。
   - [桌面版](docs/getting-started/desktop-app.md#community-heatmap) 还接受本机回环地址，如 `http://127.0.0.1:4269/rides/{z}/{x}/{y}.png`，主机也可用 `localhost`。环境变量 `COMMUNITY_HEATMAP_PATH` 优先于 `launcher.json` 中的 `community_heatmap_url`。仅在 `DESKTOP_MODE=true` 时，后端才动态生成 `/env.js`。
-  - 预设不接受外部主机。建议用反向代理将远程瓦片映射到同源路径，桌面版也可用 `127.0.0.1` 或 `localhost` 上的本地代理，无需修改源码。内置允许列表中的图源可手动输入 HTTPS 模板。
+  - 要手动输入 URL 模板，先清除预设。桌面版移除环境变量 `COMMUNITY_HEATMAP_PATH` 和 `launcher.json` 中的 `community_heatmap_url` 后重启应用。Docker 移除 `COMMUNITY_HEATMAP_PATH` 后重建容器，裸机版从 `frontend/dist/env.js` 中删除该项，随后刷新网页。手填地址只在本页使用。
+  - 预设不接受外部主机。建议用反向代理将远程瓦片映射到同源路径，桌面版也可用 `127.0.0.1` 或 `localhost` 上的本地代理，无需修改源码。无预设时，可直接输入内置允许列表中图源的 HTTPS 模板。
   - MapLibre GL 通过浏览器的 `fetch()` 加载栅格瓦片。本机瓦片服务器或代理与桌面版端口不同时，除 CSP 放行瓦片源外，瓦片响应还需包含 CORS 头 `Access-Control-Allow-Origin`，值为桌面版的实际源（含端口）或 `*`。
   - 手动直连列表外的图源时，生产版的后端响应头和 `frontend/dist/index.html` 中的 `<meta>` 都要在内容安全策略（CSP）的 `connect-src` 中放行该源。`[::1]` 虽能通过桌面版预设校验，也受两份策略约束。[`CSP_ADDITIONAL_CONNECT_SRC`](docs/getting-started/advanced-setup.md#supported-environment-variables) 只扩展响应头。非 Docker 部署保留构建时的 `<meta>` 策略，需在 `frontend/vite.config.ts` 中加入该源并重新构建前端。
-  - **Docker 配置了 `VELOTRACE_HOST` 时**，`docker/start.sh` 每次启动都会用 `'self'`、`VELOTRACE_HOST` 及其 WebSocket 源、固定列表 `EXTERNAL_CONNECT` 和可选的 `VELOCUT_URL` 源替换 `<meta>` 中的整条 `connect-src`。还需将新源加入脚本的 `EXTERNAL_CONNECT`，否则容器启动时会覆盖前端构建时的改动。
+  - **Docker** 中，若 `VELOTRACE_HOST` 使用主机名或 IPv4 地址，`docker/start.sh` 会在启动时用 `'self'`、`VELOTRACE_HOST` 及其 WebSocket 源、固定列表 `EXTERNAL_CONNECT` 和可选的 `VELOCUT_URL` 源替换 `<meta>` 中的整条 `connect-src`。此时需将新源加入 `EXTERNAL_CONNECT`，否则启动时会覆盖构建时的改动。
+  - 若 `VELOTRACE_HOST` 使用带方括号的 IPv6 地址（如 `http://[::1]:8080`），`docker/start.sh` 会跳过改写，保留 `frontend/vite.config.ts` 在构建时生成的 `<meta>` 策略。`EXTERNAL_CONNECT` 和 `VELOCUT_URL` 均不会改变该策略。
 - **探索格**：`GET /api/v1/activities/heatmap/explorer` 按 14 级地图瓦片统计骑过的格子，给出已探索格数、最大连通区和最大正方形。
 - **骑行途中照片**：在浏览器内读取照片 EXIF 的位置与拍摄时间，只保留骑行期间拍的照片，压缩后上传并标在地图上。
 
@@ -50,7 +52,7 @@ VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同
 - **Garmin Connect 同步**
 - **手动批量上传**：支持 `.gpx`、`.fit`、`.tcx` 轨迹文件
 - **[Strava 导出包（ZIP）一键导入](docs/features/importing.md#importing-data-from-a-strava-bulk-export-beta)** 支持简体中文、繁体中文和英文表头。重复导入同一 ZIP 不会重复创建活动、装备或照片。
-- 活动所有者可在详情页操作菜单选择**下载原件 / 导出 GPX**。`GET /api/v1/activities/{id}/file` 优先返回保留的 FIT、GPX 或 TCX 原文件。没有原文件时，系统用 GPS 轨迹和可用的传感器数据生成 GPX 1.1。原文件和轨迹都没有时返回 `404`。
+- 活动所有者可在详情页操作菜单选择**下载原件 / 导出 GPX**。`GET /api/v1/activities/{id}/file` 优先返回保留的 FIT、GPX 或 TCX 原文件。没有原文件时，各端根据 GPS 轨迹生成 GPX 1.1。服务器和桌面版还会写入与轨迹点时间戳匹配的海拔、心率、踏频、功率和温度数据。离线手机版的轨迹点仅包含 GPS 坐标和时间戳。原文件和轨迹都没有时返回 `404`。
 - **重复活动**：同一次骑行从不同来源导入时，后导入的一份按开始时间标为隐藏；统计、训练与热力图只计一次，可在活动编辑中取消隐藏。
 
 ---
@@ -137,7 +139,7 @@ docker compose up -d
 
 VeloCut 是独立的骑行 vlog 剪辑工具。两端通过 HTTP 交换骑行数据和影片，桌面版还支持用应用链接唤起对方。
 
-- **网页版**设置 `VELOCUT_URL`（如 `http://127.0.0.1:8765`）后，活动所有者可从详情页选择「用这次骑行剪 vlog」，打开 `VELOCUT_URL/?velotrace_activity=<活动 ID>`。VeloTrace 将该地址的源加入 CSP 的 `connect-src`，允许浏览器访问桥接接口。非 HTTP(S) 地址会在启动时告警并忽略。
+- **网页版**设置 `VELOCUT_URL`（如 `http://127.0.0.1:8765`）后，活动所有者可从详情页选择「用这次骑行剪 vlog」，打开 `VELOCUT_URL/?velotrace_activity=<活动 ID>`。后端将该地址的源加入 CSP 响应头的 `connect-src`。浏览器访问桥接接口还需页面的 `<meta>` 策略放行该源。非 HTTP(S) 地址会在启动时告警并忽略。
 - **桌面版**与 VeloCut、VeloRealm 共用 [`Velo/instances` 实例注册表](docs/integrate/velocut-bridge.md#desktop-apps)。页面挂载和窗口重新获得焦点时，VeloTrace 会请求 `GET /api/v1/desktop/status?include_peer=1`，自动发现后启动的 VeloCut，无需刷新页面。也可通过 `velocut://` 直接启动已安装的 VeloCut。
 - 安装 VeloRealm 后，打开自己有 GPS 轨迹的骑行，选择**在 VeloRealm 室内复骑**。桌面版通过 `velorealm://open?velotrace_activity=<活动 ID>` 打开这次骑行。
 - **VeloCut → VeloTrace（浏览器桥接）**：骑行影片编辑器经 VeloCut 的 `/api/bridge/*` 读取高光片段（`highlights.json`，格式 `velocut.highlight-clips` v1，每段按 `recorded_at` UTC 时间对位、整段即一个镜头），并可把导出的影片送回 VeloCut 某一期。VeloCut 只接受本机来源或其 `VELOTRACE_URL` 的来源，见 [docs/integrate/velocut-bridge.md](docs/integrate/velocut-bridge.md)。

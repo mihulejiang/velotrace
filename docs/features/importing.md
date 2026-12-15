@@ -74,9 +74,13 @@ On a self-hosted server you can also extract the ZIP into `data/activity_files/s
 - VeloTrace matches files to `activities.csv` by filename (`Filename`, `文件名` or `檔案名稱`). It applies the name, description and matched gear, and keeps the Strava ID in the server's import record.
 - For a FIT file containing multiple activities, the start time identifies the matching activity. The importer reads localized dates in English and Chinese, including 24-hour times and `AM`/`PM` or `上午`/`下午`, as well as ISO 8601 timestamps.
 - Recognized localized activity types map to their Strava equivalents. For example, both `骑行` and `騎行` map to `Ride`.
-- The optional `Media`, `媒体` or `媒體` column lists photos in `media/`. Identical photos are skipped by content hash within each activity. Videos and media comments are skipped.
+- The optional `Media`, `媒体` or `媒體` column lists files in `media/`. Identical photos are skipped by content hash within each activity.
 
-For a small test, use a **separate test account** or back up your data first so you can restore it. In a copy of the export, keep only a few files in `activities/`. Leave `activities.csv`, `media/` and any `bikes.csv` and `shoes.csv` intact. Keep all CSV rows in their original order.
+The server and the local mobile importer save the activity before reading its media. Both apply a **50 MiB** read limit to each file's uncompressed size before checking its type. They skip videos up to 50 MiB and ignore media comments. If an importer reaches a file over 50 MiB, such as a large video, it counts the activity import as failed. The activity remains saved, but the importer skips any photos listed after that file in the activity's `Media` column.
+
+Before importing, remove files over 50 MiB from `media/` in a copy of the export, or remove their paths from the `Media` column in `activities.csv`. Files over 200 MiB must be removed from the ZIP itself because both importers reject them during archive validation.
+
+For a small test, use a **separate test account** or back up your data first so you can restore it. In the prepared copy, keep only a few files in `activities/`. Leave `activities.csv`, `media/` and any `bikes.csv` and `shoes.csv` otherwise intact. Keep all CSV rows in their original order.
 
 - The server imports and commits all new gear from `bikes.csv` and `shoes.csv` before processing `activities/`. The gear stays in your account even if an activity fails.
 - Omitting a gear CSV on your main account leaves test activities without links to the missing gear. A later full import skips duplicate activities and won't add those links.
