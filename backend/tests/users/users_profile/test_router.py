@@ -532,9 +532,8 @@ class TestEditProfilePrivacySettings:
     """Tests for PATCH /profile/privacy — edit_profile_privacy_settings."""
 
     @patch("modules.users.users_profile.service.users_privacy_settings_integration.get_privacy_settings")
-    @patch("modules.users.users_profile.service.users_privacy_settings_integration.edit_privacy_settings")
-    def test_success(self, mock_edit, mock_get, profile_client):
-        """Happy path: update privacy settings, answering with the version the edit produced."""
+    @patch("modules.users.users_privacy_settings.crud.edit_user_privacy_settings")
+    def test_legacy_followers_setting_is_accepted_as_private(self, mock_edit, mock_get, profile_client):
         mock_get.return_value = users_privacy_settings_schema.UserPrivacySettingsRead(
             id=uuid.uuid4(), user_id=MOCK_USER_ID, version=4
         )
@@ -542,7 +541,7 @@ class TestEditProfilePrivacySettings:
             id=uuid.uuid4(),
             user_id=MOCK_USER_ID,
             version=5,
-            default_activity_visibility=activity_constants.ActivityVisibility.FOLLOWERS,
+            default_activity_visibility=activity_constants.ActivityVisibility.PRIVATE,
         )
         response = profile_client.patch(
             PREFIX + "/privacy",
@@ -551,7 +550,8 @@ class TestEditProfilePrivacySettings:
         )
 
         assert response.status_code == 200
-        assert response.json()["default_activity_visibility"] == "followers"
+        assert mock_edit.call_args.args[1].model_dump(exclude_unset=True) == {"default_activity_visibility": "private"}
+        assert response.json()["default_activity_visibility"] == "private"
         assert response.headers["ETag"] == '"5"'
 
 

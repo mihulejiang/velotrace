@@ -17,8 +17,8 @@ import modules.activities.activity.integration_service as activity_integration
 import modules.auth.identity_providers.constants as identity_providers_constants
 import modules.auth.identity_providers.contracts as identity_providers_contracts
 import modules.gears.gear.integration_service as gears_integration
+import modules.notifications.constants as notifications_constants
 import modules.notifications.integration_service as notifications_integration
-import modules.notifications.schema as notifications_schema
 import modules.strava.audit_actions as strava_audit_actions
 import modules.strava.client_service as strava_client_service
 import modules.strava.constants as strava_constants
@@ -147,14 +147,14 @@ def unlink_account(user_id: uuid.UUID, rate_limits: strava_rate_limit_store.Stra
             exc_info=err,
         )
 
-    deleted, _ = _delete_strava_data(
+    deleted = _delete_strava_data(
         user_id, lambda _deleted, db: user_integrations_integration.unlink_strava_account(user_id, db)
     )
     logger.info("Strava unlinked", extra=core_logger.context(user_id=user_id, deleted_activities=deleted))
     return True
 
 
-def _delete_strava_data[T](user_id: uuid.UUID, finish: Callable[[int, Session], T]) -> tuple[int, T]:
+def _delete_strava_data(user_id: uuid.UUID, finish: Callable[[int, Session], None]) -> int:
     """Delete the activities and gear imported from Strava, then run ``finish`` in the last transaction.
 
     The activities go in batches, one transaction each. The gear and what ``finish`` stages commit together
@@ -166,15 +166,15 @@ def _delete_strava_data[T](user_id: uuid.UUID, finish: Callable[[int, Session], 
             gear; it must not commit.
 
     Returns:
-        The number of activities deleted, and what ``finish`` returned.
+        The number of activities deleted.
     """
     deleted = _delete_imported_activities(user_id)
     with core_database.SessionLocal() as db:
         gears_integration.delete_all_strava_gear_for_user(user_id, db)
-        result = finish(deleted, db)
+        finish(deleted, db)
         db.commit()
     logger.debug("Strava gear deleted with the closing changes", extra=core_logger.context(user_id=user_id))
-    return deleted, result
+    return deleted
 
 
 def delete_revoked_data(user_id: uuid.UUID) -> bool:
@@ -182,7 +182,7 @@ def delete_revoked_data(user_id: uuid.UUID) -> bool:
 
     Runs on a worker. Nothing is asked of Strava: the access is already gone. The user's own Strava export
     uploads, which carry no Strava activity id, stay, and so do the client id and secret. The revocation mark is
-    cleared, the user told and the deletion audited in the transaction that deletes the gear.
+    cleared and the deletion audited in the transaction that deletes the gear. The user is told after commit.
 
     Args:
         user_id: The user whose access was revoked.
@@ -202,7 +202,7 @@ def delete_revoked_data(user_id: uuid.UUID) -> bool:
         logger.debug("Strava data not due for deletion", extra=core_logger.context(user_id=user_id))
         return False
 
-    def finish(deleted_activities: int, db: Session) -> tuple[notifications_schema.NotificationRead, str]:
+    def finish(deleted_activities: int, db: Session) -> None:
         user_integrations_integration.clear_strava_revoked_at(user_id, db)
         jasil_audit.stage(
             db,
@@ -212,10 +212,9 @@ def delete_revoked_data(user_id: uuid.UUID) -> bool:
             target_owner_id=str(user_id),
             details=strava_audit_actions.DataDeleteDetails(activity_count=deleted_activities),
         )
-        return notifications_integration.create_strava_data_deleted_notification(user_id, db)
 
-    deleted, (notification, ws_message) = _delete_strava_data(user_id, finish)
-    notifications_integration.push_notification(user_id, notification, ws_message)
+    deleted = _delete_strava_data(user_id, finish)
+    notifications_integration.push_notification(user_id, None, notifications_constants.STRAVA_DATA_DELETED_WS_MESSAGE)
     logger.info(
         "Strava data deleted after revocation", extra=core_logger.context(user_id=user_id, deleted_activities=deleted)
     )

@@ -19,7 +19,6 @@ def test_profile_summary_uses_visible_month_count_and_both_period_stats(mock_db)
     month_end = datetime(2026, 10, 31)
     with (
         patch.object(activity_service, "_month_bounds", return_value=(month_start, month_end)),
-        patch.object(activity_service, "_followees_of", return_value=[_USER_7]) as followees,
         patch.object(activity_service, "week_stats", return_value=week_stats) as week,
         patch.object(activity_service, "month_stats", return_value=month_stats) as month,
         patch.object(activity_service.activity_crud, "count_user_activities", return_value=4) as count,
@@ -27,14 +26,13 @@ def test_profile_summary_uses_visible_month_count_and_both_period_stats(mock_db)
         result = activity_service.user_profile_summary(_USER_7, _USER_3, mock_db, anchor=date(2026, 10, 27))
 
     assert result == activity_contracts.UserProfileActivitySummary(week_stats, month_stats, 4)
-    followees.assert_called_once_with(_USER_3, mock_db)
     count.assert_called_once_with(
         user_id=_USER_7,
         db=mock_db,
         start_date=date(2026, 10, 1),
         end_date=date(2026, 10, 31),
         user_is_owner=False,
-        followee_ids=[_USER_7],
+        followee_ids=[],
     )
     week.assert_called_once_with(_USER_7, _USER_3, mock_db, anchor=date(2026, 10, 27))
     month.assert_called_once_with(_USER_7, _USER_3, mock_db, anchor=date(2026, 10, 27))

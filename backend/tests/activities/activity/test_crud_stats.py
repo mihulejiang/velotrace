@@ -71,7 +71,15 @@ class TestSumPerType:
     def test_adds_up_distance_active_time_and_calories_per_activity_type(self, db):
         _add(db, activity_type=1, distance=1000, total_timer_time=600.0, calories=100)
         _add(db, activity_type=1, distance=2500, total_timer_time=900.0, calories=150, start_time="2026-07-29T09:00:00")
-        _add(db, activity_type=4, distance=30000, total_timer_time=5400.0, calories=800)
+        _add(
+            db,
+            activity_type=4,
+            distance=30000,
+            total_timer_time=5400.0,
+            calories=800,
+            start_time="2026-07-28T11:00:00",
+            end_time="2026-07-28T12:30:00",
+        )
 
         totals = _sum(db)
 

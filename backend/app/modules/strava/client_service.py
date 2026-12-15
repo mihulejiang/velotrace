@@ -18,6 +18,7 @@ import core.cryptography as core_cryptography
 import core.database as core_database
 import core.exceptions as core_exceptions
 import core.logger as core_logger
+import modules.notifications.constants as notifications_constants
 import modules.notifications.integration_service as notifications_integration
 import modules.strava.audit_actions as strava_audit_actions
 import modules.strava.constants as strava_constants
@@ -203,8 +204,8 @@ def handle_rejected_token(
 ) -> None:
     """Unlink an account whose token Strava rejected during a sync, and tell the user.
 
-    The tokens are cleared and the notification row committed together; the live push is
-    published after. The client id and secret stay, so relinking is one step. Nothing happens
+    The token removal and its audit record commit together before the live push.
+    The client id and secret stay, so relinking is one step. Nothing happens
     when the stored refresh token is no longer ``refresh_token``: the user relinked, or
     another job already unlinked it and told them. When ``revoked`` is set the user withdrew VeloTrace's
     access on Strava: the time is stored with the tokens, the data stays for the grace period, and the notice
@@ -239,9 +240,6 @@ def handle_rejected_token(
                 extra=core_logger.context(user_id=user_id),
             )
             return
-        notification, ws_message = notifications_integration.create_strava_token_expired_notification(
-            user_id, db, delete_on=delete_on
-        )
         jasil_audit.stage(
             db,
             strava_audit_actions.ACCOUNT_REVOKE,
@@ -250,7 +248,9 @@ def handle_rejected_token(
             target_owner_id=str(user_id),
         )
         db.commit()
-    notifications_integration.push_notification(user_id, notification, ws_message)
+    notifications_integration.push_notification(
+        user_id, None, notifications_constants.STRAVA_UNLINKED_WS_MESSAGE, delete_on=delete_on
+    )
     logger.info("Rejected Strava account unlinked", extra=core_logger.context(user_id=user_id, revoked=revoked))
 
 

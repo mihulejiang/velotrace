@@ -22,11 +22,13 @@ def read_ride_package(
     request: Request,
     activity_id: activity_dependencies.ActivityId,
     token_user_id: auth_dependencies.CurrentUserId,
+    scopes: auth_dependencies.CurrentScopes,
     db: core_dependencies.DbSession,
 ) -> ride_package_schema.RidePackage:
     """Return the caller's ride with its streams merged into one track, for an outside editing tool.
 
-    Owner only: another user's activity is not found, whatever its visibility. Each point carries
-    every stream's value at that moment; a stream with no sample there leaves its field out.
+    Only the owner can export a ride. The package omits hidden metrics and requires
+    ``health:read`` to include weight. When the start time is hidden, point times count
+    from 1970-01-01 00:00 UTC.
     """
-    return ride_package_service.build_ride_package(activity_id, token_user_id, db)
+    return ride_package_service.build_ride_package(activity_id, token_user_id, db, scopes=scopes)

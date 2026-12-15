@@ -28,6 +28,7 @@ import modules.garmin.audit_actions as garmin_audit_actions
 import modules.garmin.constants as garmin_constants
 import modules.garmin.rate_limit_store as garmin_rate_limit_store
 import modules.garmin.token_utils as garmin_token_utils
+import modules.notifications.constants as notifications_constants
 import modules.notifications.integration_service as notifications_integration
 import modules.users.users_integrations.integration_service as user_integrations_integration
 import modules.users.users_integrations.schema as user_integrations_schema
@@ -390,7 +391,7 @@ def handle_rejected_token(user_id: uuid.UUID, session: GarminSession, err: Excep
 def unlink_expired_account(user_id: uuid.UUID, token: dict[str, Any], db: Session) -> None:
     """Unlink an account whose Garmin Connect token expired and tell the user.
 
-    The unlink and the notification row commit together; the live push is published after.
+    The unlink and its audit record commit together before the live push.
     Nothing happens when the stored token is no longer ``token``: the user re-linked, or
     another job already unlinked it and told them.
 
@@ -406,7 +407,6 @@ def unlink_expired_account(user_id: uuid.UUID, token: dict[str, Any], db: Sessio
             extra=core_logger.context(user_id=user_id),
         )
         return
-    notification, ws_message = notifications_integration.create_garmin_token_expired_notification(user_id, db)
     jasil_audit.stage(
         db,
         garmin_audit_actions.ACCOUNT_REVOKE,
@@ -415,7 +415,7 @@ def unlink_expired_account(user_id: uuid.UUID, token: dict[str, Any], db: Sessio
         target_owner_id=str(user_id),
     )
     db.commit()
-    notifications_integration.push_notification(user_id, notification, ws_message)
+    notifications_integration.push_notification(user_id, None, notifications_constants.GARMIN_UNLINKED_WS_MESSAGE)
     logger.info(
         "Expired Garmin Connect account unlinked",
         extra=core_logger.context(user_id=user_id),

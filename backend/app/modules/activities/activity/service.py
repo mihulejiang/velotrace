@@ -49,16 +49,12 @@ logger = core_logger.get_logger(__name__)
 def _followees_of(requester_user_id: uuid.UUID | None, db: Session) -> list[uuid.UUID]:
     """Resolve whose followers-only activities the requester may see.
 
-    The cross-domain half of the visibility rule, answered here so the queries
-    below receive a plain list of ids. Persistence asking the followers module a
-    question mid-``SELECT`` is a service decision in the wrong layer.
-
     Args:
         requester_user_id: The authenticated caller, or ``None`` when anonymous.
         db: Database session.
 
     Returns:
-        The requester's accepted-followee user ids whose accounts are visible, empty when anonymous.
+        An empty list, since legacy follows do not grant access.
     """
     if requester_user_id is None:
         return []
@@ -725,6 +721,20 @@ def get_public_activity(activity_id: uuid.UUID, db: Session) -> activity_schema.
     return _with_thumbnail_urls([_require_public_activity(activity_id, db)])[0]
 
 
+def normalize_visibility[T: (activity_contracts.ActivityCore, activity_schema.ActivityEdit)](activity: T) -> T:
+    """Treat the legacy followers setting as private on activity writes.
+
+    Args:
+        activity: A new activity or a partial edit.
+
+    Returns:
+        The input unchanged unless its visibility needs replacing. Omitted fields stay omitted.
+    """
+    if activity.visibility == activity_constants.ActivityVisibility.FOLLOWERS:
+        return activity.model_copy(update={"visibility": activity_constants.ActivityVisibility.PRIVATE})
+    return activity
+
+
 def _is_visibility_field(field: str) -> bool:
     """Return whether an activity field decides who can see the activity or a part of it.
 
@@ -800,6 +810,7 @@ def edit_activity(
         extra=core_logger.context(activity_id=activity_id, user_id=user_id),
     )
     gears_integration.require_owned_gears(user_id, [activity_attributes.gear_id], db)
+    activity_attributes = normalize_visibility(activity_attributes)
     # Only the fields the client actually sent; the CRUD applies the same set.
     changed_fields = [field for field in activity_attributes.model_dump(exclude_unset=True) if field != "id"]
     with core_etag.refuse_stale_write(

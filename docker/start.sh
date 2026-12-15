@@ -137,6 +137,33 @@ canonical_velotrace_host() {
     fi
 }
 
+# Accept only explicit HTTP and WebSocket sources. The allowed characters
+# also keep the HTML attribute and the sed replacement below intact.
+valid_connect_source() {
+    # grep matches one line at a time, so reject line breaks before matching.
+    case "$1" in
+        *[[:cntrl:]]*) return 1 ;;
+    esac
+    label='[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+    hextet='[0-9A-Fa-f]{1,4}'
+    groups="($hextet(:$hextet)*)?"
+    ipv6="($hextet(:$hextet){7}|$groups::$groups)"
+    host_pattern="(\[$ipv6\]|$label(\.$label)*)"
+    printf '%s\n' "$1" | LC_ALL=C grep -Eq "^(https?|wss?)://$host_pattern(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?$" || return 1
+
+    authority="${1#*://}"
+    authority="${authority%%/*}"
+    # A compressed IPv6 address has fewer than eight explicit groups.
+    case "$authority" in
+        *::*) if printf '%s\n' "$authority" | LC_ALL=C grep -Eq "($hextet:+){7}$hextet"; then return 1; fi ;;
+    esac
+    case "$authority" in
+        *\]) return 0 ;;
+        *:*) port="${authority##*:}"; [ "$port" -ge 1 ] && [ "$port" -le 65535 ] ;;
+        *) return 0 ;;
+    esac
+}
+
 if [ -n "$VELOTRACE_HOST" ]; then
     VELOTRACE_HOST=$(canonical_velotrace_host "$VELOTRACE_HOST")
     export VELOTRACE_HOST
@@ -215,19 +242,35 @@ if [ -n "$VELOTRACE_HOST" ]; then
             # Preserve the external origins from the build-time default
             # (vite.config.ts) — GitHub release-update check plus MapLibre basemap & 3D DEM hosts.
             EXTERNAL_CONNECT="https://api.github.com https://*.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://s3.amazonaws.com https://*.stadiamaps.com"
+            CONNECT_SRC="'self' $API_ORIGIN $WS_ORIGIN $EXTERNAL_CONNECT${VELOCUT_ORIGIN:+ $VELOCUT_ORIGIN}"
+            entries="${CSP_ADDITIONAL_CONNECT_SRC:-},"
+            while [ -n "$entries" ]; do
+                entry="${entries%%,*}"
+                entries="${entries#*,}"
+                # Trim only spaces and tabs. Embedded whitespace is invalid.
+                entry="${entry#"${entry%%[![:blank:]]*}"}"
+                entry="${entry%"${entry##*[![:blank:]]}"}"
+                [ -n "$entry" ] || continue
+                if valid_connect_source "$entry"; then
+                    CONNECT_SRC="$CONNECT_SRC $entry"
+                else
+                    echo "WARNING:  Ignoring invalid CSP_ADDITIONAL_CONNECT_SRC entry" >&2
+                fi
+            done
+
             # connect-src is the LAST CSP directive (see vite.config.ts), so match
             # through to the closing '"' of the meta content attribute. Matching to
             # the next ';' would corrupt the policy: the built HTML encodes quotes
             # as &#39; whose trailing ';' terminates the match early.
             tmp_file=$(mktemp) || exit 1
-            if ! sed "s#connect-src [^\"]*#connect-src 'self' $API_ORIGIN $WS_ORIGIN $EXTERNAL_CONNECT${VELOCUT_ORIGIN:+ $VELOCUT_ORIGIN}#g" "$INDEX_HTML" > "$tmp_file"; then
+            if ! sed "s#connect-src [^\"]*#connect-src $CONNECT_SRC#g" "$INDEX_HTML" > "$tmp_file"; then
                 echo_error_log "Failed to update CSP connect-src in index.html"
                 rm -f "$tmp_file"
                 exit 1
             fi
             cat "$tmp_file" > "$INDEX_HTML" || { echo_error_log "Failed to write updated index.html"; rm -f "$tmp_file"; exit 1; }
             rm -f "$tmp_file"
-            echo_info_log "Hardened CSP connect-src to 'self' $API_ORIGIN $WS_ORIGIN $EXTERNAL_CONNECT${VELOCUT_ORIGIN:+ $VELOCUT_ORIGIN}"
+            echo_info_log "Hardened CSP connect-src to $CONNECT_SRC"
         else
             echo_error_log "VELOTRACE_HOST is not a clean http(s) origin; left CSP connect-src as 'self'."
         fi

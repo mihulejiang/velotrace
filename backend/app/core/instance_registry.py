@@ -19,13 +19,13 @@ import sys
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 
 FORMAT = "velo.instance"
 FORMAT_VERSION = 1
 HEALTH_TIMEOUT_SECONDS = 1.5
-_LOOPBACK_PREFIXES = ("http://127.0.0.1:", "http://localhost:")
 _APPS = ("velocut", "velorealm", "velotrace")
 
 
@@ -106,10 +106,35 @@ def remove_instance(app: str) -> None:
         target.unlink(missing_ok=True)
 
 
-def _healthy(record: dict[str, Any], app: str) -> bool:
-    health_url = str(record.get("health_url") or "")
-    if not health_url.startswith(_LOOPBACK_PREFIXES):
+def _is_valid_loopback_http_url(raw_url: str, *, allow_path: bool) -> bool:
+    """Accept a loopback HTTP origin with an explicit port, requiring a path only for the health check."""
+    # Check the raw characters first: urlsplit strips some controls and whitespace.
+    if not isinstance(raw_url, str) or not raw_url or any(c.isspace() or not c.isprintable() for c in raw_url):
         return False
+    try:
+        parts = urlsplit(raw_url)
+        port = parts.port
+    except ValueError:
+        return False
+    if (
+        parts.scheme != "http"
+        or parts.username is not None
+        or parts.password is not None
+        or "@" in parts.netloc
+        or parts.hostname not in ("127.0.0.1", "localhost")
+        or parts.netloc != parts.netloc.lower()
+        or port is None
+        or not 1 <= port <= 65535
+        or "?" in raw_url
+        or "#" in raw_url
+    ):
+        return False
+    if allow_path:
+        return parts.path.startswith("/") and not parts.path.startswith("//")
+    return parts.path == ""
+
+
+def _healthy(health_url: str, app: str) -> bool:
     try:
         response = requests.get(health_url, timeout=HEALTH_TIMEOUT_SECONDS, allow_redirects=False)
         body = response.json()
@@ -137,8 +162,19 @@ def read_instance(app: str, *, check_health: bool = True) -> dict[str, Any] | No
         return None
     if record.get("format_version") != FORMAT_VERSION:
         return None
-    if not str(record.get("url") or "").startswith(_LOOPBACK_PREFIXES):
+    url = record.get("url")
+    health_url = record.get("health_url", "")
+    if not isinstance(url, str):
         return None
-    if check_health and not _healthy(record, app):
+    url = url.rstrip("/")
+    if not _is_valid_loopback_http_url(url, allow_path=False):
         return None
+    if not _is_valid_loopback_http_url(health_url, allow_path=True):
+        return None
+    origin, health = urlsplit(url), urlsplit(health_url)
+    if (origin.scheme, origin.hostname, origin.port) != (health.scheme, health.hostname, health.port):
+        return None
+    if check_health and not _healthy(health_url, app):
+        return None
+    record["url"] = url
     return record

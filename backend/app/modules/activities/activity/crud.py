@@ -503,6 +503,7 @@ def sum_user_activities_per_timeframe_by_type(
         )
         .where(
             activity.user_id == user_id,
+            activity.is_hidden.is_(False),
             *activity_query.local_date_range_conditions(start.date(), end.date(), end_exclusive=False),
         )
         .group_by(activity.activity_type)
@@ -759,7 +760,11 @@ def sum_gear_usage(gear_id: uuid.UUID, user_id: uuid.UUID, db: Session) -> gears
     stmt = select(
         func.coalesce(func.sum(activity_models.Activity.distance), 0),
         func.coalesce(func.sum(activity_models.Activity.total_timer_time), 0),
-    ).where(activity_models.Activity.gear_id == gear_id, activity_models.Activity.user_id == user_id)
+    ).where(
+        activity_models.Activity.gear_id == gear_id,
+        activity_models.Activity.user_id == user_id,
+        activity_models.Activity.is_hidden.is_(False),
+    )
     distance, moving_time = db.execute(stmt).one()
     return gears_contracts.UsageTotals(distance=float(distance), time=float(moving_time))
 
@@ -806,7 +811,9 @@ def sum_gear_usage_by_window(
         )
 
     stmt = select(*columns).where(
-        activity_models.Activity.gear_id == gear_id, activity_models.Activity.user_id == user_id
+        activity_models.Activity.gear_id == gear_id,
+        activity_models.Activity.user_id == user_id,
+        activity_models.Activity.is_hidden.is_(False),
     )
     row = db.execute(stmt).one()
 

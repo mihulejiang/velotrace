@@ -12,60 +12,36 @@ _ID_1 = uuid.uuid4()
 _ID_7 = uuid.uuid4()
 
 
-def test_garmin_token_expired_stages_without_committing(mock_db):
-    stored = MagicMock(id=uuid.UUID(int=4))
-    with patch(
-        "modules.notifications.integration_service.notifications_crud.create_notification", return_value=stored
-    ) as create:
-        notification, ws_message = notifications_integration.create_garmin_token_expired_notification(_ID_1, mock_db)
+def test_garmin_unlink_pushes_only_the_realtime_message():
+    with patch.object(notifications_integration.websocket_integration, "push_to_user") as push:
+        notifications_integration.push_notification(_ID_1, None, notifications_constants.GARMIN_UNLINKED_WS_MESSAGE)
 
-    data = create.call_args.args[0]
-    assert data.user_id == _ID_1
-    assert data.type == notifications_constants.NotificationType.GARMIN_TOKEN_EXPIRED
-    assert notification is stored
-    assert ws_message == notifications_constants.GARMIN_UNLINKED_WS_MESSAGE
-    mock_db.commit.assert_not_called()
+    push.assert_called_once_with(_ID_1, {"message": notifications_constants.GARMIN_UNLINKED_WS_MESSAGE})
 
 
-def test_strava_token_expired_stages_without_committing(mock_db):
-    stored = MagicMock(id=uuid.UUID(int=5))
-    with patch(
-        "modules.notifications.integration_service.notifications_crud.create_notification", return_value=stored
-    ) as create:
-        notification, ws_message = notifications_integration.create_strava_token_expired_notification(_ID_1, mock_db)
+def test_strava_token_rejection_does_not_include_a_deletion_date():
+    with patch.object(notifications_integration.websocket_integration, "push_to_user") as push:
+        notifications_integration.push_notification(_ID_1, None, notifications_constants.STRAVA_UNLINKED_WS_MESSAGE)
 
-    data = create.call_args.args[0]
-    assert data.user_id == _ID_1
-    assert data.type == notifications_constants.NotificationType.STRAVA_TOKEN_EXPIRED
-    assert notification is stored
-    assert ws_message == notifications_constants.STRAVA_UNLINKED_WS_MESSAGE
-    mock_db.commit.assert_not_called()
+    push.assert_called_once_with(_ID_1, {"message": notifications_constants.STRAVA_UNLINKED_WS_MESSAGE})
 
 
-def test_a_revoked_strava_notice_carries_the_day_the_data_is_deleted(mock_db):
-    with patch(
-        "modules.notifications.integration_service.notifications_crud.create_notification",
-        return_value=MagicMock(id=uuid.UUID(int=5)),
-    ) as create:
-        notifications_integration.create_strava_token_expired_notification(_ID_1, mock_db, delete_on=date(2026, 11, 12))
+def test_a_revoked_strava_notice_carries_the_day_the_data_is_deleted():
+    with patch.object(notifications_integration.websocket_integration, "push_to_user") as push:
+        notifications_integration.push_notification(
+            _ID_1, None, notifications_constants.STRAVA_UNLINKED_WS_MESSAGE, delete_on=date(2026, 11, 12)
+        )
 
-    data = create.call_args.args[0]
-    assert data.type == notifications_constants.NotificationType.STRAVA_TOKEN_EXPIRED
-    assert data.options == {"delete_on": "2026-11-12"}
+    push.assert_called_once_with(
+        _ID_1, {"message": notifications_constants.STRAVA_UNLINKED_WS_MESSAGE, "delete_on": "2026-11-12"}
+    )
 
 
-def test_strava_data_deleted_stages_without_committing(mock_db):
-    stored = MagicMock(id=uuid.UUID(int=6))
-    with patch(
-        "modules.notifications.integration_service.notifications_crud.create_notification", return_value=stored
-    ) as create:
-        notification, ws_message = notifications_integration.create_strava_data_deleted_notification(_ID_1, mock_db)
+def test_strava_data_deletion_pushes_only_the_realtime_message():
+    with patch.object(notifications_integration.websocket_integration, "push_to_user") as push:
+        notifications_integration.push_notification(_ID_1, None, notifications_constants.STRAVA_DATA_DELETED_WS_MESSAGE)
 
-    data = create.call_args.args[0]
-    assert data.type == notifications_constants.NotificationType.STRAVA_DATA_DELETED
-    assert notification is stored
-    assert ws_message == notifications_constants.STRAVA_DATA_DELETED_WS_MESSAGE
-    mock_db.commit.assert_not_called()
+    push.assert_called_once_with(_ID_1, {"message": notifications_constants.STRAVA_DATA_DELETED_WS_MESSAGE})
 
 
 def test_delete_notifications_naming_user_stages_through_the_crud(mock_db):

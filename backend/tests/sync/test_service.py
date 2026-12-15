@@ -2,14 +2,16 @@
 
 import json
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
+from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy import update
 
 import core.cryptography as core_cryptography
 import core.exceptions as core_exceptions
+import core.sync as core_sync
 import modules.activities.activity.models as activity_models
 import modules.health.health_steps.models as steps_models
 import modules.health.health_weight.integration_service as health_weight_integration
@@ -133,6 +135,35 @@ def test_a_change_inside_the_settle_window_waits_for_a_later_sync(db):
     assert _keys(_sync(db, now=NOW + sync_service.SETTLE)) == [("health_weight", fresh, False)]
 
 
+@pytest.mark.parametrize("stamp", [NOW.replace(tzinfo=None), NOW.astimezone(timezone(timedelta(hours=8)))])
+def test_database_time_is_normalized_to_utc(stamp):
+    db = MagicMock()
+    db.scalar.return_value = stamp
+
+    actual = core_sync.current_database_time(db)
+
+    assert actual == NOW
+    assert actual.tzinfo is UTC
+    db.scalar.assert_called_once()
+
+
+def test_database_clock_drives_settling_and_cursor_expiry(db):
+    ready = _weight(db, 1, NOW - sync_service.SETTLE - timedelta(seconds=1))
+    _weight(db, 2, NOW - sync_service.SETTLE)
+    with patch.object(core_sync, "current_database_time", return_value=NOW) as clock:
+        first = _sync(db, now=None)
+    clock.assert_called_once_with(db)
+    assert _keys(first) == [("health_weight", ready, False)]
+    assert sync_service._decode(first.next_cursor).issued_at == NOW
+
+    expired = NOW + core_sync.TOMBSTONE_RETENTION + timedelta(seconds=1)
+    with (
+        patch.object(core_sync, "current_database_time", return_value=expired),
+        pytest.raises(core_exceptions.SyncExpiredError),
+    ):
+        _sync(db, first.next_cursor, now=None)
+
+
 def test_an_empty_page_keeps_the_position_and_renews_the_cursor(db):
     _weight(db, 1, T1)
     cursor = _sync(db).next_cursor
@@ -171,6 +202,41 @@ def test_a_cursor_the_server_did_not_issue_is_refused(db):
 
 def _encrypted(**raw) -> str:
     return core_cryptography.encrypt_token_fernet(json.dumps({"t": NOW.isoformat(), **raw}))
+
+
+def test_a_cursor_is_bound_to_its_user_even_on_an_empty_page(db):
+    cursor = _sync(db).next_cursor
+    with pytest.raises(core_exceptions.InvalidInputError, match="Invalid sync cursor"):
+        sync_service.sync(OTHER_USER, HEALTH, db, cursor=cursor, types=None, num_records=100, now=NOW)
+
+
+@pytest.mark.parametrize("widened", [None, [sync_schema.SyncType.ACTIVITY, sync_schema.SyncType.GEAR]])
+def test_a_cursor_can_narrow_but_cannot_regain_types(db, widened):
+    scopes = {"activities:read", "gears:read"}
+    activities = [sync_schema.SyncType.ACTIVITY]
+    all_types = _sync(db, scopes=scopes).next_cursor
+    narrowed = _sync(db, all_types, scopes=scopes, types=activities).next_cursor
+
+    assert _sync(db, narrowed, scopes=scopes, types=activities).changes == []
+    with pytest.raises(core_exceptions.InvalidInputError, match="Invalid sync cursor"):
+        _sync(db, narrowed, scopes=scopes, types=widened)
+
+
+@pytest.mark.parametrize(
+    ("user", "types"),
+    [
+        (None, ["health_weight"]),
+        ("not-a-uuid", ["health_weight"]),
+        (str(USER), None),
+        (str(USER), "health_weight"),
+        (str(USER), ["health_weight", 1]),
+        (str(USER), ["health_weight", "unknown"]),
+    ],
+)
+def test_a_current_cursor_requires_a_valid_user_and_known_types(db, user, types):
+    cursor = _encrypted(f=sync_service._CURSOR_FORMAT, u=user, y=types)
+    with pytest.raises(core_exceptions.InvalidInputError, match="Invalid sync cursor"):
+        _sync(db, cursor, types=[sync_schema.SyncType.HEALTH_WEIGHT])
 
 
 def test_paging_across_sources_misses_and_repeats_nothing(db):
@@ -233,8 +299,9 @@ def test_a_cursor_with_an_integer_id_and_no_format_is_expired(db):
 
 
 def test_a_current_cursor_with_an_integer_id_is_invalid(db):
+    cursor = _encrypted(f=sync_service._CURSOR_FORMAT, u=str(USER), y=["activity"], s=T1.isoformat(), r=0, i=42)
     with pytest.raises(core_exceptions.InvalidInputError):
-        _sync(db, _encrypted(f=sync_service._CURSOR_FORMAT, s=T1.isoformat(), r=0, i=42))
+        _sync(db, cursor, scopes={"activities:read"})
 
 
 def test_a_format_3_cursor_is_expired_whatever_it_holds(db):
@@ -253,9 +320,9 @@ _GEAR_RANK = 2 * [source.sync_type for source in sync_service._TYPES].index(sync
         {"f": sync_service._CURSOR_FORMAT, "s": T1.isoformat(), "r": 2, "i": "not-a-uuid"},
         {"f": sync_service._CURSOR_FORMAT, "s": T1.isoformat(), "r": _GEAR_RANK, "i": "5"},
         {"f": sync_service._CURSOR_FORMAT, "s": T1.isoformat(), "r": 0, "i": "5"},
-        {"f": sync_service._CURSOR_FORMAT, "s": T1.isoformat(), "r": 999, "i": "1"},
+        {"f": sync_service._CURSOR_FORMAT, "s": T1.isoformat(), "r": 999, "i": str(uuid.uuid4())},
     ],
 )
 def test_a_current_cursor_with_a_malformed_id_or_rank_is_invalid(db, raw):
     with pytest.raises(core_exceptions.InvalidInputError):
-        _sync(db, _encrypted(**raw))
+        _sync(db, _encrypted(u=str(USER), y=["health_weight"], **raw), types=[sync_schema.SyncType.HEALTH_WEIGHT])

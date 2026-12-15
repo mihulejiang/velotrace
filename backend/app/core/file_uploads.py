@@ -24,6 +24,7 @@ The unified pipeline gives every upload the same defenses:
 """
 
 import contextlib
+import copy
 import gzip
 import hashlib
 import io
@@ -31,6 +32,7 @@ import os
 import shutil
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -138,6 +140,7 @@ def _build_security_config(max_files_same_type: int = _MAX_FILES_SAME_TYPE) -> F
         max_gzip_size=_MAX_GZIP_BYTES,
         max_uncompressed_size=_MAX_UNCOMPRESSED_BYTES,
         max_number_files_same_type=max_files_same_type,
+        verify_zip_decompression=True,
         # Strava bulk exports store activities as ``.fit.gz`` entries inside the ZIP.
         allow_nested_archives=True,
         enable_audit_logging=True,
@@ -1322,6 +1325,52 @@ def list_zip_members(zip_path: str | os.PathLike[str], *, max_entries: int | Non
     except zipfile.BadZipFile as err:
         raise core_exceptions.InvalidInputError("Invalid ZIP archive") from err
     return members
+
+
+def read_zip_member_bytes(
+    archive: zipfile.ZipFile, member_name: str, *, max_bytes: int = MAX_READ_MEMBER_BYTES
+) -> bytes:
+    """Read a manifest or sidecar with a cap on the actual decompressed bytes.
+
+    Args:
+        archive: The open ZIP archive.
+        member_name: The stored name of the member to read.
+        max_bytes: Maximum number of bytes to return.
+
+    Returns:
+        The complete member contents.
+
+    Raises:
+        KeyError: When the member is absent.
+        InvalidInputError: When the member is a directory or corrupted.
+        PayloadTooLargeError: When the declared or decompressed size exceeds the cap.
+    """
+    info = archive.getinfo(member_name)
+    if info.is_dir():
+        raise core_exceptions.InvalidInputError("Archive entry is a directory")
+    if info.file_size > max_bytes:
+        raise core_exceptions.PayloadTooLargeError("Archive entry exceeds the allowed size")
+
+    # ZipExtFile truncates at file_size before checking the CRC. Give a private copy enough room for
+    # the first over-limit chunk so an understated header cannot hide the actual decompressed size.
+    chunk_size = 64 * 1024
+    declared_size = info.file_size
+    info = copy.copy(info)
+    info.file_size = max_bytes + chunk_size + 1
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        with archive.open(info) as src:
+            while chunk := src.read(chunk_size):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise core_exceptions.PayloadTooLargeError("Archive entry exceeds the allowed size")
+                chunks.append(chunk)
+    except (zipfile.BadZipFile, zlib.error, EOFError) as err:
+        raise core_exceptions.InvalidInputError("Archive entry is corrupted") from err
+    if total != declared_size:
+        raise core_exceptions.InvalidInputError("Archive entry is corrupted")
+    return b"".join(chunks)
 
 
 def copy_zip_member(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -891,6 +892,19 @@ def _require_password_change(
     return auth_schema.PasswordChangeRequiredRead(next_step="password_change", password_change_challenge=challenge)
 
 
+def _is_loopback_client_ip(ip_address: str) -> bool:
+    """Accept loopback addresses and Starlette's in-process test client."""
+    if ip_address == "testclient":
+        return True
+    try:
+        address = ipaddress.ip_address(ip_address)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address):
+        address = address.ipv4_mapped or address
+    return address.is_loopback
+
+
 def local_sign_in(
     ip_address: str,
     user_agent: str,
@@ -902,7 +916,7 @@ def local_sign_in(
     """Sign the configured local user in without a password (single-user local mode).
 
     Creates the same web session, tokens, known-device record and login audit row as a password sign-in, so the
-    rest of the app is unchanged. Only available while ``LOCAL_AUTO_SIGN_IN_USERNAME`` names an active account.
+    rest of the app is unchanged. Outside desktop mode, only loopback clients may use the configured account.
 
     Args:
         ip_address: Client address, recorded on the session.
@@ -915,10 +929,20 @@ def local_sign_in(
         The tokens and refresh cookie of the new session.
 
     Raises:
-        NotFoundError: When local mode is off or the configured account does not exist or is inactive.
+        NotFoundError: When local mode is off, the client is not local or there is no active account to sign in.
     """
     username = core_config.settings.LOCAL_AUTO_SIGN_IN_USERNAME
     if username:
+        if not core_config.settings.DESKTOP_MODE and not _is_loopback_client_ip(ip_address):
+            login_audit_integration.record_login_refusal(
+                login_audit_actions.LoginMethod.LOCAL,
+                jasil_audit.Outcome.DENIED,
+                login_audit_actions.LoginFailureReason.NON_LOOPBACK_CLIENT,
+            )
+            logger.warning(
+                "Refused local auto sign-in from non-loopback client", extra=core_logger.context(ip_address=ip_address)
+            )
+            raise core_exceptions.NotFoundError("Local sign-in is not enabled")
         user = users_integration.get_user_by_username(username, db)
     elif core_config.settings.DESKTOP_MODE:
         # The desktop build is one person's machine: once setup created the account, sign it in.

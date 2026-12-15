@@ -1,8 +1,9 @@
-"""Desktop build: password-less sign-in of the only account, and auth cookies without ``Secure``."""
+"""Local passwordless sign-in and desktop auth cookies without ``Secure``."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import jasil.testing as jasil_testing
 import pytest
 
 import core.exceptions as core_exceptions
@@ -15,7 +16,7 @@ def _user(active: bool = True) -> SimpleNamespace:
     return SimpleNamespace(id=MOCK_USER_ID, username="alice", active=active, access_type="admin")
 
 
-def _local_sign_in(*, username, desktop_mode, by_username=None, sole=None):
+def _local_sign_in(*, username, desktop_mode, by_username=None, sole=None, ip_address="1.2.3.4"):
     with (
         patch.object(authentication_service.core_config.settings, "LOCAL_AUTO_SIGN_IN_USERNAME", username),
         patch.object(authentication_service.core_config.settings, "DESKTOP_MODE", desktop_mode),
@@ -26,7 +27,7 @@ def _local_sign_in(*, username, desktop_mode, by_username=None, sole=None):
         patch.object(authentication_service, "finish_login", return_value="tokens") as finish,
     ):
         try:
-            result = authentication_service.local_sign_in("1.2.3.4", "ua", MagicMock(), MagicMock(), device_id=None)
+            result = authentication_service.local_sign_in(ip_address, "ua", MagicMock(), MagicMock(), device_id=None)
         except core_exceptions.NotFoundError as err:
             result = err
     return result, get_by_username, get_sole, finish
@@ -58,6 +59,36 @@ class TestDesktopLocalSignIn:
 
         assert isinstance(result, core_exceptions.NotFoundError)
         get_sole.assert_not_called()
+
+    @pytest.mark.parametrize("ip_address", ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1", "testclient"])
+    def test_non_desktop_signs_in_a_loopback_client(self, ip_address):
+        result, get_by_username, get_sole, finish = _local_sign_in(
+            username="alice", desktop_mode=False, by_username=_user(), ip_address=ip_address
+        )
+
+        assert result == "tokens"
+        get_by_username.assert_called_once()
+        get_sole.assert_not_called()
+        assert finish.call_args.args[0] == ip_address
+
+    @pytest.mark.parametrize("ip_address", ["192.168.1.2", "2001:db8::1", "::ffff:192.168.1.2", "unknown", "localhost"])
+    def test_non_desktop_refuses_non_loopback_clients_before_account_lookup(self, ip_address):
+        with jasil_testing.capture_audit() as audit, patch.object(authentication_service.logger, "warning") as warning:
+            result, get_by_username, get_sole, finish = _local_sign_in(
+                username="alice", desktop_mode=False, by_username=_user(), ip_address=ip_address
+            )
+
+        assert isinstance(result, core_exceptions.NotFoundError)
+        assert result.detail == "Local sign-in is not enabled"
+        get_by_username.assert_not_called()
+        get_sole.assert_not_called()
+        finish.assert_not_called()
+        warning.assert_called_once_with(
+            "Refused local auto sign-in from non-loopback client", extra={"ip_address": ip_address}
+        )
+        entry = audit.assert_audited("auth.session.login", outcome="denied")
+        assert entry.details["method"] == "local"
+        assert entry.details["reason"] == "non_loopback_client"
 
 
 class TestDesktopCookies:

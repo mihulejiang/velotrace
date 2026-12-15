@@ -156,7 +156,7 @@ _TYPES: tuple[_TypeSources, ...] = (
 )
 
 #: The cursor format: the version of what a cursor encodes, so a cursor of an older shape is refused.
-_CURSOR_FORMAT = 4
+_CURSOR_FORMAT = 5
 
 #: The place of a change in the walk: ``(stamp, rank, id)``.
 _Order = tuple[datetime, int, uuid.UUID]
@@ -169,10 +169,14 @@ class _Cursor:
     Attributes:
         position: The ``(stamp, rank, id)`` of the last change reported, or None before the first.
         issued_at: When the cursor was issued; one older than the tombstone retention is refused.
+        user_id: Owner of the records in the walk.
+        types: Record types included in the walk so far.
     """
 
     position: _Order | None
     issued_at: datetime
+    user_id: uuid.UUID
+    types: frozenset[str]
 
     def encode(self) -> str:
         """Return the cursor as the opaque string a client sends back.
@@ -187,6 +191,8 @@ class _Cursor:
             "r": rank,
             "i": str(row_id) if row_id is not None else None,
             "t": self.issued_at.isoformat(),
+            "u": str(self.user_id),
+            "y": sorted(self.types),
         }
         return core_cryptography.encrypt_token_fernet(json.dumps(raw))
 
@@ -198,6 +204,8 @@ class _RawCursor(BaseModel):
     # Any type, so a cursor of an older format (an integer id) reaches the format check and expires.
     i: object = None
     t: datetime
+    u: object = None
+    y: object = None
 
 
 def _check_rank(rank: int) -> None:
@@ -214,16 +222,22 @@ def _decode(cursor: str) -> _Cursor:
     if raw.f != _CURSOR_FORMAT:
         logger.warning("Refused a sync cursor of an older format")
         raise core_exceptions.SyncExpiredError()
-    if raw.s is None or raw.r is None or raw.i is None:
-        return _Cursor(None, raw.t)
-    if not isinstance(raw.i, str):
+    if not isinstance(raw.u, str) or not isinstance(raw.y, list):
+        raise core_exceptions.InvalidInputError("Invalid sync cursor")
+    known_types = {source.sync_type for source in _TYPES}
+    if any(not isinstance(item, str) or item not in known_types for item in raw.y):
         raise core_exceptions.InvalidInputError("Invalid sync cursor")
     try:
-        _check_rank(raw.r)
-        row_id = uuid.UUID(raw.i)
+        user_id = uuid.UUID(raw.u)
+        position = None
+        if raw.s is not None and raw.r is not None and raw.i is not None:
+            if not isinstance(raw.i, str):
+                raise core_exceptions.InvalidInputError("Invalid sync cursor")
+            _check_rank(raw.r)
+            position = (raw.s, raw.r, uuid.UUID(raw.i))
     except ValueError as err:
         raise core_exceptions.InvalidInputError("Invalid sync cursor") from err
-    return _Cursor((raw.s, raw.r, row_id), raw.t)
+    return _Cursor(position, raw.t, user_id, frozenset(raw.y))
 
 
 def _after(rank: int, position: _Order | None) -> core_sync.Position | None:
@@ -273,7 +287,7 @@ def sync(
     cursor: str | None,
     types: Collection[sync_schema.SyncType] | None,
     num_records: int,
-    now: datetime,
+    now: datetime | None = None,
 ) -> sync_schema.SyncPage:
     """Read a slice of what changed in the user's records since a cursor.
 
@@ -284,22 +298,16 @@ def sync(
         cursor: The cursor of the previous page or sync, or None to start from the beginning.
         types: The record types to sync, or None for every type the scopes allow.
         num_records: The most changes to return.
-        now: The current instant.
+        now: The instant to use, defaulting to the database clock.
 
     Returns:
         The changes, the cursor to continue from and whether more are waiting.
 
     Raises:
-        InvalidInputError: When the cursor is not one this server issued.
+        InvalidInputError: When the cursor is invalid, belongs to another user or omits a requested type.
         PermissionDeniedError: When a requested type needs a scope the caller lacks.
         SyncExpiredError: When the cursor is older than the deletions the server remembers.
     """
-    previous = _decode(cursor) if cursor else _Cursor(None, now)
-    if previous.issued_at < now - core_sync.TOMBSTONE_RETENTION:
-        logger.warning(
-            "Refused a sync cursor older than the tombstone retention", extra=core_logger.context(user_id=user_id)
-        )
-        raise core_exceptions.SyncExpiredError()
     if types is not None:
         missing = sorted({source.scope for source in _TYPES if source.sync_type in types} - set(scopes))
         if missing:
@@ -308,23 +316,38 @@ def sync(
                 extra=core_logger.context(user_id=user_id, missing=missing),
             )
             raise core_exceptions.PermissionDeniedError(f"Syncing these types needs {', '.join(missing)}")
-    until = now - SETTLE
+    effective_types = frozenset(
+        source.sync_type for source in _TYPES if (types is None or source.sync_type in types) and source.scope in scopes
+    )
+    previous = _decode(cursor) if cursor is not None else None
+    if previous is not None and (previous.user_id != user_id or not effective_types.issubset(previous.types)):
+        raise core_exceptions.InvalidInputError("Invalid sync cursor")
+
+    resolved_now = core_sync.current_database_time(db) if now is None else now
+    if previous is not None and previous.issued_at < resolved_now - core_sync.TOMBSTONE_RETENTION:
+        logger.warning(
+            "Refused a sync cursor older than the tombstone retention", extra=core_logger.context(user_id=user_id)
+        )
+        raise core_exceptions.SyncExpiredError()
+    position = previous.position if previous is not None else None
+    until = resolved_now - SETTLE
     entries: list[_Entry] = []
     for index, source in enumerate(_TYPES):
-        if (types is not None and source.sync_type not in types) or source.scope not in scopes:
+        if source.sync_type not in effective_types:
             continue
         changed_rank, deleted_rank = 2 * index, 2 * index + 1
-        changed = source.changed(user_id, _after(changed_rank, previous.position), until, num_records + 1, db)
+        changed = source.changed(user_id, _after(changed_rank, position), until, num_records + 1, db)
         entries.extend(_record_entries(source, changed_rank, changed))
-        deleted = source.deleted(user_id, _after(deleted_rank, previous.position), until, num_records + 1, db)
+        deleted = source.deleted(user_id, _after(deleted_rank, position), until, num_records + 1, db)
         entries.extend(_deletion_entries(source, deleted_rank, deleted))
     entries.sort(key=lambda entry: entry.order)
     page = entries[:num_records]
-    position = page[-1].order if page else previous.position
+    if page:
+        position = page[-1].order
     return sync_schema.SyncPage.model_validate(
         {
             "changes": [entry.change for entry in page],
-            "next_cursor": _Cursor(position, now).encode(),
+            "next_cursor": _Cursor(position, resolved_now, user_id, effective_types).encode(),
             "has_more": len(entries) > num_records,
         }
     )

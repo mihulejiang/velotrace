@@ -212,6 +212,19 @@ class TestAcceptArchive:
             assert read("media/photo.jpg") == b"jpg-bytes"
             assert read("shoes.csv") is None
 
+    def test_member_reader_enforces_the_actual_size_of_a_wrapped_manifest(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(core_file_uploads, "MAX_READ_MEMBER_BYTES", 128)
+        path = tmp_path / "export.zip"
+        name = "export/activities.csv"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as writer:
+            writer.writestr(name, b"x" * 129)
+        with zipfile.ZipFile(path) as archive:
+            archive.getinfo(name).file_size = 64
+            member = core_file_uploads.ZipMember(name=name, stored_name=name, size=64)
+            read = bulk._member_reader(archive, {name: member})
+            with pytest.raises(core_exceptions.PayloadTooLargeError, match="Archive entry exceeds the allowed size"):
+                read("activities.csv")
+
 
 class TestRunLocally:
     """Without durable jobs there is no queue to yield to: one unbudgeted pass."""

@@ -2,7 +2,7 @@
 
 import uuid
 from time import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from jasil.providers import StorageBackendUnavailableError
@@ -98,6 +98,22 @@ class TestSweepUnreferencedBlobs:
 
         assert removed == 1
         storage.delete.assert_called_once_with("area", "1_b.jpg")
+
+    def test_logs_a_failed_delete_and_counts_only_successful_deletions(self):
+        storage = _storage([("a", _OLD), ("b", _OLD), ("c", _OLD)])
+        error = StorageBackendUnavailableError("busy")
+        storage.delete.side_effect = [None, error, None]
+
+        with patch.object(blob_sweep.logger, "warning") as warning:
+            removed = blob_sweep.sweep_unreferenced_blobs(storage, "area", lambda keys, db: set())
+
+        assert removed == 2
+        assert storage.delete.call_args_list == [call("area", "a"), call("area", "b"), call("area", "c")]
+        warning.assert_called_once_with(
+            "Failed to delete unreferenced blob; the next sweep retries it",
+            extra={"area": "area", "key": "b"},
+            exc_info=error,
+        )
 
 
 class TestNoSessionAcrossStorageCalls:

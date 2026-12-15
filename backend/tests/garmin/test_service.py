@@ -8,6 +8,7 @@ import sqlalchemy.exc
 
 import core.exceptions as core_exceptions
 import modules.garmin.service as garmin_service
+import modules.notifications.constants as notifications_constants
 from tests._helpers import garmin as garmin_helpers
 from tests._helpers.auth import MOCK_USER_ID
 
@@ -32,24 +33,24 @@ class TestFetchUserIntegrationsAndValidateToken:
 
 
 class TestUnlinkExpiredAccount:
-    def test_the_rejected_token_is_unlinked_and_the_user_told_in_one_commit(self):
+    def test_the_rejected_token_is_unlinked_before_the_realtime_push(self):
         db = MagicMock()
         with (
             patch.object(
                 garmin_service.user_integrations_integration, "unlink_garminconnect_account_if_token", return_value=True
             ) as unlink,
-            patch.object(
-                garmin_service.notifications_integration,
-                "create_garmin_token_expired_notification",
-                return_value=("n", "ws"),
-            ),
-            patch.object(garmin_service.notifications_integration, "push_notification") as push,
+            patch("modules.notifications.crud.create_notification") as create,
+            patch(
+                "modules.websocket.integration_service.push_to_user",
+                side_effect=lambda *_: db.commit.assert_called_once(),
+            ) as push,
         ):
             garmin_service.unlink_expired_account(MOCK_USER_ID, {"di_token": "old"}, db)
 
         unlink.assert_called_once_with(MOCK_USER_ID, {"di_token": "old"}, db)
         db.commit.assert_called_once()
-        push.assert_called_once_with(MOCK_USER_ID, "n", "ws")
+        create.assert_not_called()
+        push.assert_called_once_with(MOCK_USER_ID, {"message": notifications_constants.GARMIN_UNLINKED_WS_MESSAGE})
 
     def test_a_token_linked_since_is_left_alone_and_nobody_is_notified(self):
         db = MagicMock()
@@ -59,8 +60,8 @@ class TestUnlinkExpiredAccount:
                 "unlink_garminconnect_account_if_token",
                 return_value=False,
             ),
-            patch.object(garmin_service.notifications_integration, "create_garmin_token_expired_notification") as note,
-            patch.object(garmin_service.notifications_integration, "push_notification") as push,
+            patch("modules.notifications.crud.create_notification") as note,
+            patch("modules.websocket.integration_service.push_to_user") as push,
         ):
             garmin_service.unlink_expired_account(MOCK_USER_ID, {"di_token": "old"}, db)
 

@@ -215,11 +215,7 @@ class TestTypes:
 
 class TestFeed:
     def test_list(self, mock_db):
-        with (
-            patch("modules.activities.activity.child_access_service.followers_integration") as f,
-            patch("modules.activities.activity.service.activity_crud.get_following_feed_after") as m,
-        ):
-            f.list_accepted_followee_ids.return_value = [_USER_5]
+        with patch("modules.activities.activity.service.activity_crud.get_following_feed_after") as m:
             m.return_value = [_feed_entry()]
             resp = TestClient(_build_app(mock_db)).get("/activities/feed", headers={"Authorization": "Bearer x"})
             assert resp.status_code == 200
@@ -228,22 +224,22 @@ class TestFeed:
 
     def test_scope_defaults_to_following(self, mock_db):
         with (
-            patch("modules.activities.activity.child_access_service.followers_integration") as f,
             patch("modules.activities.activity.service.activity_crud.get_following_feed_after", return_value=[]) as m,
             patch("modules.activities.activity.service.activity_crud.get_own_feed_after") as own,
         ):
-            f.list_accepted_followee_ids.return_value = [_USER_5]
             resp = TestClient(_build_app(mock_db)).get("/activities/feed", headers={"Authorization": "Bearer x"})
 
         assert resp.status_code == 200
         m.assert_called_once()
+        assert m.call_args.args[0] == []
+        assert resp.json()["items"] == []
         own.assert_not_called()
 
     def test_scope_mine_lists_the_callers_own_activities(self, mock_db):
         from modules.users.users.schema import UserPublicRead
 
         with (
-            patch("modules.activities.activity.child_access_service.followers_integration") as f,
+            patch("modules.activities.activity.child_access_service.list_visible_followee_ids") as followees,
             patch("modules.activities.activity.service.activity_crud.get_following_feed_after") as following,
             patch("modules.activities.activity.service.activity_crud.get_own_feed_after") as own,
             patch("modules.activities.activity.service.users_integration.list_public_profiles") as profiles,
@@ -259,7 +255,7 @@ class TestFeed:
         assert list(resp.json()["users"]) == [str(_USER_1)]
         own.assert_called_once()
         following.assert_not_called()
-        f.list_accepted_followee_ids.assert_not_called()
+        followees.assert_not_called()
 
     def test_an_unknown_scope_is_rejected(self, mock_db):
         resp = TestClient(_build_app(mock_db)).get("/activities/feed?scope=all", headers={"Authorization": "Bearer x"})
@@ -269,11 +265,9 @@ class TestFeed:
         from modules.users.users.schema import UserPublicRead
 
         with (
-            patch("modules.activities.activity.child_access_service.followers_integration") as f,
             patch("modules.activities.activity.service.activity_crud.get_following_feed_after") as m,
             patch("modules.activities.activity.service.users_integration.list_public_profiles") as profiles,
         ):
-            f.list_accepted_followee_ids.return_value = [_USER_5, _USER_6]
             m.return_value = [
                 _feed_entry(id=uuid.uuid4(), user_id=_USER_5),
                 _feed_entry(id=uuid.uuid4(), user_id=_USER_6),
@@ -283,40 +277,26 @@ class TestFeed:
             resp = TestClient(_build_app(mock_db)).get("/activities/feed", headers={"Authorization": "Bearer x"})
 
         assert resp.status_code == 200
-        # The first lookup filters the followees to visible owners, the second loads the owners on the slice.
-        assert profiles.call_count == 2
+        profiles.assert_called_once()
         assert profiles.call_args.args[0] == {_USER_5, _USER_6}
         assert resp.json()["users"] == {
             str(_USER_5): {"id": str(_USER_5), "name": "Ada", "username": "ada", "city": None, "photo_path": None}
         }
 
     def test_an_empty_feed_has_an_empty_users_object(self, mock_db):
-        with (
-            patch("modules.activities.activity.child_access_service.followers_integration") as f,
-            patch("modules.activities.activity.service.activity_crud.get_following_feed_after", return_value=[]),
-        ):
-            f.list_accepted_followee_ids.return_value = [_USER_5]
-            resp = TestClient(_build_app(mock_db)).get("/activities/feed", headers={"Authorization": "Bearer x"})
+        resp = TestClient(_build_app(mock_db)).get("/activities/feed", headers={"Authorization": "Bearer x"})
 
         assert resp.json()["users"] == {}
 
     def test_last_slice_has_no_next_cursor(self, mock_db):
         """A short slice means the end; emitting a cursor would loop the client."""
-        with (
-            patch("modules.activities.activity.child_access_service.followers_integration") as f,
-            patch("modules.activities.activity.service.activity_crud.get_following_feed_after") as m,
-        ):
-            f.list_accepted_followee_ids.return_value = [_USER_5]
+        with patch("modules.activities.activity.service.activity_crud.get_following_feed_after") as m:
             m.return_value = [_feed_entry()]
             resp = TestClient(_build_app(mock_db)).get("/activities/feed", headers={"Authorization": "Bearer x"})
             assert resp.json()["next_cursor"] is None
 
     def test_hidden_start_time_still_emits_a_next_cursor(self, mock_db):
-        with (
-            patch("modules.activities.activity.child_access_service.followers_integration") as followers,
-            patch("modules.activities.activity.service.activity_crud.get_following_feed_after") as get_feed,
-        ):
-            followers.list_accepted_followee_ids.return_value = [_USER_5]
+        with patch("modules.activities.activity.service.activity_crud.get_following_feed_after") as get_feed:
             get_feed.return_value = [
                 _feed_entry(hide_start_time=True, start_time=None, end_time=None),
                 _feed_entry(id=uuid.uuid4()),

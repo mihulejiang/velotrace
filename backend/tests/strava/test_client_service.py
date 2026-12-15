@@ -14,6 +14,7 @@ from stravalib.exc import AccessUnauthorized, ObjectNotFound, RateLimitExceeded
 from stravalib.exc import Fault as StravaFault
 
 import core.exceptions as core_exceptions
+import modules.notifications.constants as notifications_constants
 import modules.strava.client_service as strava_utils
 import modules.strava.rate_limit_store as strava_rate_limit_store
 from tests._helpers.auth import MOCK_USER_ID
@@ -500,56 +501,49 @@ class TestIsStravaUnauthorizedError:
 
 
 class TestHandleRejectedToken:
-    def _run(self, *, unlinked: bool):
-        db = MagicMock()
-        sessions = MagicMock()
-        sessions.return_value.__enter__.return_value = db
-        with (
-            pytest.MonkeyPatch.context() as patch,
-        ):
-            patch.setattr(strava_utils.core_database, "SessionLocal", sessions)
-            unlink = Mock(return_value=unlinked)
-            patch.setattr(strava_utils.user_integrations_integration, "unlink_strava_tokens_if_refresh_token", unlink)
-            note = Mock(return_value=("n", "ws"))
-            patch.setattr(strava_utils.notifications_integration, "create_strava_token_expired_notification", note)
-            push = Mock()
-            patch.setattr(strava_utils.notifications_integration, "push_notification", push)
-            strava_utils.handle_rejected_token(MOCK_USER_ID, "enc-refresh", ValueError("401"))
-        return db, unlink, note, push
-
-    def test_the_rejected_token_is_unlinked_and_the_user_told_in_one_commit(self):
-        db, unlink, note, push = self._run(unlinked=True)
-
-        unlink.assert_called_once_with(MOCK_USER_ID, "enc-refresh", db, revoked_at=None)
-        note.assert_called_once_with(MOCK_USER_ID, db, delete_on=None)
-        db.commit.assert_called_once()
-        push.assert_called_once_with(MOCK_USER_ID, "n", "ws")
-
-    def test_a_revocation_stores_its_time_with_the_tokens_and_names_the_day_the_data_goes(self):
+    def _run(self, *, unlinked: bool, revoked: bool = False):
         db = MagicMock()
         sessions = MagicMock()
         sessions.return_value.__enter__.return_value = db
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(strava_utils.core_database, "SessionLocal", sessions)
-            unlink = Mock(return_value=True)
+            unlink = Mock(return_value=unlinked)
             patch.setattr(strava_utils.user_integrations_integration, "unlink_strava_tokens_if_refresh_token", unlink)
-            note = Mock(return_value=("n", "ws"))
-            patch.setattr(strava_utils.notifications_integration, "create_strava_token_expired_notification", note)
-            patch.setattr(strava_utils.notifications_integration, "push_notification", Mock())
-            before = datetime.now(UTC)
-            strava_utils.handle_rejected_token(MOCK_USER_ID, "enc-refresh", ValueError("400"), revoked=True)
+            create = Mock()
+            patch.setattr("modules.notifications.crud.create_notification", create)
+            push = Mock(side_effect=lambda *_: db.commit.assert_called_once())
+            patch.setattr("modules.websocket.integration_service.push_to_user", push)
+            strava_utils.handle_rejected_token(MOCK_USER_ID, "enc-refresh", ValueError("401"), revoked=revoked)
+        create.assert_not_called()
+        return db, unlink, push
+
+    def test_the_rejected_token_is_unlinked_before_the_realtime_push(self):
+        db, unlink, push = self._run(unlinked=True)
+
+        unlink.assert_called_once_with(MOCK_USER_ID, "enc-refresh", db, revoked_at=None)
+        db.commit.assert_called_once()
+        push.assert_called_once_with(MOCK_USER_ID, {"message": notifications_constants.STRAVA_UNLINKED_WS_MESSAGE})
+
+    def test_a_revocation_stores_its_time_with_the_tokens_and_names_the_day_the_data_goes(self):
+        before = datetime.now(UTC)
+        db, unlink, push = self._run(unlinked=True, revoked=True)
 
         revoked_at = unlink.call_args.kwargs["revoked_at"]
         assert before <= revoked_at <= datetime.now(UTC)
-        note.assert_called_once_with(MOCK_USER_ID, db, delete_on=(revoked_at + timedelta(days=7)).date())
+        push.assert_called_once_with(
+            MOCK_USER_ID,
+            {
+                "message": notifications_constants.STRAVA_UNLINKED_WS_MESSAGE,
+                "delete_on": (revoked_at + timedelta(days=7)).date().isoformat(),
+            },
+        )
         db.commit.assert_called_once()
 
     def test_a_token_linked_since_is_left_alone_and_nobody_is_notified(self):
-        db, _unlink, note, push = self._run(unlinked=False)
+        db, _unlink, push = self._run(unlinked=False)
 
         db.commit.assert_not_called()
         db.rollback.assert_called_once()
-        note.assert_not_called()
         push.assert_not_called()
 
 

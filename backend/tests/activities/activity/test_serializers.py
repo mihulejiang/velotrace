@@ -210,7 +210,7 @@ class TestApplyVisibilityMask:
         [
             ("hide_hr", ["average_hr", "max_hr"]),
             ("hide_power", ["average_power", "max_power", "normalized_power"]),
-            ("hide_cadence", ["average_cad", "max_cad"]),
+            ("hide_cadence", ["average_cad", "max_cad", "total_cycles"]),
             ("hide_speed", ["average_speed", "max_speed"]),
             ("hide_pace", ["pace"]),
             ("hide_elevation", ["elevation_gain", "elevation_loss"]),
@@ -232,9 +232,25 @@ class TestApplyVisibilityMask:
         from modules.activities.activity.serializers import apply_visibility_mask
 
         non_owner = ActivityRead(
-            id=_ACTIVITY_ID, distance=1000, name="Ride", activity_type=5, average_hr=150, average_power=200
+            id=_ACTIVITY_ID,
+            distance=1000,
+            name="Ride",
+            activity_type=5,
+            average_hr=150,
+            average_power=200,
+            total_cycles=600,
+            hide_cadence=False,
         )
-        owner = ActivityRead(id=_ACTIVITY_ID, distance=1000, name="Ride", activity_type=5, average_hr=150, hide_hr=True)
+        owner = ActivityRead(
+            id=_ACTIVITY_ID,
+            distance=1000,
+            name="Ride",
+            activity_type=5,
+            average_hr=150,
+            hide_hr=True,
+            total_cycles=600,
+            hide_cadence=True,
+        )
 
         apply_visibility_mask(non_owner, is_owner=False)
         apply_visibility_mask(owner, is_owner=True)
@@ -242,6 +258,7 @@ class TestApplyVisibilityMask:
         assert non_owner.average_hr == 150
         assert non_owner.average_power == 200
         assert owner.average_hr == 150
+        assert non_owner.total_cycles == owner.total_cycles == 600
 
     def test_owner_keeps_everything(self):
         from modules.activities.activity.schema import ActivityRead

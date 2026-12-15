@@ -137,8 +137,17 @@ def sweep_unreferenced_blobs(
         with core_database.SessionLocal() as db:
             named = referenced_keys(list(batch), db)
         for key in batch:
-            if key not in named:
+            if key in named:
+                continue
+            try:
                 storage.delete(area, key)
+            except platform_providers.StorageBackendUnavailableError as err:
+                logger.warning(
+                    "Failed to delete unreferenced blob; the next sweep retries it",
+                    extra=core_logger.context(area=area, key=key),
+                    exc_info=err,
+                )
+            else:
                 removed += 1
     return removed
 

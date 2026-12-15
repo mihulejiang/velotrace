@@ -163,11 +163,6 @@ class TestAccountRevoke:
                 "unlink_garminconnect_account_if_token",
                 return_value=unlinked,
             ),
-            patch.object(
-                garmin_service.notifications_integration,
-                "create_garmin_token_expired_notification",
-                return_value=("n", "ws"),
-            ),
             patch.object(garmin_service.notifications_integration, "push_notification"),
             jasil_testing.capture_audit() as audit,
         ):

@@ -454,6 +454,8 @@ def create_app() -> FastAPI:
     # The desktop app signs its only account in without a password, so it answers loopback host names only.
     if core_config.settings.DESKTOP_MODE:
         core_desktop.install_host_check(fastapi_app)
+    else:
+        fastapi_app.add_middleware(core_middleware.LocalHostHeaderMiddleware)
 
     # Compression wraps everything above, so it is installed last: the API's JSON and the built
     # frontend bundle go out gzipped, with the headers every inner layer added.

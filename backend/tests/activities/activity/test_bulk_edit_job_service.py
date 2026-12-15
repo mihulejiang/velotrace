@@ -45,30 +45,32 @@ def _payload(job_id: uuid.UUID, user_id: uuid.UUID = _USER_1, visibility: int = 
 
 
 class TestRequestVisibilityEdit:
-    def _request(self, states, db, *, jobs_enabled):
+    def _request(self, states, db, *, jobs_enabled, visibility=2):
         with (
             patch(f"{_MODULE}.core_config.settings", MagicMock(JOBS_ENABLED=jobs_enabled)),
             patch(f"{_MODULE}.activity_event_publishers") as publishers,
             patch(f"{_MODULE}._pool") as pool,
         ):
-            result = job_service.request_visibility_edit(_USER_1, 2, states, db)
+            result = job_service.request_visibility_edit(_USER_1, visibility, states, db)
         return result, publishers, pool
 
-    def test_a_durable_request_publishes_the_work_and_answers_queued(self, states, mock_db):
-        result, publishers, pool = self._request(states, mock_db, jobs_enabled=True)
+    @pytest.mark.parametrize(("visibility", "expected"), [(0, 0), (1, 2), (2, 2)])
+    def test_a_durable_request_publishes_the_work_and_answers_queued(self, states, mock_db, visibility, expected):
+        result, publishers, pool = self._request(states, mock_db, jobs_enabled=True, visibility=visibility)
 
         assert result.status == _Status.QUEUED
         publishers.publish_visibility_edit_requested.assert_called_once_with(
-            _USER_1, result.id, 2, mock_db, commit=mock_db.commit
+            _USER_1, result.id, expected, mock_db, commit=mock_db.commit
         )
         pool.submit.assert_not_called()
         assert states.get(_USER_1, _Kind).status == _Status.QUEUED
 
     def test_without_durable_jobs_the_work_runs_on_the_pool(self, states, mock_db):
-        _, publishers, pool = self._request(states, mock_db, jobs_enabled=False)
+        _, publishers, pool = self._request(states, mock_db, jobs_enabled=False, visibility=1)
 
         pool.require_capacity.assert_called_once_with()
         pool.submit.assert_called_once()
+        assert pool.submit.call_args.args[1].visibility == 2
         publishers.publish_visibility_edit_requested.assert_not_called()
 
     def test_a_pending_edit_is_refused_naming_the_running_job(self, states, mock_db):
@@ -100,7 +102,7 @@ class TestRequestVisibilityEdit:
 
 
 class TestRunVisibilityEdit:
-    def _run(self, states, job_id, *, batches, error=None, will_retry=False):
+    def _run(self, states, job_id, *, batches, error=None, will_retry=False, visibility=2):
         crud = MagicMock()
         crud.edit_user_activities_visibility_batch.side_effect = error if error else [*batches, []]
         with (
@@ -108,8 +110,14 @@ class TestRunVisibilityEdit:
             patch(f"{_MODULE}.activity_crud", crud),
             patch(f"{_MODULE}.activity_event_publishers") as publishers,
         ):
-            job_service.run_visibility_edit(_payload(job_id), states, will_retry=will_retry)
+            job_service.run_visibility_edit(_payload(job_id, visibility=visibility), states, will_retry=will_retry)
         return crud, publishers, session_local
+
+    def test_a_legacy_followers_job_already_in_the_queue_writes_private(self, states):
+        job = states.begin(_USER_1, _Kind, conflict="x")
+        crud, _, _ = self._run(states, job.id, batches=[[1, 2]], visibility=1)
+
+        assert [call.args[1] for call in crud.edit_user_activities_visibility_batch.call_args_list] == [2, 2]
 
     def test_it_edits_batch_by_batch_until_nothing_is_left_to_change(self, states):
         job = states.begin(_USER_1, _Kind, conflict="x")

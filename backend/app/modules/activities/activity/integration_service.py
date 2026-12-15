@@ -292,7 +292,7 @@ def restore_activity(
     Returns:
         The staged activity, with its generated id.
     """
-    return activity_crud.create_activity(activity, db)
+    return activity_crud.create_activity(activity_service.normalize_visibility(activity), db)
 
 
 def get_equivalent_file_activity(

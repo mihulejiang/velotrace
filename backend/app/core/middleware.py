@@ -3,13 +3,14 @@
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request, status
 from fastapi.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders, State
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
-from starlette.responses import Response
+from starlette.responses import PlainTextResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import core.config as core_config
@@ -99,6 +100,56 @@ def _refresh_allowed_tile_domains(request: Request) -> None:
     state.allowed_tile_domains_refresh_task = asyncio.create_task(_reload_allowed_tile_domains(state, loader))
 
 
+class LocalHostHeaderMiddleware:
+    """Block DNS rebinding on local HTTP and WebSocket endpoints outside the desktop build."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    @staticmethod
+    def _allowed(scope: Scope) -> bool:
+        settings = core_config.settings
+        if settings.DESKTOP_MODE:
+            return True
+        configured_host = urlsplit(settings.VELOTRACE_HOST).hostname
+        if not settings.LOCAL_AUTO_SIGN_IN_USERNAME and configured_host not in core_config.LOOPBACK_HOSTS:
+            return True
+
+        hosts = [value for key, value in scope.get("headers", ()) if key.lower() == b"host"]
+        if len(hosts) != 1:
+            return False
+        try:
+            raw_host = hosts[0].decode("ascii")
+            parts = urlsplit(f"http://{raw_host}")
+            port = parts.port
+        except ValueError:
+            return False
+        # Require the entire header to be an authority. urlsplit strips tabs and newlines and accepts an empty port.
+        if (
+            not parts.hostname
+            or parts.netloc != raw_host
+            or parts.username is not None
+            or parts.password is not None
+            or "@" in raw_host
+            or "/" in raw_host
+            or raw_host.endswith(":")
+            or port == 0
+        ):
+            return False
+        if parts.hostname == "testserver":
+            return (scope.get("client") or ("", 0))[0] == "testclient"
+        return parts.hostname in core_config.LOOPBACK_HOSTS or parts.hostname == configured_host
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Reject an invalid Host before accepting a WebSocket or dispatching an HTTP request."""
+        if scope["type"] not in ("http", "websocket") or self._allowed(scope):
+            await self.app(scope, receive, send)
+        elif scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+        else:
+            await PlainTextResponse("Invalid host header", status_code=400)(scope, receive, send)
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """
     Add browser security headers to HTTP responses.
@@ -136,7 +187,6 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         ):
             _refresh_allowed_tile_domains(request)
             allowed_tile_domains = getattr(request.app.state, "allowed_tile_domains", ())
-            tile_domains_str = " ".join(allowed_tile_domains)
 
             # Object storage serves blobs (thumbnails, photos, media) from its
             # own origin through presigned URLs; local storage is same-origin.
@@ -148,8 +198,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             # to its own domain (see CSP_ADDITIONAL_CONNECT_SRC),
             # the VeloCut origin whose bridge API the SPA calls, and the tile domains.
             velocut_origin = core_config.settings.VELOCUT_URL
-            # The desktop build finds VeloCut at run time on whichever loopback port it took.
-            desktop_origins = ["http://127.0.0.1:*", "http://localhost:*"] if core_config.settings.DESKTOP_MODE else []
+            # Desktop bridges and local heatmap servers can listen on any loopback port.
+            desktop_origins = (
+                ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
+                if core_config.settings.DESKTOP_MODE
+                else []
+            )
+            img_src = " ".join(["'self' data: blob:", *desktop_origins, *allowed_tile_domains])
             connect_src = " ".join(
                 [
                     "'self' https://api.github.com",
@@ -166,7 +221,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             # cannot decode iPhone photos natively; it allows no JavaScript eval.
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; "
-                f"img-src 'self' data: blob: {tile_domains_str}{blob_src}; "
+                f"img-src {img_src}{blob_src}; "
                 "style-src 'self'; "
                 "script-src 'self' 'wasm-unsafe-eval'; "
                 "worker-src 'self' blob:; "

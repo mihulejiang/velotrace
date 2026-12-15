@@ -117,38 +117,45 @@ def list_route_places(
         raise core_exceptions.NotFoundError("Activity not found")
     waypoints = activities_contributor_registry.read_gps_waypoints([activity_id], db).get(activity_id, [])
     samples = sample_route(waypoints)
-    stored = {row.distance_m: row for row in route_place_crud.list_for_activity(activity_id, db)}
+    now = datetime.now(UTC)
+    # Read the flags before commit expires the rows. Refreshing even one would reopen a transaction.
+    settled = {row.distance_m for row in route_place_crud.list_for_activity(activity_id, db) if _is_settled(row, now)}
     db.commit()
 
-    now = datetime.now(UTC)
     deadline = time.monotonic() + budget_seconds
     held_back = False
-    looked_up = 0
-    for distance_m, lat, lon in samples:
-        row = stored.get(distance_m)
-        if row is not None and _is_settled(row, now):
-            continue
-        remaining = deadline - time.monotonic()
-        if held_back or remaining <= 0:
-            break
-        outcome = geocoding.lookup(lat, lon, max_wait_seconds=min(remaining, LOOKUP_MAX_WAIT_SECONDS))
-        looked_up += 1
-        if outcome.retry_at is not None:
-            route_place_crud.save_point(
-                activity_id, distance_m, lat, lon, db, names=None, next_lookup_at=outcome.retry_at
+    pending_points: list[
+        tuple[int, float, float, tuple[str | None, str | None, str | None] | None, datetime | None]
+    ] = []
+    try:
+        for distance_m, lat, lon in samples:
+            if distance_m in settled:
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            outcome = geocoding.lookup(lat, lon, max_wait_seconds=min(remaining, LOOKUP_MAX_WAIT_SECONDS))
+            if outcome.retry_at is not None:
+                pending_points.append((distance_m, lat, lon, None, outcome.retry_at))
+                held_back = True
+                break
+            place = outcome.place
+            names = (place.locality, place.sublocality, place.region) if place else (None, None, None)
+            retry = None if any(names) else now + EMPTY_RETRY_DELAY
+            pending_points.append((distance_m, lat, lon, names, retry))
+    finally:
+        if pending_points:
+            for distance_m, lat, lon, point_names, next_lookup_at in pending_points:
+                route_place_crud.save_point(
+                    activity_id, distance_m, lat, lon, db, names=point_names, next_lookup_at=next_lookup_at
+                )
+            db.commit()
+            logger.debug(
+                "Looked up route places",
+                extra=core_logger.context(
+                    activity_id=str(activity_id), lookups=len(pending_points), held_back=held_back
+                ),
             )
-            held_back = True
-            continue
-        place = outcome.place
-        names = (place.locality, place.sublocality, place.region) if place else (None, None, None)
-        retry = None if any(names) else now + EMPTY_RETRY_DELAY
-        route_place_crud.save_point(activity_id, distance_m, lat, lon, db, names=names, next_lookup_at=retry)
-    if looked_up:
-        db.commit()
-        logger.debug(
-            "Looked up route places",
-            extra=core_logger.context(activity_id=str(activity_id), lookups=looked_up, held_back=held_back),
-        )
 
     rows = {row.distance_m: row for row in route_place_crud.list_for_activity(activity_id, db)}
     places = [

@@ -496,25 +496,12 @@ class TestRejectFollowRequest:
 
 
 class TestListAcceptedFolloweeIds:
-    @patch("modules.followers.integration_service.followers_crud")
-    def test_delegates_to_crud(self, mock_crud):
-        from modules.followers.integration_service import list_accepted_followee_ids
+    def test_historical_follows_are_not_published_as_an_access_list(self):
+        import modules.followers.integration_service as followers_integration
 
-        db = MagicMock()
-        mock_crud.list_accepted_followee_ids.return_value = [_ID_2, _ID_3]
-
-        result = list_accepted_followee_ids(_ID_1, db)
-
-        assert result == [_ID_2, _ID_3]
-        mock_crud.list_accepted_followee_ids.assert_called_once_with(_ID_1, db)
+        assert not hasattr(followers_integration, "list_accepted_followee_ids")
 
     def test_is_not_on_the_internal_service(self):
-        """The cross-module read lives on ``integration_service``, not ``service``.
-
-        ``service`` is this module's own application layer; a consumer reaching
-        into it would depend on the privacy-checked follow/accept/unfollow flows
-        it has no business seeing.
-        """
         import modules.followers.service as followers_service
 
         assert not hasattr(followers_service, "list_accepted_followee_ids")

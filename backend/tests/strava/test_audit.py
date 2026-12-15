@@ -286,11 +286,6 @@ class TestAccountRevoke:
                 "unlink_strava_tokens_if_refresh_token",
                 return_value=unlinked,
             ),
-            patch.object(
-                strava_client_service.notifications_integration,
-                "create_strava_token_expired_notification",
-                return_value=("n", "ws"),
-            ),
             patch.object(strava_client_service.notifications_integration, "push_notification"),
             jasil_testing.capture_audit() as audit,
         ):

@@ -305,9 +305,8 @@ class Settings(BaseSettings):
     # access logs, proxy histories, and browser history.
     # Enable only if you have integrations that cannot set custom headers.
     ALLOW_API_KEY_QUERY_PARAM: bool = False
-    # Single-user local mode: when set, POST /auth/local-sign-in signs anyone who can reach the server in as this
-    # user without a password, so the web app skips its login page. Off by default; never set it on a server that
-    # other people can reach.
+    # Single-user local mode allows loopback clients to sign in as this user without a password.
+    # Off by default. Never set it on a shared server.
     LOCAL_AUTO_SIGN_IN_USERNAME: str | None = None
 
     # --- Session and token policy ---
@@ -1276,13 +1275,23 @@ LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
 def warn_unsafe_settings() -> None:
     """Log the startup settings that are accepted but unwise, or that no longer take effect.
 
-    Plain ``http`` for ``VELOTRACE_HOST`` is allowed except on a loopback host, and a leftover ``ALGORITHM`` (or
-    ``ALGORITHM_FILE``) is ignored because the signing algorithm is fixed.
+    Warn about plain HTTP on a non-loopback host, passwordless sign-in outside local development
+    and ignored signing algorithm settings.
     """
     parts = urlsplit(settings.VELOTRACE_HOST)
     if parts.scheme == "http" and parts.hostname not in LOOPBACK_HOSTS:
         logger.warning(
             "VELOTRACE_HOST uses plain http: tokens, cookies and links travel unencrypted. Serve VeloTrace over https.",
+            extra=core_logger.context(console=True),
+        )
+    if (
+        (settings.LOCAL_AUTO_SIGN_IN_USERNAME or "").strip()
+        and not settings.DESKTOP_MODE
+        and (core_environment.is_deployed_environment(settings.ENVIRONMENT) or parts.hostname not in LOOPBACK_HOSTS)
+    ):
+        logger.warning(
+            "LOCAL_AUTO_SIGN_IN_USERNAME is enabled outside desktop/loopback development mode and grants "
+            "passwordless sign-in to local loopback clients.",
             extra=core_logger.context(console=True),
         )
     for name in ("ALGORITHM", "ALGORITHM_FILE"):

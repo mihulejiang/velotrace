@@ -1,6 +1,5 @@
 """API route that reports what changed in the caller's records, served under ``/sync``."""
 
-from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Security
@@ -38,8 +37,9 @@ def read_sync(
     A change carries the record as its owner reads it; a deletion carries `record: null`. `types` limits the walk
     to some record types (repeat the parameter); without it, every type the caller's scopes can read is walked:
     `activities:read` for activities, `health:read` for health records, `health-targets:read` for the targets and
-    `gears:read` for gear and components. A type asked for without its scope is `403`. A cursor older than
-    90 days is `410` with `urn:velotrace:error:sync-expired`: discard the local copy and sync from the start.
+    `gears:read` for gear and components. A type asked for without its scope is `403`. A cursor can continue
+    only for the same user and the same or fewer types (`400` otherwise). A cursor older than 90 days or of
+    an expired format is `410` with `urn:velotrace:error:sync-expired`: discard the local copy and start over.
     Changes appear about two minutes after they happen.
     """
     return sync_service.sync(
@@ -49,5 +49,4 @@ def read_sync(
         cursor=cursor,
         types=types,
         num_records=num_records or _DEFAULT_NUM_RECORDS,
-        now=datetime.now(UTC),
     )

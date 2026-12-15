@@ -140,7 +140,7 @@ def list_ride_windows(
     """List when the user's rides ran, optionally within a local-date window, newest first."""
     activity = activity_models.Activity
     stmt = select(activity.start_time, activity.end_time, activity.timezone).where(
-        activity.user_id == user_id, _is_ride
+        activity.user_id == user_id, activity.is_hidden.is_(False), _is_ride
     )
     conditions = activity_query.local_date_range_conditions(start_date, end_date, end_exclusive=False)
     if conditions:
@@ -189,6 +189,7 @@ def find_covering_activity(
             select(activity.id)
             .where(
                 activity.user_id == user_id,
+                activity.is_hidden.is_(False),
                 _is_ride,
                 activity.start_time <= taken_at,
                 activity.end_time >= taken_at,
@@ -207,6 +208,7 @@ def find_covering_activity(
         select(activity.id, activity.start_time, activity.end_time, activity.timezone)
         .where(
             activity.user_id == user_id,
+            activity.is_hidden.is_(False),
             _is_ride,
             activity.start_time <= approx + window,
             activity.end_time >= approx - window,

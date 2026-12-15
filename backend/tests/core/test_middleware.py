@@ -1,19 +1,125 @@
 """Tests for the security headers, the cookie-route origin check and the tile-domain refresh."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import core.config as core_config
-from core.middleware import CookieRouteOriginMiddleware
+import core.logger as core_logger
+from core.middleware import CookieRouteOriginMiddleware, LocalHostHeaderMiddleware
 
 ALLOWED_ORIGIN = "https://app.example"
 REFRESH_PATH = f"{core_config.ROOT_PATH}/auth/refresh"
 LOGOUT_PATH = f"{core_config.ROOT_PATH}/auth/logout"
 LOCAL_SIGN_IN_PATH = f"{core_config.ROOT_PATH}/auth/local-sign-in"
+ABOUT_PATH = f"{core_config.ROOT_PATH}/about"
 WEB = {"X-Client-Type": "web"}
+
+
+class TestLocalHostHeaderMiddleware:
+    """Local HTTP and WebSocket requests must name a trusted host before routing."""
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def local_app(cls):
+        with (
+            patch.object(core_config.settings, "DESKTOP_MODE", False),
+            patch.object(core_config.settings, "VELOTRACE_HOST", "http://localhost:8080"),
+            patch.object(core_config.settings, "LOCAL_AUTO_SIGN_IN_USERNAME", None),
+            patch.object(core_config, "check_deprecated_env_vars"),
+            patch.object(core_config, "check_required_env_vars"),
+            patch.object(core_config, "warn_unsafe_settings"),
+            patch.object(core_config, "check_required_dirs"),
+            patch.object(core_logger, "setup_main_logger"),
+        ):
+            import main
+
+            yield main.create_app()
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            ("GET", f"{core_config.ROOT_PATH}/public/server-settings/tile-maps-templates"),
+            ("GET", ABOUT_PATH),
+            ("POST", LOCAL_SIGN_IN_PATH),
+        ],
+    )
+    def test_rebinding_is_refused_before_routing(self, local_app, method, path):
+        client = TestClient(local_app, client=("127.0.0.1", 50000))
+        response = client.request(method, path, headers={"Host": "evil.example", "Origin": "https://evil.example"})
+
+        assert response.status_code == 400
+        assert response.text == "Invalid host header"
+        assert response.headers["content-type"].startswith("text/plain")
+
+    @pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.1:8080", "LOCALHOST:8080", "[::1]", "[::1]:8080"])
+    def test_loopback_hosts_pass(self, local_app, host):
+        client = TestClient(local_app, client=("::1", 50000))
+        assert client.get(ABOUT_PATH, headers={"Host": host}).status_code == 200
+
+    def test_testserver_only_works_for_the_in_process_client(self, local_app):
+        assert TestClient(local_app).get(ABOUT_PATH).status_code == 200
+        assert TestClient(local_app, client=("127.0.0.1", 50000)).get(ABOUT_PATH).status_code == 400
+
+    def test_local_sign_in_restricts_a_public_deployment_to_configured_and_loopback_hosts(self, local_app, monkeypatch):
+        client = TestClient(local_app, client=("127.0.0.1", 50000))
+        monkeypatch.setattr(core_config.settings, "VELOTRACE_HOST", "https://rides.example.com")
+        assert client.get(ABOUT_PATH, headers={"Host": "another.example"}).status_code == 200
+
+        monkeypatch.setattr(core_config.settings, "LOCAL_AUTO_SIGN_IN_USERNAME", "alice")
+        assert client.get(ABOUT_PATH, headers={"Host": "another.example"}).status_code == 400
+        assert client.get(ABOUT_PATH, headers={"Host": "RIDES.example.com:443"}).status_code == 200
+        assert client.get(ABOUT_PATH, headers={"Host": "localhost"}).status_code == 200
+
+    @pytest.mark.parametrize(
+        "hosts",
+        [
+            [],
+            [b"localhost", b"localhost"],
+            [b"user:pass@localhost"],
+            [b"localhost/path"],
+            [b"localhost?"],
+            [b"localhost#fragment"],
+            [b"local\nhost"],
+            [b"[::1"],
+            [b"::1"],
+            [b"localhost:"],
+            [b"localhost:0"],
+            [b"localhost:65536"],
+            [b"localhost:bad"],
+        ],
+    )
+    async def test_invalid_or_ambiguous_headers_never_reach_the_app(self, local_app, hosts):
+        app, send = AsyncMock(), AsyncMock()
+        scope = {"type": "http", "headers": [(b"host", value) for value in hosts]}
+        await LocalHostHeaderMiddleware(app)(scope, AsyncMock(), send)
+
+        app.assert_not_awaited()
+        assert send.await_args_list[0].args[0]["status"] == 400
+
+    async def test_websocket_is_closed_before_accept_for_an_untrusted_host(self, local_app):
+        app, receive, send = AsyncMock(), AsyncMock(), AsyncMock()
+        middleware = LocalHostHeaderMiddleware(app)
+        scope = {"type": "websocket", "headers": [(b"host", b"evil.example")]}
+        await middleware(scope, receive, send)
+        app.assert_not_awaited()
+        send.assert_awaited_once_with({"type": "websocket.close", "code": 1008})
+
+        scope["headers"] = [(b"host", b"[::1]:8080")]
+        await middleware(scope, receive, send)
+        app.assert_awaited_once_with(scope, receive, send)
+
+    @pytest.mark.parametrize(("scope_type", "desktop"), [("lifespan", False), ("http", True)])
+    async def test_leaves_lifespan_and_desktop_host_checks_to_the_app(self, monkeypatch, scope_type, desktop):
+        monkeypatch.setattr(core_config.settings, "DESKTOP_MODE", desktop)
+        monkeypatch.setattr(core_config.settings, "LOCAL_AUTO_SIGN_IN_USERNAME", "alice")
+        app, receive, send = AsyncMock(), AsyncMock(), AsyncMock()
+        scope = {"type": scope_type}
+        await LocalHostHeaderMiddleware(app)(scope, receive, send)
+        app.assert_awaited_once_with(scope, receive, send)
+        send.assert_not_awaited()
 
 
 @pytest.fixture
@@ -586,7 +692,7 @@ class TestSecurityHeadersMiddleware:
         csp = response.headers["Content-Security-Policy"]
         assert "connect-src 'self' https://api.github.com https://auth.example.com http://127.0.0.1:8765;" in csp
 
-    def test_connect_src_allows_loopback_ports_in_desktop_mode(self):
+    def test_desktop_csp_allows_loopback_ports_for_connections_and_images(self):
         from fastapi import FastAPI
         from fastapi.responses import HTMLResponse
         from fastapi.testclient import TestClient
@@ -610,7 +716,9 @@ class TestSecurityHeadersMiddleware:
             response = client.get("/html")
 
         csp = response.headers["Content-Security-Policy"]
-        assert "connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:*;" in csp
+        origins = "http://127.0.0.1:* http://localhost:* http://[::1]:*"
+        assert f"connect-src 'self' https://api.github.com {origins};" in csp
+        assert f"img-src 'self' data: blob: {origins};" in csp
 
 
 class TestAllowedTileDomainsRefresh:
