@@ -848,7 +848,7 @@ def fail_ingestion_job(
 def _recover_folder_archive(
     user_id: uuid.UUID, job_id: uuid.UUID, staged_key: str, storage: platform_providers.StorageProvider
 ) -> bool:
-    """Copy the folder archive outside a transaction and release staging only after a successful copy."""
+    """Copy the folder archive outside a transaction and report whether staging can be discarded."""
     recovery_key = f"{activity_ingestion_constants.bulk_import_error_prefix(user_id)}{job_id}/_archive.zip"
     try:
         storage.copy(
@@ -867,7 +867,7 @@ def _recover_folder_archive(
 
     try:
         with core_database.SessionLocal() as db:
-            activity_ingestion_crud.release_recovered_archive(job_id, staged_key, db)
+            job_exists = activity_ingestion_crud.release_recovered_archive(job_id, staged_key, db)
             db.commit()
     except SQLAlchemyError as err:
         logger.error(
@@ -876,6 +876,17 @@ def _recover_folder_archive(
             extra=core_logger.context(user_id=user_id, job_id=job_id),
         )
         return False
+
+    if not job_exists:
+        # Account erasure may have removed the user's error files before the copy finished.
+        try:
+            storage.delete(activity_ingestion_constants.BULK_IMPORT_ERROR_STORAGE_AREA, recovery_key)
+        except (platform_providers.StorageBackendUnavailableError, OSError) as err:
+            logger.warning(
+                "Could not remove the recovered folder archive for a deleted job",
+                exc_info=err,
+                extra=core_logger.context(user_id=user_id, job_id=job_id, storage_key=recovery_key),
+            )
     return True
 
 

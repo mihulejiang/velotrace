@@ -447,7 +447,20 @@ class TestDeleteUserPhotos:
 
         service.delete_user_photos(user_id, storage)
 
-        storage.delete_prefix.assert_called_once_with("footprint_photos", f"{user_id}/")
+        storage.delete_prefix.assert_called_once_with("footprint_photos", str(user_id))
+
+    def test_deletes_photos_and_thumbnails_only_for_the_owner(self, _publish_local_platform):
+        storage = _publish_local_platform.storage
+        user_id = uuid.uuid4()
+        other_key = f"{uuid.uuid4()}/ride.jpg"
+        storage.save("footprint_photos", f"{user_id}/ride.jpg", b"photo")
+        storage.save("footprint_photos", f"{user_id}/ride_thumb.jpg", b"thumbnail")
+        storage.save("footprint_photos", other_key, b"other photo")
+
+        service.delete_user_photos(user_id, storage)
+
+        assert storage.list_keys("footprint_photos") == [other_key]
+        assert storage.get("footprint_photos", other_key) == b"other photo"
 
     def test_a_storage_failure_is_logged_not_raised(self):
         storage = MagicMock()

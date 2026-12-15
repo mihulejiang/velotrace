@@ -686,15 +686,21 @@ def mark_failed(
     return orm_job.user_id, activity_ingestion_constants.IngestionJobKind(orm_job.kind)
 
 
-def release_recovered_archive(job_id: uuid.UUID, staged_key: str, db: Session) -> None:
+def release_recovered_archive(job_id: uuid.UUID, staged_key: str, db: Session) -> bool:
     """Clear a failed job's staging reference once its folder archive is safe in the error area.
 
     Args:
         job_id: The failed import's identifier.
         staged_key: The archive that was copied.
         db: Database session.
+
+    Returns:
+        True if the job still exists, even when another worker already cleared its staging reference.
     """
     model = activity_ingestion_models.ActivityIngestionJob
+    job_exists = db.scalar(select(model.id).where(model.id == job_id)) is not None
+    if not job_exists:
+        return False
     db.execute(
         update(model)
         .where(
@@ -705,6 +711,7 @@ def release_recovered_archive(job_id: uuid.UUID, staged_key: str, db: Session) -
         .values(staged_key=None)
     )
     db.flush()
+    return True
 
 
 def fail_jobs_idle_since(

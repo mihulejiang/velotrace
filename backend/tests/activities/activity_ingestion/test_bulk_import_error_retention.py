@@ -24,6 +24,7 @@ import modules.activities.activity_ingestion.constants as activity_ingestion_con
 import modules.activities.activity_ingestion.crud as ingestion_crud
 import modules.activities.activity_ingestion.events as ingestion_events
 import modules.activities.activity_ingestion.integration_service as ingestion_integration
+import modules.activities.activity_ingestion.models as ingestion_models
 import modules.activities.activity_ingestion.service as ingestion_service
 import modules.activities.activity_ingestion.subscribers as ingestion_subscribers
 import modules.activities.activity_ingestion.upload_entry_service as upload_entry_service
@@ -117,6 +118,63 @@ class TestFailedArchiveRecovery:
         copy.assert_called_once_with(_STAGING, key, _AREA, recovery)
         assert storage.get(_AREA, recovery) == original
         assert storage.get(_STAGING, key) is None
+
+    @pytest.mark.parametrize(
+        "error",
+        [None, platform_providers.StorageBackendUnavailableError("down"), OSError("disk error")],
+        ids=["deleted", "backend-unavailable", "io-error"],
+    )
+    def test_erasure_during_copy_removes_the_late_archive_and_always_discards_staging(
+        self, error, tmp_path, factory, plain_storage, caplog
+    ):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"next.fit": b"original"}, filename=None)
+        key = upload_entry_service.upload_staging_storage_key(bulk._archive_key(job_id))
+        original = plain_storage.get(_STAGING, key)
+        assert original is not None
+        recovery = f"{MOCK_USER_ID}/{job_id}/_archive.zip"
+        save_stream = plain_storage.save_stream
+        delete = plain_storage.delete
+
+        def erase_before_write(*args, **kwargs):
+            # LocalStorage.copy has opened the staged archive but has not published its destination yet.
+            with factory.begin() as db:
+                job = db.get(ingestion_models.ActivityIngestionJob, job_id)
+                assert job.status == "failed"
+                db.delete(job)
+            ingestion_integration.delete_bulk_import_errors(MOCK_USER_ID, plain_storage)
+            written = save_stream(*args, **kwargs)
+            assert plain_storage.get(_AREA, recovery) == original
+            return written
+
+        def delete_blob(area, blob_key):
+            if error is not None and (area, blob_key) == (_AREA, recovery):
+                raise error
+            delete(area, blob_key)
+
+        with (
+            patch.object(plain_storage, "save_stream", side_effect=erase_before_write) as write,
+            patch.object(plain_storage, "delete", side_effect=delete_blob),
+        ):
+            ingestion_service.fail_ingestion_job(job_id, _FAILED, plain_storage)
+
+        write.assert_called_once()
+        assert plain_storage.list_keys(_STAGING) == []
+        if error is None:
+            assert plain_storage.list_keys(_AREA) == []
+        else:
+            assert plain_storage.get(_AREA, recovery) == original
+            assert any(
+                record.levelno == logging.WARNING and record.exc_info and record.exc_info[1] is error
+                for record in caplog.records
+            )
+
+    def test_releasing_an_already_cleared_staging_key_still_finds_the_job(self, tmp_path, factory, plain_storage):
+        job_id = _stage_upload(tmp_path, factory, plain_storage, {"next.fit": b"original"}, filename=None)
+        ingestion_service.fail_ingestion_job(job_id, _FAILED, plain_storage)
+        assert _job(factory, job_id).staged_key is None
+
+        with factory.begin() as db:
+            assert ingestion_crud.release_recovered_archive(job_id, bulk._archive_key(job_id), db) is True
 
     @pytest.mark.parametrize(
         ("error", "caller_key"),
@@ -860,7 +918,36 @@ class TestDeleteBulkImportErrors:
 
         ingestion_integration.delete_bulk_import_errors(MOCK_USER_ID, storage)
 
-        storage.delete_prefix.assert_called_once_with(_AREA, f"{MOCK_USER_ID}/")
+        storage.delete_prefix.assert_called_once_with(_AREA, str(MOCK_USER_ID))
+
+    def test_erases_recovered_archives_failed_members_and_manifests_only_for_the_owner(
+        self, tmp_path, factory, plain_storage
+    ):
+        folder_id = _stage_upload(tmp_path, factory, plain_storage, {"next.fit": b"unprocessed"}, filename=None)
+        ingestion_service.fail_ingestion_job(folder_id, _FAILED, plain_storage)
+
+        # Only uploaded archives use a retention manifest.
+        upload_id = _stage_upload(tmp_path, factory, plain_storage, {"bad.fit": b"failed"})
+        with patch.object(
+            bulk.activity_ingestion_pipeline_service,
+            "validate_prepare_and_store_file",
+            side_effect=core_exceptions.InvalidInputError("bad file"),
+        ):
+            assert bulk.run_bulk_import_job(upload_id, plain_storage) is False
+
+        other_key = f"{OTHER_USER_ID}/{uuid.uuid4()}/_archive.zip"
+        plain_storage.save(_AREA, other_key, b"other archive")
+        assert set(plain_storage.list_keys(_AREA)) == {
+            f"{MOCK_USER_ID}/{folder_id}/_archive.zip",
+            f"{MOCK_USER_ID}/{upload_id}/bad.fit",
+            f"{MOCK_USER_ID}/{upload_id}/_retention.json",
+            other_key,
+        }
+
+        ingestion_integration.delete_bulk_import_errors(MOCK_USER_ID, plain_storage)
+
+        assert plain_storage.list_keys(_AREA) == [other_key]
+        assert plain_storage.get(_AREA, other_key) == b"other archive"
 
     def test_a_storage_failure_is_logged_not_raised(self):
         storage = MagicMock()

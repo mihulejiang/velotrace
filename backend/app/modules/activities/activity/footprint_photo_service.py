@@ -318,7 +318,7 @@ def delete_user_photos(user_id: uuid.UUID, storage: platform_providers.StoragePr
         storage: The platform storage provider.
     """
     try:
-        storage.delete_prefix(_AREA, f"{user_id}/")
+        storage.delete_prefix(_AREA, str(user_id))
     except platform_providers.StorageBackendUnavailableError as err:
         logger.warning(
             "Could not delete a user's footprint photos", exc_info=err, extra=core_logger.context(user_id=user_id)
