@@ -29,7 +29,7 @@ A missing `SECRET_KEY`, `FERNET_KEY`, `DB_PASSWORD` or `VELOTRACE_HOST`, a `FERN
 
 ## A thumbnail, location or sync is missing
 
-Derived work (map thumbnails, reverse geocoding, notifications, provider syncs) runs in the background. See [How events are delivered](scaling-and-background-jobs.md#how-events-are-delivered).
+VeloTrace generates map thumbnails, looks up locations and runs provider syncs in the background. See [How events are delivered](scaling-and-background-jobs.md#how-events-are-delivered).
 
 - **Without durable jobs (`JOBS_ENABLED=false`, the default):** a failure is logged and swallowed. A scheduled backfill repairs missing results later, so wait for it and check the log for the error.
 - **With durable jobs:** inspect the job tables below. If jobs sit in `pending`, check that a worker is running, especially when `JOBS_RUN_IN_PROCESS_WORKER=false`.

@@ -1,6 +1,6 @@
 # VeloTrace
 
-VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同步与 GPX / FIT / TCX 上传，界面以骑行为中心，提供**热力图与探索**、**活动详情三向联动分析**、**训练负荷**、**骑行海报与骑行影片**，并可与 VeloCut 互通。
+VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同步与 GPX / FIT / TCX 上传，界面以骑行为中心，提供**热力图与探索**、**活动详情三向联动分析**、**训练负荷**、**骑行海报与骑行影片**，并可与 VeloCut 和 VeloRealm 互通。
 
 **在线演示与下载**：<https://mihulejiang.github.io/velotrace/>（演示是网页版的真实界面，数据为合成示例，只读）。
 
@@ -18,7 +18,10 @@ VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同
 - **后端接口**：`GET /api/v1/activities/heatmap` 按当前用户隔离，支持日期区间、运动大类与具体类型筛选；默认返回全部有效原始 GPS 点，只有显式传 `max_points_per_track` 时才抽稀。
 - **渲染**：「足迹点」（默认）、「发光轨迹」与「3D 轨迹」三种模式，以及单次骑行的海拔起伏立体视图（`mode=elevation`）；可调不透明度和点大小；底部时间轴可拖动或播放回放（3D 轨迹模式下隐藏）；筛选、底图和模式写入 URL；滚轮直接缩放地图。
 - **3D 轨迹**（`mode=lines3d`）：轨迹贴在 3D 地形上，按每段被多少次不同骑行经过着色（紫色到暖白），经过次数较多的路段加发光；次数按当前缩放层级的六边形网格统计，同一次骑行在同一格只计一次。
-- **社区热力图叠加**：在图层面板叠加一层你有权使用的 XYZ 栅格热力图源，可调不透明度；地址只保留在本页。部署时可用 `COMMUNITY_HEATMAP_PATH` 预设一个同源路径作为开关；其他域名的图源需加入 `CSP_ADDITIONAL_CONNECT_SRC`（见 [高级设置](docs/getting-started/advanced-setup.md)）。
+- 在图层面板开启**社区热力图叠加**，选择有权使用的 XYZ 栅格图源并调节不透明度。手填地址只在本页使用。
+  - Docker / 网页版的 `COMMUNITY_HEATMAP_PATH` 只接受同源、以 `/` 开头的根相对路径，如 `/rides/{z}/{x}/{y}.png`。其他值由 `docker/start.sh` 记录日志并忽略。
+  - [桌面版](docs/getting-started/desktop-app.md#community-heatmap) 还接受本机回环地址，如 `http://127.0.0.1:4269/rides/{z}/{x}/{y}.png`，主机也可用 `localhost` 或 `[::1]`。环境变量 `COMMUNITY_HEATMAP_PATH` 优先于 `launcher.json` 中的 `community_heatmap_url`，由 `/env.js` 传给前端。
+  - 两种部署都不会自动加载外部主机的预设。使用远程图源时，先将其源加入 [`CSP_ADDITIONAL_CONNECT_SRC`](docs/getting-started/advanced-setup.md#supported-environment-variables)，再手动输入 HTTPS 模板。
 - **探索格**：`GET /api/v1/activities/heatmap/explorer` 按 14 级地图瓦片统计骑过的格子，给出已探索格数、最大连通区和最大正方形。
 - **骑行途中照片**：在浏览器内读取照片 EXIF 的位置与拍摄时间，只保留骑行期间拍的照片，压缩后上传并标在地图上。
 
@@ -42,7 +45,8 @@ VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同
 - **Strava 自动同步**（OAuth2 授权）
 - **Garmin Connect 同步**
 - **手动批量上传**：支持 `.gpx`、`.fit`、`.tcx` 轨迹文件
-- **Strava 导出包（ZIP）一键导入**：识别简体、繁体与英文表头，导入活动、装备与照片，重复导入幂等。
+- **[Strava 导出包（ZIP）一键导入](docs/features/importing.md#importing-data-from-a-strava-bulk-export-beta)** 支持简体中文、繁体中文和英文表头。重复导入同一 ZIP 不会重复创建活动、装备或照片。
+- 活动所有者可在详情页操作菜单选择**下载原件 / 导出 GPX**。`GET /api/v1/activities/{id}/file` 优先返回保留的 FIT、GPX 或 TCX 原文件。没有原文件时，系统用 GPS 轨迹和可用的传感器数据生成 GPX 1.1。原文件和轨迹都没有时返回 `404`。
 - **重复活动**：同一次骑行从不同来源导入时，后导入的一份按开始时间标为隐藏；统计、训练与热力图只计一次，可在活动编辑中取消隐藏。
 
 ---
@@ -61,7 +65,7 @@ VeloTrace 是自托管的个人骑行平台：支持 Strava / Garmin Connect 同
 
 ## 桌面版（macOS / Windows）
 
-单人本机使用可以不装 Docker：桌面版在自己的窗口中运行，自带 PostgreSQL，只监听 `127.0.0.1`，数据都留在本机，并能自动发现同机运行的 VeloCut 桌面版。安装包在 [Releases](https://github.com/mihulejiang/velotrace/releases)，安装、首次启动与数据位置见 [项目主页 · 下载](https://mihulejiang.github.io/velotrace/#download)。macOS 应用使用本地签名，尚未经过 Apple 公证。Windows 安装包未签名，尚未在 Windows 实机验证。
+单人本机使用可以不装 Docker：桌面版在自己的窗口中运行，自带 PostgreSQL，只监听 `127.0.0.1`，数据都留在本机，并能发现和启动同机安装的 VeloCut 和 VeloRealm。安装包在 [Releases](https://github.com/mihulejiang/velotrace/releases)，安装、首次启动与数据位置见 [项目主页 · 下载](https://mihulejiang.github.io/velotrace/#download)。macOS 应用使用本地签名，尚未经过 Apple 公证。Windows 安装包未签名，尚未在 Windows 实机验证。
 
 ---
 
@@ -127,9 +131,11 @@ docker compose up -d
 
 ## 与 VeloCut 互通
 
-VeloCut 是独立仓库的骑行 vlog 剪辑工具。两边只通过 HTTP 通信，不共享代码，也不读对方的目录：
+VeloCut 是独立的骑行 vlog 剪辑工具。两端通过 HTTP 交换骑行数据和影片，桌面版还支持用应用链接唤起对方。
 
-- **VeloTrace → VeloCut**：服务端设置 `VELOCUT_URL`（如 `http://127.0.0.1:8765`）后，活动详情页对活动所有者显示"用这次骑行剪 vlog"，打开 `VELOCUT_URL/?velotrace_activity=<活动 ID>`；未设置时不显示。桌面版会通过 `GET /api/v1/desktop/status` 动态读取本机实例注册表中的 `velocut_url`，在 VeloTrace 已打开后再启动 VeloCut 也能自动出现互通入口，无需手动刷新页面。同时该地址的源（scheme://host:port）会加入页面 CSP 的 `connect-src`，浏览器才能直连 VeloCut 的桥接接口；不是 http(s) 地址时启动时告警并忽略。
+- **网页版**设置 `VELOCUT_URL`（如 `http://127.0.0.1:8765`）后，活动所有者可从详情页选择「用这次骑行剪 vlog」，打开 `VELOCUT_URL/?velotrace_activity=<活动 ID>`。VeloTrace 将该地址的源加入 CSP 的 `connect-src`，允许浏览器访问桥接接口。非 HTTP(S) 地址会在启动时告警并忽略。
+- **桌面版**与 VeloCut、VeloRealm 共用 [`Velo/instances` 实例注册表](docs/integrate/velocut-bridge.md#desktop-apps)。页面挂载和窗口重新获得焦点时，VeloTrace 会请求 `GET /api/v1/desktop/status?include_peer=1`，自动发现后启动的 VeloCut，无需刷新页面。也可通过 `velocut://` 直接启动已安装的 VeloCut。
+- 安装 VeloRealm 后，打开自己有 GPS 轨迹的骑行，选择**在 VeloRealm 室内复骑**。桌面版通过 `velorealm://open?velotrace_activity=<活动 ID>` 打开这次骑行。
 - **VeloCut → VeloTrace（浏览器桥接）**：骑行影片编辑器经 VeloCut 的 `/api/bridge/*` 读取高光片段（`highlights.json`，格式 `velocut.highlight-clips` v1，每段按 `recorded_at` UTC 时间对位、整段即一个镜头），并可把导出的影片送回 VeloCut 某一期。VeloCut 只接受本机来源或其 `VELOTRACE_URL` 的来源，见 [docs/integrate/velocut-bridge.md](docs/integrate/velocut-bridge.md)。
 - **VeloCut → VeloTrace**：VeloCut 读取 `GET /api/v1/activities/{id}/ride-package`，得到活动摘要、合并后的轨迹点（含可选 `temperature_c`）以及可选的 `athlete` 指标（`ftp`、`max_heart_rate`、`weight_kg`），成片可回链到活动页。本地开启免登录模式（`LOCAL_AUTO_SIGN_IN_USERNAME`）时，VeloCut 自动用 `/auth/local-sign-in` 取令牌，无需配置；关闭免登录（如公网部署）时，改用活动所有者创建的 API Key（只需 `activities:read`）。
 - 契约与兼容规则见 [docs/integrate/ride-package.md](docs/integrate/ride-package.md)。
@@ -148,7 +154,7 @@ backend/
 │   ├── activity/eddington_*.py                       # Eddington 数
 │   ├── activity_power_bests/                         # 各时长最佳功率、功率曲线、定时补算
 │   └── activity_ride_package/                        # 给 VeloCut 的骑行数据包接口
-├── app/alembic/versions/velotrace/                   # v0.21 基线之后新增的迁移（18–21），见其 README
+├── app/alembic/versions/velotrace/                   # v0.21 基线之后新增的迁移（18–24），见其 README
 └── tests/activities/                                 # 热力图、ride-package 等测试
 
 frontend/src/features/

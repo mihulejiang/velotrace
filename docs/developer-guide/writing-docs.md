@@ -1,16 +1,10 @@
 # Writing the documentation
 
-The documentation is a [MkDocs](https://www.mkdocs.org/) site with the Material theme, built from `docs/` and configured in `mkdocs.yml`.
+The Markdown guides live in `docs/`. GitHub Pages publishes the project landing page from `pages/` alongside the read-only demo at `demo/`. The repository no longer has a root `mkdocs.yml`.
 
 ## Preview and build
 
-Run MkDocs through the backend project so the right plugins are installed:
-
-```bash
-DISABLE_MKDOCS_2_WARNING=true uv run --project backend --group docs mkdocs serve
-```
-
-Use `mkdocs build --strict` instead of `serve` to find broken links. The `DISABLE_MKDOCS_2_WARNING` variable only silences a banner printed by one of the plugins. The site is built and published by the `docs` GitHub workflow.
+Preview Markdown in your editor or on GitHub. Check relative links and heading anchors from the source files. The Pages build does not render the guides or expand [MkDocs](https://www.mkdocs.org/) directives.
 
 ## Layout
 
@@ -20,16 +14,13 @@ Use `mkdocs build --strict` instead of `serve` to find broken links. The `DISABL
 | `features/` | Users and administrators | What VeloTrace does and how to use it |
 | `integrate/` | People building on the API | Authentication, errors, supported types |
 | `developer-guide/` | Contributors | Module structure, ingestion, events, UX guidelines |
-| `reference/` | Contributors | Generated Python API reference |
+| `reference/` | Contributors | Python reference directives |
 
-Every page must be listed under `nav:` in `mkdocs.yml`. Name files with hyphens (`export-import.md`).
+Name files with hyphens (`export-import.md`) and link to them from related guides.
 
 ## Moving or renaming a page
 
-Published URLs are linked from outside the docs: `README.md`, `.env.example`, `docker/start.sh`, blog posts and other sites. When you move or rename a page:
-
-1. Add the old path to `redirect_maps` under the `redirects` plugin in `mkdocs.yml`.
-2. Search the repository for the old path and update the links, including `AGENTS.md`, which links to some developer-guide files.
+Keep paths and linked headings stable. If you move a page or rename a heading, search the repository for the old path or fragment and update its links, including any references in `README.md` and `AGENTS.md`.
 
 ## Diagrams
 
@@ -42,11 +33,11 @@ flowchart LR
 ```
 ````
 
-The Mermaid library is loaded in the browser, so readers need internet access to see the rendered diagram. Keep diagrams small and say the same thing in the surrounding text.
+Keep diagrams small and explain them in the surrounding text for readers whose preview cannot render Mermaid.
 
 ## Tables generated from the code
 
-Some tables are filled in from the backend source when the docs are built, so they cannot drift. Put a marker on its own line where the table belongs:
+The former documentation build used these markers to insert tables from the backend. They remain in the Markdown as comments.
 
 | Marker | Fills in |
 | ------ | -------- |
@@ -56,7 +47,7 @@ Some tables are filled in from the backend source when the docs are built, so th
 | `<!-- generated:error-types -->` | The error types and their HTTP statuses |
 | `<!-- generated:rate-limits -->` | The rate-limit tiers |
 
-The code is in `mkdocs_hooks/auth_docs.py`. It reads the backend with Python's `ast` module and does not import it, so the docs build needs no backend dependencies. If a source it reads is moved or renamed, the build fails and you update the hook. To add a table, write a function that returns a Markdown table and add it to `GENERATORS`.
+Check the backend source for current values when editing these sections.
 
 ## Python API reference
 
@@ -71,8 +62,4 @@ Pages under `reference/` use [mkdocstrings](https://mkdocstrings.github.io/). A 
       docstring_style: google
 ````
 
-The text comes from the docstrings, which use the Google style (`Args`, `Returns`, `Raises`). Fix a wrong reference page by fixing the docstring. Add a new module to the page of its area, or add a page and list it in `nav:`.
-
-## Reusing fragments
-
-Shared HTML such as the newsletter form and the secret generators lives in `docs/_snippets/` and is included with `--8<-- "_snippets/name.html"`.
+Each directive must name an existing module or symbol. Check the target and its Google-style docstrings (`Args`, `Returns`, `Raises`) when updating a reference.

@@ -30,8 +30,8 @@ services:
             - DB_HOST=postgres
             - DB_PORT=5432
             - DB_PASSWORD=changeme
-            - SECRET_KEY=replace-with-at-least-32-random-characters # openssl rand -hex 32 or use the Tools page Secret Generators
-            - FERNET_KEY=changeme # openssl rand -base64 32 or use the Tools page Secret Generators
+            - SECRET_KEY=replace-with-at-least-32-random-characters # openssl rand -hex 32
+            - FERNET_KEY=changeme # openssl rand -base64 32
             - VELOTRACE_HOST=http://localhost:8080 # change if needed
             - BEHIND_PROXY=false
             - ENVIRONMENT=development
@@ -74,7 +74,7 @@ services:
 
 > While this example uses specific versions for simplicity, always pin Docker images to exact tags and digests (`tag@sha256:...`) in production to guarantee immutable, verifiable builds. The project's compose files use this pattern.
 
-> Need values for `SECRET_KEY` and `FERNET_KEY`? Generate and copy them from the [Tools](../tools.md#secret-generators) page.
+> Run `openssl rand -hex 32` separately for `DB_PASSWORD` and `SECRET_KEY`. Use the same database password for `POSTGRES_PASSWORD`. Generate `FERNET_KEY` with `openssl rand -base64 32`.
 
 - In the same folder, create a `.env` file that sets the data storage location:
 

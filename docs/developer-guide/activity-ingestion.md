@@ -43,7 +43,7 @@ Parsers are pure functions. They return a canonical `ParsedFile` and know nothin
     | Strava activity id | `strava:<id>` |
     | Garmin activity id | `garmin:<id>:<start time>` (a multi-activity `.fit` shares one Garmin id) |
     | File content | `file:<sha256>:<start time>` |
-    | None of these | Falls back to start-time matching: the activity is stored but hidden, with a notification |
+    | None of these | If the start time matches an existing activity, the new activity is stored but hidden |
 
     A unique index on `(user_id, dedup_key)` settles concurrent imports of the same activity. The loser rolls back and returns the winner.
 4. **Persist components:** the activity row and its children (laps, sets, streams, workout steps and so on) are staged through contributors registered in `contributor_registry`. A parsed component with no registered contributor fails the import instead of being dropped silently.
@@ -73,9 +73,9 @@ Nothing in the ingestion path knows what consumes `activity.created`. Independen
 
 - map thumbnail generation (`activity_thumbnail`)
 - reverse geocoding (`activity_geocoding`)
-- notifications (`notifications`)
+- best power over each supported duration (`activity_power_bests`)
 
-Thumbnails and geocoding also have a scheduled backfill that repairs missed events; notifications are transient and have none. How delivery works, locally and distributed, is covered in [Scaling and background jobs](../getting-started/scaling-and-background-jobs.md#how-events-are-delivered).
+All three subscribers have scheduled backfills for missed events. How delivery works, locally and distributed, is covered in [Scaling and background jobs](../getting-started/scaling-and-background-jobs.md#how-events-are-delivered).
 
 ## Adding to the pipeline
 

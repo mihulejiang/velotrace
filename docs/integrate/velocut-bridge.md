@@ -40,13 +40,13 @@ The VeloTrace page talks to a VeloCut running on the rider's machine directly fr
 | `GET /api/bridge/episodes` | List episodes, to choose where a film goes. |
 | `POST /api/bridge/episodes/<episode>/velotrace-film` | Upload a film exported in VeloTrace as the raw video body (`application/octet-stream` or `video/*`). |
 
-- **VeloTrace side.** Set `VELOCUT_URL` (for example `http://127.0.0.1:8765`). Besides showing the VeloCut entries, its origin is added to the `connect-src` of the page's Content-Security-Policy; without it the browser blocks the requests. A value that is not an http(s) URL is ignored with a warning at startup.
+- **VeloTrace web deployment.** Set `VELOCUT_URL` (for example `http://127.0.0.1:8765`). Besides showing the VeloCut entries, its origin is added to the `connect-src` of the page's Content-Security-Policy; without it the browser blocks the requests. A value that is not an http(s) URL is ignored with a warning at startup.
 - **VeloCut side.** The bridge answers only on a local host name, and accepts cross-origin requests only from a local origin (`localhost`, `127.0.0.1`, `[::1]`) or exactly the origin of its `VELOTRACE_URL`. A VeloTrace served from another host must therefore be named in VeloCut's `VELOTRACE_URL`.
 - No credential crosses the bridge: VeloCut keeps its VeloTrace token or API key on its own server.
 
 ## Desktop apps
 
-The desktop builds of VeloTrace and VeloCut (see [Desktop app](../getting-started/desktop-app.md)) find each other through a small instance registry instead of `VELOCUT_URL` / `VELOTRACE_URL`, since either may move to another port when its default is taken.
+The [desktop app](../getting-started/desktop-app.md) uses the shared `Velo/instances` registry to find a running VeloCut even if its port changes. The registry recognizes `velotrace.json`, `velocut.json` and `velorealm.json`. The Electron preload bridge, `window.velotraceDesktop`, also detects installed apps so they can be launched while closed.
 
 - **Registry.** Each running app writes one JSON file, named after the app, to `~/Library/Application Support/Velo/instances/` on macOS or `%LOCALAPPDATA%\Velo\instances\` on Windows (`VELO_REGISTRY_DIR` overrides the folder). It removes its own file on exit.
 
@@ -55,7 +55,7 @@ The desktop builds of VeloTrace and VeloCut (see [Desktop app](../getting-starte
     "format": "velo.instance",
     "format_version": 1,
     "app": "velotrace",
-    "version": "0.21.0",
+    "version": "1.0.0",
     "url": "http://127.0.0.1:8080",
     "health_url": "http://127.0.0.1:8080/api/v1/desktop/status",
     "pid": 12345,
@@ -63,7 +63,28 @@ The desktop builds of VeloTrace and VeloCut (see [Desktop app](../getting-starte
   }
   ```
 
-- **Reading it.** A reader accepts an entry only when `format` and `format_version` match, `url` and `health_url` are on a loopback host, and the health URL answers in time with the same `app`. VeloTrace answers on `GET /api/v1/desktop/status` and VeloCut on `GET /api/bridge/status`. A stale entry (the app crashed) fails the health check and is ignored.
-- **Precedence.** An explicit `VELOCUT_URL` (VeloTrace) or `VELOTRACE_URL` (VeloCut) wins over the registry. VeloTrace reads the registry on each load of the generated `/env.js`, so a VeloCut started later shows up after a page reload; VeloCut reads it whenever it talks to VeloTrace.
-- **App links.** VeloTrace registers the `velotrace://` URL scheme and VeloCut `velocut://` (packaged builds only). A link is `<scheme>://open?path=<encoded path, query and hash>`; the receiving app shows that path on its own origin and ignores anything that is not a plain path, including `/api` and everything below it, since any web page can fire such a link. When a window is about to leave its own origin for a loopback URL whose port matches the other app's registry entry, the shell opens the other app's link instead of the browser; when that fails (the other app is not installed), it opens the URL in the system browser as before. This protocol must stay identical in the VeloCut repository.
-- **The same single-instance check.** Each app also reads its own entry before starting; when a healthy instance already runs, a second start shows that instance instead of starting another.
+- **Reading it.** VeloTrace checks the app name, format and format version. Both URLs must use HTTP on `127.0.0.1` or `localhost`. The health check must answer in time with the same `app`. Stale entries are ignored. VeloTrace answers at `GET /api/v1/desktop/status` and VeloCut at `GET /api/bridge/status`. At startup a healthy entry for the same app lets the launcher reuse the running instance.
+- **Precedence.** An explicit `VELOCUT_URL` in VeloTrace or `VELOTRACE_URL` in VeloCut takes precedence over the registry. VeloTrace loads the initial address from `/env.js`. The desktop SPA also calls `GET /api/v1/desktop/status?include_peer=1` on mount and whenever the window regains focus. If you start VeloCut later, the SPA picks up its `velocut_url` **without reloading the page**. Health checks omit `include_peer` to avoid probing the other app.
+
+### Local installation detection
+
+The preload methods `hasVeloCutInstalled()` and `hasVeloRealmInstalled()` check for a registered protocol handler. If none is found, Electron checks the default installation paths.
+
+| App | Protocol | macOS | Windows |
+| --- | --- | --- | --- |
+| VeloCut | `velocut://` | `/Applications/VeloCut.app` or `~/Applications/VeloCut.app` | `%LOCALAPPDATA%\Programs\VeloCut\VeloCut.exe` |
+| VeloRealm | `velorealm://` | `/Applications/VeloRealm.app` or `~/Applications/VeloRealm.app` | `%LOCALAPPDATA%\Programs\VeloRealm\VeloRealm.exe` |
+
+### App links and cold starts
+
+The packaged apps use `velotrace://open?path=<encoded path>` and `velocut://open?path=<encoded path>`. Keep this protocol consistent across both repositories. Encode the path, query and fragment together. VeloTrace validates incoming paths and paths passed to `window.velotraceDesktop.openVeloCut`. A path must begin with a single slash. The validator rejects `//` and `/\` prefixes, backslashes, `..` or NUL in the decoded pathname, and `/api` or any path below it.
+
+- **Open a ride.** The activity owner can launch or focus VeloCut at `/?velotrace_activity=<activity_id>` through the app link. When the film editor needs the HTTP bridge and VeloCut is closed, it launches VeloCut and polls `GET /api/v1/desktop/status?include_peer=1` every 500 ms for up to 15 seconds by default, until the bridge comes online.
+- **Follow a link.** For HTTP navigation to `127.0.0.1` or `localhost` outside VeloTrace's own origin, Electron rewrites page links on VeloCut's registered port to `velocut://open?path=...`. It also recognizes non-API pages on VeloCut's default port range (`8765`–`8784`) even without a registry entry. If opening the app link fails, Electron tries the original URL in the system browser.
+
+### VeloRealm
+
+The registry also tracks `velorealm` in `velorealm.json`. The desktop shell uses local installation detection to open VeloRealm directly, independently of the VeloCut status probe.
+
+- `velorealm://open` launches or focuses the app at its root.
+- `velorealm://open?velotrace_activity=<activity_id>` opens a ride for indoor replay. The shell requires the ID to match `^[0-9A-Za-z_-]{1,128}$`. The activity page offers replay to the owner when the ride has a GPS track and VeloRealm is installed.

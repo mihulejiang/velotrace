@@ -65,7 +65,7 @@ Take the database dump and the blob copy close together. They can disagree sligh
 
 `FERNET_KEY` accepts several keys separated by commas. The first key encrypts, and every key in the list can decrypt. A single key is a list of one.
 
-1. Generate a new key (see [Secret Generators](../tools.md#secret-generators)).
+1. Generate a new encryption key with `openssl rand -base64 32`.
 2. Set `FERNET_KEY=<new key>,<old key>` (or the content of the file `FERNET_KEY_FILE` points to) and restart VeloTrace.
 3. The start-up log reports how many values were rewritten and how many no key could decrypt (those are left untouched). With several replicas, one of them does the work.
 4. Wait a few minutes. Values held only briefly (a two-step verification setup in progress, a Garmin Connect verification code) and pagination cursors issued before the restart are not re-encrypted, and need the old key until they expire.
@@ -77,7 +77,7 @@ Take the database dump and the blob copy close together. They can disagree sligh
 
 Each login token names the key that signed it (the `kid` header), and the server verifies it with that key. The links to photos, thumbnails and media are checked against every key in the list too.
 
-1. Generate a new key (see [Secret Generators](../tools.md#secret-generators)).
+1. Generate a new signing key with `openssl rand -hex 32`.
 2. Set `SECRET_KEY=<new key>,<old key>` (or the content of the file `SECRET_KEY_FILE` points to) and restart every VeloTrace process: the web workers, any dedicated worker and every replica. Until they all run with the new list, a token signed with the new key is refused by a process that still has only the old one, so restart them together.
 3. Keep the old key in the list for the longest lifetime a token can have. That is the refresh token lifetime, 7 days by default (Settings > Server settings > Access & security), and 24 hours for the photo, thumbnail and media links.
 4. Set `SECRET_KEY=<new key>` and restart again. A session that did not refresh in that time is signed out, and the mailed links and signed URLs issued under the old key stop working.

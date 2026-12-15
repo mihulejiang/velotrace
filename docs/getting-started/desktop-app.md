@@ -1,6 +1,6 @@
 # Desktop app (macOS and Windows)
 
-The desktop app runs VeloTrace on one computer for one rider, with no Docker, domain or reverse proxy. Everything stays on that computer: the app starts its own PostgreSQL and the API on `127.0.0.1`, and shows VeloTrace in its own window with a Dock (macOS) or taskbar (Windows) icon. There is no menu bar or tray icon.
+The desktop app runs VeloTrace on one computer for one rider, with no Docker, domain or reverse proxy. Everything stays on that computer: the app starts its own PostgreSQL and the API on `127.0.0.1`, and shows VeloTrace in its own window with a Dock (macOS) or taskbar (Windows) icon. There is no separate menu bar icon or system tray icon.
 
 - **Open Data Folder** is in the **File** menu. On Windows the window's menu bar is hidden; press Alt to show it.
 - **macOS.** Closing the window keeps VeloTrace running; click the Dock icon to open it again. **VeloTrace → Quit VeloTrace** (Cmd+Q) stops it.
@@ -37,7 +37,33 @@ It holds `pgdata/` (the database), `data/` (activity files and media), `logs/`, 
 
 The window's own data (cookies and cache) lives in a `window/` subfolder of the default location: `~/Library/Application Support/VeloTrace/window` on macOS and `%APPDATA%\VeloTrace\window` on Windows (the roaming `AppData`, not `%LOCALAPPDATA%`).
 
-Uninstalling keeps the data folder. To back it up, quit VeloTrace and copy the whole folder. When a new version starts on an older database, it first copies `pgdata/` to `backups/` and keeps the three most recent copies.
+Uninstalling keeps the data folder. Before upgrading an older database, the launcher copies the stopped database's `pgdata/` to `backups/` and keeps the three most recent copies.
+
+## Back up while VeloTrace is running
+
+Choose **File → Back Up Data Folder…**. On Windows, press Alt to show the menu. Neither option copies live `pgdata/` files.
+
+- **Export Portable Archive (Recommended)** opens the privacy tab at `/settings/profile?tab=privacy`. Choose **Export data**, then **Download export** when the ZIP is ready. You can [import the archive](../features/export-import.md#import) to restore rides, media, footprint photos, gear and health records.
+- **Save Consistent Snapshot…** asks for a destination outside the data folder. The app refuses the data folder itself and any folder inside it. It runs `pg_dump -F c` against the running PostgreSQL server on `127.0.0.1` and writes `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json` alongside the dump. The snapshot excludes `pgdata/` and `secrets.json`. Keep your keys separately.
+
+If the launcher cannot locate `pg_dump` or the live database port, the second option is **Open Backups Folder**. To copy the entire data folder manually, quit VeloTrace first.
+
+## Community heatmap
+
+To offer a preset in the heatmap layers panel, set `community_heatmap_url` in `<app data>/VeloTrace/launcher.json`. The launcher always reads this file from the default location, even when you move your data.
+
+- macOS uses `~/Library/Application Support/VeloTrace/launcher.json`.
+- Windows uses `%LOCALAPPDATA%\VeloTrace\launcher.json`.
+
+```json
+{
+  "community_heatmap_url": "http://127.0.0.1:4269/rides/{z}/{x}/{y}.png"
+}
+```
+
+Restart the app after editing the file. The environment variable `COMMUNITY_HEATMAP_PATH` takes precedence. Desktop `/env.js` passes the selected XYZ template to the app as `COMMUNITY_HEATMAP_PATH`.
+
+Use a same-origin root-relative path such as `/rides/{z}/{x}/{y}.png` or a loopback URL on `127.0.0.1`, `localhost` or `[::1]`. The desktop content security policy allows HTTP on any port of `127.0.0.1` and `localhost` by default. An IPv6 loopback template passes the preset check but still needs its origin allowed by the policy. External hosts are never loaded as presets. For a remote tile server, add its origin to [`CSP_ADDITIONAL_CONNECT_SRC`](advanced-setup.md#supported-environment-variables) and enter its HTTPS template manually.
 
 ## Updates
 
@@ -45,7 +71,9 @@ The app does not update itself. On each start it checks the project's GitHub Rel
 
 ## Using it with VeloCut
 
-When VeloCut's desktop app runs on the same computer, the two find each other without configuration; see [VeloCut highlight clips and browser bridge](../integrate/velocut-bridge.md#desktop-apps). Links between the two apps open in the other app's window.
+VeloTrace can open a ride in VeloCut on the same computer, even when VeloCut is closed. You can also import highlights and send finished films back to VeloCut. If you start VeloCut later, return to the VeloTrace window to pick it up without reloading.
+
+The shared `Velo/instances` registry also supports **VeloRealm**. VeloTrace detects local installations and uses `velorealm://` to launch or focus VeloRealm. Open a ride you own with a GPS track to replay it indoors. See [desktop app discovery and links](../integrate/velocut-bridge.md#desktop-apps).
 
 ## Desktop mode
 
@@ -53,7 +81,7 @@ The launcher sets `DESKTOP_MODE=true`, which only makes sense on a single-user c
 
 - `POST /api/v1/auth/local-sign-in` signs in the only active account when `LOCAL_AUTO_SIGN_IN_USERNAME` is not set. With more than one active account it falls back to the login page.
 - Auth cookies are sent without `Secure` and without the `__Host-` prefix, since the app is served over plain HTTP on loopback.
-- `GET /env.js` is generated at runtime (to pass the discovered VeloCut address), and `GET /api/v1/desktop/status` answers health checks.
+- `GET /env.js` supplies the initial VeloCut address and community heatmap preset when available. `GET /api/v1/desktop/status` answers health checks. Add `?include_peer=1` to refresh VeloCut discovery.
 - The page's Content-Security-Policy allows `connect-src` to any port on `127.0.0.1` and `localhost`.
 - Requests are answered only when their `Host` is `127.0.0.1` or `localhost` (any port); others get 400. This keeps a web page that re-points its own domain at `127.0.0.1` (DNS rebinding) away from the password-less sign-in.
 

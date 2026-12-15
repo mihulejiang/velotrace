@@ -31,7 +31,10 @@ Skills are plain Markdown; read the relevant `SKILL.md` and the reference files 
 ```text
 backend/        FastAPI app (app/), tests (tests/), pyproject.toml, .importlinter
 frontend/       Vue app (src/), package.json
-docs/           Documentation site (mkdocs)
+desktop/        Electron shell, Python launcher and packaging scripts for macOS and Windows
+mobile/         Capacitor 9 shells and native plugins for iOS and Android
+docs/           Markdown guides for users, administrators, integrators and contributors
+pages/          Project landing page published to GitHub Pages alongside the read-only demo
 docker/         Dockerfile and start.sh
 .agents/skills/ Agent skills (symlinked into .claude/skills)
 ```

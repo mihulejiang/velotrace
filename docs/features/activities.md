@@ -1,6 +1,6 @@
 # Activities
 
-An activity is one recorded workout. This page covers what VeloTrace shows for one, how you find activities, and what you can change. For getting activities in, see [Importing data](importing.md) and [Integrations](integrations.md). For who can see them, see [Sharing, privacy and followers](sharing-and-privacy.md).
+An activity is one recorded workout. This page covers what VeloTrace shows for one, how you find activities, and what you can change. For getting activities in, see [Importing data](importing.md) and [Integrations](integrations.md). For who can see them, see [Sharing and privacy](sharing-and-privacy.md).
 
 ## Where activities come from
 
@@ -12,10 +12,10 @@ flowchart LR
     S[Strava sync] --> P
     A[API key upload] --> P
     P[Same pipeline: validate, parse, deduplicate, store] --> N[Activity]
-    N --> D[Thumbnail, location and notifications follow in the background]
+    N --> D[Generate the thumbnail and look up the location in the background]
 ```
 
-Whatever the source, an activity goes through the same steps, so duplicates are caught the same way. The thumbnail, the reverse-geocoded location and notifications arrive a little later, because they are produced in the background (see [Background work and failure handling](../getting-started/background-work-by-module.md)).
+Whatever the source, an activity goes through the same steps, so duplicates are caught the same way. The thumbnail and the reverse-geocoded location appear a little later because VeloTrace produces them in the background (see [Background work and failure handling](../getting-started/background-work-by-module.md)).
 
 ## The activity page
 
@@ -39,7 +39,7 @@ Zones are computed when you open the activity, not stored, so changing your maxi
 
 ## Finding activities
 
-- **Home:** your week and month totals and goal progress, and a feed with two tabs: **My activities** and **Following** (what the people you follow share with you), newest first.
+- **Home** shows your own rides grouped by month, newest first, alongside your totals and goal progress.
 - **Search:** find activities by name, and filter by activity category.
 - **Lists:** a user's page, and a gear's page, list their activities. Lists can be sorted by start time, name, type, location, distance, duration, pace, elevation, calories or average heart rate.
 - **Summary:** totals for a week, month, year or your whole history, optionally for one activity type. Weeks start on your first day of the week.
@@ -55,7 +55,7 @@ Open the actions menu on your own activity.
 | Private notes | Visible only to you |
 | Type | Changing it changes how the activity counts in [goals](goals.md) and summaries |
 | Gear | The [gear](gear.md) used |
-| Visibility | Public, followers or private |
+| Visibility | Private (the default) or Public |
 | Hide this activity from everyone | Removes it from lists, feeds and goals |
 | Hide from others | Hides individual details: start time, location, map, heart rate, power, cadence, elevation, speed, pace, laps, workout sets and steps, gear |
 
@@ -63,7 +63,7 @@ You can also **add a photo** (images only) and **delete** the activity. Deleting
 
 ### Visibility and hiding details
 
-New activities take your defaults from **Settings → My profile → Privacy**. To change every activity you already have at once, use **Existing activities visibility** there. The defaults and the per-activity switches are described in [Sharing, privacy and followers](sharing-and-privacy.md).
+New activities take your defaults from **Settings → My profile → Privacy**. To change every activity you already have at once, use **Existing activities visibility** there. See [Sharing and privacy](sharing-and-privacy.md) for per-activity settings and public links.
 
 ### Saving over someone else's edit
 

@@ -31,7 +31,7 @@ sequenceDiagram
 - VeloTrace signs in through Garmin's unofficial login, because Garmin offers no public sign-in for this. Your password is relayed to Garmin once, for that sign-in, and is **never stored**. VeloTrace keeps the authentication tokens Garmin returns, encrypted, similar to the Strava integration. The login is sent from the browser to the server as plain text inside the request, so use HTTPS. Because it carries your Garmin password and MFA code, linking is limited to 10 attempts per minute, for the link request and for the MFA code alike.
 - The login runs in the background, and the page follows its progress. Only one attempt per user can run at a time. A second one is refused until the first finishes.
 - A failed attempt says why: wrong credentials, wrong MFA code, too many requests (wait a while) or an internal error.
-- If Garmin later rejects the stored tokens, VeloTrace unlinks the account, sends you a [notification](notifications.md) and you connect again. Your imported data is kept.
+- If Garmin rejects the stored tokens, VeloTrace unlinks the account and keeps your imported data. Reconnect from **Settings → Integrations** to resume syncing.
 
 ### What syncs and when
 
@@ -99,11 +99,13 @@ Strava's rate limits are per application. When one is hit, VeloTrace stops calli
 
 ### When you revoke access on Strava
 
-If you withdraw VeloTrace's access in your Strava settings, VeloTrace notices at the next sync. When Strava refuses the access token, VeloTrace tries once to refresh it. A token that has merely expired is refreshed and the sync carries on. If Strava refuses the refresh token, or refuses the new access token as well, access counts as revoked. Strava's answer must name the refresh token as the problem. A refusal that points at the application, such as a wrong or changed client ID or secret, is not a revocation: nothing is unlinked or scheduled for deletion, the error is logged, and you should check the credentials in your Strava settings. A refresh that fails for another reason, such as Strava being unreachable, changes nothing and is tried again at the next sync. VeloTrace then:
+If you withdraw VeloTrace's access in your Strava settings, VeloTrace notices at the next sync. When Strava refuses the access token, VeloTrace tries once to refresh it. A token that has merely expired is refreshed and the sync carries on. If Strava refuses the refresh token, or refuses the new access token as well, access counts as revoked. Strava's answer must name the refresh token as the problem. A refusal that points at the application, such as a wrong or changed client ID or secret, is not a revocation: nothing is unlinked or scheduled for deletion, the error is logged, and you should check the credentials in your Strava settings. A refresh that fails for another reason, such as Strava being unreachable, changes nothing and is tried again at the next sync. Once revocation is confirmed, the following steps apply.
 
-1. clears the stored tokens, keeps your client ID and secret and sends you a [notification](notifications.md) that gives the day your Strava-synced activities and gear will be deleted. The Strava card in **Settings → Integrations** shows the same dates;
-2. keeps your data for 7 days. Connect Strava again within that time and nothing is deleted;
-3. after the 7 days, deletes the activities and gear that were synced from Strava, as **Disconnect** does, and sends you a second notification. VeloTrace checks for due deletions every hour.
+1. VeloTrace clears the stored tokens and keeps your client ID and secret. The Strava card in **Settings → Integrations** shows when access was revoked and when deletion is scheduled.
+2. Reconnect within 7 days to cancel deletion.
+3. After 7 days, VeloTrace deletes activities and gear synced from Strava. It checks for due deletions every hour.
+
+For details on where to check connection status, see [Notifications](notifications.md).
 
 Only what the Strava API synced is deleted. Activities from your own [Strava bulk export](importing.md#importing-data-from-a-strava-bulk-export-beta) and from other sources stay, and so do your client ID and secret.
 

@@ -60,7 +60,7 @@ Copy the provided example.
 cp /path/to/velotrace/.env.example /path/to/velotrace/.env
 ```
 
-Generate your `SECRET_KEY` and `FERNET_KEY`. These keys are required for VeloTrace to work, so be sure to paste them into your `.env` file. You can run the commands below or use the [Secret Generators](../tools.md#secret-generators) tool.
+Run these commands separately and copy each result into the matching variable in `.env`.
 
 ```bash
 openssl rand -hex 32 # SECRET_KEY

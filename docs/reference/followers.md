@@ -1,6 +1,6 @@
-# Followers API reference
+# Followers module reference
 
-Follow requests, acceptance and removal between users. The follow graph is visible only to its owner and their accepted followers. See [Sharing, privacy and followers](../features/sharing-and-privacy.md).
+PR #11 retired social following, follow requests, the user blocking UI and the `/followers` HTTP routes. These legacy models, services and events remain internal to the backend. See [Sharing and privacy](../features/sharing-and-privacy.md) for current visibility options.
 
 ## Service
 

@@ -88,7 +88,7 @@ sequenceDiagram
 - **The `version` field** of every record in a response, including each item of a list. It is an integer that goes up by one whenever the record changes.
 - **The `ETag` header** of a response that returns a single record, of every write that returns the updated record, and of every `201` that creates a record. It is the same number in quotes, such as `"7"`.
 
-Every record you can edit or delete by id can also be read by id (`GET /health/weight/{id}`, `GET /gear-components/{id}`, `GET /profile/goals/{id}`, `GET /identity-providers/{id}` and so on). A `201` that creates one of them also sends a `Location` header with the path of that read. After a `412`, read the record again to get its current `ETag`. The exceptions are items you only revoke or remove, such as API keys, sessions, follow requests and identity links.
+Every record you can edit or delete by id can also be read by id (`GET /health/weight/{id}`, `GET /gear-components/{id}`, `GET /profile/goals/{id}`, `GET /identity-providers/{id}` and so on). A `201` that creates one of them also sends a `Location` header with the path of that read. After a `412`, read the record again to get its current `ETag`. The exceptions are items you only revoke or remove, such as API keys, sessions and identity links.
 
 Use whichever is convenient. They always agree.
 
@@ -173,7 +173,7 @@ The problem document of every `429` carries a `scope` member that says what was 
 | `mfa` | The account's lockout after failed MFA codes at sign-in |
 | `step-up` | The session's or account's lockout after failed [step-ups](account-security.md#step-up-lockout-policy) |
 | `provider` | A limit of Strava or Garmin Connect, relayed |
-| `follow-request` | The cooldown after a user declined a follow request |
+| `follow-request` | Legacy scope for the retired follow-request routes |
 
 The set is open: treat a `scope` you do not know like any other `429` and wait for `Retry-After`; clients that only need to wait read `Retry-After` and ignore `scope`.
 
