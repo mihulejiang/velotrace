@@ -55,9 +55,9 @@ function mountComposables(queryClient: QueryClient, source: 'generic' | 'strava'
   wrapper = mount(
     defineComponent({
       setup() {
-        job = useBulkImportJob(source)
-        archive = useBulkImportFromArchiveMutation()
         folder = useBulkImportFromFolderMutation()
+        job = useBulkImportJob(source, folder.data)
+        archive = useBulkImportFromArchiveMutation((request) => request)
         return () => h('div')
       },
     }),
@@ -131,6 +131,17 @@ describe('useBulkImportJob scoping', () => {
     expect(job.value).toBeNull()
   })
 
+  it('leaves a running home ZIP to its existing observer', async () => {
+    vi.mocked(listJobs).mockResolvedValue({
+      items: [{ ...running, filename: 'activities.zip' }],
+      num_records: 1,
+    } as never)
+    const { job } = mountComposables(new QueryClient())
+    await flushPromises()
+    expect(job.value).toBeNull()
+    expect(fetchJob).not.toHaveBeenCalled()
+  })
+
   it('does not show a job that was already finished when first read', async () => {
     vi.mocked(listJobs).mockResolvedValue({ items: [finished], num_records: 1 } as never)
     vi.mocked(fetchJob).mockResolvedValue(finished as never)
@@ -156,7 +167,7 @@ describe('useBulkImportJob scoping', () => {
     expect(job.value?.status).toBe('succeeded')
   })
 
-  it('shows a synchronous completed job returned immediately by archive submission', async () => {
+  it('shows a synchronous folder completion without repeating a home archive result', async () => {
     vi.mocked(listJobs).mockResolvedValue({ items: [], num_records: 0 })
     const immediateFinished = {
       ...finished,
@@ -167,15 +178,19 @@ describe('useBulkImportJob scoping', () => {
       files_failed: 0,
     } as unknown as ActivityIngestionJob
     vi.mocked(bulkImportFromArchive).mockResolvedValue(immediateFinished)
+    vi.mocked(bulkImportFromFolder).mockResolvedValue(immediateFinished)
     vi.mocked(fetchJob).mockResolvedValue(immediateFinished as never)
 
-    const { job, archive } = mountComposables(new QueryClient(), 'strava')
+    const { job, archive, folder } = mountComposables(new QueryClient(), 'strava')
     await flushPromises()
     expect(job.value).toBeNull()
 
     await archive.mutateAsync({ file: new File(['zip'], 'export.zip'), source: 'strava' })
     await flushPromises()
 
+    expect(job.value).toBeNull()
+    await folder.mutateAsync('strava')
+    await flushPromises()
     expect(job.value?.id).toBe('00000000-0000-4000-8000-0000000000c2')
     expect(job.value?.status).toBe('succeeded')
   })
@@ -207,6 +222,25 @@ describe('BulkImportProgress', () => {
     view.unmount()
     return text
   }
+
+  it('shows the server folder receipt with duplicates, member errors and unrecorded failures', () => {
+    const text = textFor({
+      status: 'succeeded',
+      files_total: 5,
+      files_done: 3,
+      files_failed: 2,
+      import_receipt: {
+        created_count: 1,
+        duplicate_count: 2,
+        failed_files: [{ name: 'broken.fit', error_code: 'invalid_file' }],
+      },
+    })
+    expect(text).toContain(i18n.global.t('home.upload.success'))
+    expect(text).toContain(i18n.global.t('home.upload.duplicates', { count: 2 }))
+    expect(text).toContain('broken.fit')
+    expect(text).toContain(i18n.global.t('home.upload.failed.invalid_file'))
+    expect(text).toContain(i18n.global.t('home.upload.unnamed', { count: 1 }))
+  })
 
   it('explains a failed import by its error code', () => {
     const texts = (

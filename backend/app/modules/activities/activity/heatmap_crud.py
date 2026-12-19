@@ -27,6 +27,7 @@ class HeatmapActivityRow:
     average_speed: float | None
     average_hr: float | None
     average_power: float | None
+    hidden_fields: list[str]
 
 
 def list_heatmap_activities(
@@ -37,6 +38,8 @@ def list_heatmap_activities(
     end_date: date | None = None,
     activity_type: activity_constants.ActivityType | None = None,
     sport: str | None = None,
+    offset: int = 0,
+    compare_distance: float | None = None,
     limit: int = 500,
 ) -> list[HeatmapActivityRow]:
     """Fetch the owner's visible activities matching heatmap filters.
@@ -48,12 +51,24 @@ def list_heatmap_activities(
         end_date: Optional inclusive local end date.
         activity_type: Optional single activity type filter.
         sport: Optional sport group key from ``ACTIVITY_TYPES_BY_SPORT`` (e.g. ``"bike"``).
+        offset: Number of filtered activity rows already inspected.
+        compare_distance: Optional reference length in metres for the route comparison shortlist.
         limit: Maximum number of most recent activities to read.
 
     Returns:
         Lightweight activity rows ordered newest first.
     """
+    privacy = (
+        activity_models.Activity.hide_map,
+        activity_models.Activity.hide_start_time,
+        activity_models.Activity.hide_location,
+        activity_models.Activity.hide_elevation,
+        activity_models.Activity.hide_speed,
+        activity_models.Activity.hide_hr,
+        activity_models.Activity.hide_power,
+    )
     stmt = select(
+        *privacy,
         activity_models.Activity.id,
         activity_models.Activity.name,
         activity_models.Activity.activity_type,
@@ -88,12 +103,23 @@ def list_heatmap_activities(
     else:
         stmt = stmt.where(activity_models.Activity.activity_type.in_(activity_constants.PRODUCT_ACTIVITY_TYPE_IDS))
 
-    stmt = stmt.order_by(activity_models.Activity.start_time.desc().nullslast()).limit(limit)
+    if compare_distance is not None:
+        # Keep possible shared sections and rides without a reliable recorded length.
+        distance = activity_models.Activity.distance
+        stmt = stmt.where(
+            distance.is_(None) | (distance <= 0) | distance.between(compare_distance * 0.3, compare_distance / 0.3)
+        )
+    stmt = (
+        stmt.order_by(activity_models.Activity.start_time.desc().nullslast(), activity_models.Activity.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
 
     rows = db.execute(stmt).all()
     return [
         HeatmapActivityRow(
             id=row.id,
+            hidden_fields=[field.key for field in privacy if getattr(row, field.key)],
             name=row.name or activity_constants.DEFAULT_ACTIVITY_NAME,
             activity_type=activity_constants.ActivityType.from_stored(row.activity_type),
             start_time=row.start_time,

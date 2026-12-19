@@ -1,14 +1,23 @@
 {
-  "addActivity": "添加活动",
+  "addActivity": "导入",
   "upload": {
-    "uploading": "上传中…",
+    "uploading": "导入中…",
     "uploadingBatch": "正在导入 {done} / {total}…",
-    "success": "活动上传成功",
-    "batchSuccess": "成功上传 {count} 个活动",
-    "batchPartial": "已上传 {succeeded} / {total} 个活动（{failed} 个失败）",
-    "batchFailed": "{count} 个文件全部上传失败",
-    "dropTitle": "松开即可导入活动文件",
-    "dropHint": "支持 FIT、GPX、TCX 格式，可一次拖入单个或多个文件",
+    "success": "已导入 1 个活动",
+    "batchSuccess": "已导入 {count} 个活动",
+    "batchPartial": "已导入 {succeeded} 个活动 · {failed} 个文件失败",
+    "dropTitle": "松开即可导入",
+    "dropHint": "支持 FIT、GPX、TCX、GZ、活动 ZIP、Strava 导出包和 VeloTrace 备份",
+    "mobileBackup": "请使用 VeloTrace 手机应用恢复本机备份。",
+    "gears": "已新增 {count} 件装备",
+    "duplicates": "已跳过 {count} 个重复活动",
+    "checking": "正在查询原任务进度…",
+    "unconfirmed": "有 {count} 个文件的导入结果暂时无法确认，请先核对活动列表。",
+    "failures": "{count} 个文件导入失败",
+    "retryFailed": "重试 {count} 个文件",
+    "dismiss": "关闭",
+    "stravaFailure": "需保留 Strava 导出包中的关联信息，无法单独重试。",
+    "unnamed": "另有 {count} 个失败文件未记录名称",
     "error": "无法上传活动文件",
     "tooLarge": "该文件过大",
     "tooManyInProgress": "您已有上传正在进行中。请等其中一个完成后再重试。",
@@ -41,7 +50,7 @@
     "empty": {
       "mine": {
         "title": "暂无活动",
-        "description": "添加活动或连接集成以开始使用。"
+        "description": "支持 FIT、GPX、TCX、GZ、活动 ZIP、Strava 导出包和 VeloTrace 备份"
       }
     },
     "monthSummary": "{rides} 次 · {distance} {unit}"

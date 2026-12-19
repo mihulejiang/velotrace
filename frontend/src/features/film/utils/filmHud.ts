@@ -33,7 +33,7 @@ export interface FilmHudContent {
   channels: FilmChannel[]
   hasSpeed: boolean
   /** Downsampled elevation profile, or `null` without elevation. */
-  profile: { d: number[]; e: number[] } | null
+  profile: { d: number[]; e: number[]; breaks: number[] } | null
   summary: FilmSummaryItem[]
   events: ReadonlyMap<string, FilmEvent>
   images: ReadonlyMap<string, CanvasImageSource & { width: number; height: number }>
@@ -253,10 +253,14 @@ function drawProfile(
   const px = (d: number) => x + (d / total) * w
   const py = (e: number) => y + h - ((e - minE) / spanE) * h * 0.92
   const path = new Path2D()
-  path.moveTo(x, y + h)
-  profile.d.forEach((d, i) => path.lineTo(px(d), py(profile.e[i]!)))
-  path.lineTo(x + w, y + h)
-  path.closePath()
+  let start = 0
+  for (const end of [...profile.breaks, profile.d.length]) {
+    path.moveTo(px(profile.d[start]!), y + h)
+    for (let i = start; i < end; i++) path.lineTo(px(profile.d[i]!), py(profile.e[i]!))
+    path.lineTo(px(profile.d[end - 1]!), y + h)
+    path.closePath()
+    start = end
+  }
 
   ctx.save()
   ctx.fillStyle = 'rgba(255,255,255,0.16)'

@@ -8,6 +8,7 @@
  * {@link ActivitySummary} model; the DTO shapes never leave this module.
  */
 
+import { rideBests } from '@/features/summary/utils/dashboard'
 import { apiFetch } from '@/services/http'
 import type { Schemas } from '@/types'
 
@@ -16,6 +17,7 @@ import type {
   ActivitySummary,
   SummaryBreakdownRow,
   SummaryDailyRow,
+  SummaryRide,
   SummaryTotals,
   SummaryTypeBreakdownRow,
   SummaryViewType,
@@ -156,6 +158,59 @@ export async function fetchActivitySummary(
 
   const dto = await apiFetch<SummaryResponseDto | null>(path, { signal })
   return mapActivitySummary(viewType, dto ?? EMPTY_RESPONSE)
+}
+
+/** Read the complete chart series independently of the activity list's page and sort. */
+export async function fetchSummaryPerformance(
+  startDate: string,
+  endDate: string,
+  type: ActivityType | null,
+  signal?: AbortSignal,
+) {
+  const search = new URLSearchParams({ start_date: startDate, end_date: endDate })
+  if (type) search.set('type', type)
+  const response = await apiFetch<Schemas['SummaryPerformanceResponse']>(
+    `/activities/summaries/performance?${search}`,
+    { signal },
+  )
+  const rides: SummaryRide[] = response.rides.map((row) => ({
+    id: row.id,
+    name: row.name ?? '',
+    startTime: row.start_time,
+    timezone: row.timezone,
+    distance: row.distance,
+    totalTimerTime: row.total_timer_time,
+    totalElapsedTime: row.total_elapsed_time,
+    elevationGain: row.elevation_gain,
+    averageSpeed: row.average_speed,
+    averageHr: row.average_hr,
+    maxHr: row.max_hr,
+    averagePower: row.average_power,
+    maxPower: row.max_power,
+    averageCadence: row.average_cad,
+    maxCadence: row.max_cad,
+  }))
+  // Demo data and the in-memory browser preview have no database ranking.
+  const ranking = response.ranking
+  if (!ranking)
+    return {
+      rides,
+      bests: rideBests(rides),
+      ranked: [...rides].sort((a, b) => b.distance - a.distance).slice(0, 6),
+    }
+  const index = new Map(rides.map((ride) => [ride.id, ride]))
+  const find = (id?: string | null) => (id ? (index.get(id) ?? null) : null)
+  const ranked = (ranking.distance ?? []).map(find).filter((ride) => ride !== null)
+  return {
+    rides,
+    ranked,
+    bests: {
+      longest: ranked[0] && ranked[0].distance > 0 ? ranked[0] : null,
+      fastest: find(ranking.fastest),
+      climbiest: find(ranking.climbiest),
+      longestTime: find(ranking.longest_time),
+    },
+  }
 }
 
 function mapEddingtonScore(dto: Schemas['EddingtonScore']): EddingtonScore {

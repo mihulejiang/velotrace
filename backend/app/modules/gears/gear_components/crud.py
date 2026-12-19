@@ -233,6 +233,7 @@ def create_gear_component(
     db: Session,
     *,
     created_at: datetime | None = None,
+    restored_id: uuid.UUID | None = None,
 ) -> gear_components_schema.GearComponentRead:
     """Stage a new gear component.
 
@@ -241,6 +242,7 @@ def create_gear_component(
         user_id: Owner user ID.
         db: Database session.
         created_at: Creation time to store; the transaction time when omitted.
+        restored_id: Owner-scoped id assigned to a restored part.
 
     Returns:
         The staged component with its generated ID.
@@ -249,6 +251,8 @@ def create_gear_component(
         NotFoundError: If the gear was deleted before the component could be stored.
     """
     new_gear_component = gear_components_serializers.to_orm(gear_component, user_id)
+    if restored_id is not None:
+        new_gear_component.id = restored_id
     if created_at is not None:
         new_gear_component.created_at = created_at
     try:

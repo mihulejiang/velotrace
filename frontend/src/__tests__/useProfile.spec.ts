@@ -67,6 +67,28 @@ function mountMutation(queryClient: QueryClient): ReturnType<typeof useUpdatePro
 }
 
 describe('useUpdateProfileMutation', () => {
+  it.each([
+    { ftp: 200 },
+    { maxHeartRate: 185 },
+    { birthdate: '1986-06-02' },
+    { timezone: 'Asia/Tokyo' },
+  ])('refreshes both training and ride details after changing %o', async (input) => {
+    const queryClient = new QueryClient()
+    const history = queryKeys.activities.trainingLoad({ startDate: '2026-01-01' })
+    const ride = queryKeys.activities.trainingLoad({ endDate: '2026-02-03' })
+    const streams = queryKeys.activities.streams('ride')
+    for (const key of [history, ride, streams]) queryClient.setQueryData(key, {})
+    queryClient.setQueryData(queryKeys.profile.detail(), profileInput)
+    vi.mocked(updateProfile).mockResolvedValue()
+    const mutation = mountMutation(queryClient)
+
+    await mutation.mutateAsync({ input, version: 1 })
+
+    expect(queryClient.getQueryState(history)?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(ride)?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(streams)?.isInvalidated).toBe(!('ftp' in input))
+  })
+
   it('invalidates week-dependent data when the first weekday changes', async () => {
     const queryClient = new QueryClient()
     queryClient.setQueryData(queryKeys.currentUser(), { firstDayOfWeek: 'monday' })
@@ -83,6 +105,7 @@ describe('useUpdateProfileMutation', () => {
 
   it('does not invalidate week-dependent data when the weekday is unchanged', async () => {
     const queryClient = new QueryClient()
+    queryClient.setQueryData(queryKeys.profile.detail(), profileInput)
     queryClient.setQueryData(queryKeys.currentUser(), { firstDayOfWeek: 'sunday' })
     const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries')
     vi.mocked(updateProfile).mockResolvedValue()
@@ -92,6 +115,10 @@ describe('useUpdateProfileMutation', () => {
     await flushPromises()
 
     expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: queryKeys.activities.all() })
+    expect(invalidateQueries).not.toHaveBeenCalledWith({
+      queryKey: queryKeys.activities.trainingLoad(),
+    })
+    expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: queryKeys.activities.details() })
     expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: queryKeys.goals.all() })
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.profile.all() })
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.currentUser() })

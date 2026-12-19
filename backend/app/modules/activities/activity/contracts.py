@@ -176,6 +176,17 @@ class ActivityFeedEntry:
     cursor_id: uuid.UUID
 
 
+@dataclass(frozen=True, slots=True)
+class ActivityProfileRef:
+    """Identity and counting decision for one activity before a profile transfer."""
+
+    id: uuid.UUID
+    start_time: datetime
+    is_hidden: bool
+    dedup_key: str | None
+    strava_export_id: str | None
+
+
 class ActivityCore(activity_schema.ActivityFields, activity_schema.ActivityHeavyFields):
     """Strict ingestion *input* schema.
 
@@ -208,6 +219,13 @@ class ActivityCore(activity_schema.ActivityFields, activity_schema.ActivityHeavy
     # rejects a null/unparseable value and coerces the rest to aware UTC.
     start_time: datetime
     end_time: datetime
+
+    @property
+    def strava_export_id(self) -> str | None:
+        """Identity from an exported file, independent of the linked Strava account."""
+        raw = (self.import_info or {}).get("strava_activity_id")
+        value = str(raw)
+        return value if value.isascii() and value.isdigit() and not value.startswith("0") else None
 
     @field_validator("start_time", "end_time", mode="before")
     @classmethod
@@ -267,11 +285,13 @@ class ParsedActivity:
         activity: The strict ``ActivityCore`` input schema to persist.
         components: Parsed child-package data keyed by contributor key.
         source: Where the activity came from.
+        reused: Persistence matched the same recording already stored by this owner.
     """
 
     activity: ActivityCore
     components: dict[str, object] = field(default_factory=dict)
     source: ImportSource | None = None
+    reused: bool = field(default=False, init=False)
 
 
 @dataclass

@@ -53,24 +53,32 @@ function invalidateProfileAndShell(client: ReturnType<typeof useQueryClient>): v
 }
 
 /**
- * Invalidates data whose date range depends on the first weekday.
+ * Refreshes week-based summaries, training load and heart-rate zones when their references change.
  *
  * @param client - The active query client.
- * @param firstDayOfWeek - Successfully persisted first weekday.
+ * @param input - Successfully persisted profile fields.
  */
-function invalidateWeekDependentQueries(
+function invalidateActivityReferences(
   client: ReturnType<typeof useQueryClient>,
-  firstDayOfWeek: ProfileEditInput['firstDayOfWeek'] | undefined,
+  input: Partial<ProfileEditInput>,
 ): void {
-  if (firstDayOfWeek === undefined) {
-    return
-  }
   const currentUser = client.getQueryData<User>(queryKeys.currentUser())
-  if (currentUser?.firstDayOfWeek === firstDayOfWeek) {
+  if (input.firstDayOfWeek !== undefined && currentUser?.firstDayOfWeek !== input.firstDayOfWeek) {
+    void client.invalidateQueries({ queryKey: queryKeys.activities.all() })
+    void client.invalidateQueries({ queryKey: queryKeys.goals.all() })
     return
   }
-  void client.invalidateQueries({ queryKey: queryKeys.activities.all() })
-  void client.invalidateQueries({ queryKey: queryKeys.goals.all() })
+  const profile = client.getQueryData<ProfileDetails>(queryKeys.profile.detail())
+  const heartRateChanged =
+    (input.maxHeartRate !== undefined && input.maxHeartRate !== profile?.maxHeartRate) ||
+    (input.birthdate !== undefined && input.birthdate !== profile?.birthdate) ||
+    (input.timezone !== undefined && input.timezone !== profile?.timezone)
+  if (heartRateChanged) {
+    void client.invalidateQueries({ queryKey: queryKeys.activities.details() })
+  }
+  if (heartRateChanged || (input.ftp !== undefined && input.ftp !== profile?.ftp)) {
+    void client.invalidateQueries({ queryKey: queryKeys.activities.trainingLoad() })
+  }
 }
 
 /**
@@ -126,7 +134,7 @@ export function useUpdateProfileMutation() {
     mutationKey: queryKeys.profile.all(),
     mutationFn: ({ input, version }) => updateProfile(input, version),
     onSuccess: async (_data, { input }) => {
-      invalidateWeekDependentQueries(client, input.firstDayOfWeek)
+      invalidateActivityReferences(client, input)
       invalidateHeightDependentQueries(client, input.height)
       await applyChangedLanguage(client, input.preferredLanguage)
     },

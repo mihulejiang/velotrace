@@ -841,11 +841,13 @@ class FitParseState:
     lat_lon_waypoints: list[activity_streams_contracts.LatLonWaypoint] = field(default_factory=list)
     ele_waypoints: list[activity_streams_contracts.ElevationWaypoint] = field(default_factory=list)
     hr_waypoints: list[activity_streams_contracts.HeartRateWaypoint] = field(default_factory=list)
+    hr_gap: bool = False
     cad_waypoints: list[activity_streams_contracts.CadenceWaypoint] = field(default_factory=list)
     power_waypoints: list[activity_streams_contracts.PowerWaypoint] = field(default_factory=list)
     vel_waypoints: list[activity_streams_contracts.VelocityWaypoint] = field(default_factory=list)
     pace_waypoints: list[activity_streams_contracts.PaceWaypoint] = field(default_factory=list)
     temp_waypoints: list[activity_streams_contracts.TemperatureWaypoint] = field(default_factory=list)
+    gps_segment_start: bool = False
     prev_latitude: float | None = None
     prev_longitude: float | None = None
     is_lat_lon_set: bool = False
@@ -858,6 +860,7 @@ class FitParseState:
 
     def reset_record_cursor(self) -> None:
         """Clear cursors that must not bridge across FIT sessions."""
+        self.hr_gap = bool(self.hr_waypoints)
         self.prev_latitude = None
         self.prev_longitude = None
         self.last_waypoint_time = None
@@ -1103,12 +1106,20 @@ def _handle_record_frame(frame: fitdecode.FitDataMessage, state: FitParseState) 
 
     if latitude is not None and longitude is not None:
         state.lat_lon_waypoints.append({"time": timestamp, "lat": latitude, "lon": longitude})
+        if state.gps_segment_start:
+            state.lat_lon_waypoints[-1]["segment_start"] = True
+            state.gps_segment_start = False
         state.is_lat_lon_set = True
 
     if elevation is not None:
         state.ele_waypoints.append({"time": timestamp, "ele": elevation})
     if heart_rate is not None:
         state.hr_waypoints.append({"time": timestamp, "hr": heart_rate})
+        if state.hr_gap:
+            state.hr_waypoints[-1]["segment_start"] = True
+            state.hr_gap = False
+    else:
+        state.hr_gap = bool(state.hr_waypoints)
     if cadence is not None:
         state.cad_waypoints.append({"time": timestamp, "cad": cadence})
     if power is not None:
@@ -1196,6 +1207,12 @@ def _dispatch_data_message(frame: fitdecode.FitDataMessage, state: FitParseState
         exercise_title = activity_file_import_fit_frames.parse_frame_exercise_title(frame)
         if exercise_title is not None:
             state.exercises_titles.append(exercise_title)
+    elif name == "event":
+        event = activity_file_import_fit_frames.get_value_from_frame(frame, "event")
+        kind = activity_file_import_fit_frames.get_value_from_frame(frame, "event_type")
+        if event in ("timer", 0) and kind in ("stop", "stop_all", "stop_disable", "stop_disable_all", 1, 4, 8, 9):
+            state.reset_record_cursor()
+            state.gps_segment_start = bool(state.lat_lon_waypoints)
     elif name == "record":
         _handle_record_frame(frame, state)
     elif name == "device_settings":

@@ -37,6 +37,7 @@ import {
   fetchActivitySets,
   fetchActivityStreams,
   fetchActivityWorkoutSteps,
+  restoreActivityToStats,
   setActivityGear,
 } from '@/features/activities/services/activities'
 import {
@@ -446,7 +447,7 @@ export function useDeleteActivityMediaMutation(id: MaybeRefOrGetter<string | nul
 }
 
 /**
- * Applies a full edit to an activity. On success it writes the updated activity
+ * Applies a form edit or restores a ride to statistics. On success it writes the updated activity
  * into the detail cache; on settle it marks the lists and aggregates stale so
  * they reflect the new name/type/visibility. The activity's sub-resources are
  * left alone, and a failed save (e.g. a stale version) refetches only the
@@ -457,10 +458,22 @@ export function useDeleteActivityMediaMutation(id: MaybeRefOrGetter<string | nul
 export function useEditActivityMutation() {
   const client = useQueryClient()
 
-  return useMutation<Activity, Error, { id: string; input: ActivityEditInput; version: number }>({
-    mutationFn: ({ id, input, version }) => editActivity(id, input, version),
-    onSuccess: (updated) => {
+  type Edit = { id: string; version: number } & (
+    { input: ActivityEditInput; wasHidden?: boolean } | { restore: true }
+  )
+  return useMutation<Activity, Error, Edit>({
+    mutationFn: (edit) =>
+      'restore' in edit
+        ? restoreActivityToStats(edit.id, edit.version)
+        : editActivity(edit.id, edit.input, edit.version),
+    onSuccess: (updated, edit) => {
       client.setQueryData(queryKeys.activities.detail(updated.id), updated)
+      if (
+        'restore' in edit ||
+        (edit.wasHidden !== undefined && edit.wasHidden !== updated.isHidden)
+      ) {
+        invalidateGearUsage(client)
+      }
     },
     onError: (_error, { id }) => refetchActivity(client, id),
     onSettled: () => invalidateActivityAggregates(client),

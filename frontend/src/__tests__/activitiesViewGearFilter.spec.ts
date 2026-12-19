@@ -114,6 +114,35 @@ describe('ActivitiesView', () => {
     },
   )
 
+  it('restores the excluded filter from the URL and clears it without changing activity data', async () => {
+    route.query = { isHidden: 'true' }
+    const wrapper = mountActivities()
+    await flushPromises()
+    expect(toValue(capturedFilters.current)?.isHidden).toBe(true)
+    const picker = wrapper.get(
+      `button[aria-label="${i18n.global.t('activities.list.filters.counting')}"]`,
+    )
+    expect(picker.text()).toContain(i18n.global.t('activities.hidden'))
+    await picker.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    const included = new DOMWrapper(document.body)
+      .findAll('[role="menuitemradio"]')
+      .find((item) => item.text() === i18n.global.t('activities.list.filters.counted'))
+    await included!.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(toValue(capturedFilters.current)?.isHidden).toBe(false)
+    expect(replaceMock).toHaveBeenLastCalledWith({
+      query: expect.objectContaining({ isHidden: 'false' }),
+    })
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes(i18n.global.t('activities.list.filters.clear')))!
+      .trigger('click')
+    await flushPromises()
+    expect(toValue(capturedFilters.current)?.isHidden).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('filters and clears gear by id, then sorts by name using the keyboard', async () => {
     const wrapper = mountActivities()
     await flushPromises()

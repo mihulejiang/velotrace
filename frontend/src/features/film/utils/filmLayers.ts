@@ -1,7 +1,7 @@
-import type { ExpressionSpecification } from 'maplibre-gl'
+import type { ExpressionSpecification, Map as MapLibreMap } from 'maplibre-gl'
 
 import type { AlignedTrackPoint, TrackColorMode } from '@/features/activities/utils/trackTelemetry'
-import { buildColoredTrackGeoJson } from '@/features/activities/utils/trackTelemetry'
+import { buildColoredTrackGeoJson, trackGeoJson } from '@/features/activities/utils/trackTelemetry'
 
 import { routeLength } from './filmTrack'
 
@@ -17,7 +17,7 @@ const CLEAR = 'rgba(0,0,0,0)'
 const EPS = 1e-6
 
 /**
- * Colour stops of the route coloured by a metric, reusing the detail map's colouring. Each run of
+ * Colour stops of the route coloured by a metric, reusing the detail map's colouring. Within each segment, each run of
  * `buildColoredTrackGeoJson` shares its first point with the end of the previous one, which gives
  * the track index where every run starts. Very short runs are merged so the gradient stays small.
  *
@@ -36,6 +36,8 @@ export function routeColorStops(
   const stops: ColorStop[] = []
   let start = 0
   for (const feature of geojson.features) {
+    // Consecutive runs share a point only within a continuous segment.
+    while (points[start + 1]?.breakBefore) start += 1
     const p = total > 0 ? (points[start]?.distanceM ?? 0) / total : 0
     const color = feature.properties.color
     const last = stops[stops.length - 1]
@@ -82,4 +84,76 @@ export function progressGradient(
   if (out.length === 0) out.push([0, CLEAR])
   if (out.length === 1) out.push([1, out[0]![1]])
   return ['interpolate', ['linear'], ['line-progress'], ...out.flat()] as ExpressionSpecification
+}
+
+export type RoutePainter = (progress: number, stops?: readonly ColorStop[]) => void
+
+/** MapLibre restarts line-progress at every line. Give each run its own distance window. */
+export function addFilmRoute(
+  map: MapLibreMap,
+  id: string,
+  points: readonly AlignedTrackPoint[],
+  stops: readonly ColorStop[],
+  options: { width: number; ghost: boolean; compare?: boolean },
+): RoutePainter {
+  const data = trackGeoJson(points)
+  const total = routeLength(points) || 1
+  const layout = { 'line-join': 'round', 'line-cap': 'round' } as const
+  map.addSource(id, { type: 'geojson', data, lineMetrics: true })
+  if (options.ghost) {
+    map.addLayer({
+      id: `${id}-ghost`,
+      type: 'line',
+      source: id,
+      layout,
+      paint: { 'line-color': '#ffffff', 'line-width': 3, 'line-opacity': 0.35 },
+    })
+  }
+  const runs = data.features.map(({ properties: { start, end } }) => {
+    const from = points[start]!.distanceM / total
+    const to = points[end - 1]!.distanceM / total
+    const prefix = `${id}-${start}`
+    const gradient = progressGradient(stops, 0)
+    const base = {
+      type: 'line',
+      source: id,
+      layout,
+      filter: ['==', ['get', 'start'], start] as ExpressionSpecification,
+    } as const
+    map.addLayer({
+      ...base,
+      id: `${prefix}-glow`,
+      paint: {
+        'line-gradient': gradient,
+        'line-width': options.compare ? 11 : 12,
+        'line-blur': 6,
+        'line-opacity': options.compare ? 0.5 : 0.55,
+      },
+    })
+    map.addLayer({
+      ...base,
+      id: `${prefix}-line`,
+      paint: { 'line-gradient': gradient, 'line-width': options.width },
+    })
+    return { prefix, from, to, progress: 0 }
+  })
+  return (progress, colors = stops) => {
+    for (const run of runs) {
+      const span = run.to - run.from
+      if (span <= 0) continue
+      const p = Math.max(0, Math.min(1, (progress - run.from) / span))
+      if (p === run.progress && colors === stops) continue
+      const local: ColorStop[] = []
+      for (const stop of colors) {
+        if (stop.p >= run.to) break
+        if (stop.p <= run.from) local[0] = { p: 0, color: stop.color }
+        else local.push({ p: (stop.p - run.from) / span, color: stop.color })
+      }
+      const gradient = progressGradient(local, p)
+      map.setPaintProperty(`${run.prefix}-line`, 'line-gradient', gradient)
+      map.setPaintProperty(`${run.prefix}-glow`, 'line-gradient', gradient)
+      run.progress = p
+    }
+    stops = colors
+  }
 }

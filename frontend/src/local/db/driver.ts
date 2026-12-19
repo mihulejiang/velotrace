@@ -67,11 +67,11 @@ export interface NativeLocalStoragePlugin {
     offset: number
     length: number
   }): Promise<{ exists: boolean; totalSize: number; dataBase64: string | null; eof: boolean }>
-  shareFile?(options: {
-    path: string
-    filename?: string
-    mimeType?: string
-  }): Promise<{ shared: boolean }>
+  shareFile?(
+    options:
+      | { path: string; filename?: string; mimeType?: string }
+      | { paths: string[]; mimeType: 'image/png' },
+  ): Promise<{ shared: boolean }>
   deleteFile(options: { path: string }): Promise<{ deleted: boolean }>
   existsFile(options: { path: string }): Promise<{ exists: boolean }>
   setSecret(options: { key: string; value: string }): Promise<void>
@@ -389,6 +389,23 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     let idx = paramOffset
     for (const rawCond of conditions) {
       const cond = rawCond.trim()
+      const values = /^(\w+)\s+IN\s*\((\?(?:,\s*\?)*)\)$/i.exec(cond)
+      if (values) {
+        const count = values[2]!.split(',').length
+        const value = row[values[1]!]
+        if (value == null || !params.slice(idx, idx + count).includes(value)) return false
+        idx += count
+        continue
+      }
+      if (cond.startsWith('(') && cond.endsWith(')')) {
+        let match = false
+        for (const part of cond.slice(1, -1).split(/\s+OR\s+/i)) {
+          match ||= this.evalWhere(row, part, params, idx)
+          idx += (part.match(/\?/g) ?? []).length
+        }
+        if (!match) return false
+        continue
+      }
       const isNullMatch = /^([a-zA-Z_]\w*)\s+IS\s+NULL$/i.exec(cond)
       if (isNullMatch) {
         if (row[isNullMatch[1]!] !== null && row[isNullMatch[1]!] !== undefined) return false
@@ -399,7 +416,9 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
         if (row[isNotNullMatch[1]!] === null || row[isNotNullMatch[1]!] === undefined) return false
         continue
       }
-      const cmpMatch = /^([a-zA-Z_]\w*)\s*(=|!=|<>|>=|<=|>|<)\s*\?$/i.exec(cond)
+      const cmpMatch = /^([a-zA-Z_]\w*|COALESCE\(\w+, \w+\))\s*(=|!=|<>|>=|<=|>|<)\s*\?$/i.exec(
+        cond,
+      )
       if (!cmpMatch) {
         throw new Error(`MemoryLocalSqlDriver unsupported WHERE condition: ${cond}`)
       }
@@ -407,7 +426,8 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
       const op = cmpMatch[2]!
       const target = params[idx] ?? null
       idx += 1
-      const val = row[col] ?? null
+      const fallback = /^COALESCE\((\w+), (\w+)\)$/i.exec(col)
+      const val = fallback ? (row[fallback[1]!] ?? row[fallback[2]!] ?? null) : (row[col] ?? null)
       if (val === null || target === null) return false
       if (op === '=' && val !== target) return false
       if ((op === '!=' || op === '<>') && val === target) return false
@@ -624,7 +644,7 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
   ): Promise<T[]> {
     const sql = rawSql.trim().replace(/;$/, '')
     const selectMatch =
-      /^SELECT\s+([\s\S]+?)\s+FROM\s+([a-zA-Z_]\w*)(?:\s+WHERE\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\s\S]+?))?(?:\s+LIMIT\s+(\?|\d+))?$/i.exec(
+      /^SELECT\s+([\s\S]+?)\s+FROM\s+([a-zA-Z_]\w*)(?:\s+WHERE\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\s\S]+?))?(?:\s+LIMIT\s+(\?|\d+)(?:\s+OFFSET\s+(\?|\d+))?)?$/i.exec(
         sql,
       )
     if (!selectMatch) {
@@ -663,7 +683,12 @@ export class MemoryLocalSqlDriver implements LocalSqlDriver {
     if (limitToken) {
       const whereParamCount = (whereClause?.match(/\?/g) ?? []).length
       const limit = limitToken === '?' ? Number(params[whereParamCount] ?? 0) : Number(limitToken)
-      rows = rows.slice(0, Math.max(0, limit))
+      const offsetToken = selectMatch[6]
+      const offset =
+        offsetToken === '?'
+          ? Number(params[whereParamCount + Number(limitToken === '?')])
+          : Number(offsetToken ?? 0)
+      rows = rows.slice(offset, offset + Math.max(0, limit))
     }
 
     if (selectList === '*') {

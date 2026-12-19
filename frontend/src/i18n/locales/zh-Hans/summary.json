@@ -13,6 +13,10 @@
     "allTypes": "所有类型"
   },
   "period": {
+    "weekRecap": "本周回顾",
+    "monthRecap": "本月回顾",
+    "yearRecap": "年度回顾",
+    "rideRecap": "骑行回顾",
     "map": "地图",
     "clear": "恢复整期",
     "rides": "{n} 次骑行",
@@ -45,10 +49,10 @@
   },
   "error": {
     "title": "无法加载摘要",
+    "performance": "无法加载骑行亮点和单次表现图表",
     "description": "加载您的统计数据时出错。请检查网络连接后重试。",
     "retry": "重试"
   },
-  "perfTruncated": "本期之最与单次表现图表仅展示前 {shown} / {total} 次骑行。",
   "charts": {
     "trendTitle": "周期趋势",
     "toggleKind": "切换柱状图或折线图",

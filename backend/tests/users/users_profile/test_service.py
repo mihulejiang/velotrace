@@ -212,14 +212,16 @@ class TestStageExport:
         }
         storage = MagicMock()
         mock_export.ExportService.return_value.build_export_archive.return_value = io.BytesIO(b"12345")
+        mock_export.ExportService.return_value.warnings = [{"entry": "foo", "reason": "missing"}]
         storage.save_stream.return_value = 5
 
-        size = profile_service.stage_export(_USER_ID, storage, mock_db)
+        size, warning_count = profile_service.stage_export(_USER_ID, storage, mock_db)
 
         mock_export.ExportService.assert_called_once_with(_USER_ID, storage, mock_db)
         exported = mock_export.ExportService.return_value.build_export_archive.call_args.args[0]
         assert exported == {"name": "Test", "weight_units": "imperial"}
         assert size == 5
+        assert warning_count == 1
         area, key, archive = storage.save_stream.call_args.args
         assert (area, key) == ("profile_export_staging", f"{_USER_ID}.zip")
         assert archive.closed

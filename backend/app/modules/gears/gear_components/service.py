@@ -220,6 +220,7 @@ def restore_profile_gear_components(
         How many components were staged.
     """
     gears_id_mapping = ids.get(gears_constants.PROFILE_ARCHIVE_KEY, {})
+    existing_ids = {part.id for part in gear_components_crud.get_gear_components_user(user_id, db)}
     restored = 0
     imported_at = datetime.now(UTC)
     for record in records:
@@ -228,9 +229,13 @@ def restore_profile_gear_components(
         if new_gear_id is None:
             logger.warning("Skipped a gear component whose gear is not in the archive")
             continue
-        record["gear_id"] = new_gear_id
-
+        # Scope remapped IDs to the importing user. Equal-looking parts can be separate purchases.
+        original_id = users_profile_contracts.archived_id(record.get("id"))
+        restored_id = uuid.uuid5(user_id, f"gear_component:{original_id}") if original_id else None
+        if original_id in existing_ids or restored_id in existing_ids:
+            continue
         record = users_profile_contracts.without_row_identity(record)
+        record["gear_id"] = new_gear_id
         for derived in ("current_distance", "current_time"):
             record.pop(derived, None)
 
@@ -245,9 +250,14 @@ def restore_profile_gear_components(
             logger.warning("Skipped a gear component retired on or before its purchase date")
             continue
         # Rising timestamps keep the archive order, as every component would otherwise share the transaction time.
-        gear_components_crud.create_gear_component(
-            gear_component, user_id, db, created_at=imported_at + timedelta(microseconds=restored)
+        component = gear_components_crud.create_gear_component(
+            gear_component,
+            user_id,
+            db,
+            created_at=imported_at + timedelta(microseconds=restored),
+            restored_id=restored_id,
         )
+        existing_ids.add(component.id)
         restored += 1
 
     logger.debug("Imported gear components", extra=core_logger.context(count=restored))

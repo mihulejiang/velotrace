@@ -26,21 +26,30 @@ export function filmChannels(points: readonly AlignedTrackPoint[]): FilmChannel[
   return channels
 }
 
-/** Elevation profile reduced to at most `max` samples, or `null` without elevation. */
+/** Reduced elevation profile retaining both sides of recording gaps. */
 export function downsampleProfile(
   points: readonly AlignedTrackPoint[],
   max = 240,
-): { d: number[]; e: number[] } | null {
+): FilmHudContent['profile'] {
   const step = Math.max(1, Math.ceil(points.length / max))
   const d: number[] = []
   const e: number[] = []
+  const breaks: number[] = []
+  let start = true
   points.forEach((p, i) => {
-    if ((i % step === 0 || i === points.length - 1) && p.elevationM !== null) {
+    if (p.breakBefore || p.elevationM === null) start = true
+    const next = points[i + 1]
+    if (
+      p.elevationM !== null &&
+      (start || !next || next.breakBefore || next.elevationM === null || i % step === 0)
+    ) {
+      if (start && d.length) breaks.push(d.length)
+      start = false
       d.push(p.distanceM)
       e.push(p.elevationM)
     }
   })
-  return d.length >= 2 ? { d, e } : null
+  return d.length > breaks.length + 1 ? { d, e, breaks } : null
 }
 
 /**

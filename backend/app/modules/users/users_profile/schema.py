@@ -52,6 +52,7 @@ class ProfileExportStatus(core_job_status.JobStatus):
     Attributes:
         error_code: Why the export failed; set only when it failed.
         size_bytes: Size of the archive; set only when it succeeded and can be downloaded.
+        warning_count: Number of entries in export_warnings.json, if the exporter tracked omissions.
         expires_at: When the download stops working; set only when it succeeded and can be downloaded.
     """
 
@@ -60,6 +61,9 @@ class ProfileExportStatus(core_job_status.JobStatus):
     kind: Literal["profile_export"]
     error_code: profile_constants.ExportFailure | None = Field(default=None, description="Reason the export failed")
     size_bytes: int | None = Field(default=None, description="Archive size in bytes, once it succeeded")
+    warning_count: int | None = Field(
+        default=None, ge=0, description="File or listing problems noted in export_warnings.json, once it succeeded"
+    )
     expires_at: datetime | None = Field(
         default=None, description="Instant after which the download stops working, once it succeeded"
     )

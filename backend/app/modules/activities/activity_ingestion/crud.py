@@ -6,6 +6,7 @@ so this module never touches the filesystem and never publishes events.
 
 import uuid
 from collections.abc import Collection, Sequence
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, delete, func, or_, select, tuple_, update
@@ -406,6 +407,7 @@ def get_bulk_import_state(
         files_failed=orm_job.files_failed or 0,
         created_at=orm_job.created_at,
         finished=orm_job.completed_at is not None,
+        receipt=activity_ingestion_serializers.read_receipt(orm_job),
     )
 
 
@@ -464,6 +466,7 @@ def record_bulk_progress(
     files_failed: int,
     db: Session,
     *,
+    receipt: activity_ingestion_contracts.ActivityImportReceipt | None = None,
     release: bool = False,
 ) -> activity_ingestion_constants.BulkJobWriteOutcome:
     """Stage a bulk import's resume point and counters (not committed).
@@ -474,6 +477,7 @@ def record_bulk_progress(
         files_done: Files imported so far.
         files_failed: Files that could not be imported.
         db: Database session.
+        receipt: Activity counts and failed names through this cursor.
         release: Leave the job ``pending`` instead of ``processing``, so the
             continuation queued with this checkpoint can claim it.
 
@@ -491,13 +495,21 @@ def record_bulk_progress(
     orm_job.cursor = cursor
     orm_job.files_done = files_done
     orm_job.files_failed = files_failed
+    if receipt is not None:
+        orm_job.import_receipt = asdict(receipt)
     orm_job.updated_at = func.now()
     db.flush()
     return outcome
 
 
 def mark_bulk_completed(
-    job_id: uuid.UUID, cursor: str | None, files_done: int, files_failed: int, db: Session
+    job_id: uuid.UUID,
+    cursor: str | None,
+    files_done: int,
+    files_failed: int,
+    db: Session,
+    *,
+    receipt: activity_ingestion_contracts.ActivityImportReceipt | None = None,
 ) -> activity_ingestion_constants.BulkJobWriteOutcome:
     """Stage a bulk import as finished (not committed).
 
@@ -510,6 +522,7 @@ def mark_bulk_completed(
         files_done: Files imported.
         files_failed: Files that could not be imported.
         db: Database session.
+        receipt: Final activity counts and failed archive members.
 
     Returns:
         Whether this batch completed the job or the row was already terminal or missing.
@@ -523,6 +536,8 @@ def mark_bulk_completed(
     orm_job.cursor = cursor
     orm_job.files_done = files_done
     orm_job.files_failed = files_failed
+    if receipt is not None:
+        orm_job.import_receipt = asdict(receipt)
     orm_job.staged_key = None
     orm_job.updated_at = now
     orm_job.completed_at = now
@@ -655,13 +670,20 @@ def release_due_deferred_jobs(limit: int, db: Session) -> list[tuple[uuid.UUID, 
     return released
 
 
-def mark_completed(job_id: uuid.UUID, activity_ids: list[uuid.UUID], db: Session) -> None:
+def mark_completed(
+    job_id: uuid.UUID,
+    activity_ids: list[uuid.UUID],
+    db: Session,
+    *,
+    receipt: activity_ingestion_contracts.ActivityImportReceipt | None = None,
+) -> None:
     """Stage a move of a job to the completed state and record what it created.
 
     Args:
         job_id: The job identifier.
-        activity_ids: Ids of the activities the import created.
+        activity_ids: Ids of the activities the import resolved.
         db: Database session.
+        receipt: Activity counts for a file upload.
     """
     orm_job = _get_open_job_for_update(job_id, db)
     if orm_job is None:
@@ -669,6 +691,8 @@ def mark_completed(job_id: uuid.UUID, activity_ids: list[uuid.UUID], db: Session
     now = datetime.now(UTC)
     orm_job.status = activity_ingestion_constants.IngestionJobStatus.COMPLETED.value
     orm_job.activity_ids = [str(activity_id) for activity_id in activity_ids]
+    if receipt is not None:
+        orm_job.import_receipt = asdict(receipt)
     orm_job.error_code = None
     orm_job.staged_key = None
     orm_job.updated_at = now

@@ -16,7 +16,7 @@ import {
   markAwaitingThumbnail,
 } from '@/features/upload/composables/usePendingThumbnails'
 import { uploadActivityFile } from '@/features/upload/services/upload'
-import type { ActivityIngestionJob } from '@/features/upload/types'
+import { type ActivityIngestionJob, UploadValidationError } from '@/features/upload/types'
 import { invalidateActivityData } from '@/composables/useInvalidatingMutation'
 import { isProblem, retryWaitMessage } from '@/services/problems'
 import { followJob, JobTimeoutError } from '@/services/jobStatus'
@@ -82,11 +82,21 @@ export function uploadErrorMessage(
   error: unknown,
   t: (key: string, params?: { seconds: number }) => string,
 ): string {
+  if (error instanceof UploadValidationError) {
+    if (error.code === 'size') return t('home.upload.tooLarge')
+    return t(
+      error.code === 'extension'
+        ? 'home.upload.failed.unsupported_format'
+        : 'home.upload.failed.invalid_file',
+    )
+  }
   if (error instanceof IngestionJobTimeoutError) {
     return t('home.upload.timeout')
   }
   if (error instanceof IngestionJobFailedError && error.code) {
-    return t(`home.upload.failed.${error.code}`)
+    return error.code === 'provider_unavailable'
+      ? t('settings.import.job.failure.provider_unavailable')
+      : t(`home.upload.failed.${error.code}`)
   }
   if (isProblem(error, 'payload-too-large')) {
     return t('home.upload.tooLarge')
@@ -305,20 +315,24 @@ async function backfillMissingThumbnails(
  * other activities query (stats, counts, summaries, list views) still refetches
  * so those stay authoritative.
  *
+ * @param follow - Session-scoped observer starting before the POST resolves.
  * @returns The TanStack mutation. Call `mutate(file)` / `mutateAsync(file)`.
  */
-export function useUploadActivityFileMutation() {
+export function useUploadActivityFileMutation(
+  follow: (request: Promise<ActivityIngestionJob>) => Promise<ActivityIngestionJob>,
+) {
   const queryClient = useQueryClient()
 
   return useMutation<ActivityIngestionJob, Error, File>({
-    mutationFn: async (file) => {
+    mutationFn: (file) => {
       // One key per logical upload, so any replay of this same request — the
       // 401-refresh retry inside apiFetch today, a mutation retry later — is
       // answered with the original job instead of importing the file twice.
-      const job = await uploadActivityFile(file, { idempotencyKey: crypto.randomUUID() })
-      return followIngestionJob(job.id)
+      const request = uploadActivityFile(file, { idempotencyKey: crypto.randomUUID() })
+      return follow(request)
     },
     onSuccess: async (job) => {
+      if (job.status !== 'succeeded' || job.import_receipt?.created_count === 0) return
       // The job reports what it created, so fetch exactly those rows rather
       // than refetching the whole feed. A failed fetch drops that one row from
       // the optimistic pin; the settle-time invalidation still corrects it.

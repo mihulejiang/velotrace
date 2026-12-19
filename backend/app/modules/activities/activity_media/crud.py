@@ -87,7 +87,7 @@ def get_media_for_activity(
     db: Session,
     *,
     page_number: int = 1,
-    num_records: int = 200,
+    num_records: int | None = 200,
 ) -> list[activity_media_contracts.ActivityMediaRecord]:
     """Retrieve one page of a single activity's media records, oldest first.
 
@@ -98,7 +98,7 @@ def get_media_for_activity(
         activity_id: Activity ID to fetch media for.
         db: Database session.
         page_number: 1-based page number.
-        num_records: Page size.
+        num_records: Page size, or None to check the entire activity during profile restore.
 
     Returns:
         The page of media records (empty when the activity has none).
@@ -107,9 +107,9 @@ def get_media_for_activity(
         select(activity_media_models.ActivityMedia)
         .where(activity_media_models.ActivityMedia.activity_id == activity_id)
         .order_by(activity_media_models.ActivityMedia.created_at, activity_media_models.ActivityMedia.id)
-        .offset((page_number - 1) * num_records)
-        .limit(num_records)
     )
+    if num_records is not None:
+        stmt = stmt.offset((page_number - 1) * num_records).limit(num_records)
     return [activity_media_serializers.to_read_schema(media) for media in db.scalars(stmt).all()]
 
 

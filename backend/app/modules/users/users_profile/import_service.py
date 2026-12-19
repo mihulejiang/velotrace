@@ -244,6 +244,8 @@ class ImportService:
                     enable_memory_monitoring=self.performance_config.enable_memory_monitoring,
                 )
                 self._require_same_account(archive.load_json("data/user.json"))
+                if "export_warnings.json" in archive.names:
+                    self.counts["warning_count"] = len(archive.load_json("export_warnings.json"))
 
                 def check_import_timeout() -> None:
                     profile_utils.check_timeout(timeout_seconds, start_time, ImportTimeoutError, "Import")
@@ -274,7 +276,7 @@ class ImportService:
                 # Guard: if nothing was imported and there are no files to write, fail visibly
                 # instead of returning a misleading "success" with zero counts.
                 has_files = bool(section_files) or any(name.startswith("user_images/") for name in archive.names)
-                if not has_files and all(v == 0 for v in self.counts.values()):
+                if not has_files and not any(v for key, v in self.counts.items() if key != "warning_count"):
                     raise FileFormatError(
                         "Import completed with zero items imported. The ZIP file contains no importable data."
                     )

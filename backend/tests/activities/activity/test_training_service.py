@@ -101,6 +101,26 @@ class TestDailyLoads:
 
 
 class TestBuildTrainingLoad:
+    @pytest.mark.parametrize(
+        ("np", "seconds", "intensity", "load"),
+        [(225, 3600, 1.12, 126.6), (207, 3600, 1.04, 107.1), (100, 324, 0.5, 2.2)],
+    )
+    @patch(f"{_SVC}.training_crud")
+    @patch(f"{_SVC}.health_sleep_integration")
+    @patch(f"{_SVC}.users_integration")
+    def test_rounds_only_the_reported_values_to_even(self, users, sleep, crud, np, seconds, intensity, load):
+        from modules.activities.activity.training_service import build_training_load
+
+        day = date(2026, 6, 1)
+        users.local_today.return_value = day
+        users.require_user.return_value = SimpleNamespace(ftp=200, max_heart_rate=None, birthdate=None)
+        sleep.get_latest_resting_heart_rate.return_value = None
+        crud.get_training_refs.return_value = [_ride(day, np=np, seconds=seconds)]
+        result = build_training_load(USER, MagicMock(), start_date=day, end_date=day)
+
+        assert result.rides[0].intensity_factor == intensity
+        assert result.rides[0].load == result.days[0].load == load
+
     @patch(f"{_SVC}.training_crud")
     @patch(f"{_SVC}.health_sleep_integration")
     @patch(f"{_SVC}.users_integration")
@@ -108,7 +128,7 @@ class TestBuildTrainingLoad:
         from modules.activities.activity.training_service import build_training_load
 
         users.local_today.return_value = date(2026, 11, 30)
-        users.require_user.return_value = SimpleNamespace(ftp=250, max_heart_rate=190)
+        users.require_user.return_value = SimpleNamespace(ftp=250, max_heart_rate=190, birthdate=date(1986, 6, 2))
         sleep.get_latest_resting_heart_rate.return_value = None
         crud.get_training_refs.return_value = [
             _ride(date(2026, 8, 1), np=250),  # warm-up only
@@ -121,6 +141,8 @@ class TestBuildTrainingLoad:
 
         assert (result.start_date, result.end_date) == (date(2026, 9, 2), date(2026, 11, 30))
         assert len(result.days) == 90
+        assert result.max_heart_rate_bpm == 190
+        assert result.max_heart_rate_estimated is False
         assert result.resting_heart_rate_bpm == 60
         assert result.has_measured_resting_heart_rate is False
         assert [(ride.date, ride.source) for ride in result.rides] == [
@@ -143,17 +165,53 @@ class TestBuildTrainingLoad:
     @patch(f"{_SVC}.training_crud")
     @patch(f"{_SVC}.health_sleep_integration")
     @patch(f"{_SVC}.users_integration")
-    def test_uses_a_measured_resting_heart_rate(self, users, sleep, crud):
+    def test_history_and_ride_detail_use_the_same_last_90_local_days(self, users, sleep, crud):
         from modules.activities.activity.training_service import build_training_load
 
-        users.require_user.return_value = SimpleNamespace(ftp=None, max_heart_rate=190)
-        sleep.get_latest_resting_heart_rate.return_value = 48
-        crud.get_training_refs.return_value = []
+        db = MagicMock()
+        today = date(2026, 11, 30)
+        day = date(2026, 10, 1)
+        users.local_today.return_value = today
+        users.require_user.return_value = SimpleNamespace(ftp=None, max_heart_rate=190, birthdate=None)
+        sleep.get_latest_resting_heart_rate.side_effect = lambda _, since, until, db: 48 if until == today else 66
+        crud.get_training_refs.return_value = [_ride(day, hr=145)]
 
-        result = build_training_load(USER, MagicMock(), start_date=date(2026, 11, 1), end_date=date(2026, 11, 30))
+        history = build_training_load(USER, db)
+        detail = build_training_load(USER, db, start_date=day - timedelta(days=1), end_date=day + timedelta(days=1))
 
-        assert result.resting_heart_rate_bpm == 48
-        assert result.has_measured_resting_heart_rate is True
+        assert detail.rides == history.rides
+        assert detail.resting_heart_rate_bpm == history.resting_heart_rate_bpm == 48
+        assert detail.has_measured_resting_heart_rate is True
+        sleep.get_latest_resting_heart_rate.assert_called_with(USER, today - timedelta(days=89), today, db)
+
+    @pytest.mark.parametrize(
+        ("birthday", "expected_max"),
+        [(date(1986, 6, 2), 180), (date(1986, 6, 3), 181), (None, None)],
+    )
+    @patch(f"{_SVC}.training_crud")
+    @patch(f"{_SVC}.health_sleep_integration")
+    @patch(f"{_SVC}.users_integration")
+    def test_age_fallback_uses_completed_years_today(self, users, sleep, crud, birthday, expected_max):
+        from modules.activities.activity.training_service import build_training_load
+
+        users.local_today.return_value = date(2026, 6, 2)
+        users.require_user.return_value = SimpleNamespace(ftp=None, max_heart_rate=None, birthdate=birthday)
+        sleep.get_latest_resting_heart_rate.return_value = None
+        day = date(2026, 6, 1)
+        crud.get_training_refs.return_value = [_ride(day, hr=162)]
+
+        result = build_training_load(USER, MagicMock(), start_date=day, end_date=day)
+
+        assert result.max_heart_rate_bpm == expected_max
+        assert result.max_heart_rate_estimated is (birthday is not None)
+        if birthday is None:
+            assert result.rides_without_load == 1
+            assert result.rides == []
+        else:
+            assert result.rides_without_load == 0
+            assert result.rides[0].source is TrainingLoadSource.HEART_RATE
+            if expected_max == 180:
+                assert result.rides[0].load == 100
 
 
 class TestPersonalRecords:

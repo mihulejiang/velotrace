@@ -3,22 +3,33 @@
  * `.zip` bulk exports (`IncomingFile` Capacitor plugin) to the on-device SQLite ingestion engine.
  */
 
-import { recordSubmittedBulkJob } from '@/features/import/composables/useImport'
+import {
+  receiptFailures,
+  type ImportReport,
+  type ImportFile,
+} from '@/features/upload/services/importFiles'
+import i18n from '@/i18n'
 import {
   recordProfileImport,
   stageIncomingProfileBackup,
 } from '@/features/profile/composables/useDataTransfer'
 import type { ProfileImportStatus } from '@/features/profile/types'
-import type { ActivityIngestionJob } from '@/features/upload/types'
 import { readBlobBytes, transferableBytes } from '@/lib/blob'
 import { queryClient } from '@/plugins/vueQuery'
 import { queryKeys } from '@/services/queryKeys'
 
 import { base64ToUint8 } from './db/crypto'
-import type { BulkImportArchiveResult } from './handlers/bulkImport'
-import { isProfileArchive } from './handlers/profileBackup'
+import { BulkImportError } from './handlers/bulkImport'
+import { ActivityParseError } from './parsers/activityParsers'
+import { profileFormat } from './handlers/profileBackup'
 import { getLocalEngine, getNativeFetch } from './install'
-import { isZipBlob, isZipBytes, openZipArchive, openZipBlob } from './parsers/zipReader'
+import {
+  isZipBlob,
+  isZipBytes,
+  openZipArchive,
+  openZipBlob,
+  ZipFormatError,
+} from './parsers/zipReader'
 import type { LocalApiEngine } from './router'
 
 export interface NativeIncomingFilePayload {
@@ -69,12 +80,10 @@ export interface InstallIncomingFileOptions {
   fetchBinary?: typeof fetch
   convertFileSrc?: (nativePath: string) => string
   crashStorage?: IncomingCrashStorage | null
-  onSuccess?: (activityId: string, duplicate: boolean) => void
+  onReport?: (report: ImportReport) => void
   confirmProfileRestore?: (filename: string) => boolean | Promise<boolean>
   onProfileImport?: (job: ProfileImportStatus) => void
-  onArchiveSuccess?: (result: BulkImportArchiveResult, filename: string) => void
   onError?: (error: unknown, filename: string) => void
-  onRejected?: (filename: string, reason: NativeRejectedFile['reason']) => void
 }
 
 const IN_FLIGHT_STORAGE_KEY = 'velotrace_incoming_in_flight_id'
@@ -184,23 +193,27 @@ export function installIncomingFileListener(
     const engine = options.engine ?? getLocalEngine()
     if (!engine) return
 
-    const { files, rejected } = await plugin!.getPending()
-    for (const item of rejected ?? []) options.onRejected?.(item.name, item.reason)
-    if (!files || files.length === 0) {
-      if (!checkedCrashMarker) {
-        checkedCrashMarker = true
-        clearCrashMarker(crashStorage)
-      }
-      return
+    const { files, rejected = [] } = await plugin!.getPending()
+    const { t } = i18n.global
+    const report: ImportReport = { created: 0, duplicates: 0, issues: [] }
+    for (const item of rejected) {
+      report.issues.push({
+        name: item.name,
+        reason: t(
+          item.reason === 'tooLarge'
+            ? 'settings.import.incomingTooLarge'
+            : 'home.upload.failed.unsupported_format',
+        ),
+        count: 1,
+      })
     }
-
+    if (!files.length && !checkedCrashMarker) clearCrashMarker(crashStorage)
     const crashedId = checkedCrashMarker ? null : readCrashMarker(crashStorage)
     checkedCrashMarker = true
 
-    let lastActivityId: string | null = null
-    let lastWasDuplicate = false
+    let activityId: string | null = null
     let showProfile = false
-    let lastArchiveResult: { result: BulkImportArchiveResult; filename: string } | null = null
+    let hasArchive = false
 
     for (const item of files) {
       if (disposed) break
@@ -217,6 +230,7 @@ export function installIncomingFileListener(
         continue
       }
 
+      let retry: ImportFile | undefined
       writeCrashMarker(crashStorage, item.id)
       try {
         const source = await readIncomingFile(item, fetchBinary, convertFileSrc)
@@ -227,7 +241,7 @@ export function installIncomingFileListener(
           const archive = ArrayBuffer.isView(source)
             ? openZipArchive(source)
             : await openZipBlob(source)
-          if (isProfileArchive(archive)) {
+          if (profileFormat(archive)) {
             if (!options.confirmProfileRestore) {
               // Keep the fetched contents independent of the native path deleted below.
               const content = ArrayBuffer.isView(source) ? transferableBytes(source) : source
@@ -243,47 +257,74 @@ export function installIncomingFileListener(
             }
           } else {
             const archiveResult = await engine.ingestArchive(source, item.name, 'auto')
-            lastArchiveResult = { result: archiveResult, filename: item.name }
-            recordSubmittedBulkJob(
-              queryClient,
-              archiveResult.job as unknown as ActivityIngestionJob,
+            hasArchive = true
+            report.created += archiveResult.createdCount
+            report.duplicates += archiveResult.duplicateCount
+            report.gears = (report.gears ?? 0) + archiveResult.gearsCreated
+            report.issues.push(
+              ...receiptFailures(archiveResult.job, item.name, {
+                archive,
+                source: archiveResult.source,
+              }),
             )
           }
         } else {
+          // Inline bytes can be transferred to a worker. Re-decode them only on explicit retry.
+          retry = {
+            name: item.name,
+            read: async () =>
+              new File(
+                [
+                  ArrayBuffer.isView(source)
+                    ? transferableBytes(base64ToUint8(item.dataBase64!))
+                    : source,
+                ],
+                item.name,
+              ),
+          }
           const bytes = ArrayBuffer.isView(source) ? source : await readBlobBytes(source)
           const result = await engine.ingestFile(bytes, item.name, { transferBytes: true })
-          const targetId = result.activityIds[0] ?? result.duplicateIds[0] ?? null
-          if (targetId) {
-            lastActivityId = targetId
-            lastWasDuplicate = result.activityIds.length === 0
-          }
+          report.created += result.activityIds.length
+          report.duplicates += result.duplicateIds.length
+          activityId = result.activityIds[0] ?? result.duplicateIds[0] ?? null
         }
-        await plugin!.deletePending({ id: item.id }).catch(() => {})
       } catch (error) {
-        await plugin!.deletePending({ id: item.id }).catch(() => {})
-        options.onError?.(error, item.name)
+        const reason =
+          error instanceof ActivityParseError
+            ? t(`home.upload.failed.${error.code}`)
+            : (error instanceof ZipFormatError && error.code === 'too_large') ||
+                (error instanceof BulkImportError && error.status === 413)
+              ? t('home.upload.tooLarge')
+              : error instanceof ZipFormatError || error instanceof BulkImportError
+                ? t('home.upload.failed.invalid_file')
+                : t('home.upload.error')
+        report.issues.push({ name: item.name, reason, count: 1, retry })
       } finally {
+        await plugin!.deletePending({ id: item.id }).catch(() => {})
         clearCrashMarker(crashStorage)
       }
     }
 
-    if (lastArchiveResult || lastActivityId) {
+    if (hasArchive || activityId) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.activities.all() }),
-        lastArchiveResult && queryClient.invalidateQueries({ queryKey: queryKeys.gears.all() }),
+        hasArchive && queryClient.invalidateQueries({ queryKey: queryKeys.gears.all() }),
         queryClient.invalidateQueries({ queryKey: queryKeys.goals.results() }),
       ])
-      if (lastArchiveResult)
-        options.onArchiveSuccess?.(lastArchiveResult.result, lastArchiveResult.filename)
-      if (lastActivityId) options.onSuccess?.(lastActivityId, lastWasDuplicate)
     }
-
+    const showResults = hasArchive || activityId !== null || report.issues.length > 0
+    if (showResults) options.onReport?.(report)
     if (showProfile) {
       await options.router.push({ name: 'settings-profile', query: { tab: 'privacy' } })
-    } else if (lastArchiveResult) {
-      await options.router.push({ name: 'settings-import' })
-    } else if (lastActivityId) {
-      await options.router.push({ name: 'activity', params: { id: lastActivityId } })
+    } else if (
+      activityId &&
+      !report.issues.length &&
+      !hasArchive &&
+      report.created + report.duplicates === 1
+    ) {
+      await options.router.push({ name: 'activity', params: { id: activityId } })
+    } else if (showResults) {
+      await options.router.push({ name: 'home' })
     }
   }
 

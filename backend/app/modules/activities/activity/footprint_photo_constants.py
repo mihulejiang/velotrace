@@ -14,7 +14,7 @@ PHOTO_MAX_DIMENSION = 2048
 #: Longest edge of the thumbnail drawn on the map, in pixels.
 THUMB_MAX_DIMENSION = 320
 
-#: Most photos returned for one heatmap view, newest first.
+#: Maximum number of photos per page, newest first.
 MAX_LISTED_PHOTOS = 5000
 
 #: Section key, JSON entry and blob folder in a profile archive.

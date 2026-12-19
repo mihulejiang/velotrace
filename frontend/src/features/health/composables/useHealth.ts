@@ -6,7 +6,7 @@
 
 import { computed, type MaybeRefOrGetter, toValue } from 'vue'
 import { storeToRefs } from 'pinia'
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { keepPreviousData, partialMatchKey, useQuery, useQueryClient } from '@tanstack/vue-query'
 
 import type {
   FastingEntry,
@@ -200,15 +200,25 @@ export function useHealthChartQuery(
   })
 }
 
+/** A sleep entry can change the resting heart rate used by every training window. */
+function healthEntryKeys(mutationKey: readonly unknown[]) {
+  return {
+    mutationKey,
+    invalidateKey: queryKeys.health.all(),
+    alsoInvalidate: partialMatchKey(mutationKey, queryKeys.health.sleepLists())
+      ? [queryKeys.activities.trainingLoad()]
+      : [],
+  }
+}
+
 /** Standard create-entry mutation wrapper for health CRUD zones. */
 function useCreateHealthEntryMutation<Entry, Input>(
   mutationKey: readonly unknown[],
   createEntry: (input: Input) => Promise<Entry>,
 ) {
   return useInvalidatingMutation<Entry, Input>({
-    mutationKey,
+    ...healthEntryKeys(mutationKey),
     mutationFn: (input) => createEntry(input),
-    invalidateKey: queryKeys.health.all(),
   })
 }
 
@@ -218,9 +228,8 @@ function useUpdateHealthEntryMutation<Entry, Input>(
   updateEntry: (id: string, input: Input, version: number) => Promise<Entry>,
 ) {
   return useInvalidatingMutation<Entry, UpdateEntryVariables<Input>>({
-    mutationKey,
+    ...healthEntryKeys(mutationKey),
     mutationFn: ({ id, input, version }) => updateEntry(id, input, version),
-    invalidateKey: queryKeys.health.all(),
   })
 }
 
@@ -230,9 +239,8 @@ function useDeleteHealthEntryMutation(
   deleteEntry: (id: string, version: number) => Promise<void>,
 ) {
   return useInvalidatingMutation<void, DeleteEntryVariables>({
-    mutationKey,
+    ...healthEntryKeys(mutationKey),
     mutationFn: ({ id, version }) => deleteEntry(id, version),
-    invalidateKey: queryKeys.health.all(),
   })
 }
 

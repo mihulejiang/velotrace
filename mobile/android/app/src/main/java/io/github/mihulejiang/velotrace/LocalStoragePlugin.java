@@ -2,7 +2,6 @@ package io.github.mihulejiang.velotrace;
 
 import android.app.Activity;
 import android.app.PendingIntent;
-import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.Context;
@@ -48,6 +47,7 @@ import java.security.InvalidKeyException;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.UnrecoverableKeyException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -126,7 +126,9 @@ public class LocalStoragePlugin extends Plugin {
     protected synchronized void handleOnDestroy() {
         getContext().getApplicationContext().unregisterReceiver(shareReceiver);
         shareHandler.removeCallbacksAndMessages(null);
-        for (Share share : shares.values()) releaseShare(share, null);
+        for (Share share : shares.values()) {
+            releaseShare(share, new IllegalStateException("Share presenter destroyed"));
+        }
         shares.clear();
         runOnExecutor(null, () -> {
             if (database != null && database.isOpen()) {
@@ -564,6 +566,7 @@ public class LocalStoragePlugin extends Plugin {
 
     private static File stageShareFile(File shareDir, File target, String safeFilename) throws IOException {
         File staged = new File(shareDir, safeFilename);
+        if (staged.exists()) throw new IOException("Duplicate share filename");
         try {
             Os.link(target.getPath(), staged.getPath());
         } catch (ErrnoException linkFailure) {
@@ -594,18 +597,21 @@ public class LocalStoragePlugin extends Plugin {
             try {
                 Context context = getContext().getApplicationContext();
                 File cache = prepareShareCache(context);
-                File target = resolveSandboxFile(context, call.getString("path"));
-                if (!target.isFile()) {
-                    call.reject("File to share does not exist or is not a regular file");
-                    return;
-                }
-                String safeFilename = shareFilename(call.getString("filename"), target);
+                JSONArray paths = call.getArray("paths");
+                if (paths == null) paths = new JSONArray().put(call.getString("path"));
+                if (paths.length() == 0) throw new IOException("Missing share paths");
                 String shareId = UUID.randomUUID().toString();
                 shareDir = Files.createDirectory(new File(cache, shareId).toPath()).toFile();
-                File shareTarget = stageShareFile(shareDir, target, safeFilename);
-                String mime = shareMimeType(call.getString("mimeType"), safeFilename);
-                Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", shareTarget);
-                Share share = new Share(call, shareTarget, uri, mime);
+                ArrayList<Uri> uris = new ArrayList<>();
+                for (int i = 0; i < paths.length(); i++) {
+                    File target = resolveSandboxFile(context, paths.getString(i));
+                    if (!target.isFile()) throw new IOException("File to share does not exist or is not a regular file");
+                    String safeFilename = shareFilename(call.getString("filename"), target);
+                    File staged = stageShareFile(shareDir, target, safeFilename);
+                    uris.add(FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", staged));
+                }
+                String mime = shareMimeType(call.getString("mimeType"), uris.get(0).getLastPathSegment());
+                Share share = new Share(call, shareDir, uris, mime);
                 getBridge().executeOnMainThread(() -> {
                     shares.put(shareId, share);
                     if (shares.size() == 1) presentNextShare();
@@ -619,17 +625,17 @@ public class LocalStoragePlugin extends Plugin {
 
     private static final class Share {
         final PluginCall call;
-        final File file;
-        final Uri uri;
+        final File directory;
+        final ArrayList<Uri> uris;
         final String mime;
         PendingIntent pendingIntent;
         boolean chooserOpened;
         boolean chosen;
 
-        Share(PluginCall call, File file, Uri uri, String mime) {
+        Share(PluginCall call, File directory, ArrayList<Uri> uris, String mime) {
             this.call = call;
-            this.file = file;
-            this.uri = uri;
+            this.directory = directory;
+            this.uris = uris;
             this.mime = mime;
         }
 
@@ -647,7 +653,7 @@ public class LocalStoragePlugin extends Plugin {
         Share share = first.getValue();
         Activity activity = getActivity();
         if (executor.isShutdown() || activity == null || activity.isFinishing() || activity.isDestroyed()) {
-            finishShare(share, null);
+            finishShare(share, new IllegalStateException("Share presenter unavailable"));
             return;
         }
         try {
@@ -661,18 +667,21 @@ public class LocalStoragePlugin extends Plugin {
             int flags = PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags |= PendingIntent.FLAG_MUTABLE;
             share.pendingIntent = PendingIntent.getBroadcast(appContext, 0, callbackIntent, flags);
-            String safeFilename = share.file.getName();
-            Intent send = new Intent(Intent.ACTION_SEND);
+            Uri firstUri = share.uris.get(0);
+            String safeFilename = firstUri.getLastPathSegment();
+            boolean multiple = share.uris.size() > 1;
+            Intent send = new Intent(multiple ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND);
             send.setType(share.mime);
-            send.putExtra(Intent.EXTRA_STREAM, share.uri);
-            send.setClipData(ClipData.newRawUri(safeFilename, share.uri));
+            if (multiple) send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, share.uris);
+            else send.putExtra(Intent.EXTRA_STREAM, firstUri);
+            ClipData clip = ClipData.newRawUri(safeFilename, firstUri);
+            for (int i = 1; i < share.uris.size(); i++) clip.addItem(new ClipData.Item(share.uris.get(i)));
+            send.setClipData(clip);
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             Intent chooser = Intent.createChooser(send, safeFilename, share.pendingIntent.getIntentSender());
             chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(share.call, chooser, "onShareActivityResult");
             share.chooserOpened = true;
-        } catch (ActivityNotFoundException e) {
-            finishShare(share, null);
         } catch (RuntimeException e) {
             finishShare(share, e);
         }
@@ -707,7 +716,7 @@ public class LocalStoragePlugin extends Plugin {
     }
 
     private void finishShare(Share share, RuntimeException error) {
-        if (!shares.remove(share.file.getParentFile().getName(), share)) return;
+        if (!shares.remove(share.directory.getName(), share)) return;
         releaseShare(share, error);
         if (!shares.isEmpty()) shareHandler.post(this::presentNextShare);
     }
@@ -716,8 +725,10 @@ public class LocalStoragePlugin extends Plugin {
         if (share.pendingIntent != null) share.pendingIntent.cancel();
         // Even RESULT_CANCELED can leave a recipient reading the URI. The TTL sweep owns opened shares.
         if (!share.chooserOpened) {
-            getContext().getApplicationContext().revokeUriPermission(share.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            removeShareDirectory(share.file.getParentFile());
+            for (Uri uri : share.uris) {
+                getContext().getApplicationContext().revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            removeShareDirectory(share.directory);
         }
         if (share.chosen) return;
         if (error != null) share.call.reject(error.getMessage(), error);

@@ -1,4 +1,4 @@
-import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
+import { trackSegments, type AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 /** Telemetry read at an arbitrary distance along the route, interpolated between samples. */
 export interface FilmSample {
@@ -19,9 +19,8 @@ export interface FilmSample {
 const SMOOTHED_FIELDS = ['speedKmh', 'hr', 'power', 'cadence'] as const
 
 /**
- * Prepares a track for the film: drops samples that do not move forward (so distance is strictly
- * increasing and can be searched), and smooths speed, heart rate, power and cadence with a
- * centred moving average over `window` samples on each side.
+ * Drops stationary samples within each segment and smooths the HUD channels there.
+ * A recording break keeps both fixes at their shared distance.
  *
  * @param points - Aligned track points.
  * @param window - Half-width of the moving average, in samples.
@@ -34,32 +33,42 @@ export function prepareFilmTrack(
   const kept: AlignedTrackPoint[] = []
   for (const p of points) {
     const last = kept[kept.length - 1]
-    if (!last || p.distanceM > last.distanceM) kept.push({ ...p })
+    if (
+      !last ||
+      p.distanceM > last.distanceM ||
+      (p.breakBefore && p.distanceM === last.distanceM)
+    ) {
+      kept.push({ ...p })
+    }
   }
+  if (window <= 0) return kept
+  const runs = trackSegments(kept.length, (i) => !!kept[i]!.breakBefore)
   for (const field of SMOOTHED_FIELDS) {
     const raw = kept.map((p) => p[field])
-    for (let i = 0; i < kept.length; i += 1) {
-      if (raw[i] === null) continue
-      let sum = 0
-      let n = 0
-      for (let j = Math.max(0, i - window); j <= Math.min(kept.length - 1, i + window); j += 1) {
-        const v = raw[j]
-        if (v !== null && v !== undefined) {
-          sum += v
-          n += 1
+    for (const { start, end } of runs) {
+      for (let i = start; i < end; i += 1) {
+        if (raw[i] === null) continue
+        let sum = 0
+        let n = 0
+        for (let j = Math.max(start, i - window); j <= Math.min(end - 1, i + window); j += 1) {
+          const v = raw[j]
+          if (v !== null && v !== undefined) {
+            sum += v
+            n += 1
+          }
         }
+        kept[i]![field] = n > 0 ? sum / n : null
       }
-      kept[i]![field] = n > 0 ? sum / n : null
     }
   }
   return kept
 }
 
-/** Index of the last sample at or before `distanceM` (binary search on strictly increasing distance). */
+/** Index of the last sample at or before `distanceM`. At a break choose the new segment. */
 export function indexAtDistance(points: readonly AlignedTrackPoint[], distanceM: number): number {
   let lo = 0
   let hi = points.length - 1
-  if (hi <= 0 || distanceM <= points[0]!.distanceM) return 0
+  if (hi <= 0 || distanceM < points[0]!.distanceM) return 0
   if (distanceM >= points[hi]!.distanceM) return hi
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1
@@ -78,7 +87,7 @@ function lerpNullable(a: number | null, b: number | null, f: number): number | n
 /**
  * Reads position and telemetry at a distance along the route.
  *
- * @param points - Prepared track (strictly increasing distance), at least one point.
+ * @param points - Prepared track (non-decreasing distance), at least one point.
  * @param distanceM - Distance from the start, clamped to the route.
  * @returns The interpolated sample.
  */
@@ -88,7 +97,8 @@ export function sampleAtDistance(
 ): FilmSample {
   const i = indexAtDistance(points, distanceM)
   const a = points[i]!
-  const b = points[Math.min(points.length - 1, i + 1)]!
+  const next = points[i + 1]
+  const b = !next || next.breakBefore ? a : next
   const span = b.distanceM - a.distanceM
   const f = span > 0 ? Math.min(1, Math.max(0, (distanceM - a.distanceM) / span)) : 0
   return {
@@ -118,7 +128,7 @@ export function fractionalIndexAtDistance(
   const i = indexAtDistance(points, distanceM)
   const a = points[i]
   const b = points[i + 1]
-  if (!a || !b) return i
+  if (!a || !b || b.breakBefore) return i
   const span = b.distanceM - a.distanceM
   return span > 0 ? i + Math.min(1, Math.max(0, (distanceM - a.distanceM) / span)) : i
 }

@@ -42,7 +42,8 @@ import { validSleepStages } from './sleep'
 const MANIFEST = 'velotrace-local-backup.json'
 const PROFILE_JSON = 'profile.json'
 
-function profileFormat(archive: ZipArchive) {
+/** Recognize backups without extracting any files or loading their payloads. */
+export function profileFormat(archive: ZipArchive) {
   if (archive.has(MANIFEST)) return MANIFEST
   if (
     archive.has(PROFILE_JSON) &&
@@ -391,6 +392,7 @@ const bookkeeping = new Set([
 ])
 
 const fileFields = [
+  'strava_activity_id',
   'dedup_key',
   'stream_hash',
   'has_gps',
@@ -440,10 +442,28 @@ async function mergeRecords(db: LocalDatabase, records: Records, index: Activity
       statements.push({ sql: `DELETE FROM ${table} WHERE activity_id = ?`, params: [id] })
     }
   }
+  for (const [id, photo] of index.photoUpdates) {
+    seq ??= await db.nextSyncSeq()
+    statements.push({
+      sql: 'UPDATE footprint_photos SET content_hash = ?, file_path = ?, mime_type = ?, sync_seq = ?, updated_at = ? WHERE id = ?',
+      params: [photo.content_hash!, photo.file_path!, photo.mime_type!, seq, now, id],
+    })
+  }
   for (const [id, row] of index.fileUpdates) {
     const existing = index.byId.get(id)!
     const changed = fileFields.filter((field) => field in row && row[field] !== existing[field])
     if (!changed.length) continue
+    if (changed.includes('strava_activity_id')) {
+      stamp ??= await db.tickHlc()
+      row.field_clocks_json = serializeFieldClocks(
+        stampFieldClocks(
+          parseFieldClocks(stringField(existing.field_clocks_json)),
+          ['strava_activity_id'],
+          stamp,
+        ),
+      )
+      changed.push('field_clocks_json')
+    }
     seq ??= await db.nextSyncSeq()
     statements.push({
       sql: `UPDATE activities SET ${changed.map((field) => field + ' = ?').join(', ')}, sync_seq = ?, updated_at = ? WHERE id = ?`,
@@ -558,7 +578,19 @@ async function restoreLocalFiles(
   }
   if (records.footprint_photos?.length) {
     const photos = await indexFootprintPhotos(db)
-    records.footprint_photos = records.footprint_photos.filter(photos.add)
+    const added: SqlRow[] = []
+    for (const photo of records.footprint_photos) {
+      const match = photos.find(photo)
+      if (!match) {
+        photos.remember(photo)
+        added.push(photo)
+      } else if (await photos.missing(match)) {
+        for (const path of mediaFiles({ footprint_photos: [photo] })) await restore(path)
+        if (match.content_hash !== photo.content_hash)
+          index.photoUpdates.set(stringField(match.id), photo)
+      }
+    }
+    records.footprint_photos = added
   }
   for (const path of mediaFiles(records)) await restore(path)
   const bests = new Map<string, SqlRow[]>()
@@ -610,11 +642,6 @@ async function restoreLocalFiles(
     .concat([...tiles.values()].flat())
 }
 
-/** Checks only the directory, including shards and archives with just a data/ folder. */
-export function isProfileArchive(archive: ZipArchive) {
-  return profileFormat(archive) !== null
-}
-
 /** Restores a local backup or imports an existing server, Strava or generic activity archive. */
 export async function importProfileArchive(
   ctx: LocalEngineContext,
@@ -640,7 +667,9 @@ export async function importProfileArchive(
     }
     const db = locked.db
     const index = indexActivities(
-      await db.query(`SELECT id, start_time, ${fileFields.join(', ')} FROM activities`),
+      await db.query(
+        `SELECT id, start_time, is_hidden, field_clocks_json, ${fileFields.join(', ')} FROM activities`,
+      ),
     )
     const originalFiles = new Map<string, Uint8Array | null>()
     try {

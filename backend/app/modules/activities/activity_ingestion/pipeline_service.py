@@ -327,6 +327,8 @@ def store_activities_from_file(
             if match is not None:
                 existing, digest = match
                 db.commit()
+                if not isinstance(source, activity_ingestion_contracts.GarminSource):
+                    source.receipt.duplicate_count += 1
                 # A previous upload may have committed the activity before its storage write failed.
                 if not activity_file_storage_integration.activity_file_exists(existing.id, file_extension, storage):
                     original = velorealm_files.original_file_bytes(file_path, alternative_footers[digest], digest)
@@ -337,11 +339,18 @@ def store_activities_from_file(
                 continue
         saved = activity_integration.store_parsed_activity(parsed, db)
         created_activities.append(saved)
-        if saved.id is not None:
-            retained_ids.append(saved.id)
         # One commit per activity: the row, its components and the event land
         # together, and a later file failing does not undo this one.
         db.commit()
+        if saved.id is not None and (
+            not parsed.reused or not activity_file_storage_integration.has_activity_file(saved.id, storage)
+        ):
+            retained_ids.append(saved.id)
+        if not isinstance(source, activity_ingestion_contracts.GarminSource):
+            if parsed.reused:
+                source.receipt.duplicate_count += 1
+            else:
+                source.receipt.created_count += 1
 
     _retain_source_file(
         file_path,

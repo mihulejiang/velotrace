@@ -1,4 +1,4 @@
-import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
+import { trackSegments, type AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 import type { FilmEvent, FilmEventKind } from './filmEvents'
 import { FILM_TEMPLATES, type FilmStyle } from './filmStyle'
@@ -165,15 +165,18 @@ export function pacingCost(
     return w
   })
   // Smooth the weights so the pace never changes abruptly between neighbouring samples.
-  const smoothed = weights.map((_, i) => {
-    let sum = 0
-    let n = 0
-    for (let j = Math.max(0, i - 5); j <= Math.min(weights.length - 1, i + 5); j += 1) {
-      sum += weights[j]!
-      n += 1
+  const smoothed = new Float64Array(points.length)
+  for (const { start, end } of trackSegments(points.length, (i) => !!points[i]!.breakBefore)) {
+    for (let i = start; i < end; i++) {
+      let sum = 0
+      let n = 0
+      for (let j = Math.max(start, i - 5); j <= Math.min(end - 1, i + 5); j += 1) {
+        sum += weights[j]!
+        n += 1
+      }
+      smoothed[i] = sum / n
     }
-    return sum / n
-  })
+  }
   const cost = new Float64Array(points.length)
   for (let i = 1; i < points.length; i += 1) {
     const len = points[i]!.distanceM - points[i - 1]!.distanceM
@@ -214,7 +217,7 @@ function interp(xs: Float64Array, ys: Float64Array, x: number): number {
  * would run into it; one that would show more than 1.5 s after its moment, or not fit before the
  * outro, is dropped. Place cards appear where the route enters a new place.
  *
- * @param points - Prepared track with strictly increasing distance, at least two points.
+ * @param points - Prepared track with non-decreasing distance, at least two points.
  * @param events - Events to feature, in any order.
  * @param options - Film length, frame rate, style and the user's edits.
  * @returns The script.

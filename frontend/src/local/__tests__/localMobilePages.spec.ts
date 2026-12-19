@@ -62,6 +62,16 @@ describe('mobile pages with the local HTTP dispatcher', () => {
     vi.unstubAllEnvs()
   })
 
+  it('can load the statistics for recorded rides in the mobile web preview', async () => {
+    const engine = getLocalEngine()!
+    await engine.db.execute(
+      'INSERT INTO activities (id, activity_type, is_hidden, local_date, start_time) VALUES (?, ?, ?, ?, ?)',
+      ['sample', 'ride', 0, '2026-01-01', '2026-01-01T05:00:00Z'],
+    )
+    const response = await fetch('/api/v1/activities/summaries?period=week&date=2026-01-01')
+    expect(response.status).toBe(200)
+  })
+
   it('renders a Bristol entry from the service and dashboard with the same local date', async () => {
     await createPoopEntry({
       dateTime: new Date().toISOString(),

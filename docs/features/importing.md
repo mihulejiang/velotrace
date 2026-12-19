@@ -1,6 +1,6 @@
 # Importing data
 
-VeloTrace lets you upload single files from the web interface. To import many files at once there are two bulk options:
+Choose **Import** on the home page, or drop the files there. Select one or more FIT, TCX, GPX or GZ files, or a ZIP. VeloTrace detects the archive type automatically. A VeloTrace backup opens the existing restore confirmation. The two activity archive formats are listed below.
 
 - *Generic bulk import* - activity files such as .fit, .tcx, .gpx and .gz.
 - *Importing from a Strava bulk export* - activities, activity metadata (name, description, gear) and photos from a Strava export, plus bikes and shoes.
@@ -17,18 +17,20 @@ Generic and Strava bulk imports limit each ZIP entry to **200 MiB** uncompressed
 
 You can upload a ZIP even on a hosted instance. If you self-host and your export is too large to upload, put the files in your own folder on the server and start the import from the page. VeloTrace packs the folder directly, so the upload limits don't apply. It removes the files only after staging them successfully.
 
-Both server options start a background import and show its progress on the page (files imported, files failed, total). You can leave the page while the import runs. Only one bulk import runs per user at a time.
+Server bulk imports run in the background. One can run per user at a time. The home page follows a submitted job and reports imports and duplicates. If a file fails, open the failure list to see its name and reason. The retry button processes only failed files still available in this session, including readable members of a generic ZIP. Keep Strava files with their manifest to preserve gear and photo links. If a result is unconfirmed, check your activities before resubmitting.
+
+On mobile, VeloTrace keeps a decompressed GZ activity with the matching FIT, GPX or TCX extension. Downloading a previously imported GZ file also uses the detected format.
 
 ## Duplicate detection
 
 VeloTrace checks every imported activity, whatever the source (upload, bulk import, Garmin Connect or Strava), so importing the same data twice is safe.
 
 - **Same activity again:** an activity you already have is skipped and nothing new is created. It is recognised by its Strava or Garmin Connect activity id, or, for plain files, by the file's content plus the activity's start time. Re-running a bulk import, or uploading the same file twice, does not create duplicates. A multi-activity `.fit` file is handled per activity.
-- **Same activity from another source:** if a file lacks a provider ID and its start time matches a stored activity, VeloTrace keeps the new activity but hides it. If the two activities are distinct, clear **Hide this activity from everyone** in the [activity editor](sharing-and-privacy.md#hiding-details).
+- **Same activity from another source:** if a file lacks a provider ID and its start time matches a stored activity, VeloTrace keeps the new activity but hides it. If they are distinct, filter the activity list by **Excluded**, open the ride and choose **Include in statistics**. The [ride stays private](sharing-and-privacy.md#hiding-details).
 
 ## Generic bulk import
 
-Choose "Import" in the settings menu, then either upload a ZIP of activity files, or place them in your folder first:
+Import a ZIP directly from home. For a server folder, place the files in your own folder, then open **Settings → Advanced import**.
 
 - Folder: `data/activity_files/bulk_import/<your user id>/`, where `<your user id>` is your account's UUID, shown in the address of your profile page (`/user/<id>`). The Import page shows no folder path
 
@@ -50,13 +52,13 @@ Reverse geocoding services may rate limit large imports; locations that could no
 
 ## Importing data from a Strava bulk export (BETA)
 
-Request your data export on Strava's website. In VeloTrace, open **Settings → Import** and choose **Upload Strava ZIP**. Keep `activities.csv`, the `activities/` folder and any `media/`, `bikes.csv` and `shoes.csv` together. VeloTrace imports bundled gear before matching it to activities.
+Request your data export on Strava's website. Choose **Import** on the home page and select the Strava ZIP. Keep `activities.csv`, the `activities/` folder and any `media/`, `bikes.csv` and `shoes.csv` together. VeloTrace imports bundled gear before matching it to activities.
 
 The server and the local mobile importer recognize **English, Simplified Chinese, and Traditional Chinese** CSV headers. Keep your Strava profile in any of these languages. Reimporting the same ZIP does not duplicate activities, gear or photos.
 
 ### CSV limits
 
-The server limits apply to both **Upload Strava ZIP** and **Import activities (server folder)**. Sizes are uncompressed.
+The server limits apply to both Strava ZIP uploads and **Import activities (server folder)**. Sizes are uncompressed.
 
 | CSV file | Server | Local mobile importer |
 | --- | --- | --- |
@@ -70,7 +72,7 @@ If `activities.csv` exceeds a limit, the import stops before processing activiti
 
 ### Gear (bikes and shoes)
 
-To import gear separately, choose **More → Import bikes** or **More → Import shoes** on the Strava import card. Use the name, brand and model columns from the export.
+To import gear separately, open **Settings → Advanced import** and choose **Import bikes** or **Import shoes** on the Strava card. Use the name, brand and model columns from the export.
 
 | CSV | English | Simplified Chinese | Traditional Chinese |
 | --- | --- | --- | --- |
@@ -88,7 +90,7 @@ VeloTrace matches `Activity Gear` against the nickname or `{brand} {model} {nick
 
 ### Activities and photos
 
-On a self-hosted server you can also extract the ZIP into `data/activity_files/strava_import/<your user id>/` and choose **More → Import activities (server folder)**.
+On a self-hosted server you can also extract the ZIP into `data/activity_files/strava_import/<your user id>/` and choose **Settings → Advanced import → Import activities (server folder)**.
 
 - VeloTrace matches files to `activities.csv` by filename (`Filename`, `文件名` or `檔案名稱`). It applies the name, description and matched gear, and keeps the Strava ID in the server's import record.
 - For a FIT file containing multiple activities, the start time identifies the matching activity. The importer reads localized dates in English and Chinese, including 24-hour times and `AM`/`PM` or `上午`/`下午`, as well as ISO 8601 timestamps.
@@ -108,7 +110,7 @@ For a small test, use a **separate test account** or back up your data first. In
 
 You can leave `activities.csv` intact if it fits the [CSV limits](#csv-limits). If it exceeds a limit, split it into smaller batches, even for a test import. Keep the header row and only the rows matching the files in each batch's `activities/` folder.
 
-For **Upload Strava ZIP** on the server, keep only the `media/` files those activities reference. Even unused media counts toward the limits of **2,000 files per extension** (such as `.jpg`) and **10,000 total entries**.
+For a Strava ZIP uploaded to the server, keep only the `media/` files those activities reference. Even unused media counts toward the limits of **2,000 files per extension** (such as `.jpg`) and **10,000 total entries**.
 
 - The server imports and commits all new gear from each accepted gear CSV before processing `activities/`. The gear stays in your account even if an activity fails.
 - Omitting a gear CSV on your main account leaves test activities without links to the missing gear. A later full import skips duplicate activities and won't add those links.
@@ -128,7 +130,7 @@ Convert them to .fit first with the third-party tool [nrc2fit](https://github.co
 uvx --from git+https://github.com/ycanerol/nrc2fit nrc2fit nikeuserdata.zip nrc-fit/
 ```
 
-Then import the .fit files with the generic bulk import: zip the `nrc-fit` folder and upload it from the "Import" page, or copy its files into your folder, `data/activity_files/bulk_import/<your user id>/`. Run names, moving time, heart rate, cadence, treadmill runs, and NRC's mood and perceived effort are carried over.
+Then import the .fit files with the generic bulk import: zip the `nrc-fit` folder and import it from the home page, or copy its files into your folder, `data/activity_files/bulk_import/<your user id>/`. Run names, moving time, heart rate, cadence, treadmill runs, and NRC's mood and perceived effort are carried over.
 
 ## Developer notes
 

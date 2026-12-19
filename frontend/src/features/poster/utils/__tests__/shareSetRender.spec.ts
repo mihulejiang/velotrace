@@ -2,22 +2,62 @@ import { describe, expect, it } from 'vitest'
 
 import {
   downsample,
+  sampleSeries,
   seriesRuns,
   smooth,
   wrapText,
   SHARE_SET_HEIGHT,
-  SHARE_SET_PAGES,
+  shareSetPages,
   SHARE_SET_WIDTH,
 } from '../shareSetRender'
 
 describe('share set', () => {
-  it('has four 3:4 pages', () => {
-    expect(SHARE_SET_PAGES).toHaveLength(4)
+  const data = { label: 'Distance', value: '15', unit: 'km' }
+  const series = { label: 'HR', unit: 'bpm', average: '145', color: 'red', values: [140, 150] }
+  it('includes all four 3:4 pages when their data is available', () => {
+    expect(
+      shareSetPages({
+        samples: [
+          [1, 1, null],
+          [2, 2, null],
+        ],
+        metrics: [data],
+        series: [series],
+      }),
+    ).toEqual(['cover', 'route', 'data', 'charts'])
     expect(SHARE_SET_WIDTH / SHARE_SET_HEIGHT).toBe(3 / 4)
+  })
+  it('omits disconnected or stationary map samples and keeps the other pages', () => {
+    expect(
+      shareSetPages({
+        samples: [
+          [1, 1, null],
+          [1, 1, null],
+          [2, 2, null, true],
+        ],
+        metrics: [data],
+        series: [series],
+      }),
+    ).toEqual(['cover', 'data', 'charts'])
+    expect(
+      shareSetPages({
+        samples: [
+          [1, 1, null],
+          [2, 2, null],
+        ],
+        metrics: [],
+        series: [],
+      }),
+    ).toEqual(['cover', 'route'])
   })
 })
 
 describe('downsample', () => {
+  it('keeps recording gaps visible through smoothing and decimation', () => {
+    const values = [1, 1, 1, 1, 5, 5, 5, 5]
+    expect(sampleSeries(values, 4, [4], 3)).toEqual([1, 1, null, 5, 5])
+  })
+
   it('keeps short series whole and the ends of long ones', () => {
     expect(downsample([1, 2, 3], 5)).toEqual([1, 2, 3])
     const picked = downsample(

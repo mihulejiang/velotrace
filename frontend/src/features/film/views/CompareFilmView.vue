@@ -10,7 +10,6 @@ import { ErrorState } from '@/components/ui/error-state'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToasts } from '@/composables/useToasts'
-import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import {
   useActivityQuery,
   useActivityStreamsQuery,
@@ -21,12 +20,13 @@ import {
   getBasemapPreset,
   type BasemapId,
 } from '@/features/activities/utils/map3d'
-import { canViewField, streamMetricVisibility } from '@/features/activities/utils/privacy'
-import { withVisibleMetrics } from '@/features/activities/utils/trackSegment'
 import {
-  buildAlignedTrack,
-  type AlignedTrackPoint,
-} from '@/features/activities/utils/trackTelemetry'
+  shareTrack,
+  shareActivity,
+  shareHistoryTrack,
+  shareRadius,
+} from '@/features/activities/utils/sharePrivacy'
+import { type AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 import type { Activity } from '@/features/activities/types'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import { useHeatmapQuery } from '@/features/heatmap/composables/useHeatmapQuery'
@@ -40,7 +40,14 @@ import { useExportedFilm } from '../composables/useExportedFilm'
 import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import { buildCompareFrames, buildCompareScript, type CompareFrame } from '../utils/compareFilm'
 import { drawCompareHud, type CompareHudContent, type CompareHudState } from '../utils/compareHud'
-import { buildRace, gapAt, riderAt, routeOverlap, type RaceClockMode } from '../utils/compareRace'
+import {
+  buildRace,
+  compareRoutes,
+  comparisonTrack,
+  gapAt,
+  riderAt,
+  type RaceClockMode,
+} from '../utils/compareRace'
 import { CompareMap, RIDER_COLORS } from '../utils/compareRenderer'
 import type { FilmCamera } from '../utils/filmCamera'
 import { exportFilm, FilmExportError } from '../utils/filmExport'
@@ -51,74 +58,100 @@ import {
   type FilmUnitKey,
 } from '../utils/filmHud'
 import { FILM_PIXEL_RATIO } from '../utils/filmRenderer'
-import { prepareFilmTrack } from '../utils/filmTrack'
 
 const FPS = 30
-const SAME_ROUTE_OVERLAP = 0.6
-const PARTIAL_OVERLAP = 0.3
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 const toasts = useToasts()
 const { config } = useAppConfig()
 const units = useDisplayUnits()
-const { data: currentUser } = useCurrentUser()
-const userId = computed(() => currentUser.value?.id ?? null)
 
 const idOf = (raw: unknown) => (typeof raw === 'string' && isUuid(raw) ? raw.toLowerCase() : null)
 const aId = computed(() => idOf(route.params.id))
 const bId = computed(() => idOf(route.query.with))
-const { data: activityA, isLoading, isError, refetch } = useActivityQuery(aId)
-const { data: activityB } = useActivityQuery(bId)
-const { data: streamsA } = useActivityStreamsQuery(
+const { data: sourceA, isLoading, isError, refetch } = useActivityQuery(aId)
+const opponent = useActivityQuery(bId)
+const { data: sourceB } = opponent
+const activityA = computed(() => sourceA.value && shareActivity(sourceA.value))
+const activityB = computed(() => sourceB.value && shareActivity(sourceB.value))
+const streamQueryA = useActivityStreamsQuery(
   aId,
   computed(() => !!activityA.value),
 )
-const { data: streamsB } = useActivityStreamsQuery(
+const streamQueryB = useActivityStreamsQuery(
   bId,
   computed(() => !!activityB.value),
 )
 
 function trackOf(a: Activity | null | undefined, streams: unknown) {
-  if (!a || !Array.isArray(streams) || !canViewField(a, 'hideMap', userId.value)) return []
-  return prepareFilmTrack(
-    withVisibleMetrics(buildAlignedTrack(streams, a), streamMetricVisibility(a, userId.value)),
-  )
+  if (!a || a.isHidden || !Array.isArray(streams)) return []
+  return shareTrack(a, streams)
 }
-const trackA = computed(() => trackOf(activityA.value, streamsA.value))
-const trackB = computed(() => trackOf(activityB.value, streamsB.value))
+const trackA = computed(() => trackOf(activityA.value, streamQueryA.data.value))
+const trackB = computed(() => trackOf(activityB.value, streamQueryB.data.value))
 
 // --- Opponents: rides that share most of this route, both ways ---
-const { data: allRides } = useHeatmapQuery(
-  computed(() => ({ startDate: null, endDate: null, activityType: null, sport: 'bike' as const })),
+const opponents = useHeatmapQuery(
+  computed(() => ({
+    startDate: null,
+    endDate: null,
+    activityType: null,
+    sport: 'bike' as const,
+    compareDistance: activityA.value?.distance || trackA.value.at(-1)?.distanceM || 0,
+  })),
+  'compare',
 )
+const loadingCandidates = computed(
+  () => opponents.isLoading?.value || streamQueryA.isLoading?.value,
+)
+const candidateError = computed(() => opponents.isError?.value || streamQueryA.isError?.value)
+function retryCandidates() {
+  if (streamQueryA.isError?.value) void streamQueryA.refetch()
+  if (opponents.isError?.value) void opponents.refetch()
+}
 const candidates = computed(() => {
-  const tracks = allRides.value?.tracks ?? []
-  const me = tracks.find((x) => x.id === aId.value)
-  if (!me) return []
-  return (
-    tracks
-      .filter((x) => x.id !== me.id && x.points.length > 1)
-      .filter((x) => x.distance > me.distance * 0.5 && x.distance < me.distance * 2)
-      .map((x) => ({
-        track: x,
-        score: Math.min(routeOverlap(me.points, x.points), routeOverlap(x.points, me.points)),
-      }))
-      // Same route at 60 % overlap both ways; down to 30 % is listed as a partial match.
-      .filter((c) => c.score >= PARTIAL_OVERLAP)
-      .map((c) => ({ ...c, partial: c.score < SAME_ROUTE_OVERLAP }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 12)
+  if (loadingCandidates.value || candidateError.value || trackA.value.length < 2) return []
+  const radius = shareRadius()
+  const tracks = (opponents.data.value?.tracks ?? []).flatMap(
+    (t) => shareHistoryTrack(t, radius) ?? [],
   )
+  const me = tracks.find((x) => x.id === aId.value)
+  // The base can be outside the search window. Keep segment boundaries when
+  // reducing the full track for the initial scan of all candidates.
+  const stride = Math.ceil(trackA.value.length / 600)
+  const base = me?.points.length
+    ? comparisonTrack(me.points, me.distance, me.breaks)
+    : trackA.value.filter(
+        (p, i, points) =>
+          i % stride === 0 ||
+          i === points.length - 1 ||
+          p.breakBefore ||
+          points[i + 1]?.breakBefore,
+      )
+  return tracks
+    .flatMap((track) => {
+      if (track.id === aId.value) return []
+      const result = compareRoutes(
+        base,
+        comparisonTrack(track.points, track.distance, track.breaks),
+      )
+      return result ? [{ track, score: result.score, partial: result.partial }] : []
+    })
+    .sort((a, b) => Number(a.partial) - Number(b.partial) || b.score - a.score)
 })
 function pickOpponent(id: string): void {
   void router.replace({ query: { ...route.query, with: id } })
 }
-watch(candidates, (list) => {
-  // Only a real repeat of the route is picked for the user; a partial match is their call.
-  const best = list[0]
-  if (!bId.value && best && !best.partial) pickOpponent(best.track.id)
-})
+watch(
+  [candidates, () => route.query.with],
+  ([list, selected]) => {
+    // Only a real repeat of the route is picked for the user; a partial match is their call.
+    const best = list[0]
+    if (selected === undefined && best && !best.partial) pickOpponent(best.track.id)
+  },
+  { immediate: true },
+)
 
 // --- Options and race ---
 const clockMode = ref<RaceClockMode>('moving')
@@ -128,11 +161,32 @@ const basemap = ref<BasemapId>('satellite')
 const size = computed(() =>
   aspect.value === 'landscape' ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 },
 )
-const race = computed(() =>
-  trackA.value.length > 1 && trackB.value.length > 1
-    ? buildRace(trackA.value, trackB.value, clockMode.value)
-    : null,
+// Never trust the sampled match or a URL for a verdict. Check the original GPS data.
+const match = computed(() =>
+  bId.value && bId.value !== aId.value ? compareRoutes(trackA.value, trackB.value) : null,
 )
+const race = computed(() =>
+  match.value ? buildRace(trackA.value, trackB.value, clockMode.value, match.value) : null,
+)
+const opponentError = computed(() => opponent.isError?.value || streamQueryB.isError?.value)
+function retryOpponent() {
+  if (opponent.isError?.value) void opponent.refetch()
+  if (streamQueryB.isError?.value) void streamQueryB.refetch()
+}
+const previewMessage = computed(() => {
+  if (streamQueryA.isError?.value || opponentError.value) return t('activities.error.title')
+  if (streamQueryA.isLoading?.value || opponent.isLoading?.value || streamQueryB.isLoading?.value)
+    return t('film.loading')
+  if (trackA.value.length < 2) return t('film.compare.unmatched')
+  if (route.query.with === undefined) {
+    if (candidateError.value) return t('activities.error.title')
+    if (loadingCandidates.value) return t('film.loading')
+    return t(candidates.value.length ? 'film.compare.pick' : 'film.compare.noCandidates')
+  }
+  if (!match.value) return t('film.compare.unmatched')
+  if (!race.value) return t('film.compare.noTime')
+  return t('film.loading')
+})
 const script = computed(() =>
   race.value ? buildCompareScript(race.value, durationS.value, FPS) : null,
 )
@@ -175,8 +229,10 @@ const content = computed<CompareHudContent | null>(() => {
   if (!r || !a || !b) return null
   const f = fmt.value
   const labels: [string, string] = [
-    `${t('film.compare.this')} · ${dateLabel(a)}`,
-    dateLabel(b) === dateLabel(a) ? `${t('film.compare.other')} · ${dateLabel(b)}` : dateLabel(b),
+    [t('film.compare.this'), dateLabel(a)].filter(Boolean).join(' · '),
+    !dateLabel(b) || dateLabel(b) === dateLabel(a)
+      ? [t('film.compare.other'), dateLabel(b)].filter(Boolean).join(' · ')
+      : dateLabel(b),
   ]
   const mean = (
     pts: readonly AlignedTrackPoint[],
@@ -194,21 +250,24 @@ const content = computed<CompareHudContent | null>(() => {
   const pows = r.map((x) => mean(x.points, (p) => p.power)) as [number | null, number | null]
   const better = (va: number | null, vb: number | null, higher: boolean): 0 | 1 | null =>
     va === null || vb === null || Math.abs(va - vb) < 1e-6 ? null : va > vb === higher ? 0 : 1
+  const winner = better(Math.round(r[0].finishS), Math.round(r[1].finishS), false)
+  const shared = match.value?.partial
   const results: CompareHudContent['results'] = [
     {
       label: t('film.compare.time'),
       values: [clock(r[0].finishS), clock(r[1].finishS)],
-      better: better(r[0].finishS, r[1].finishS, false),
+      better: winner,
     },
-    {
+  ]
+  if (!a.privacy.hideSpeed && !b.privacy.hideSpeed)
+    results.push({
       label: t('film.compare.avgSpeed'),
       values: speeds.map((v) => {
         const x = formatFilmSpeed(v, f)
         return `${x.value} ${x.unit}`
       }) as [string, string],
       better: better(speeds[0], speeds[1], true),
-    },
-  ]
+    })
   if (hrs[0] !== null && hrs[1] !== null) {
     results.push({
       label: t('film.compare.avgHr'),
@@ -223,16 +282,18 @@ const content = computed<CompareHudContent | null>(() => {
       better: better(pows[0], pows[1], true),
     })
   }
-  const winner = r[0].finishS === r[1].finishS ? null : r[0].finishS < r[1].finishS ? 0 : 1
   const dist = formatFilmDistance(totalM(r[0].points), f, 1)
   return {
-    title: t('film.compare.title'),
+    title: t(shared ? 'film.compare.sharedSection' : 'film.compare.title'),
     introLine: `${activityA.value?.name ?? ''} · ${dist.value} ${dist.unit}`,
     riders: [
       { label: labels[0], color: RIDER_COLORS[0] },
       { label: labels[1], color: RIDER_COLORS[1] },
     ],
-    speed: (s) => formatFilmSpeed(s.speedKmh ?? 0, f),
+    speed: (s) =>
+      s.speedKmh === null || a.privacy.hideSpeed || b.privacy.hideSpeed
+        ? { value: '', unit: '' }
+        : formatFilmSpeed(s.speedKmh, f),
     metrics: (s) => {
       const d = formatFilmDistance(s.distanceM, f, 1)
       const out = [{ label: t('film.hud.distance'), value: d.value, unit: d.unit }]
@@ -257,12 +318,13 @@ const content = computed<CompareHudContent | null>(() => {
     },
     results,
     winnerLine:
-      winner === null
+      (shared ? t('film.compare.sharedSection') + ' · ' : '') +
+      (winner === null
         ? t('film.compare.tie')
         : t('film.compare.winner', {
             name: labels[winner],
-            gap: clock(Math.abs(r[0].finishS - r[1].finishS)),
-          }),
+            gap: clock(Math.abs(Math.round(r[0].finishS) - Math.round(r[1].finishS))),
+          })),
     fontFamily: fontFamily.value,
     attribution: getBasemapPreset(basemap.value).attribution.replace(/&copy;/g, '©'),
     brand: config.value.branding.appName,
@@ -284,7 +346,9 @@ async function setupMap(): Promise<void> {
   compareMap = null
   mapReady.value = false
   overview.value = null
-  if (!mapContainer.value || trackA.value.length < 2 || trackB.value.length < 2) return
+  overlay.value?.getContext('2d')?.clearRect(0, 0, size.value.width, size.value.height)
+  const pair = race.value
+  if (!mapContainer.value || !pair) return
   const instance = new CompareMap(mapContainer.value, {
     ...size.value,
     basemap: basemap.value,
@@ -292,7 +356,7 @@ async function setupMap(): Promise<void> {
   })
   compareMap = instance
   try {
-    await instance.init([trackA.value, trackB.value])
+    await instance.init([pair[0].points, pair[1].points])
     if (compareMap !== instance) return
     overview.value = instance.overviewCamera()
     mapReady.value = true
@@ -301,7 +365,12 @@ async function setupMap(): Promise<void> {
     if (compareMap === instance) toasts.error(t('film.mapError'))
   }
 }
-watch([size, basemap, trackA, trackB, mapContainer], () => void setupMap(), { flush: 'post' })
+watch(race, () => {
+  pause()
+  currentT.value = 0
+  if (exporting.value) exportAbort?.abort()
+})
+watch([size, basemap, race, mapContainer], () => void setupMap(), { flush: 'post' })
 
 const frames = computed<CompareFrame[]>(() =>
   script.value && race.value && overview.value
@@ -431,7 +500,8 @@ let exportAbort: AbortController | null = null
 const velocutUrl = useVelocutUrl()
 const velocutInstalled = useVelocutInstalled()
 const canUseVelocut = computed(() => Boolean(velocutUrl.value || velocutInstalled.value))
-const { exportedFilm, clearExportedFilm, downloadFilm } = useExportedFilm(canUseVelocut)
+const { exportedFilm, clearExportedFilm, downloadFilm, canRetryShare, retryShare } =
+  useExportedFilm(canUseVelocut)
 const launchingVelocut = ref(false)
 const velocutSendOpen = ref(false)
 
@@ -454,7 +524,7 @@ async function openVelocutSend(): Promise<void> {
   }
 }
 
-watch([aId, bId, clockMode, durationS, aspect, basemap, () => music.mixed.value], clearExportedFilm)
+watch([content, script, aspect, basemap, () => music.mixed.value], clearExportedFilm)
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
   if (!exporting.value) return
@@ -498,6 +568,11 @@ async function startExport(): Promise<void> {
   const map = compareMap
   const { width, height } = size.value
   try {
+    if (canRetryShare.value) {
+      exportProgress.value = 1
+      await retryShare(exportAbort.signal)
+      return
+    }
     await document.fonts.ready
     if (!(await prepareMusic()) || exportAbort.signal.aborted) return
     const result = await exportFilm({
@@ -519,10 +594,7 @@ async function startExport(): Promise<void> {
     const day = (a: Activity | null | undefined) =>
       rideLocalDay(a?.startTime ?? null, a?.timezone ?? null)
     const filename = `velotrace-compare-${day(activityA.value)}-vs-${day(activityB.value)}.mp4`
-    await downloadFilm(result.blob, filename, exportAbort.signal)
-    if (result.incompleteFrames > 0)
-      toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
-    else toasts.success(t('film.export.done'))
+    await downloadFilm(result, filename, exportAbort.signal)
   } catch (error) {
     if (error instanceof FilmExportError && error.code === 'aborted') return
     toasts.error(
@@ -558,7 +630,7 @@ onMounted(async () => {
   resizeObserver = new ResizeObserver(updateStageScale)
   if (stage.value) resizeObserver.observe(stage.value)
   await document.fonts.ready
-  await setupMap()
+  renderPreview()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
@@ -582,9 +654,9 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-col gap-1">
         <Button v-if="aId" as-child variant="ghost" size="sm" class="self-start">
-          <RouterLink :to="{ name: 'activity-film', params: { id: aId } }">
+          <RouterLink :to="{ name: 'activity', params: { id: aId } }">
             <ArrowLeft class="size-4" />
-            {{ t('film.compare.back') }}
+            {{ t('film.back') }}
           </RouterLink>
         </Button>
         <h1 class="text-page-title">{{ t('film.compare.title') }}</h1>
@@ -609,7 +681,7 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
           {{
             exporting
               ? t('film.export.running', { percent: Math.round(exportProgress * 100) })
-              : t('film.export.start')
+              : t(canRetryShare ? 'film.export.retryShare' : 'film.export.start')
           }}
         </Button>
       </div>
@@ -667,15 +739,17 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
               v-if="!mapReady"
               class="absolute inset-0 grid place-items-center px-6 text-center text-sm text-white/80"
             >
-              {{
-                !bId
-                  ? candidates.length === 0 && allRides
-                    ? t('film.compare.noCandidates')
-                    : t('film.compare.pick')
-                  : race === null && trackA.length > 1 && trackB.length > 1
-                    ? t('film.compare.noTime')
-                    : t('film.loading')
-              }}
+              <div role="status">
+                {{ previewMessage }}
+                <Button
+                  v-if="opponentError"
+                  class="ml-2"
+                  variant="outline"
+                  size="sm"
+                  @click="retryOpponent"
+                  >{{ t('activities.error.retry') }}</Button
+                >
+              </div>
             </div>
             <div
               v-if="exporting"
@@ -726,9 +800,23 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
         <div class="flex flex-col gap-2">
           <Label>{{ t('film.compare.opponent') }}</Label>
           <p class="text-hint">{{ t('film.compare.opponentHint') }}</p>
-          <p v-if="allRides && candidates.length === 0" class="text-hint">
+          <div
+            v-if="candidateError"
+            class="flex items-center justify-between gap-2 text-hint"
+            role="alert"
+          >
+            {{ t('film.compare.loadFailed') }}
+            <Button variant="outline" size="sm" @click="retryCandidates">{{
+              t('activities.error.retry')
+            }}</Button>
+          </div>
+          <p v-else-if="loadingCandidates" class="text-hint" role="status">
+            {{ t('film.loading') }}
+          </p>
+          <p v-else-if="!candidates.length && !bId" class="text-hint">
             {{ t('film.compare.noCandidates') }}
           </p>
+          <p v-if="match?.partial && race" class="text-hint">{{ t('film.compare.partial') }}</p>
           <ul class="flex max-h-64 flex-col gap-1 overflow-y-auto">
             <li v-for="c in candidates" :key="c.track.id">
               <button
@@ -748,11 +836,12 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
                   `${formatFilmDistance(c.track.distance, fmt, 1).value} ${formatFilmDistance(c.track.distance, fmt, 1).unit}`
                 }}</span>
                 <span
-                  class="w-10 text-right tabular-nums"
+                  class="shrink-0 text-right tabular-nums"
                   :class="
                     c.partial ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'
                   "
                   :title="c.partial ? t('film.compare.partial') : undefined"
+                  ><span v-if="c.partial">{{ t('film.compare.partialLabel') }} · </span
                   >{{ percent(c.score) }}</span
                 >
               </button>

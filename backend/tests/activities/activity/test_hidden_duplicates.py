@@ -6,15 +6,18 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import delete, insert
+from sqlalchemy import delete, insert, update
 from tests._helpers.db import create_sqlite_session
 
+import core.exceptions as core_exceptions
+import modules.activities.activity.constants as activity_constants
 import modules.activities.activity.crud as activity_crud
 import modules.activities.activity.footprint_photo_crud as footprint_photo_crud
 import modules.activities.activity.heatmap_crud as heatmap_crud
 import modules.activities.activity.models as activity_models
 import modules.activities.activity.service as activity_service
 import modules.activities.activity.summary_crud as summary_crud
+import modules.activities.activity.summary_service as summary_service
 import modules.activities.activity.training_crud as training_crud
 import modules.gears.contracts as gears_contracts
 
@@ -26,6 +29,7 @@ _START = datetime(2024, 5, 10, 8, tzinfo=UTC)
 def _ride(*, is_hidden: bool) -> dict[str, object]:
     return {
         "id": uuid.uuid4(),
+        "name": "Morning ride",
         "user_id": _USER,
         "gear_id": _GEAR,
         "activity_type": 4,
@@ -81,6 +85,55 @@ def test_summary_counts_the_ride_once(db):
     assert [float(day) for day in days] == [40000]
 
 
+def test_summary_list_excludes_hidden_before_ranking_and_paging_but_management_keeps_both(db):
+    db.execute(update(activity_models.Activity).filter_by(is_hidden=True).values(distance=50000))
+    filters = dict(page_number=1, num_records=1, sort_by="distance", sort_order="desc", start_date=_START.date())
+    management = activity_service.page_user_activities(_USER, _USER, db, **filters)
+    assert management.total == 2
+    assert management.items[0].is_hidden
+    assert management.next == 2
+
+    summary = activity_service.page_user_activities(_USER, _USER, db, is_hidden=False, **filters)
+    assert summary.total == 1
+    assert [row.id for row in summary.items] == [db.info["original_id"]]
+    assert summary.next is None
+
+    hidden = activity_service.page_user_activities(_USER, _USER, db, is_hidden=True, **filters)
+    assert hidden.total == 1
+    assert [row.id for row in hidden.items] == [management.items[0].id]
+    assert hidden.next is None
+
+
+def test_period_performance_uses_every_counted_ride_including_the_1001st(db):
+    rows = [_ride(is_hidden=False) for _ in range(1000)]
+    rows[-1].update(start_time=datetime(2024, 12, 31, 20, tzinfo=UTC), distance=180000, average_power=250)
+    db.execute(insert(activity_models.Activity), rows)
+    db.execute(
+        insert(activity_models.Activity),
+        [
+            {**_ride(is_hidden=False), "activity_type": 1},
+            {**_ride(is_hidden=False), "user_id": uuid.UUID(int=3)},
+            {**_ride(is_hidden=False), "start_time": datetime(2025, 1, 1, tzinfo=UTC)},
+        ],
+    )
+    result = summary_service.build_performance(_USER, date(2024, 1, 1), date(2024, 12, 31), db)
+    assert len(result.rides) == 1001
+    assert result.rides[-1].id == rows[-1]["id"]
+    assert result.rides[-1].distance == 180000
+    assert result.rides[-1].average_power == 250
+    assert "private_notes" not in result.rides[-1].model_dump()
+
+    week = summary_service.build_performance(
+        _USER, date(2024, 12, 30), date(2025, 1, 5), db, activity_type=activity_constants.ActivityType.RIDE
+    )
+    assert [ride.distance for ride in week.rides] == [180000, 40000]
+
+
+def test_period_performance_refuses_unbounded_history(db):
+    with pytest.raises(core_exceptions.InvalidInputError):
+        summary_service.build_performance(_USER, date(2024, 1, 1), date(2025, 1, 1), db)
+
+
 def test_training_load_counts_the_ride_once(db):
     refs = training_crud.get_training_refs(_USER, date(2024, 5, 1), date(2024, 5, 31), db)
     records = training_crud.get_record_refs(_USER, db)
@@ -93,6 +146,26 @@ def test_heatmap_draws_the_ride_once(db):
     rows = heatmap_crud.list_heatmap_activities(_USER, db)
 
     assert [row.id for row in rows] == [db.info["original_id"]]
+
+
+def test_heatmap_historical_pages_are_stable_and_filter_comparison_candidates_first(db):
+    rows = [_ride(is_hidden=False) for _ in range(501)]
+    for i, row in enumerate(rows):
+        row.update(id=uuid.UUID(int=i + 10), distance=1000 if i == 0 else 40000)
+    db.execute(insert(activity_models.Activity), rows)
+    first = heatmap_crud.list_heatmap_activities(_USER, db)
+    older = heatmap_crud.list_heatmap_activities(_USER, db, offset=500)
+    assert len(first) == 500
+    assert len(older) == 2
+    assert len({r.id for r in first + older}) == 502
+    candidates = heatmap_crud.list_heatmap_activities(_USER, db, compare_distance=1000)
+    assert [r.id for r in candidates] == [rows[0]["id"]]
+
+
+def test_creation_tracks_carry_the_owners_hide_flags_without_excluding_private_activities(db):
+    db.execute(update(activity_models.Activity).values(hide_elevation=True, hide_map=True))
+    [ride] = heatmap_crud.list_heatmap_activities(_USER, db)
+    assert set(ride.hidden_fields) == {"hide_elevation", "hide_map"}
 
 
 def test_owner_stats_count_the_ride_once(db):

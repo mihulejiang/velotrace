@@ -35,7 +35,7 @@ function mapRecord(dto: Schemas['PersonalRecord'] | null | undefined): PersonalR
 }
 
 /**
- * Lists the day's rides including those for which a load could not be calculated.
+ * Lists the day's non-hidden rides including those for which a load could not be calculated.
  *
  * @param date - The selected local calendar day.
  * @param signal - Optional abort signal.
@@ -43,7 +43,7 @@ function mapRecord(dto: Schemas['PersonalRecord'] | null | undefined): PersonalR
  * @throws {HttpError} When the activity list cannot be loaded.
  */
 export async function fetchTrainingDayRides(date: string, signal?: AbortSignal) {
-  const params = new URLSearchParams({ start_date: date, end_date: date })
+  const params = new URLSearchParams({ start_date: date, end_date: date, is_hidden: 'false' })
   const rides = await fetchAllPages<Schemas['ActivitySummaryRead']>('/activities', params, {
     signal,
   })
@@ -70,6 +70,7 @@ export async function fetchTrainingLoad(
     endDate: dto.end_date,
     ftpWatts: dto.ftp_watts ?? null,
     maxHeartRate: dto.max_heart_rate_bpm ?? null,
+    maxHeartRateEstimated: dto.max_heart_rate_estimated ?? false,
     restingHeartRate: dto.resting_heart_rate_bpm,
     hasMeasuredRestingHeartRate: dto.has_measured_resting_heart_rate,
     ridesWithoutLoad: dto.rides_without_load ?? 0,

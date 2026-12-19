@@ -202,6 +202,8 @@ def process_staged_upload(
     staged_key: str,
     storage: platform_providers.StorageProvider,
     db: Session,
+    *,
+    receipt: activity_ingestion_contracts.ActivityImportReceipt | None = None,
 ) -> list[activity_schema.ActivityRead] | None:
     """Decompress, parse and persist a previously staged upload.
 
@@ -217,6 +219,7 @@ def process_staged_upload(
         staged_key: Key returned by :func:`store_received_upload`.
         storage: The blob-storage provider.
         db: Database session.
+        receipt: Counts for this job, including reused activities.
 
     Returns:
         List of created Activity schemas, or None if no activity
@@ -265,7 +268,9 @@ def process_staged_upload(
             file_extension,
             file_base_name,
             db,
-            source=activity_ingestion_contracts.UploadSource(),
+            source=activity_ingestion_contracts.UploadSource(
+                receipt=receipt or activity_ingestion_contracts.ActivityImportReceipt()
+            ),
             storage=storage,
         )
         return created_activities

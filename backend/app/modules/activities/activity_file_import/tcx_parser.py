@@ -232,14 +232,8 @@ def _extract_waypoints(
         lists, plus pause-split ``lat_lon_segments`` and the accumulated
         ``moving_time`` in seconds.
     """
-    hr_waypoints: list[activity_streams_contracts.HeartRateWaypoint] = [
-        {
-            "time": core_timezone.format_utc(tp["time"]),
-            "hr": tp["hr_value"],
-        }
-        for tp in trackpoints
-        if tp.get("hr_value") is not None and tp.get("time") is not None
-    ]
+    hr_waypoints: list[activity_streams_contracts.HeartRateWaypoint] = []
+    hr_gap = False
 
     cad_waypoints: list[activity_streams_contracts.CadenceWaypoint] = [
         {
@@ -294,6 +288,8 @@ def _extract_waypoints(
     def _close_segment() -> int:
         """Flush the open pause-split sub-segment when it has two points."""
         segment_waypoints = lat_lon_waypoints[segment_start_idx:]
+        if segment_start_idx and segment_waypoints:
+            segment_waypoints[0]["segment_start"] = True
         if len(segment_waypoints) >= 2:
             lat_lon_segments.append(segment_waypoints)
         return len(lat_lon_waypoints)
@@ -323,6 +319,13 @@ def _extract_waypoints(
             # nothing and leave the previous point as the baseline below.
 
         timestamp = core_timezone.format_utc(time_val)
+        if (hr := tp.get("hr_value")) is not None:
+            hr_waypoints.append({"time": timestamp, "hr": hr})
+            if (hr_gap or last_time is None) and len(hr_waypoints) > 1:
+                hr_waypoints[-1]["segment_start"] = True
+            hr_gap = False
+        else:
+            hr_gap = True
 
         # tcxreader emits latitude/longitude keys set to None for trackpoints
         # without a <Position> (indoor/treadmill activities). Skipping them keeps

@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 import modules.activities.activity_file_storage.constants as activity_file_storage_constants
+import modules.activities.activity_media.contracts as activity_media_contracts
 import modules.activities.activity_profile_transfer.export_service as export_service
 import modules.users.users_profile.contracts as users_profile_contracts
 from modules.users.users_profile.exceptions import MemoryAllocationError
@@ -116,8 +117,8 @@ class TestExportProfile:
             files.assert_not_called()
             assert after_commit is not None
             after_commit()
-            files.assert_called_once_with(ctx, [_A, _B, _C])
-            media.assert_called_once_with(ctx, [_A, _B, _C])
+            files.assert_called_once_with(ctx, [_A, _B, _C], set())
+            media.assert_called_once_with(ctx, [_A, _B, _C], components.return_value)
 
     def test_the_time_limit_is_checked_between_the_files_and_the_media(self) -> None:
         calls = MagicMock()
@@ -377,6 +378,18 @@ class TestWriteComponentSimple:
 
 
 class TestActivityFiles:
+    def test_archive_write_errors_propagate_instead_of_becoming_storage_warnings(self) -> None:
+        ctx, archive = _ctx()
+        with (
+            patch.object(
+                export_service.activity_file_storage_integration, "get_activity_file", return_value=(f"{_A}.fit", b"x")
+            ),
+            patch.object(archive, "write_bytes", side_effect=OSError("disk full")),
+            pytest.raises(OSError, match="disk full"),
+        ):
+            export_service._write_activity_files(ctx, [_A])
+        assert ctx.warnings == []
+
     def test_none_stored(self) -> None:
         ctx, archive = _ctx()
         ctx.counts["activity_files"] = 0
@@ -385,6 +398,7 @@ class TestActivityFiles:
 
         assert ctx.counts["activity_files"] == 0
         assert archive.entries == {}
+        assert ctx.warnings == []
 
     def test_with_files(self) -> None:
         ctx, archive = _ctx()
@@ -424,15 +438,46 @@ class TestActivityFiles:
 
         assert ctx.counts["activity_files"] == 1
         assert list(archive.entries) == [f"activity_files/{_B}.gpx"]
+        assert ctx.warnings == [{"entry": f"activity_files/{_A}.*", "reason": "read_failed"}]
 
 
 class TestActivityMedia:
+    def test_missing_media_record_is_reported_even_when_not_listed_by_storage(self) -> None:
+        storage = MagicMock()
+        storage.list_keys.return_value = []
+        ctx, archive = _ctx(storage=storage)
+        contributor = export_service.activity_media_integration.profile_contributor()
+        record = activity_media_contracts.ActivityMediaRecord(
+            id=_C, activity_id=_A, media_path=f"{_A}_lost.jpg", media_type=1
+        )
+        with (
+            patch.object(export_service, "_get_activities_batch", side_effect=[[_Row(id=_A)], []]),
+            patch.object(export_service, "_write_activity_files"),
+            patch.object(export_service, "_write_global_components"),
+            patch.object(
+                export_service.activities_contributor_registry,
+                "profile_activity_contributors",
+                return_value=(contributor,),
+            ),
+            patch.object(
+                export_service.activity_media_integration.activity_media_crud,
+                "get_activities_media",
+                return_value=[record],
+            ),
+        ):
+            write_files = export_service.export_profile(ctx)
+            assert write_files is not None
+            write_files()
+
+        assert len(archive.entries["data/activity_media.json"]) == 1
+        assert ctx.warnings == [{"entry": f"activity_media/{_A}_lost.jpg", "reason": "missing"}]
+
     def test_no_blobs(self) -> None:
         storage = MagicMock()
         storage.list_keys.return_value = []
         ctx, archive = _ctx(storage=storage)
         ctx.counts["media"] = 0
-        export_service._write_activity_media(ctx, [_A])
+        export_service._write_activity_media(ctx, [_A], {})
 
         assert ctx.counts["media"] == 0
         assert archive.entries == {}
@@ -443,7 +488,7 @@ class TestActivityMedia:
         storage.get.return_value = b"image-bytes"
         ctx, archive = _ctx(storage=storage)
         ctx.counts["media"] = 0
-        export_service._write_activity_media(ctx, [_A])
+        export_service._write_activity_media(ctx, [_A], {})
 
         assert ctx.counts["media"] == 1
         assert archive.entries[f"activity_media/{_A}_image.jpg"] == b"image-bytes"
@@ -454,9 +499,10 @@ class TestActivityMedia:
         storage.get.return_value = None
         ctx, _ = _ctx(storage=storage)
         ctx.counts["media"] = 0
-        export_service._write_activity_media(ctx, [_A])
+        export_service._write_activity_media(ctx, [_A], {})
 
         assert ctx.counts["media"] == 0
+        assert ctx.warnings == [{"entry": f"activity_media/{_A}_image.jpg", "reason": "missing"}]
 
     def test_a_failing_blob_does_not_abort_the_rest(self) -> None:
         storage = MagicMock()
@@ -464,16 +510,18 @@ class TestActivityMedia:
         storage.get.side_effect = [StorageBackendUnavailableError("backend down"), b"good-bytes"]
         ctx, archive = _ctx(storage=storage)
         ctx.counts["media"] = 0
-        export_service._write_activity_media(ctx, [_A])
+        export_service._write_activity_media(ctx, [_A], {})
 
         assert ctx.counts["media"] == 1
         assert archive.entries[f"activity_media/{_A}_good.jpg"] == b"good-bytes"
+        assert ctx.warnings == [{"entry": f"activity_media/{_A}_bad.jpg", "reason": "read_failed"}]
 
     def test_a_listing_failure_skips_that_activity_only(self) -> None:
         storage = MagicMock()
         storage.list_keys.side_effect = StorageBackendUnavailableError("permission denied")
         ctx, _ = _ctx(storage=storage)
         ctx.counts["media"] = 0
-        export_service._write_activity_media(ctx, [_A])
+        export_service._write_activity_media(ctx, [_A], {})
 
         assert ctx.counts["media"] == 0
+        assert ctx.warnings == [{"entry": f"activity_media/{_A}_*", "reason": "list_failed"}]

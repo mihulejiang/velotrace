@@ -34,6 +34,14 @@ function mountItem() {
 }
 
 describe('ActivityListItem', () => {
+  it('labels excluded rides even when the list includes both statuses', async () => {
+    const wrapper = mountItem()
+    const label = i18n.global.t('activities.hidden')
+    expect(wrapper.text()).not.toContain(label)
+    await wrapper.setProps({ activity: makeActivitySummary({ isHidden: true }) })
+    expect(wrapper.text()).toContain(label)
+  })
+
   it('shows a thumbnail-sized route preview for the activity', () => {
     const wrapper = mountItem()
     const preview = wrapper.findComponent(RoutePreviewStub)

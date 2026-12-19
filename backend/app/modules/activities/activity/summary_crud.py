@@ -49,6 +49,73 @@ def _apply_summary_filters[*Ts](
     return stmt.where(visible, activity_models.Activity.activity_type == activity_type.stored)
 
 
+def get_performance_rides(
+    user_id: uuid.UUID,
+    start_date: date,
+    end_date: date,
+    db: Session,
+    *,
+    activity_type: activity_constants.ActivityType | None = None,
+) -> activity_summary_schema.SummaryPerformanceResponse:
+    """Read the chart and highlight columns for a single summary period.
+
+    Args:
+        user_id: The authenticated rider.
+        start_date: First local day, inclusive.
+        end_date: Last local day, inclusive.
+        db: Database session.
+        activity_type: Optional activity type filter.
+
+    Returns:
+        The chronological chart series and its ranking, computed over the same filtered rows.
+    """
+    ride = activity_models.Activity
+    stmt = select(
+        ride.id,
+        ride.name,
+        ride.start_time,
+        ride.timezone,
+        ride.distance,
+        ride.total_elapsed_time,
+        ride.total_timer_time,
+        ride.elevation_gain,
+        ride.average_speed,
+        ride.average_hr,
+        ride.max_hr,
+        ride.average_power,
+        ride.max_power,
+        ride.average_cad,
+        ride.max_cad,
+        func.row_number().over(order_by=(ride.distance.desc(), ride.start_time, ride.id)).label("position"),
+        func.max(ride.average_speed).over().label("best_speed"),
+        func.max(ride.elevation_gain).over().label("best_gain"),
+        func.max(ride.total_timer_time).over().label("best_time"),
+    ).where(
+        ride.user_id == user_id, *activity_query.local_date_range_conditions(start_date, end_date, end_exclusive=False)
+    )
+    stmt = _apply_summary_filters(stmt, activity_type).order_by(ride.start_time, ride.id)
+    rides: list[activity_summary_schema.SummaryPerformanceRide] = []
+    ranking = activity_summary_schema.SummaryRanking()
+    leaders: dict[int, uuid.UUID] = {}
+    for row in db.execute(stmt).mappings():
+        values = dict(row)
+        position = values.pop("position")
+        speed = values.pop("best_speed")
+        gain = values.pop("best_gain")
+        timer = values.pop("best_time")
+        if position <= 6:
+            leaders[position] = values["id"]
+        if ranking.fastest is None and speed and speed > 0 and values["average_speed"] == speed:
+            ranking.fastest = values["id"]
+        if ranking.climbiest is None and gain and gain > 0 and values["elevation_gain"] == gain:
+            ranking.climbiest = values["id"]
+        if ranking.longest_time is None and timer and timer > 0 and values["total_timer_time"] == timer:
+            ranking.longest_time = values["id"]
+        rides.append(activity_summary_schema.SummaryPerformanceRide.model_validate(values))
+    ranking.distance = [leaders[i] for i in sorted(leaders)]
+    return activity_summary_schema.SummaryPerformanceResponse(rides=rides, ranking=ranking if rides else None)
+
+
 def _get_type_breakdown(
     user_id: uuid.UUID,
     start_date: date,

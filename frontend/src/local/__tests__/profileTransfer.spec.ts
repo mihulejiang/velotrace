@@ -862,8 +862,144 @@ describe('server profile archive sections', () => {
     },
   )
 
+  it.each(['server', 'local', 'profile.json'])(
+    'keeps the counted ride when a hidden copy comes first in a %s backup',
+    async (format) => {
+      const hidden = { ...activity, is_hidden: true, distance: 101 }
+      const counted = { ...activity, id: 'b', is_hidden: false, distance: 100, hide_map: true }
+      let zip = serverArchive({ activities: [hidden, counted] }, { 'activity_files/a.gpx': gpx })
+      if (format !== 'server') {
+        const source = await createEngine()
+        await importArchive(source, zip)
+        await source.db.execute("UPDATE activities SET is_hidden = 0 WHERE id = 'b'")
+        zip = format === 'local' ? await exportArchive(source) : await profileJsonArchive(source)
+      }
+      const target = await createEngine()
+      expect(await importArchive(target, zip)).toEqual({ activities: 2, gears: 0 })
+      expect(await importArchive(target, zip)).toEqual({ activities: 0, gears: 0 })
+      expect(await target.db.query('SELECT id, is_hidden FROM activities ORDER BY id')).toEqual([
+        { id: 'a', is_hidden: 1 },
+        { id: 'b', is_hidden: 0 },
+      ])
+      expect(
+        await (await request(target, '/activities/summaries?period=lifetime')).json(),
+      ).toMatchObject({ activity_count: 1, total_distance: 100 })
+      expect(await (await request(target, '/activities/b')).json()).toMatchObject({
+        hide_map: true,
+        visibility: 'private',
+      })
+    },
+  )
+
+  it('retains explicit same-start visibility decisions including numeric flags from text', async () => {
+    const target = await createEngine()
+    const rows = [
+      { ...activity, is_hidden: '0' },
+      { ...activity, id: 'b', is_hidden: '1' },
+      { ...activity, id: 'c', is_hidden: false },
+    ]
+    await importArchive(target, serverArchive({ activities: rows }))
+    expect(await target.db.query('SELECT id, is_hidden FROM activities ORDER BY id')).toEqual([
+      { id: 'a', is_hidden: 0 },
+      { id: 'b', is_hidden: 1 },
+      { id: 'c', is_hidden: 0 },
+    ])
+  })
+
+  it('matches Strava exports by their nested ID even if the backup ID and file differ', async () => {
+    const target = await createEngine()
+    const input = { ...activity, import_info: { strava_activity_id: 1111 } }
+    await importArchive(target, serverArchive({ activities: [input] }))
+    await importArchive(target, serverArchive({ activities: [{ ...input, id: 'b' }] }))
+    expect(await target.db.query('SELECT id,strava_activity_id FROM activities')).toEqual([
+      { id: 'a', strava_activity_id: '1111' },
+    ])
+  })
+
+  it('keeps the inferred decision when legacy rows have no visibility flag', async () => {
+    const target = await createEngine()
+    await importArchive(
+      target,
+      serverArchive({ activities: [activity, { ...activity, id: 'b', is_hidden: false }] }),
+    )
+    expect(await target.db.query('SELECT id,is_hidden FROM activities ORDER BY id')).toEqual([
+      { id: 'a', is_hidden: 0 },
+      { id: 'b', is_hidden: 1 },
+    ])
+  })
+
+  it('matches a missing file identity to an already imported ride under a different ID', async () => {
+    const target = await createEngine()
+    const local = (await target.ingestFile(gpx, 'recording.gpx')).activityIds[0]
+    const source_file_hash = await sha256Hex(gpx)
+    const backup = serverArchive({ activities: [{ ...activity, source_file_hash }] })
+    await upload(target, backup)
+    expect(await target.db.query('SELECT id FROM activities')).toEqual([{ id: local }])
+  })
+
+  it('keeps the Strava identity learned from an existing file for later archive children', async () => {
+    const target = await createEngine()
+    const local = (await target.ingestFile(gpx, 'recording.gpx')).activityIds[0]
+    const source_file_hash = await sha256Hex(gpx)
+    const input = { ...activity, import_info: { strava_activity_id: 1111 } }
+    await upload(target, serverArchive({ activities: [{ ...input, source_file_hash }] }))
+    await upload(
+      target,
+      serverArchive({
+        activities: [{ ...input, id: 'b', source_file_hash: 'c'.repeat(64) }],
+        activity_laps: [{ activity_id: 'b', id: 'lap-b', lap_index: 0 }],
+      }),
+    )
+    expect(await target.db.query('SELECT id,strava_activity_id FROM activities')).toEqual([
+      { id: local, strava_activity_id: '1111' },
+    ])
+    expect(await target.db.query('SELECT activity_id FROM activity_laps')).toEqual([
+      { activity_id: local },
+    ])
+  })
+
+  it('reports source warnings even when the remaining archive entries are readable', async () => {
+    const target = await createEngine()
+    const zip = serverArchive(
+      { activities: [activity] },
+      { 'export_warnings.json': encoder.encode('[{"kind":"media"}]') },
+    )
+    expect(await (await upload(target, zip)).json()).toMatchObject({
+      error_code: 'files_incomplete',
+      imported: { activities: 1 },
+    })
+  })
+
+  it('recovers a missing original from the matching file without creating another ride', async () => {
+    const target = await createEngine()
+    const hash = await sha256Hex(gpx)
+    const zip = serverArchive({ activities: [{ ...activity, source_file_hash: hash }] })
+    expect
+      .soft(await (await upload(target, zip)).json())
+      .toMatchObject({ error_code: 'files_incomplete' })
+    await target.ingestFile(gpx, 'ride.gpx')
+    expect(await target.db.query('SELECT id,raw_file_hash FROM activities')).toEqual([
+      { id: 'a', raw_file_hash: hash },
+    ])
+  })
+
+  it('keeps exclusions without suppressing another counted activity', async () => {
+    const target = await createEngine()
+    const hidden = { ...activity, is_hidden: true }
+    await importArchive(target, serverArchive({ activities: [hidden, { ...hidden, id: 'b' }] }))
+    expect(await (await request(target, '/activities/types')).json()).toMatchObject({
+      gravel_ride: 'gravel_ride',
+    })
+    await importArchive(target, serverArchive({ activities: [{ ...activity, id: 'c' }] }))
+    expect(await target.db.query('SELECT id, is_hidden FROM activities ORDER BY id')).toEqual([
+      { id: 'a', is_hidden: 1 },
+      { id: 'b', is_hidden: 1 },
+      { id: 'c', is_hidden: 0 },
+    ])
+  })
+
   it.each(['server', 'local'])(
-    'hides only newly inserted duplicate start instants on the device or within the same batch (%s)',
+    'respects existing visible records and preserves explicit same-start decisions (%s)',
     async (format) => {
       const target = await createEngine()
       await importArchive(target, serverArchive({ activities: [{ ...activity, distance: 100 }] }))
@@ -888,13 +1024,13 @@ describe('server profile archive sections', () => {
         { id: 'a', is_hidden: 0 },
         { id: 'b', is_hidden: 1 },
         { id: 'c', is_hidden: 0 },
-        { id: 'd', is_hidden: 1 },
+        { id: 'd', is_hidden: format === 'local' ? 0 : 1 },
       ])
       expect(
         await (await request(target, '/activities/summaries?period=lifetime')).json(),
       ).toMatchObject({
-        activity_count: 2,
-        total_distance: 300,
+        activity_count: format === 'local' ? 3 : 2,
+        total_distance: format === 'local' ? 502 : 300,
       })
     },
   )
@@ -1071,11 +1207,15 @@ describe('server profile archive sections', () => {
     const restored = await engine.db.queryOne('SELECT * FROM activities WHERE id = ?', ['a'])
     expect(restored).toMatchObject({ has_gps: 1, stream_hash: expect.any(String) })
     const preview = JSON.parse(String(restored?.route_preview_json))
-    expect(preview).toHaveLength(200)
-    expect([preview[0], preview.at(-1)]).toEqual([
-      [121.4, 31.3],
-      [121.5, 31.4],
-    ])
+    expect(preview).toEqual({
+      points: [
+        [121.4, 31.3],
+        [121.5, 31.4],
+      ],
+      breaks: [1],
+    })
+    const rendered = await request(engine, '/activities/heatmap/previews/a')
+    expect(await rendered.json()).toEqual({ id: 'a', ...preview })
     expect(await engine.db.readActivityGpsCoordinates('a')).toEqual([
       [121.4, 31.3],
       [121.5, 31.4],
@@ -1108,6 +1248,28 @@ describe('server profile archive sections', () => {
     })
   })
 
+  it('keeps the break when the first GPS point of a segment has no fix', async () => {
+    const target = await createEngine()
+    await importArchive(
+      target,
+      serverArchive({
+        activities: [activity],
+        activity_streams: [
+          {
+            activity_id: 'a',
+            stream_type: 7,
+            stream_waypoints: [
+              { time: 0, lat: 31, lon: 120 },
+              { time: 1, lat: 0, lon: 0, segment_start: true },
+              { time: 2, lat: 32, lon: 121 },
+            ],
+          },
+        ],
+      }),
+    )
+    expect((await target.db.readActivityStreams('a'))?.lat_lon?.at(-1)?.segment_start).toBe(true)
+  })
+
   it('skips null and omitted readings and treats server timestamps without offsets as UTC', async () => {
     const engine = await createEngine()
     const bytes = serverArchive({
@@ -1138,7 +1300,7 @@ describe('server profile archive sections', () => {
     expect(await engine.db.readActivityStreams('a')).toEqual({
       heart_rate: [
         { time: start, hr: 128 },
-        { time: '2026-03-08T09:00:02Z', hr: 130 },
+        { time: '2026-03-08T09:00:02Z', hr: 130, segment_start: true },
       ],
     })
   })
@@ -1338,6 +1500,26 @@ describe('server profile archive sections', () => {
       }
       expect(await importArchive(engine, bytes)).toEqual({ activities: 0, gears: 0 })
       expect(await engine.db.queryOne('SELECT version FROM user_profile')).toEqual({ version: 8 })
+    },
+  )
+
+  it.each(['server', 'local'])(
+    'repairs a lost photo from a %s backup without a second row',
+    async (format) => {
+      const target = await createEngine()
+      const zip = serverArchive(
+        { footprint_photos: [{ id: 'p', source_hash: 'original', latitude: 40, longitude: 10 }] },
+        { 'footprint_photos/p.jpg': jpg },
+      )
+      await importArchive(target, zip)
+      const complete = format === 'local' ? await exportArchive(target) : zip
+      const file = String(
+        (await target.db.queryOne('SELECT file_path FROM footprint_photos'))!.file_path,
+      )
+      await target.db.driver.deleteFile(file)
+      await importArchive(target, complete)
+      expect(await target.db.query('SELECT id FROM footprint_photos')).toEqual([{ id: 'p' }])
+      expect(await target.db.readMediaFile(file)).toEqual(jpg)
     },
   )
 

@@ -535,7 +535,7 @@ export function extractTrackPoints(streams: ActivityStream[]): GeoPoint[] {
       const lon = num(waypoint.lon)
       if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
         // The map provider's GeoPoint uses `lng`; the backend stores `lon`.
-        points.push({ lat, lng: lon })
+        points.push({ lat, lng: lon, ...(waypoint.segment_start ? { breakBefore: true } : {}) })
       }
     }
     if (points.length > 0) {

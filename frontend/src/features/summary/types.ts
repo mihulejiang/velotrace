@@ -1,5 +1,5 @@
 import type { Schemas } from '@/types'
-import type { ActivityType } from '@/features/activities/types'
+import type { ActivitySummary as ActivityRecord, ActivityType } from '@/features/activities/types'
 
 /**
  * Domain models for the activity summary feature (the `/summary` view). These
@@ -9,6 +9,26 @@ import type { ActivityType } from '@/features/activities/types'
 
 /** The summary period granularity, matching the backend `view_type` path param. */
 export type SummaryViewType = Schemas['SummaryPeriod']
+
+/** Narrow ride data shared by the period charts and highlights. */
+export type SummaryRide = Pick<
+  ActivityRecord,
+  | 'id'
+  | 'name'
+  | 'startTime'
+  | 'timezone'
+  | 'distance'
+  | 'totalTimerTime'
+  | 'totalElapsedTime'
+  | 'elevationGain'
+  | 'averageSpeed'
+  | 'averageHr'
+  | 'maxHr'
+  | 'averagePower'
+  | 'maxPower'
+  | 'averageCadence'
+  | 'maxCadence'
+>
 
 /**
  * Aggregated totals for a summary period. All quantities are stored in SI base

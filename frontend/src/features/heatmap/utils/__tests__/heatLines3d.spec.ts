@@ -36,6 +36,21 @@ describe('heatGridLevel', () => {
 })
 
 describe('buildHeatTraces', () => {
+  it('does not bridge short GPS breaks even in a large heat cell', () => {
+    const track = [
+      [116, 40],
+      [116.0001, 40],
+      [116.001, 40],
+      [116.0011, 40],
+    ]
+    const { runs, maxCount } = heatGrid([packCoordinates(track, [2])], 9)
+    expect(runs.map((r) => Array.from(r.coordinates))).toEqual([
+      track.slice(0, 2).flat(),
+      track.slice(2).flat(),
+    ])
+    expect(maxCount).toBe(1)
+  })
+
   it.each([3, 9, 13])('keeps every bend in the worker drawing at level %i', (level) => {
     const turns: [number, number][] = [
       [116.123456789, 40.012345678],

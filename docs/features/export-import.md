@@ -15,6 +15,8 @@ Export asks you to confirm your identity first: enter your password (or sign in 
 - weight, sleep, steps, water, fasting and bowel movement records, and health targets
 - your profile photo
 
+If a retained file is missing or cannot be read, the export shows a warning and remains downloadable. Check `export_warnings.json` in the ZIP for affected entries and `counts.json` for the exported counts. An activity recorded without a retained original does not by itself trigger a warning.
+
 The archive does **not** include your password, MFA configuration, or other security settings. It also does not include your account's access level or status, so importing cannot be used to change them.
 
 !!! note
@@ -25,10 +27,12 @@ The archive does **not** include your password, MFA configuration, or other secu
 Choose **Import data** and select a `.zip` archive created by an export. An archive exported from a different account is refused (`wrong_account`): the archive's username or email must match your account's, and nothing is imported. The import:
 
 - **adds** the data to your current account. It does not replace or delete what you already have.
-- creates new activities and gear components. It links them to existing gear with the same nickname or creates new gear if needed. Each activity keeps its archived visibility and hidden-detail settings even if your current defaults differ.
+- matches your own activities by their IDs and by recognized provider or original-file identities. New backups keep the original file hash for file-based imports. When no source identity is available, the archive activity ID identifies a repeat restore. Matching rides keep their edits. Missing originals and photos can be restored from a complete copy.
+- links gear by nickname and restores each archived component once. Two purchases of the same component stay separate.
+- honors explicit inclusion and exclusion choices within the backup, including multiple rides counted at the same time. An already-counted ride in the destination takes priority over a new arrival at the same start. An excluded ride never reserves the start. Older records without an inclusion choice use the first counted ride at that start.
 - adds health records. Weight, sleep, steps and water replace your record for the same date; fasting sessions and bowel movements you already have at the same time are skipped.
 - updates your profile fields, goals and privacy settings from the archive.
-- finishes with a count of what was imported. An archive with nothing importable is rejected with an error.
+- reports new and matched activities and warns about files omitted during export. An archive with nothing importable is rejected with an error.
 
 Because an import cannot be undone, back up your database first if you are unsure. See [Updates and backups](../getting-started/operations.md).
 
@@ -48,7 +52,7 @@ VeloTrace also limits **cumulative uncompressed reads to 2 GiB**. It rereads eve
 
 - **Import rolled back (`too_large`).** Exceeding the read limit before commit rolls back all database changes from the import. When stream reads exhaust the limit, VeloTrace can no longer read `data/user_default_gear.json`, which every export includes.
 - **Missing streams after a successful import.** A stream JSON file of up to 500 MiB uncompressed can still exceed the JSON entry limit in the table. If the ZIP passes upload validation and cumulative reads stay within 2 GiB, VeloTrace skips only that file. Affected activities may lack GPS or sensor streams.
-- **Incomplete files (`files_incomplete`).** After the database commit, VeloTrace restores the original activity files, media and profile photo. If it exceeds the read limit, encounters a storage error or times out during this step, the records remain in the database. **Do not re-import the same ZIP into this database.** Doing so can duplicate activities and gear components.
+- **Incomplete files (`files_incomplete`).** After the database commit, VeloTrace restores the original activity files, media and profile photo. If it exceeds the read limit, encounters a storage error or times out during this step, the records remain in the database. After fixing the cause, restore the same ZIP or a complete copy to fill missing files. A restore also reapplies the profile and health settings in that archive. If an older version restored a ride without retaining its original identity, a matching start alone can only flag a possible duplicate.
 
 Check the restored routes, sensor streams and files before deleting the originals.
 

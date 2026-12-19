@@ -50,9 +50,11 @@ class HeartRateWaypoint(TimedWaypoint):
 
     Attributes:
         hr: Heart rate in bpm.
+        segment_start: True on the first reading after a pause or missing reading.
     """
 
     hr: int
+    segment_start: NotRequired[bool]
 
 
 class CadenceWaypoint(TimedWaypoint):

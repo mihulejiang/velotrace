@@ -42,6 +42,7 @@ class _RestoredPhotoSpec:
     ext: str
     photo_key: str
     thumb_key: str
+    existing: bool = False
 
 
 def _normalized_extension(path_value: object) -> str | None:
@@ -124,6 +125,10 @@ def export_profile(ctx: users_profile_contracts.ProfileExportContext) -> users_p
                 "Skipping footprint photo blobs with unsupported extension during export",
                 extra=core_logger.context(photo_id=record.id),
             )
+            for thumb in (False, True):
+                ctx.warnings.append(
+                    {"entry": _archive_blob_name(record.id, ".*", thumb=thumb), "reason": "unsupported_extension"}
+                )
             continue
         blob_specs.append((record.id, ext, record.photo_path, record.thumb_path))
 
@@ -135,6 +140,7 @@ def export_profile(ctx: users_profile_contracts.ProfileExportContext) -> users_p
         for photo_id, ext, photo_key, thumb_key in blob_specs:
             ctx.check_timeout()
             for key, is_thumb in ((photo_key, False), (thumb_key, True)):
+                entry = _archive_blob_name(photo_id, ext, thumb=is_thumb)
                 try:
                     data = ctx.storage.get(_AREA, key)
                 except (OSError, platform_providers.StorageBackendUnavailableError) as err:
@@ -143,10 +149,12 @@ def export_profile(ctx: users_profile_contracts.ProfileExportContext) -> users_p
                         exc_info=err,
                         extra=core_logger.context(photo_id=photo_id, thumb=is_thumb),
                     )
+                    ctx.warnings.append({"entry": entry, "reason": "read_failed"})
                     continue
                 if data is None:
+                    ctx.warnings.append({"entry": entry, "reason": "missing"})
                     continue
-                ctx.archive.write_bytes(_archive_blob_name(photo_id, ext, thumb=is_thumb), data)
+                ctx.archive.write_bytes(entry, data)
                 ctx.counts[_FILES_COUNT_KEY] += 1
 
     return write_files
@@ -218,11 +226,13 @@ def restore_profile(
             continue
         if source_hash in seen_hashes:
             continue
-        if footprint_photo_crud.get_by_source_hash(ctx.user_id, source_hash, ctx.db) is not None:
-            seen_hashes.add(source_hash)
-            continue
         ext = _normalized_extension(record.get("photo_path"))
         if ext is None:
+            continue
+        seen_hashes.add(source_hash)
+        existing = footprint_photo_crud.get_by_source_hash(ctx.user_id, source_hash, ctx.db)
+        if existing is not None:
+            staged.append(_RestoredPhotoSpec(old_id, ext, existing.photo_path, existing.thumb_path, existing=True))
             continue
 
         archived_activity_id = users_profile_contracts.archived_id(record.get("activity_id"))
@@ -248,10 +258,8 @@ def restore_profile(
                 height=_positive_int(record.get("height")),
             )
         except core_exceptions.ConflictError:
-            seen_hashes.add(source_hash)
             continue
 
-        seen_hashes.add(source_hash)
         staged.append(_RestoredPhotoSpec(old_id=old_id, ext=ext, photo_key=photo_key, thumb_key=thumb_key))
         ctx.counts[_ARCHIVE_KEY] += 1
 
@@ -271,17 +279,21 @@ def restore_profile(
             thumb_member = names_by_normalized.get(_archive_blob_name(spec.old_id, spec.ext, thumb=True))
 
             photo_bytes: bytes | None = None
-            if photo_member is not None:
+            if photo_member is not None and not (spec.existing and ctx.storage.exists(_AREA, spec.photo_key)):
                 photo_bytes = _validate_image_from_archive(ctx, photo_member, f"{spec.old_id}{spec.ext}", image_limit)
                 if photo_bytes is not None:
                     ctx.storage.save(_AREA, spec.photo_key, photo_bytes, content_type)
                     ctx.counts[_FILES_COUNT_KEY] += 1
 
+            if spec.existing and ctx.storage.exists(_AREA, spec.thumb_key):
+                continue
             thumb_bytes: bytes | None = None
             if thumb_member is not None:
                 thumb_bytes = _validate_image_from_archive(
                     ctx, thumb_member, f"{spec.old_id}_thumb{spec.ext}", image_limit
                 )
+            if thumb_bytes is None and photo_bytes is None and spec.existing:
+                photo_bytes = ctx.storage.get(_AREA, spec.photo_key)
             if thumb_bytes is None and photo_bytes is not None:
                 try:
                     thumb_bytes = core_file_uploads.strip_image_metadata(

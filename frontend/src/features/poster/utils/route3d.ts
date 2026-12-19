@@ -1,7 +1,22 @@
+import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 import type { Rect } from './posterLayout'
 
-/** A route sample: longitude, latitude and elevation in metres (or `null`). */
-export type RouteSample = readonly [number, number, number | null]
+/** A route sample: longitude, latitude, elevation in metres, and a segment start flag. */
+export type RouteSample = readonly [number, number, number | null, breakBefore?: boolean]
+
+/** Thin each line while keeping its endpoints even if the step would skip them. */
+export function routeSamples(
+  points: readonly Pick<AlignedTrackPoint, 'lng' | 'lat' | 'elevationM' | 'breakBefore'>[],
+  max = 600,
+): RouteSample[] {
+  const step = Math.max(1, Math.ceil(points.length / max))
+  return points
+    .filter(
+      (p, i) =>
+        p.breakBefore || points[i + 1]?.breakBefore || i % step === 0 || i === points.length - 1,
+    )
+    .map((p) => [p.lng, p.lat, p.elevationM, !!p.breakBefore])
+}
 
 export interface RouteView {
   /** Flat outline, or an oblique 3D view with an elevation curtain. */
@@ -106,6 +121,7 @@ export function projectRoute(
   const segmentOrder = flat
     .slice(0, -1)
     .map((p, i) => ({ i, depth: (p.y + flat[i + 1]!.y) / 2 }))
+    .filter(({ i }) => !samples[i + 1]![3])
     .sort((a, c) => c.depth - a.depth)
     .map((s) => s.i)
 

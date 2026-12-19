@@ -37,6 +37,8 @@ Elevation is smoothed when the activity is stored, so the chart and the elevatio
 
 Zones are computed when you open the activity, not stored, so changing your maximum heart rate updates old activities too. The boundaries are 60, 70, 80 and 90 % of your maximum heart rate. The maximum is the value in your profile; without one, VeloTrace uses 220 minus your age from your birthdate. Without either there are no zones.
 
+Zone percentages use the time covered by heart-rate readings. Gaps over 10 seconds count for one second, as does the last reading. If coverage is below 90% of the activity timer, the chart shows the recorded duration and its share of the timer. Older streams without usable timestamps show the share of readings in each zone with no duration.
+
 ## Finding activities
 
 - **Home** shows your own rides grouped by month, newest first, alongside your totals and goal progress.
@@ -55,8 +57,8 @@ Choose **Edit activity** from the actions menu on your own activity to change it
 | Private notes | Visible only to you |
 | Type | Changing it changes how the activity counts in [goals](goals.md) and summaries |
 | Gear | Choose **Add gear** or **Change gear** on the activity page's **Gear** tab. In the edit dialog, the **Hide gear** checkbox under **Hide from others** controls only visibility. |
-| Visibility | Choose **Private** or **Public**. The edit dialog still shows **[Followers](sharing-and-privacy.md#followers)** for activities saved with that legacy setting, so you can edit other fields without changing visibility. |
-| Hide this activity from everyone | Removes it from lists, feeds and goals |
+| Visibility | Choose **Only me** or **Public**. The edit dialog still shows **[Followers](sharing-and-privacy.md#followers)** for activities saved with that legacy setting, so you can edit other fields without changing visibility. |
+| Exclude from statistics | Keeps the ride private and removes it from totals, training load, goals, gear distance and heatmaps. Find it under **Excluded** in the activity list and choose **Include in statistics** on the ride to count it again. |
 | Hide from others | Hides individual details: start time, location, map, heart rate, power, cadence, elevation, speed, pace, laps, workout sets and steps, gear |
 
 You can also **add a photo** (images only) and **delete** the activity. Deleting removes its laps, streams, photos, thumbnail and stored source file as well.

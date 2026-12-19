@@ -37,6 +37,8 @@ class HeatmapActivityTrack(BaseModel):
     average_speed: float | None = Field(default=None, description="Average speed in m/s")
     average_hr: float | None = Field(default=None, description="Average heart rate in bpm")
     average_power: float | None = Field(default=None, description="Average power in watts")
+    hidden_fields: list[str] = Field(default_factory=list, description="Activity hide flags applied to shared media")
+    breaks: list[int] = Field(default_factory=list, description="Zero-based indices starting a new GPS segment")
     points: list[tuple[float, float]] = Field(
         default_factory=list,
         description="Ordered [longitude, latitude] coordinate pairs",
@@ -56,6 +58,7 @@ class HeatmapResponse(BaseModel):
         total_duration: Sum of active timer durations across included activities in seconds.
         total_points: Total coordinate points returned across all tracks.
         truncated: Whether more activities matched than the limit returned.
+        next_offset: First uninspected row, including on a page with no GPS tracks.
     """
 
     tracks: list[HeatmapActivityTrack] = Field(default_factory=list, description="GPS tracks matching the filter")
@@ -64,6 +67,7 @@ class HeatmapResponse(BaseModel):
     total_elevation_gain: float = Field(default=0.0, description="Total elevation gain in meters")
     total_duration: float = Field(default=0.0, description="Total moving time in seconds")
     total_points: int = Field(default=0, description="Total coordinate points returned")
+    next_offset: int | None = Field(default=None, description="Next activity offset, null on the last page")
     truncated: bool = Field(default=False, description="More activities matched than the limit returned")
 
     model_config = ConfigDict(extra="forbid")
@@ -78,6 +82,7 @@ class RoutePreviewResponse(BaseModel):
     """
 
     id: uuid.UUID = Field(..., description="Activity identifier")
+    breaks: list[int] = Field(default_factory=list, description="Zero-based indices starting a new GPS segment")
     points: list[tuple[float, float]] = Field(
         default_factory=list,
         description="Ordered [longitude, latitude] coordinate pairs",

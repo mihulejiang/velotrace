@@ -9,7 +9,7 @@
     "goals": "我的目標",
     "security": "安全性",
     "integrations": "整合",
-    "import": "匯入",
+    "import": "進階匯入",
     "users": "使用者",
     "idp": "身分提供者",
     "server": "伺服器設定"
@@ -681,7 +681,7 @@
       "activities": "活動次數",
       "distance": "距離",
       "elevation": "爬升",
-      "duration": "時長"
+      "duration": "總時長（含暫停）"
     },
     "list": {
       "edit": "編輯 {name} 目標",
@@ -1098,39 +1098,28 @@
     "retrieveAlreadyRunning": "來自 {provider} 的取得工作已在執行，完成後會通知你。"
   },
   "import": {
-    "title": "匯入",
-    "subtitle": "從檔案或 Strava 批量匯出匯入活動和裝備",
+    "title": "進階匯入",
     "beta": "測試版",
     "bulk": {
       "title": "批量匯入",
-      "subtitle": "匯入放置於伺服器批量匯入資料夾中的活動檔案",
-      "uploadButton": "上傳 ZIP",
+      "subtitle": "從伺服器資料夾匯入活動。",
       "folderButton": "從資料夾匯入",
-      "started": "正在背景匯入活動…",
       "alreadyRunning": "批量匯入正在進行中，請等待其完成。",
       "error": "無法開始匯入，請再試一次。"
     },
     "strava": {
       "title": "Strava 匯入",
-      "subtitle": "上傳中/英文 Strava 匯出壓縮包（.zip），一鍵自動匯入裝備、活動與照片；亦可單獨匯入資料夾或裝備 CSV。",
-      "import": "匯入",
-      "uploadZipButton": "上傳壓縮包（一鍵匯入）",
-      "moreOptions": "更多",
-      "activities": "匯入活動",
+      "subtitle": "從 Strava 的 CSV 檔案單獨匯入裝備。",
       "bikes": "匯入自行車",
       "shoes": "匯入跑鞋",
-      "activitiesQueued": "Strava 活動已排入匯入佇列，可離開此頁繼續背景匯入。",
       "activitiesError": "無法將 Strava 活動排入匯入佇列，請再試一次。",
       "bikesSuccess": "Strava 自行車已匯入",
       "bikesError": "無法匯入 Strava 自行車，請再試一次。",
       "shoesSuccess": "Strava 跑鞋已匯入",
       "shoesError": "無法匯入 Strava 跑鞋，請再試一次。",
-      "activitiesUpload": "匯入活動（上傳 ZIP）",
       "activitiesFolder": "匯入活動（伺服器資料夾）"
     },
-    "incomingArchiveSummary": "壓縮包匯入完成：新增 {created} 筆活動、{gears} 件裝備，略過 {duplicates} 筆重複，{failed} 個失敗。",
-    "incomingTooLarge": "「{filename}」超過 500 MB，未匯入。請只把匯出包裡的 activities 資料夾重新壓縮後再分享。",
-    "incomingUnsupported": "「{filename}」不是活動檔案（FIT、GPX、TCX）或 ZIP 壓縮檔，未匯入。",
+    "incomingTooLarge": "檔案超過系統分享的 500 MB 限制。",
     "job": {
       "preparing": "正在準備匯入…",
       "progress": "已匯入 {done}/{total} 個檔案（{failed} 個失敗）…",
@@ -1185,7 +1174,9 @@
       "defaultVisibilityHint": "套用至新活動；現有活動保留其可見性設定",
       "visibilityPublic": "公開",
       "visibilityFollowers": "追蹤者",
-      "visibilityPrivate": "私人",
+      "visibilityPrivate": "僅自己可見",
+      "shareRadius": "本機分享時隱藏路線起終點附近區域",
+      "noMask": "關閉",
       "bulkVisibility": "現有活動可見性",
       "bulkVisibilityHint": "將一種可見性套用至您帳戶中的所有現有活動",
       "bulkVisibilityApply": "套用至現有活動",
@@ -1273,6 +1264,7 @@
         "queued": "正在等待匯出開始…",
         "running": "正在準備您的匯出…",
         "succeeded": "您的匯出檔案已可下載，將保留兩小時。",
+        "partial": "備份可下載，但可能缺少檔案。請保留原始檔案，核對壓縮檔內 export_warnings.json 列出的 {count} 個問題。",
         "localReady": "您的匯出檔案已可下載。",
         "failed": "匯出未完成：{reason}"
       },
@@ -1300,7 +1292,7 @@
         "too_large": "該壓縮檔太大，未匯入任何內容。",
         "too_many_activities": "該壓縮檔中的活動太多，未匯入任何內容。",
         "timed_out": "耗時過長，未匯入任何內容，因此您可以再試一次。",
-        "files_incomplete": "您的資料已匯入，但缺少部分檔案。請勿再次匯入，否則會產生重複資料。",
+        "files_incomplete": "資料已還原，但部分檔案遺失。可用完整備份補齊。",
         "processing_failed": "發生問題，未匯入任何內容，因此您可以再試一次。",
         "wrong_account": "此封存檔是從另一個帳號匯出的，未匯入任何內容。",
         "older_version": "此封存檔由較舊版本的 VeloTrace 匯出，未匯入任何內容。"

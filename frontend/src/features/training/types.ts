@@ -33,6 +33,7 @@ export interface TrainingLoad {
   endDate: string
   ftpWatts: number | null
   maxHeartRate: number | null
+  maxHeartRateEstimated: boolean
   restingHeartRate: number
   hasMeasuredRestingHeartRate: boolean
   ridesWithoutLoad: number

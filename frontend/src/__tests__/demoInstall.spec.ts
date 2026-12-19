@@ -121,6 +121,28 @@ describe('installed read-only demo', () => {
     expect(await response.json()).toEqual({ items: ['Beijing'], total: 3 })
   })
 
+  it('supports both visibility filters without changing unfiltered lists', async () => {
+    const list: Schemas['Page_ActivitySummaryRead_'] = JSON.parse(recorded(fixtures[baseList]!.f))
+    list.items[0]!.is_hidden = true
+    record(baseList.slice('GET /api/v1/'.length), list)
+    await scope.run(installDemo)
+    const path = 'activities?' + lastRideDay
+    expect(await get(path)).toMatchObject({ total: 1, items: [{ id: newestId }] })
+    expect(await get(path + '&is_hidden=false')).toMatchObject({ total: 0, items: [] })
+    expect(await get(path + '&is_hidden=true')).toMatchObject({
+      total: 1,
+      items: [{ id: newestId }],
+    })
+    expect(await get('activities/summaries?' + lastRideDay)).toMatchObject({ activity_count: 0 })
+    expect(await get('activities/summaries/performance?' + lastRideDay)).toEqual({ rides: [] })
+    expect(await get('activities/summaries/training-load?' + lastRideDay)).toMatchObject({
+      rides: [],
+    })
+    expect(await get('activities/power-curve?' + lastRideDay)).toMatchObject({
+      rides_with_power: 0,
+    })
+  })
+
   it('filters before sorting and paging and never borrows a recorded first page', async () => {
     await scope.run(installDemo)
     const query =

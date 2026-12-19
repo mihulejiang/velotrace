@@ -1,34 +1,57 @@
-import { computed, type MaybeRefOrGetter, toValue } from 'vue'
+import { computed, type MaybeRefOrGetter, shallowRef, toValue, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 
 import { queryKeys } from '@/services/queryKeys'
 import { fetchActivityHeatmap, fetchRoutePreview } from '../services/heatmap'
 import { fetchFootprintPhotos } from '../services/footprintPhotos'
 import { fetchExplorer } from '../services/explorer'
-import type { HeatmapFilters } from '../types'
+import type { HeatmapData, HeatmapFilters } from '../types'
 
 /**
  * Loads aggregated GPS tracks for the `/heatmap` view via TanStack Query.
  *
  * @param filters - Reactive heatmap filters.
- * @returns The TanStack Query result.
+ * @param purpose - Only the interactive map displays partial results.
+ * @returns Tracks for the current filters and query status.
  */
-export function useHeatmapQuery(filters: MaybeRefOrGetter<HeatmapFilters>) {
-  const normalized = computed(() => {
-    const f = toValue(filters)
-    return {
-      startDate: f.startDate,
-      endDate: f.endDate,
-      activityType: f.activityType,
-      sport: f.sport,
-    }
-  })
-
-  return useQuery({
+export function useHeatmapQuery(
+  filters: MaybeRefOrGetter<HeatmapFilters>,
+  purpose: 'map' | 'recap' | 'compare' = 'map',
+) {
+  const normalized = computed(() => ({
+    ...toValue(filters),
+    maxPoints: purpose === 'map' ? undefined : 600,
+  }))
+  const partial = shallowRef<HeatmapData>()
+  watch(
+    normalized,
+    () => {
+      partial.value = undefined
+    },
+    { flush: 'sync' },
+  )
+  const query = useQuery({
     queryKey: computed(() => queryKeys.activities.heatmap(normalized.value)),
-    queryFn: ({ signal }) => fetchActivityHeatmap(normalized.value, signal),
+    queryFn: ({ signal }) =>
+      fetchActivityHeatmap(
+        normalized.value,
+        signal,
+        purpose === 'map'
+          ? (page) => {
+              if (!signal.aborted) partial.value = page
+            }
+          : undefined,
+      ),
+    enabled: computed(() => purpose !== 'compare' || (normalized.value.compareDistance ?? 0) > 0),
     staleTime: 2 * 60_000,
   })
+  watch(query.data, () => {
+    partial.value = undefined
+  })
+  return {
+    ...query,
+    data: computed(() => query.data.value ?? partial.value),
+  }
 }
 
 /**

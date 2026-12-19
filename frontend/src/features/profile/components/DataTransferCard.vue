@@ -12,6 +12,7 @@ import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToasts } from '@/composables/useToasts'
 import { isProblem } from '@/services/problems'
+import { inspectImport } from '@/features/upload/services/importFiles'
 import { isLocalMobileMode } from '@/services/runtime'
 import { downloadBlob } from '@/lib/download'
 import {
@@ -86,6 +87,9 @@ const exportMessage = computed<string | null>(() => {
     )
     return t('settings.profile.dataTransfer.exportStatus.failed', { reason })
   }
+  if (status.status === 'succeeded' && status.warning_count) {
+    return t('settings.profile.dataTransfer.exportStatus.partial', { count: status.warning_count })
+  }
   if (status.status === 'succeeded' && isLocalMobileMode()) {
     return t('settings.profile.dataTransfer.exportStatus.localReady')
   }
@@ -149,8 +153,9 @@ function handleDownload(): void {
       const stamp = new Date().toISOString().slice(0, 16).replace(':', '-')
       savingArchive.value = true
       try {
-        await downloadBlob(blob, `velotrace_user_${props.userId}_${stamp}.zip`)
-        toasts.success(t('settings.profile.dataTransfer.downloadSuccess'))
+        const receipt = await downloadBlob(blob, `velotrace_user_${props.userId}_${stamp}.zip`)
+        if (receipt) toasts.info(t(receipt.shared ? 'app.share.handedOff' : 'app.share.cancelled'))
+        else toasts.success(t('settings.profile.dataTransfer.downloadSuccess'))
       } catch {
         onError()
       } finally {
@@ -172,7 +177,7 @@ function pickArchive(): void {
  *
  * @param event - The file input change event.
  */
-function onArchiveChange(event: Event): void {
+async function onArchiveChange(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
@@ -187,8 +192,21 @@ function onArchiveChange(event: Event): void {
     toasts.error(t('settings.profile.dataTransfer.invalidType'))
     return
   }
-  if (isLocalMobileMode()) stageIncomingProfileBackup(file)
-  else importArchive(file, 'picker')
+  if (isLocalMobileMode()) {
+    stageIncomingProfileBackup(file)
+    return
+  }
+  try {
+    const zip = await inspectImport(file)
+    if (zip?.source === 'mobileBackup') {
+      toasts.error(t('home.upload.mobileBackup'))
+      return
+    }
+  } catch {
+    toasts.error(t('settings.profile.dataTransfer.invalidType'))
+    return
+  }
+  importArchive(file, 'picker')
 }
 
 function confirmIncomingBackup(): void {
@@ -203,7 +221,9 @@ function importArchive(file: File, source: 'picker' | 'incoming'): void {
         toasts.success(t('settings.profile.dataTransfer.importQueued'))
       } else if (source === 'incoming') {
         const message = profileImportMessage(job, t)
-        if (job.status === 'succeeded') toasts.success(message)
+        if (job.imported?.warning_count || job.error_code === 'files_incomplete')
+          toasts.warning(message)
+        else if (job.status === 'succeeded') toasts.success(message)
         else toasts.error(message)
       }
     },

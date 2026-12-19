@@ -1,4 +1,20 @@
 {
+  "export": {
+    "retryShare": "重新分享 MP4",
+    "shareCancelled": "已取消分享。可以直接重新分享，無需再次匯出。",
+    "shareFailed": "分享失敗。可以直接重新分享，無需再次匯出。"
+  },
+  "compare": {
+    "open": "同路線對決",
+    "opponentHint": "按同向重合度排序，完整路線優先。",
+    "noCandidates": "沒有找到可對比的同向騎行。",
+    "noTime": "其中一次騎行缺少有效計時資料，無法按目前方式比賽。",
+    "partial": "兩次騎行都只計算共同賽段的用時和成績。",
+    "partialLabel": "部分重合",
+    "sharedSection": "共同賽段",
+    "unmatched": "無法確認同向共同賽段，請選擇其他騎行。",
+    "loadFailed": "比對騎行載入失敗。"
+  },
   "music": {
     "decodeFailed": "配樂處理失敗，請更換音訊檔案或調整混音設定。"
   },

@@ -35,6 +35,11 @@ def read_activity_heatmap(
         SportGroupFilter | None,
         Query(description="Optional sport family filter (e.g. `bike`, `run`) when no single type is chosen."),
     ] = None,
+    offset: Annotated[int, Query(ge=0, description="Start at the previous response's next_offset.")] = 0,
+    limit: Annotated[int, Query(ge=1, le=500, description="Activities inspected per page.")] = 500,
+    compare_distance: Annotated[
+        float | None, Query(gt=0, allow_inf_nan=False, description="Reference ride length in metres for comparison.")
+    ] = None,
     max_points_per_track: Annotated[
         int | None,
         Query(
@@ -52,6 +57,9 @@ def read_activity_heatmap(
         end_date=date_range.end_date,
         activity_type=activity_type,
         sport=sport,
+        offset=offset,
+        limit=limit,
+        compare_distance=compare_distance,
         max_points_per_track=max_points_per_track,
     )
 

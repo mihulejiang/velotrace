@@ -38,6 +38,7 @@ def _row(**overrides):
         "files_total": None,
         "files_done": None,
         "files_failed": None,
+        "import_receipt": None,
         "status": "pending",
         "error_code": None,
         "activity_ids": None,

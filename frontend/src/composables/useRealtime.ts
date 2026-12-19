@@ -106,7 +106,7 @@ const EVENT_QUERY_INVALIDATIONS: Record<string, ReadonlyArray<Invalidation>> = {
   NEW_ACTIVITY_NOTIFICATION: [ACTIVITIES, GOAL_RESULTS],
   NEW_DUPLICATE_ACTIVITY_START_TIME_NOTIFICATION: [ACTIVITIES, GOAL_RESULTS],
   GEARS_CHANGED: [GEARS],
-  HEALTH_CHANGED: [HEALTH],
+  HEALTH_CHANGED: [HEALTH, { queryKey: queryKeys.activities.trainingLoad() }],
 }
 
 /** What a re-connect refetches: the data the hints missed while the socket was down may have changed. */

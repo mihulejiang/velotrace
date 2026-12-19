@@ -1287,7 +1287,7 @@
         "too_large": "arhiva este prea mare. Nu s-a importat nimic.",
         "too_many_activities": "arhiva conține prea multe activități. Nu s-a importat nimic.",
         "timed_out": "a durat prea mult. Nu s-a importat nimic, deci poți încerca din nou.",
-        "files_incomplete": "datele tale au fost importate, dar lipsesc unele fișiere. Nu le importa din nou; ți-ar duplica datele.",
+        "files_incomplete": "datele tale au fost importate, dar lipsesc unele fișiere.",
         "processing_failed": "ceva nu a mers bine. Nu s-a importat nimic, deci poți încerca din nou.",
         "wrong_account": "arhiva a fost exportată dintr-un alt cont. Nu s-a importat nimic.",
         "older_version": "arhiva a fost exportată de o versiune mai veche de VeloTrace. Nu s-a importat nimic."

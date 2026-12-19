@@ -10,6 +10,8 @@ import { registerBackHandler } from '@/lib/nativeBack'
 import { inheritedRideView } from '@/utils/rideMapView'
 import i18n from '@/i18n'
 import ActivityDetailHeader from '@/features/activities/components/ActivityDetailHeader.vue'
+import ActivityPrivacyAlerts from '@/features/activities/components/ActivityPrivacyAlerts.vue'
+import { queryKeys } from '@/services/queryKeys'
 import ActivityDetailView from '@/features/activities/views/ActivityDetailView.vue'
 import { isVeloRealmActivity } from '@/features/activities/utils/activityType'
 import { activityUuid, makeActivity, userUuid } from './fixtures/activity'
@@ -123,7 +125,10 @@ describe('ActivityDetailView', () => {
     },
   )
 
-  async function mountRideWithRoute(track: 'ready' | 'empty' | 'failed' | Promise<void> = 'ready') {
+  async function mountRideWithRoute(
+    track: 'ready' | 'empty' | 'failed' | Promise<void> = 'ready',
+    options: { hideMap?: boolean; excluded?: boolean; other?: boolean } = {},
+  ) {
     const id = activityUuid(22)
     route.params = { id }
     currentUser.current = { id: userUuid(7) }
@@ -132,7 +137,9 @@ describe('ActivityDetailView', () => {
         return {
           activity: {
             id,
-            user_id: userUuid(7),
+            user_id: options.other ? userUuid(8) : userUuid(7),
+            hide_map: options.hideMap ?? false,
+            is_hidden: options.excluded ?? false,
             name: 'Hill climb',
             activity_type: 'ride',
             distance: 20000,
@@ -166,6 +173,71 @@ describe('ActivityDetailView', () => {
     })
     return mountView(DETAIL_STUBS)
   }
+
+  it('offers a route film and race directly from the owner creation menu', async () => {
+    const wrapper = await mountRideWithRoute()
+    expect(wrapper.text()).toContain(i18n.global.t('film.compare.open'))
+    expect(wrapper.text()).toContain(i18n.global.t('film.open'))
+    wrapper.unmount()
+  })
+
+  it('does not offer route creation without GPS or when the map is hidden', async () => {
+    for (const track of ['empty', 'ready'] as const) {
+      const wrapper = await mountRideWithRoute(track, { hideMap: track === 'ready' })
+      expect(wrapper.text()).not.toContain(i18n.global.t('film.open'))
+      expect(wrapper.text()).not.toContain(i18n.global.t('film.compare.open'))
+      expect(wrapper.text()).toContain(i18n.global.t('poster.open'))
+      wrapper.unmount()
+    }
+  })
+
+  it('never offers a race against an excluded or someone else’s ride', async () => {
+    for (const options of [{ other: true }, { excluded: true }]) {
+      const wrapper = await mountRideWithRoute('ready', options)
+      expect(wrapper.text()).not.toContain(i18n.global.t('film.compare.open'))
+      wrapper.unmount()
+    }
+  })
+
+  it('restores counting as private using the displayed version and refreshes dependent data', async () => {
+    const activity = makeActivity({ version: 7, visibility: 'public', isHidden: true })
+    const client = new QueryClient()
+    const keys = [
+      queryKeys.activities.list({ isHidden: true }),
+      queryKeys.activities.trainingLoad(),
+      queryKeys.goals.results(),
+      queryKeys.gears.detail('bike'),
+    ]
+    for (const key of keys) client.setQueryData(key, {})
+    vi.mocked(apiFetch).mockResolvedValue({
+      id: activity.id,
+      visibility: 'private',
+      is_hidden: false,
+      version: 8,
+    })
+    const wrapper = mount(ActivityPrivacyAlerts, {
+      props: { activity, currentUserId: userUuid(8) },
+      global: { plugins: [i18n, [VueQueryPlugin, { queryClient: client }]] },
+    })
+    expect(wrapper.find('button').exists()).toBe(false)
+    await wrapper.setProps({ currentUserId: activity.userId })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(apiFetch).toHaveBeenCalledWith(
+      `/activities/${activity.id}`,
+      expect.objectContaining({ method: 'PATCH', headers: { 'If-Match': '"7"' } }),
+    )
+    expect(JSON.parse(String(vi.mocked(apiFetch).mock.calls[0]![1]!.body))).toEqual({
+      is_hidden: false,
+      visibility: 'private',
+    })
+    expect(client.getQueryData(queryKeys.activities.detail(activity.id))).toMatchObject({
+      isHidden: false,
+      visibility: 'private',
+    })
+    for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+    wrapper.unmount()
+  })
 
   it('reserves the map slot during a direct visit while the track is loading', async () => {
     let loaded!: () => void

@@ -230,13 +230,17 @@ def list_photos(
     *,
     start_date: date | None = None,
     end_date: date | None = None,
+    offset: int = 0,
 ) -> footprint_photo_schema.FootprintPhotoList:
     """List the user's photos for the heatmap, with signed URLs."""
     limit = footprint_photo_constants.MAX_LISTED_PHOTOS
-    rows = footprint_photo_crud.list_for_user(user_id, db, start_date=start_date, end_date=end_date, limit=limit + 1)
+    rows = footprint_photo_crud.list_for_user(
+        user_id, db, start_date=start_date, end_date=end_date, offset=offset, limit=limit + 1
+    )
     return footprint_photo_schema.FootprintPhotoList(
         photos=[_to_read(row) for row in rows[:limit]],
         truncated=len(rows) > limit,
+        next_offset=offset + limit if len(rows) > limit else None,
     )
 
 

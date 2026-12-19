@@ -93,29 +93,69 @@ async function stageExport(
   }
 }
 
+function exportFilename(filename: string): string {
+  return (
+    filename
+      .split(/[/\\]/)
+      .pop()!
+      .replace(/[:<>|?*"\p{Cc}]/gu, '_')
+      .replace(/^[. ]+/, '') || 'export.bin'
+  )
+}
+
+/**
+ * Offers a PNG set in one native chooser, or sequential browser downloads.
+ *
+ * @param images - The previewed images in page order.
+ * @returns One receipt for the whole set on native platforms.
+ * @throws If any image cannot be staged or handed off.
+ */
+export async function downloadImages(
+  images: { blob: Blob; filename: string }[],
+): Promise<{ shared: boolean } | void> {
+  const plugin = getNativeLocalStoragePlugin()
+  if (typeof plugin?.shareFile === 'function') {
+    const paths: string[] = []
+    try {
+      for (const { blob, filename } of images) {
+        const path = normalizeSandboxPath(`exports/${exportFilename(filename)}`)
+        paths.push(path)
+        await stageExport(plugin, blob, path)
+      }
+      return await plugin.shareFile({ paths, mimeType: 'image/png' })
+    } finally {
+      // Both native choosers own a staged copy by the time they return.
+      await Promise.all(paths.map(deleteNativeExport))
+    }
+  }
+  for (const [i, { blob, filename }] of images.entries()) {
+    // Browsers can drop simultaneous downloads.
+    if (i) await new Promise((resolve) => setTimeout(resolve, 400))
+    await downloadBlob(blob, filename)
+  }
+}
+
 /**
  * Shares a sandbox file on mobile or starts a browser download.
  *
  * @param blob - Export contents or a handle created by createNativeFileBlob.
  * @param filename - Suggested download name.
- * @returns Resolves once the download or share request has been handed off.
+ * @returns The native chooser receipt, or nothing for a browser download.
+ * A native handoff does not guarantee the recipient saved the file.
  * @throws If reading, staging or sharing the export fails.
  */
-export async function downloadBlob(blob: Blob, filename: string): Promise<void> {
+export async function downloadBlob(
+  blob: Blob,
+  filename: string,
+): Promise<{ shared: boolean } | void> {
   const plugin = getNativeLocalStoragePlugin()
   if (plugin && typeof plugin.shareFile === 'function') {
-    const safeFilename =
-      filename
-        .split(/[/\\]/)
-        .pop()!
-        .replace(/[:<>|?*"\p{Cc}]/gu, '_')
-        .replace(/^[. ]+/, '') || 'export.bin'
+    const safeFilename = exportFilename(filename)
     const existingPath = nativeBlobPaths.get(blob)
     const path = existingPath ?? normalizeSandboxPath(`exports/${safeFilename}`)
     if (!existingPath) await stageExport(plugin, blob, path)
     // Android recipients open the FileProvider URI asynchronously. Reuse the path on the next export.
-    await plugin.shareFile({ path, filename: safeFilename, mimeType: blob.type || undefined })
-    return
+    return plugin.shareFile({ path, filename: safeFilename, mimeType: blob.type || undefined })
   }
 
   const resolvedBlob = await materializeBlob(blob)

@@ -32,7 +32,8 @@ class ProfileExportState(BaseModel):
         session_id: The session that requested the export and passed step-up for it; only that session may
             download it. A state recorded before this field existed reads as None, and nothing may download it.
         error_code: Why it failed; set only when ``status`` is ``FAILED``.
-        size_bytes: Size of the staged archive; set only when ``status`` is ``COMPLETED``.
+        size_bytes: Size of the staged archive once the export succeeds.
+        warning_count: File or listing problems recorded in the ZIP, unknown for older jobs.
         expires_at: When the state, and with it the download, expires; set only when ``status`` is
             ``SUCCEEDED``. A state recorded before this field existed reads as None.
     """
@@ -41,6 +42,7 @@ class ProfileExportState(BaseModel):
     session_id: uuid.UUID | None = None
     error_code: profile_constants.ExportFailure | None = None
     size_bytes: int | None = None
+    warning_count: int | None = None
     expires_at: datetime | None = None
 
     @model_validator(mode="before")
@@ -104,6 +106,7 @@ class ProfileExportStateStore:
         *,
         error_code: profile_constants.ExportFailure | None = None,
         size_bytes: int | None = None,
+        warning_count: int | None = None,
     ) -> None:
         """Record an export's progress or outcome.
 
@@ -112,6 +115,7 @@ class ProfileExportStateStore:
             job_id: The job the caller is running; one a newer job superseded records nothing.
             status: The new status.
             error_code: Why the export failed, when ``status`` is ``FAILED``.
+            warning_count: Number of file or listing problems in the finished archive.
             size_bytes: The archive size, when ``status`` is ``SUCCEEDED``.
 
         A completed state is written with a fresh lifetime, so its ``expires_at`` is that lifetime from now. The
@@ -131,6 +135,7 @@ class ProfileExportStateStore:
                 session_id=current.session_id if current is not None else None,
                 error_code=error_code,
                 size_bytes=size_bytes,
+                warning_count=warning_count,
                 expires_at=expires_at,
             ),
             finished=status in _FINISHED,

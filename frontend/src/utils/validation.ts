@@ -69,3 +69,16 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 export function isUuid(value: string): boolean {
   return UUID_PATTERN.test(value)
 }
+
+/** Reject missing GPS fixes, including devices' near-zero Null Island placeholders. */
+export function isValidGpsPoint(lat: number | null, lon: number | null): boolean {
+  return (
+    lat !== null &&
+    lon !== null &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lon) <= 180 &&
+    (Math.abs(lat) >= 1e-6 || Math.abs(lon) >= 1e-6)
+  )
+}

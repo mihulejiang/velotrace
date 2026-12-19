@@ -19,10 +19,11 @@ import { activityUuid, makeActivity } from './fixtures/activity'
 const ride = ref(makeActivity({ startTime: '2026-11-30T19:00:00Z', timezone: 'UTC+05:30' }))
 const clipName = 'VID_20261201_003005.mp4'
 const velocutInstalled = ref(false)
+const studioUser = ref<{ id: string } | null>(null)
 
 vi.mock('@/features/auth/stores/auth', () => ({ useAuthStore: () => ({ isAuthenticated: false }) }))
 vi.mock('@/features/auth/composables/useCurrentUser', () => ({
-  useCurrentUser: () => ({ data: ref(null) }),
+  useCurrentUser: () => ({ data: studioUser }),
 }))
 vi.mock('@/features/activities/composables/useActivityDetail', () => ({
   useDisplayUnits: () => ref('metric'),
@@ -40,7 +41,7 @@ vi.mock('@/features/activities/composables/useActivityDetail', () => ({
   }),
 }))
 vi.mock('@/features/heatmap/composables/useHeatmapQuery', () => ({
-  useFootprintPhotosQuery: () => ({ data: ref(null) }),
+  useFootprintPhotosQuery: () => ({ data: ref(null), isFetching: ref(false), isError: ref(false) }),
   useHeatmapQuery: () => ({
     data: ref({
       tracks: [
@@ -56,12 +57,13 @@ vi.mock('@/features/heatmap/composables/useHeatmapQuery', () => ({
   }),
 }))
 vi.mock('@/features/activities/composables/useRoutePlaces', () => ({
-  useRoutePlaces: () => ({ places: ref([]) }),
+  useRoutePlaces: () => ({ places: ref([]), pending: ref(false) }),
 }))
 vi.mock('@/features/config/composables/useAppConfig', () => ({
   useAppConfig: () => ({ config: ref({ branding: { appName: 'VeloTrace' }, map: {} }) }),
 }))
-vi.mock('@/services/runtime', () => ({
+vi.mock('@/services/runtime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/runtime')>()),
   useVelocutInstalled: () => velocutInstalled,
   useVelocutUrl: () => ref(null),
 }))
@@ -69,6 +71,7 @@ vi.mock('@/features/film/utils/filmRenderer', () => ({
   FILM_PIXEL_RATIO: 1,
   FilmMap: class {
     async init() {}
+    setColorStops() {}
     overviewCamera() {
       return { center: [121, 31], zoom: 9, pitch: 0, bearing: 0 }
     }
@@ -144,6 +147,7 @@ async function mountStudio(name = 'activity-film') {
       { path: '/activity/:id', name: 'activity', component: { template: '<div />' } },
       { path: '/film/:id', name: 'activity-film', component: FilmStudioView },
       { path: '/compare/:id', name: 'compare', component: CompareFilmView },
+      { path: '/activity/:id/compare', name: 'activity-compare', component: CompareFilmView },
       { path: '/recap', name: 'recap', component: RecapFilmView },
     ],
   })
@@ -161,6 +165,16 @@ async function mountStudio(name = 'activity-film') {
   await flushPromises()
   return { view, draw }
 }
+
+it('keeps the comparison entry in the ride creation menu only', async () => {
+  studioUser.value = { id: ride.value.userId! }
+  try {
+    const { view } = await mountStudio()
+    expect(view.text()).not.toContain(i18n.global.t('film.compare.open'))
+  } finally {
+    studioUser.value = null
+  }
+})
 
 describe.each(['activity-film', 'compare', 'recap'])('%s soundtrack', (name) => {
   const message = i18n.global.t('film.music.decodeFailed')
@@ -301,7 +315,9 @@ describe.each(['activity-film', 'compare', 'recap'])('%s native exports', (name)
         incompleteFrames: 0,
       })
     }
-    const shareFile = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    const shareFile = vi
+      .fn<(options: { path: string }) => Promise<{ shared: boolean }>>()
+      .mockResolvedValue({ shared: true })
     const deleteFile = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
     vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: { shareFile, deleteFile } } })
     const { view } = await mountStudio(name)
@@ -310,7 +326,11 @@ describe.each(['activity-film', 'compare', 'recap'])('%s native exports', (name)
       await button(i18n.global.t('film.export.start')).trigger('click')
       await flushPromises()
     }
-    return { view, files, button, start, shareFile, deleteFile }
+    async function retry() {
+      await button(i18n.global.t('film.export.retryShare')).trigger('click')
+      await flushPromises()
+    }
+    return { view, files, button, start, shareFile, deleteFile, output, retry }
   }
 
   it('keeps the current VeloCut handle until replacement, editing or unmount', async () => {
@@ -332,16 +352,47 @@ describe.each(['activity-film', 'compare', 'recap'])('%s native exports', (name)
     expect(deleteFile).toHaveBeenCalledTimes(3)
   })
 
-  it('releases unretained exports after successful and failed sharing', async () => {
-    const { view, files, start, shareFile, deleteFile } = await mountExport()
+  it('releases successful exports but keeps a failed share available until unmount', async () => {
+    const { view, files, start, shareFile, deleteFile, button } = await mountExport()
     await start()
     expect(shareFile).toHaveBeenCalledBefore(deleteFile)
     expect(deleteFile).toHaveBeenCalledExactlyOnceWith({ path: files[0] })
     shareFile.mockRejectedValueOnce(new Error('sharing failed'))
     await start()
-    expect(deleteFile).toHaveBeenNthCalledWith(2, { path: files[1] })
+    expect(deleteFile).toHaveBeenCalledTimes(1)
+    expect(button(i18n.global.t('film.export.retryShare'))).toBeDefined()
     view.unmount()
+    expect(deleteFile).toHaveBeenNthCalledWith(2, { path: files[1] })
     expect(deleteFile).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries a cancelled or failed native share without encoding the film again', async () => {
+    const { files, start, retry, shareFile, deleteFile, output } = await mountExport()
+    const messages = () => useToasts().toasts.value.map((item) => item.message)
+    shareFile.mockResolvedValueOnce({ shared: false }).mockRejectedValueOnce(new Error('offline'))
+    await start()
+    expect(messages()).toEqual([i18n.global.t('film.export.shareCancelled')])
+    await retry()
+    expect(messages().at(-1)).toBe(i18n.global.t('film.export.shareFailed'))
+    expect(deleteFile).not.toHaveBeenCalled()
+    await retry()
+    expect(messages().at(-1)).toBe(i18n.global.t('app.share.handedOff'))
+    expect(messages()).not.toContain(i18n.global.t('film.export.done'))
+    expect(output).toHaveBeenCalledOnce()
+    expect(shareFile.mock.calls.map(([options]) => options.path)).toEqual(Array(3).fill(files[0]))
+    expect(deleteFile).toHaveBeenCalledExactlyOnceWith({ path: files[0] })
+  })
+
+  it('invalidates a cancelled share when editing the film', async () => {
+    const { files, start, button, shareFile, deleteFile, output } = await mountExport()
+    shareFile.mockResolvedValueOnce({ shared: false })
+    await start()
+    expect(deleteFile).not.toHaveBeenCalled()
+    await button(i18n.global.t('film.seconds', { n: 60 })).trigger('click')
+    expect(deleteFile).toHaveBeenCalledExactlyOnceWith({ path: files[0] })
+    await start()
+    expect(output).toHaveBeenCalledTimes(2)
+    expect(shareFile.mock.calls.at(-1)![0].path).toBe(files[1])
   })
 
   it('drops the handle when VeloCut becomes unavailable or sharing outlives the view', async () => {
@@ -354,7 +405,9 @@ describe.each(['activity-film', 'compare', 'recap'])('%s native exports', (name)
 
     velocutInstalled.value = true
     let finish!: () => void
-    shareFile.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    shareFile.mockReturnValueOnce(
+      new Promise((resolve) => (finish = () => resolve({ shared: false }))),
+    )
     await start()
     view.unmount()
     expect(deleteFile).toHaveBeenCalledTimes(1)
@@ -367,6 +420,19 @@ describe.each(['activity-film', 'compare', 'recap'])('%s native exports', (name)
 describe('FilmStudioView ride timezone', () => {
   it('maps the camera wall clock to a UTC instant across a month boundary', () => {
     expect(startFromFileName(clipName, 'UTC+05:30')).toBe(Date.parse('2026-11-30T19:00:05Z'))
+  })
+
+  it('discards the saved default title when privacy now hides the original name', async () => {
+    ride.value.privacy.hideStartTime = true
+    const key = 'velotrace.film.v1.' + ride.value.id
+    localStorage.setItem(key, JSON.stringify({ title: ride.value.name }))
+    try {
+      const { view, draw } = await mountStudio()
+      expect(view.get<HTMLInputElement>('#film-title').element.value).toBe('')
+      expect(draw.mock.lastCall![3].title).toBe('')
+    } finally {
+      localStorage.removeItem(key)
+    }
   })
 
   it('renders the clip, HUD clock and title suggestions in the same fixed offset', async () => {

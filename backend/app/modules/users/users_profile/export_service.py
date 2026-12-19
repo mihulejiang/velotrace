@@ -118,6 +118,7 @@ class ExportService:
         storage: The platform storage provider.
         db: Database session.
         counts: Dictionary tracking exported item counts.
+        warnings: File or listing problems to report in the finished archive.
         performance_config: Performance configuration.
     """
 
@@ -132,6 +133,7 @@ class ExportService:
         self.user_id = user_id
         self.storage = storage
         self.db = db
+        self.warnings: list[dict[str, str]] = []
         self.counts = users_profile_utils.initialize_operation_counts(include_user_count=True)
         self.performance_config: ExportPerformanceConfig = (
             performance_config or ExportPerformanceConfig.get_auto_config()
@@ -173,6 +175,7 @@ class ExportService:
             storage=self.storage,
             archive=archive,
             counts=self.counts,
+            warnings=self.warnings,
             batch_size=self.performance_config.batch_size,
             check_memory=self._check_memory,
             check_timeout=check_timeout,
@@ -314,6 +317,7 @@ class ExportService:
             MemoryAllocationError: If memory limit exceeded.
             FileSystemError: If file system error occurs.
         """
+        self.warnings.clear()
         start_time = time.time()
         with contextlib.ExitStack() as stack:
             archive = stack.enter_context(tempfile.TemporaryFile())
@@ -379,10 +383,18 @@ class ExportService:
 
                 users_profile_utils.check_timeout(timeout_seconds, start_time, ExportTimeoutError, "Export")
                 export_media_service.add_user_images_to_zip(
-                    zipf, self.user_id, self.storage, self.counts, self.performance_config
+                    zipf,
+                    self.user_id,
+                    self.storage,
+                    self.counts,
+                    self.performance_config,
+                    self.warnings,
+                    has_photo=bool(user_dict.get("photo_path")),
                 )
 
                 users_profile_utils.check_timeout(timeout_seconds, start_time, ExportTimeoutError, "Export")
+                if self.warnings:
+                    users_profile_utils.write_json_to_zip(zipf, "export_warnings.json", self.warnings, self.counts)
                 users_profile_utils.write_json_to_zip(zipf, "counts.json", [self.counts], self.counts)
 
                 logger.debug("Export completed successfully", extra=core_logger.context(counts=self.counts))

@@ -11,6 +11,12 @@ import HomeActivityCard from '@/features/home/components/HomeActivityCard.vue'
 import type { ActivitySummary } from '@/features/activities/types'
 import { fetchRoutePreview } from '@/features/heatmap/services/heatmap'
 import { queryKeys } from '@/services/queryKeys'
+import { fetchJob, JobTimeoutError } from '@/services/jobStatus'
+import { uploadActivityFile } from '@/features/upload/services/upload'
+import { bulkImportFromArchive } from '@/features/import/services/import'
+import { takePendingProfileBackup } from '@/features/profile/composables/useDataTransfer'
+import { type ActivityIngestionJob } from '@/features/upload/types'
+import { buildTestZip } from '@/local/__tests__/buildTestZip'
 import { activityUuid, makeActivitySummary, userUuid } from './fixtures/activity'
 
 enableAutoUnmount(afterEach)
@@ -25,7 +31,27 @@ const routePoints: [number, number][] = [
   [1, 1],
 ]
 const push = vi.fn<(route: unknown) => Promise<void>>()
-const uploadMutateAsync = vi.fn<(file: File) => Promise<void>>()
+const uploadMutateAsync = vi.mocked(uploadActivityFile)
+const importArchive = vi.mocked(bulkImportFromArchive)
+
+function job(overrides: Partial<ActivityIngestionJob> = {}): ActivityIngestionJob {
+  return {
+    id: activityUuid(12),
+    kind: 'activity_upload',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    status: 'succeeded',
+    activity_ids: [],
+    import_receipt: { created_count: 1, duplicate_count: 0, failed_files: [] },
+    ...overrides,
+  }
+}
+
+function archive(name: string, paths: string[]): File {
+  return new File([buildTestZip(paths.map((path) => ({ name: path, data: path })))], name, {
+    type: 'application/zip',
+  })
+}
 
 vi.mock('vue-router', () => ({
   RouterLink: { template: '<a href="#" @click.prevent><slot /></a>' },
@@ -83,12 +109,16 @@ vi.mock('@/features/home/composables/useHome', () => ({
   }),
 }))
 
-vi.mock('@/features/upload/composables/useUpload', () => ({
-  useUploadActivityFileMutation: () => ({
-    isPending: ref(false),
-    mutateAsync: uploadMutateAsync,
-  }),
-  uploadErrorMessage: () => 'upload failed',
+vi.mock('@/features/upload/services/upload', async (original) => ({
+  ...(await original<typeof import('@/features/upload/services/upload')>()),
+  uploadActivityFile: vi.fn<typeof uploadActivityFile>(),
+}))
+vi.mock('@/features/import/services/import', () => ({
+  bulkImportFromArchive: vi.fn<typeof bulkImportFromArchive>(),
+}))
+vi.mock('@/services/jobStatus', async (original) => ({
+  ...(await original<typeof import('@/services/jobStatus')>()),
+  fetchJob: vi.fn<typeof fetchJob>(),
 }))
 
 function mountHome(pinia = createPinia(), queryClient = new QueryClient()) {
@@ -131,6 +161,7 @@ describe('HomeView ride feed and upload', () => {
     )
   })
   afterEach(() => {
+    vi.unstubAllEnvs()
     vi.unstubAllGlobals()
     history.replaceState(null, '')
     viewer.value = userUuid(7)
@@ -354,7 +385,10 @@ describe('HomeView ride feed and upload', () => {
 
   beforeEach(() => {
     feed.value = []
-    uploadMutateAsync.mockReset()
+    uploadMutateAsync.mockReset().mockResolvedValue(job())
+    importArchive.mockReset().mockResolvedValue(job({ kind: 'activity_bulk_import' }))
+    vi.mocked(fetchJob).mockReset()
+    push.mockClear()
     const { toasts, dismiss } = useToasts()
     for (const toast of toasts.value) {
       dismiss(toast.id)
@@ -387,10 +421,46 @@ describe('HomeView ride feed and upload', () => {
     wrapper.unmount()
   })
 
+  it('keeps a single visible import action as the empty feed starts, fails and fills', async () => {
+    let finish!: (result: ActivityIngestionJob) => void
+    uploadMutateAsync.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    const wrapper = mountHome()
+    const input = wrapper.get('input[type=file]')
+    const pick = vi.spyOn(input.element as HTMLInputElement, 'click')
+    const emptyButton = '[data-slot=empty-state] button'
+    expect(wrapper.find('header button').exists()).toBe(false)
+    expect(wrapper.get(emptyButton).text()).toBe(i18n.global.t('home.addActivity'))
+    await wrapper.get(emptyButton).trigger('click')
+    expect(pick).toHaveBeenCalledTimes(1)
+    await wrapper.trigger('drop', { dataTransfer: { files: [new File(['a'], 'broken.fit')] } })
+    await flushPromises()
+    expect(wrapper.get(emptyButton).attributes('disabled')).toBeDefined()
+    expect(wrapper.find('header button').exists()).toBe(false)
+    await wrapper.trigger('dragenter', { dataTransfer: { types: ['Files'] } })
+    expect(wrapper.find('[data-testid=home-drop-overlay]').exists()).toBe(false)
+    finish(job({ status: 'failed', error_code: 'invalid_file' }))
+    await flushPromises()
+    expect(wrapper.get(emptyButton).attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('details').text()).toContain('broken.fit')
+    feed.value = [makeActivitySummary()]
+    await flushPromises()
+    expect(wrapper.find(emptyButton).exists()).toBe(false)
+    expect(wrapper.get('header button').text()).toBe(i18n.global.t('home.addActivity'))
+    expect(wrapper.get('header button').html()).not.toContain('max-sm:sr-only')
+    await wrapper.get('header button').trigger('click')
+    expect(pick).toHaveBeenCalledTimes(2)
+  })
+
   it('enables multi-file selection on the upload input and uploads selected files sequentially', async () => {
     const order: string[] = []
     uploadMutateAsync.mockImplementation(async (file) => {
       order.push(file.name)
+      return job()
     })
 
     const wrapper = mountHome()
@@ -415,7 +485,9 @@ describe('HomeView ride feed and upload', () => {
   })
 
   it('summarizes partial batch failures when some files fail to import', async () => {
-    uploadMutateAsync.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('bad file'))
+    uploadMutateAsync
+      .mockResolvedValueOnce(job())
+      .mockResolvedValueOnce(job({ status: 'failed', error_code: 'invalid_file' }))
 
     const wrapper = mountHome()
     const input = wrapper.get('input[type="file"]')
@@ -437,8 +509,225 @@ describe('HomeView ride feed and upload', () => {
     })
   })
 
+  it('declines local-only backups in server mode without staging or posting them', async () => {
+    const wrapper = mountHome()
+    const mobile = archive('mobile.zip', ['velotrace-local-backup.json'])
+    await wrapper.trigger('drop', { dataTransfer: { files: [mobile] } })
+    await vi.waitFor(() =>
+      expect(wrapper.text()).toContain(i18n.global.t('home.upload.mobileBackup')),
+    )
+    expect(push).not.toHaveBeenCalled()
+    expect(takePendingProfileBackup()).toBeUndefined()
+    expect(importArchive).not.toHaveBeenCalled()
+    expect(uploadMutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('routes GZ, ZIP, a wrapped Strava export and both kinds of backups through one mobile picker', async () => {
+    vi.stubEnv('VITE_LOCAL_MOBILE', 'true')
+    const wrapper = mountHome()
+    const input = wrapper.get('input[type=file]')
+    expect(input.attributes('accept')).toContain('.zip')
+    const gzip = new File(['a'], 'ride.fit.gz')
+    const generic = archive('ordinary.zip', ['tracks/ride.gpx'])
+    const strava = archive('activities.zip', [
+      'export/activities.csv',
+      'export/activities/ride.fit',
+    ])
+    const mobile = archive('mobile.zip', ['velotrace-local-backup.json'])
+    const server = archive('desktop.zip', ['data/activities_1.json'])
+    Object.defineProperty(input.element, 'files', {
+      value: [gzip, generic, mobile, strava, server],
+    })
+    await input.trigger('change')
+    await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(1))
+    expect(push).toHaveBeenCalledWith({ name: 'settings-profile', query: { tab: 'privacy' } })
+    expect(takePendingProfileBackup()).toBe(mobile)
+    expect(takePendingProfileBackup()).toBe(server)
+    expect(uploadMutateAsync).toHaveBeenCalledTimes(1)
+    expect(uploadMutateAsync.mock.calls[0]![0]).toBe(gzip)
+    expect(importArchive.mock.calls.map(([file, source]) => [file.name, source])).toEqual([
+      ['ordinary.zip', 'generic'],
+      ['activities.zip', 'strava'],
+    ])
+  })
+
+  it('lists only failures and retries only failed standalone or generic ZIP entries', async () => {
+    const wrapper = mountHome()
+    const failed = new File(['a'], 'failed.tcx')
+    const generic = archive('ordinary.zip', ['ok.fit', 'nested/failed.fit'])
+    const strava = archive('strava.zip', ['activities.csv', 'activities/failed.gpx'])
+    uploadMutateAsync.mockResolvedValueOnce(job({ status: 'failed', error_code: 'invalid_file' }))
+    for (const name of ['nested/failed.fit', 'activities/failed.gpx']) {
+      importArchive.mockResolvedValueOnce(
+        job({
+          kind: 'activity_bulk_import',
+          files_failed: 1,
+          import_receipt: {
+            created_count: 1,
+            duplicate_count: 1,
+            failed_files: [{ name, error_code: 'no_activities_found' }],
+          },
+        }),
+      )
+    }
+    await wrapper.trigger('drop', { dataTransfer: { files: [failed, generic, strava] } })
+    await vi.waitFor(() => expect(wrapper.findAll('details li')).toHaveLength(3))
+    expect(wrapper.get('details').text()).not.toContain('ok.fit')
+    expect(wrapper.get('details').text()).toContain('nested/failed.fit')
+    expect(wrapper.findAll('details li')[1]!.text()).toContain(
+      i18n.global.t('home.upload.failed.no_activities_found'),
+    )
+    expect(wrapper.get('details').text()).toContain('activities/failed.gpx')
+    await wrapper.get('details button').trigger('click')
+    await vi.waitFor(() => expect(uploadMutateAsync).toHaveBeenCalledTimes(3))
+    expect(uploadMutateAsync.mock.calls.map(([file]) => file.name)).toEqual([
+      'failed.tcx',
+      'failed.tcx',
+      'failed.fit',
+    ])
+    expect(importArchive).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('details li')).toHaveLength(1)
+    expect(wrapper.get('details').text()).toContain('activities/failed.gpx')
+  })
+
+  it('does not turn a failed archive member into a new bulk import on retry', async () => {
+    const wrapper = mountHome()
+    const data = buildTestZip([{ name: 'other.fit', data: 'ride' }])
+    const archive = new File([buildTestZip([{ name: 'broken.fit', data }])], 'ordinary.zip')
+    importArchive.mockResolvedValueOnce(
+      job({
+        kind: 'activity_bulk_import',
+        files_failed: 1,
+        import_receipt: {
+          created_count: 0,
+          duplicate_count: 0,
+          failed_files: [{ name: 'broken.fit', error_code: 'invalid_file' }],
+        },
+      }),
+    )
+    await wrapper.trigger('drop', { dataTransfer: { files: [archive] } })
+    await vi.waitFor(() => expect(wrapper.findAll('details button')).toHaveLength(2))
+    await wrapper.get('details button').trigger('click')
+    await vi.waitFor(() => expect(wrapper.findAll('details button')).toHaveLength(1))
+    expect(importArchive).toHaveBeenCalledTimes(1)
+    expect(uploadMutateAsync).not.toHaveBeenCalled()
+    expect(wrapper.get('details').text()).toContain('ordinary.zip / broken.fit')
+  })
+
+  it('keeps following the same accepted job after a timeout and reports a duplicate', async () => {
+    vi.useFakeTimers()
+    try {
+      const pending = job({ status: 'queued', import_receipt: null })
+      uploadMutateAsync.mockResolvedValueOnce(pending)
+      vi.mocked(fetchJob)
+        .mockRejectedValueOnce(new JobTimeoutError())
+        .mockResolvedValueOnce(
+          job({
+            import_receipt: { created_count: 0, duplicate_count: 1, failed_files: [] },
+          }),
+        )
+      const wrapper = mountHome()
+      await wrapper.trigger('drop', { dataTransfer: { files: [new File(['a'], 'again.fit')] } })
+      await vi.advanceTimersByTimeAsync(25)
+      expect(fetchJob).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('details').exists()).toBe(false)
+      expect(useToasts().toasts.value).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(3500)
+      expect(vi.mocked(fetchJob).mock.calls.map(([id]) => id)).toEqual([pending.id, pending.id])
+      expect(uploadMutateAsync).toHaveBeenCalledTimes(1)
+      expect(useToasts().toasts.value[0]?.message).toContain(
+        i18n.global.t('home.upload.duplicates', { count: 1 }),
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not offer another submission when the original POST outcome is unknown', async () => {
+    uploadMutateAsync.mockRejectedValueOnce(new TypeError('connection lost'))
+    const wrapper = mountHome()
+    await wrapper.trigger('drop', { dataTransfer: { files: [new File(['a'], 'unknown.fit')] } })
+    await flushPromises()
+    expect(wrapper.find('details').exists()).toBe(false)
+    expect(wrapper.text()).toContain(i18n.global.t('home.upload.unconfirmed', { count: 1 }))
+  })
+
+  it('continues an archive after navigation and counts unnamed failures on an older job', async () => {
+    const pinia = createPinia()
+    const client = new QueryClient()
+    const pending = job({
+      status: 'running',
+      kind: 'activity_bulk_import',
+      files_total: 3,
+      files_done: 1,
+      files_failed: 1,
+      import_receipt: null,
+    })
+    importArchive.mockResolvedValueOnce(pending)
+    let finish!: (result: ActivityIngestionJob) => void
+    vi.mocked(fetchJob).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    const wrapper = mountHome(pinia, client)
+    const zip = archive('ordinary.zip', ['one.fit', 'broken.gpx', 'three.fit'])
+    await wrapper.trigger('drop', { dataTransfer: { files: [zip] } })
+    await vi.waitFor(() => expect(fetchJob).toHaveBeenCalledTimes(1))
+    wrapper.unmount()
+    const back = mountHome(pinia, client)
+    expect(back.text()).toContain(
+      i18n.global.t('home.upload.uploadingBatch', { done: 2, total: 3 }),
+    )
+    finish({ ...pending, status: 'succeeded', files_done: 2 })
+    await vi.waitFor(() => expect(back.find('details').exists()).toBe(true))
+    expect(back.get('details').text()).toContain(i18n.global.t('home.upload.unnamed', { count: 1 }))
+    expect(back.findAll('details button')).toHaveLength(1)
+    expect(importArchive).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a previous owner’s late upload response out of the new queue', async () => {
+    let late!: (result: ActivityIngestionJob) => void
+    let current!: (result: ActivityIngestionJob) => void
+    uploadMutateAsync
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            late = resolve
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            current = resolve
+          }),
+      )
+    const wrapper = mountHome()
+    try {
+      await wrapper.trigger('drop', {
+        dataTransfer: { files: [new File(['a'], 'old.fit'), new File(['b'], 'skip.fit')] },
+      })
+      await flushPromises()
+      viewer.value = userUuid(9)
+      await wrapper.trigger('drop', { dataTransfer: { files: [new File(['c'], 'new.fit')] } })
+      await flushPromises()
+      late(job({ status: 'running' }))
+      await flushPromises()
+      expect(fetchJob).not.toHaveBeenCalled()
+      current(job({ id: activityUuid(13) }))
+      await flushPromises()
+      expect(uploadMutateAsync.mock.calls.map(([file]) => file.name)).toEqual([
+        'old.fit',
+        'new.fit',
+      ])
+      expect(useToasts().toasts.value).toHaveLength(1)
+    } finally {
+      viewer.value = userUuid(7)
+    }
+  })
+
   it('shows the drag overlay while dragging files and uploads dropped files', async () => {
-    uploadMutateAsync.mockResolvedValue(undefined)
     const wrapper = mountHome()
 
     expect(wrapper.find('[data-testid="home-drop-overlay"]').exists()).toBe(false)
@@ -454,7 +743,15 @@ describe('HomeView ride feed and upload', () => {
 
     expect(wrapper.find('[data-testid="home-drop-overlay"]').exists()).toBe(false)
     expect(uploadMutateAsync).toHaveBeenCalledTimes(2)
-    expect(uploadMutateAsync).toHaveBeenNthCalledWith(1, dropped[0])
-    expect(uploadMutateAsync).toHaveBeenNthCalledWith(2, dropped[1])
+    expect(uploadMutateAsync).toHaveBeenNthCalledWith(
+      1,
+      dropped[0],
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    )
+    expect(uploadMutateAsync).toHaveBeenNthCalledWith(
+      2,
+      dropped[1],
+      expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    )
   })
 })

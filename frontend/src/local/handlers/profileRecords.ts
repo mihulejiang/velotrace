@@ -1,8 +1,9 @@
-import { formatUtcIso, isValidGpsPoint, parseTimestampMs } from '../compute/metrics'
+import { isValidGpsPoint } from '@/utils/validation'
+import { formatUtcIso, parseTimestampMs } from '../compute/metrics'
 import { sha256Hex } from '../db/crypto'
 import type { ActivityStreamsBundle, LocalDatabase } from '../db/database'
 import type { SqlRow, SqlValue } from '../db/driver'
-import type { deriveStreamMetrics } from '../parsers/activityParsers'
+import { fileSessionKey, type deriveStreamMetrics } from '../parsers/activityParsers'
 import { ZipFormatError } from '../parsers/zipReader'
 
 // Only these tables and columns cross the backup boundary. Device and sync credentials stay local.
@@ -207,8 +208,20 @@ export function jsonObject(value: unknown) {
 export function indexActivities(existing: SqlRow[]) {
   const byId = new Map(existing.map((row) => [stringField(row.id), row]))
   const ids = new Set(byId.keys())
-  const starts = new Set(existing.map((row) => parseTimestampMs(row.start_time)))
+  const starts = new Set(
+    existing.filter((row) => !Number(row.is_hidden)).map((row) => parseTimestampMs(row.start_time)),
+  )
+  const counted = new Set<number>()
+  const strava = new Map(
+    existing
+      .filter((row) => row.strava_activity_id)
+      .map((row) => [String(row.strava_activity_id), stringField(row.id)]),
+  )
   const owners = new Map(existing.map((row) => [row.dedup_key, stringField(row.id)]))
+  for (const row of existing) {
+    if (row.raw_file_hash)
+      owners.set(fileSessionKey('file:' + row.raw_file_hash, row.start_time), stringField(row.id))
+  }
   const claimed = new Set<string>()
   const aliases = new Map<string, string>()
   function reserve(id: string) {
@@ -217,27 +230,49 @@ export function indexActivities(existing: SqlRow[]) {
   function add(row: SqlRow): boolean {
     const id = stringField(row.id)
     if (aliases.has(id)) return false
+    const sourceId = row.strava_activity_id ? String(row.strava_activity_id) : null
+    const source = sourceId && strava.get(sourceId)
+    if (!ids.has(id) && source) {
+      aliases.set(id, source)
+      claimed.add(source)
+      return false
+    }
     if (row.dedup_key != null) {
       const key = stringField(row.dedup_key)
-      const owner = owners.get(key)
+      const owner =
+        owners.get(key) ??
+        (key.startsWith('file:') && !key.slice(5).includes(':')
+          ? owners.get(fileSessionKey(key, row.start_time))
+          : undefined)
       if (owner && owner !== id) {
         if (!ids.has(id) && byId.has(owner) && !claimed.has(owner)) {
           aliases.set(id, owner)
           claimed.add(owner)
-          return false
+        } else {
+          // Another archived activity owns the session. Keep this row and its own children.
+          row.dedup_key = null
         }
-        // Another archived activity owns the session. Keep this row and its own children.
-        row.dedup_key = null
       } else {
         owners.set(key, id)
       }
     }
-    if (ids.has(id)) return false
+    const localId = aliases.get(id) ?? id
+    if (sourceId && !source) {
+      const target = fileUpdates.get(localId) ?? byId.get(localId)
+      if (!target?.strava_activity_id) {
+        strava.set(sourceId, localId)
+        if (target) fileUpdates.set(localId, { ...target, strava_activity_id: sourceId })
+      }
+    }
+    if (ids.has(localId)) return false
     ids.add(id)
     const start = parseTimestampMs(row.start_time)
-    if (start !== null) {
-      if (starts.has(start)) row.is_hidden = 1
-      starts.add(start)
+    // Only legacy archives without an explicit decision need same-batch inference.
+    if (start !== null && !Number(row.is_hidden)) {
+      const legacy = row.is_hidden == null
+      row.is_hidden = Number(starts.has(start) || (legacy && counted.has(start)))
+      if (!row.is_hidden && legacy) starts.add(start)
+      counted.add(start)
     }
     return true
   }
@@ -250,35 +285,34 @@ export function indexActivities(existing: SqlRow[]) {
     }
   }
   const fileUpdates = new Map<string, SqlRow>()
-  return { byId, ids, aliases, reserve, add, fileUpdates, rebuilt, rebuild }
+  const photoUpdates = new Map<string, SqlRow>()
+  return { byId, ids, aliases, reserve, add, fileUpdates, photoUpdates, rebuilt, rebuild }
 }
 
 export type ActivityIndex = ReturnType<typeof indexActivities>
 
 /** Match original photos even when another device has re-encoded their stored images. */
 export async function indexFootprintPhotos(db: LocalDatabase) {
-  const existing = await db.query('SELECT id, content_hash, source_hash FROM footprint_photos')
-  const ids = new Set(existing.map((row) => row.id))
-  const hashes = new Set(existing.map((row) => row.content_hash))
-  const sources = new Set<string>()
-  for (const { source_hash } of existing) {
-    if (typeof source_hash === 'string' && source_hash) sources.add(source_hash)
+  const existing = await db.query(
+    'SELECT id, content_hash, source_hash, file_path FROM footprint_photos',
+  )
+  const ids = new Map<SqlValue | undefined, SqlRow>()
+  const hashes = new Map<SqlValue | undefined, SqlRow>()
+  const sources = new Map<SqlValue | undefined, SqlRow>()
+  function remember(row: SqlRow) {
+    ids.set(row.id, row)
+    hashes.set(row.content_hash, row)
+    if (row.source_hash) sources.set(row.source_hash, row)
   }
-  function has(row: SqlRow) {
-    return (
-      ids.has(row.id) ||
-      hashes.has(row.content_hash) ||
-      (typeof row.source_hash === 'string' && sources.has(row.source_hash))
-    )
+  for (const row of existing) remember(row)
+  function find(row: SqlRow) {
+    return ids.get(row.id) ?? hashes.get(row.content_hash) ?? sources.get(row.source_hash)
   }
-  function add(row: SqlRow) {
-    if (has(row)) return false
-    ids.add(row.id)
-    hashes.add(row.content_hash)
-    if (typeof row.source_hash === 'string' && row.source_hash) sources.add(row.source_hash)
-    return true
+  const stored = new Set(existing)
+  async function missing(row: SqlRow) {
+    return stored.has(row) && !(await db.driver.existsFile(stringField(row.file_path)))
   }
-  return { has, add }
+  return { find, remember, missing }
 }
 
 /** Capture both files once for rollback, even when an activity spans multiple shards. */
@@ -327,6 +361,7 @@ export function mergeStreamSamples(
       : (bundle[key] ?? []).filter((point: Record<string, unknown>) => point[field] != null)
   const times = new Set(previous.map((point) => parseTimestampMs(point.time)))
   const samples = []
+  let gap = false
   const startMs = parseTimestampMs(start)!
   for (const point of waypoints) {
     if (!isObject(point)) invalidBackup('Invalid waypoint')
@@ -342,7 +377,11 @@ export function mergeStreamSamples(
 
     const value = point[field]
     // Omitted and null readings are gaps. Local bundles contain measured values only.
-    if (value == null || (key === 'lat_lon' && point.lon == null)) continue
+    if (point.segment_start === true) gap = true
+    if (value == null || (key === 'lat_lon' && point.lon == null)) {
+      if (key === 'heart_rate') gap = true
+      continue
+    }
     if (typeof value !== 'number' || !Number.isFinite(value)) invalidBackup('Invalid waypoint')
     if (key === 'lat_lon') {
       if (typeof point.lon !== 'number' || !Number.isFinite(point.lon))
@@ -351,7 +390,8 @@ export function mergeStreamSamples(
     }
     if (times.has(ms)) continue
     times.add(ms)
-    samples.push({ ...point, time })
+    samples.push({ ...point, time, ...(gap ? { segment_start: true } : {}) })
+    gap = false
   }
   if (!samples.length) return false
   // A repaired shard can fill a gap before samples already on the device.
@@ -389,7 +429,7 @@ export async function mergeStreamBundle(
 /** Build the cached preview and index rows from one complete stream bundle. */
 export function streamRecords(row: SqlRow, metrics: ReturnType<typeof deriveStreamMetrics>) {
   const id = stringField(row.id)
-  const preview = metrics.routePreview.length >= 2 ? JSON.stringify(metrics.routePreview) : null
+  const preview = metrics.routePreview ? JSON.stringify(metrics.routePreview) : null
   row.has_gps = Number(preview !== null)
   row.route_preview_json = preview
   const tiles = metrics.explorerTiles.map(([tile_x, tile_y]) => ({

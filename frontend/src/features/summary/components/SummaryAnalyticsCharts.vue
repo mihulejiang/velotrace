@@ -4,10 +4,10 @@ import { useI18n } from 'vue-i18n'
 import { Chart, registerables } from 'chart.js'
 import { BarChart3, LineChart } from '@lucide/vue'
 
-import type { ActivitySummary as ActivityRecord } from '@/features/activities/types'
 import type { Units } from '@/features/activities/utils/format'
 import type {
   SummaryBreakdownRow,
+  SummaryRide,
   SummaryDailyRow,
   SummaryTypeBreakdownRow,
   SummaryViewType,
@@ -34,7 +34,7 @@ const props = withDefaults(
     viewType: SummaryViewType
     rows: SummaryBreakdownRow[]
     typeRows: SummaryTypeBreakdownRow[]
-    activities?: ActivityRecord[]
+    activities?: SummaryRide[]
     units: Units
     year?: number
     daily?: SummaryDailyRow[]
@@ -135,11 +135,7 @@ function pickRowMetric(
   }
 }
 
-const perfActivities = computed(() =>
-  [...props.activities]
-    .filter((a) => a.startTime !== null)
-    .sort((a, b) => (a.startTime ?? '').localeCompare(b.startTime ?? '')),
-)
+const perfActivities = computed(() => props.activities.filter((a) => a.startTime !== null))
 
 const availablePerfMetrics = computed<PerfMetric[]>(() => {
   const list: PerfMetric[] = []

@@ -2,11 +2,12 @@ import { deflateRawSync } from 'node:zlib'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { ImportReport } from '@/features/upload/services/importFiles'
 import type { ProfileImportStatus } from '@/features/profile/types'
 import { uint8ToBase64 } from '@/local/db/crypto'
 import { LocalDatabase } from '@/local/db/database'
 import { MemoryLocalSqlDriver } from '@/local/db/driver'
-import type { BulkImportArchiveResult } from '@/local/handlers/bulkImport'
+import i18n from '@/i18n'
 import { createProfileBackupToFile } from '@/local/handlers/profileBackup'
 import {
   installIncomingFileListener,
@@ -135,25 +136,73 @@ describe('installIncomingFileListener', () => {
     vi.restoreAllMocks()
   })
 
+  it('combines multiple archives, duplicates and failed files and retains only failed members for retry', async () => {
+    const db = new LocalDatabase(new MemoryLocalSqlDriver({ persistKey: null }))
+    await db.init()
+    const bytes = new TextEncoder().encode(SAMPLE_GPX)
+    const one = makeZip([
+      { name: 'ride.gpx', data: bytes },
+      { name: 'bad.fit', data: 'broken' },
+    ])
+    const two = makeZip([{ name: 'other.fit', data: 'not fit' }])
+    const pending = (id: string, data: Uint8Array) => ({
+      id,
+      name: id,
+      size: data.length,
+      mimeType: 'application/octet-stream',
+      dataBase64: uint8ToBase64(data),
+    })
+    const mock = makeMockIncomingPlugin([
+      pending('a.zip', one),
+      pending('b.zip', two),
+      pending('copy.gpx', bytes),
+    ])
+    const onReport = vi.fn<(result: ImportReport) => void>()
+    const push = vi.fn<() => Promise<void>>()
+    const handle = installIncomingFileListener({
+      engine: new LocalApiEngine(db),
+      plugin: mock.plugin,
+      router: { push },
+      onReport,
+    })!
+    await handle.drainNow()
+    handle.dispose()
+    expect(mock.deletedIds).toEqual(['a.zip', 'b.zip', 'copy.gpx'])
+    expect(onReport).toHaveBeenCalledTimes(1)
+    const report = onReport.mock.calls[0]![0]
+    expect(report.created).toBe(1)
+    expect(report.duplicates).toBe(1)
+    expect(report.issues.map((x) => x.name)).toEqual(['a.zip / bad.fit', 'b.zip / other.fit'])
+    expect(report.issues.every((x) => x.reason.length > 0)).toBe(true)
+    expect((await report.issues[0]!.retry!.read()).name).toBe('bad.fit')
+    expect(push).toHaveBeenCalledExactlyOnceWith({ name: 'home' })
+  })
+
   it('reports files the device refused to stage instead of staying silent', async () => {
     const db = new LocalDatabase(new MemoryLocalSqlDriver({ persistKey: null }))
     await db.init()
     const mock = makeMockIncomingPlugin()
     const rejected = [{ name: 'export_123.zip', reason: 'tooLarge' as const }]
     mock.plugin.getPending = async () => ({ files: [], rejected: rejected.splice(0) })
-    const onRejected = vi.fn<(filename: string, reason: 'tooLarge' | 'unsupported') => void>()
+    const onReport = vi.fn<(report: ImportReport) => void>()
 
     const handle = installIncomingFileListener({
       engine: new LocalApiEngine(db),
       plugin: mock.plugin,
       router: { async push() {} },
-      onRejected,
+      onReport,
     })
     await handle!.drainNow()
     await handle!.drainNow()
 
-    expect(onRejected).toHaveBeenCalledTimes(1)
-    expect(onRejected).toHaveBeenCalledWith('export_123.zip', 'tooLarge')
+    expect(onReport).toHaveBeenCalledTimes(1)
+    expect(onReport.mock.calls[0]![0].issues).toEqual([
+      {
+        name: 'export_123.zip',
+        reason: i18n.global.t('settings.import.incomingTooLarge'),
+        count: 1,
+      },
+    ])
     handle!.dispose()
   })
 
@@ -175,7 +224,7 @@ describe('installIncomingFileListener', () => {
     ])
 
     const pushedRoutes: Array<{ name: string; params?: { id: string } }> = []
-    const onSuccess = vi.fn<(activityId: string, duplicate: boolean) => void>()
+    const onReport = vi.fn<(report: ImportReport) => void>()
     const onError = vi.fn<(error: unknown, filename: string) => void>()
 
     const handle = installIncomingFileListener({
@@ -186,7 +235,7 @@ describe('installIncomingFileListener', () => {
           pushedRoutes.push(to)
         },
       },
-      onSuccess,
+      onReport,
       onError,
     })
 
@@ -197,7 +246,7 @@ describe('installIncomingFileListener', () => {
     expect(ingest).toHaveBeenCalledWith(expect.any(Uint8Array), 'wechat-ride.gpx', {
       transferBytes: true,
     })
-    expect(onSuccess).toHaveBeenCalledTimes(1)
+    expect(onReport).toHaveBeenCalledTimes(1)
     expect(mock.deletedIds).toEqual(['cold-1'])
     expect(pushedRoutes).toHaveLength(1)
     expect(pushedRoutes[0]!.name).toBe('activity')
@@ -219,7 +268,11 @@ describe('installIncomingFileListener', () => {
       dataBase64: uint8ToBase64(new Uint8Array([1, 2, 3, 4])),
     })
     await handle!.drainNow()
-    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onReport).toHaveBeenCalledTimes(2)
+    const failure = onReport.mock.calls[1]![0].issues[0]!
+    expect(failure.name).toBe('corrupt.fit')
+    expect(failure.reason).toBe(i18n.global.t('home.upload.failed.unsupported_format'))
+    expect((await failure.retry!.read()).size).toBe(4)
     expect(mock.deletedIds).toContain('bad-2')
 
     handle!.dispose()
@@ -270,7 +323,7 @@ describe('installIncomingFileListener', () => {
     ])
 
     const pushedRoutes: Array<{ name: string; params?: { id: string } }> = []
-    const archiveResults: BulkImportArchiveResult[] = []
+    const archiveResults: ImportReport[] = []
     const onError = vi.fn<(error: unknown, filename: string) => void>()
     const ingest = vi.spyOn(engine, 'ingestArchive')
 
@@ -293,7 +346,7 @@ describe('installIncomingFileListener', () => {
           pushedRoutes.push(to)
         },
       },
-      onArchiveSuccess: (res) => archiveResults.push(res),
+      onReport: (res) => archiveResults.push(res),
       onError,
     })
 
@@ -307,10 +360,10 @@ describe('installIncomingFileListener', () => {
       'auto',
     )
     expect(archiveResults).toHaveLength(1)
-    expect(archiveResults[0]!.source).toBe('strava')
-    expect(archiveResults[0]!.createdCount).toBe(1)
-    expect(archiveResults[0]!.gearsCreated).toBe(1)
-    expect(pushedRoutes[0]!.name).toBe('settings-import')
+    expect((await ingest.mock.results[0]!.value).source).toBe('strava')
+    expect(archiveResults[0]!.created).toBe(1)
+    expect(archiveResults[0]!.gears).toBe(1)
+    expect(pushedRoutes[0]!.name).toBe('home')
 
     // The magic bytes must also identify an archive when a sharing app drops its extension.
     mock.pushFile({
@@ -325,8 +378,8 @@ describe('installIncomingFileListener', () => {
     expect(onError).not.toHaveBeenCalled()
     expect(mock.deletedIds).toEqual(['zip-strava-1', 'zip-generic-2'])
     expect(archiveResults).toHaveLength(2)
-    expect(archiveResults[1]!.source).toBe('generic')
-    expect(archiveResults[1]!.createdCount).toBe(1)
+    expect((await ingest.mock.results[1]!.value).source).toBe('generic')
+    expect(archiveResults[1]!.created).toBe(1)
 
     handle!.dispose()
   })
@@ -426,20 +479,20 @@ describe('installIncomingFileListener', () => {
       },
     ])
     const push = vi.fn<() => Promise<void>>()
-    const onSuccess = vi.fn<(id: string, duplicate: boolean) => void>()
+    const onReport = vi.fn<(report: ImportReport) => void>()
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
     const handle = installIncomingFileListener({
       engine,
       plugin: pending.plugin,
       router: { push },
-      onSuccess,
+      onReport,
       confirmProfileRestore: () => true,
       onProfileImport: () => invalidate.mockClear(),
     })!
     await handle.drainNow()
     handle.dispose()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.activities.all() })
-    expect(onSuccess).toHaveBeenCalledWith(expect.any(String), false)
+    expect(onReport).toHaveBeenCalledWith({ created: 1, duplicates: 0, issues: [] })
     expect(push).toHaveBeenCalledExactlyOnceWith({
       name: 'settings-profile',
       query: { tab: 'privacy' },
@@ -569,7 +622,7 @@ describe('installIncomingFileListener', () => {
       },
     ])
 
-    const onSuccess = vi.fn<(activityId: string, duplicate: boolean) => void>()
+    const onReport = vi.fn<(report: ImportReport) => void>()
     const handleConcurrent = installIncomingFileListener({
       engine,
       plugin: concurrentMock.plugin,
@@ -584,7 +637,7 @@ describe('installIncomingFileListener', () => {
         return new Response(gpx2, { status: 200 })
       }) as typeof fetch,
       router: { async push() {} },
-      onSuccess,
+      onReport,
       onError,
     })
 
@@ -601,7 +654,7 @@ describe('installIncomingFileListener', () => {
     await handleConcurrent!.drainNow()
 
     expect(concurrentMock.deletedIds).toEqual(['concurrent-1', 'concurrent-2'])
-    expect(onSuccess).toHaveBeenCalledTimes(2)
+    expect(onReport).toHaveBeenCalledTimes(2)
     handleConcurrent!.dispose()
   })
 })

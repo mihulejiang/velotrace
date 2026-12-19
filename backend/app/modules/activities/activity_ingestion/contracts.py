@@ -13,7 +13,7 @@ format means adding a subclass rather than another branch in here.
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 import modules.activities.activity.contracts as activity_contracts
 import modules.activities.activity.schema as activity_schema
+import modules.activities.activity_ingestion.constants as activity_ingestion_constants
 
 
 class WindowStoppedError(Exception):
@@ -94,11 +95,35 @@ def apply_bulk_import_metadata(
 
 
 @dataclass(frozen=True)
+class FailedActivityFile:
+    """An archive member with a safe, translatable reason for failure."""
+
+    name: str
+    error_code: activity_ingestion_constants.IngestionJobErrorCode
+
+
+@dataclass
+class ActivityImportReceipt:
+    """Counts of activity outcomes and a bounded list of failed archive members."""
+
+    created_count: int = 0
+    duplicate_count: int = 0
+    failed_files: list[FailedActivityFile] = field(default_factory=list)
+
+    def record_failure(self, name: str, error_code: activity_ingestion_constants.IngestionJobErrorCode) -> None:
+        """Keep complete names for individual retries and leave oversized entries in the total only."""
+        if len(self.failed_files) < 100 and len(name) <= 255:
+            self.failed_files.append(FailedActivityFile(name, error_code))
+
+
+@dataclass(frozen=True)
 class UploadSource:
     """A file uploaded directly by the athlete through the API."""
 
     #: Optional override for the parsed activity's name.
     activity_name: str | None = None
+
+    receipt: ActivityImportReceipt = field(default_factory=ActivityImportReceipt, compare=False, kw_only=True)
 
     kind = "upload"
 
@@ -142,6 +167,8 @@ class BulkImportSource:
 
     import_initiated_time: str | None = None
     user_id: uuid.UUID | None = None
+
+    receipt: ActivityImportReceipt = field(default_factory=ActivityImportReceipt, compare=False, kw_only=True)
 
     kind = "bulk_import"
 
@@ -279,3 +306,4 @@ class BulkImportState:
     files_failed: int
     created_at: datetime
     finished: bool
+    receipt: ActivityImportReceipt | None = None

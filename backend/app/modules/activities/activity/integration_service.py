@@ -267,9 +267,28 @@ def get_user_profile_summary(
     return activity_service.user_profile_summary(user_id, requester_user_id, db, anchor=anchor)
 
 
+def profile_activity_refs(user_id: uuid.UUID, db: Session) -> list[activity_contracts.ActivityProfileRef]:
+    """Read the owner's activity identities and visibility before a profile transfer."""
+    return activity_crud.profile_activity_refs(user_id, db)
+
+
+def remember_strava_export(user_id: uuid.UUID, activity_id: uuid.UUID, manifest_id: str, db: Session) -> bool:
+    """Retain a file's archive identity on a previously imported activity owned by this user."""
+    return activity_crud.remember_strava_export(user_id, activity_id, manifest_id, db)
+
+
+def profile_source_key(activity: activity_contracts.ActivityCore, digest: str | None) -> str | None:
+    """Apply the same provider and file identities to a profile as to a direct import."""
+    return activity_ingestion_service._derive_dedup_key(
+        activity, activity_contracts.ImportSource(kind="profile", content_hash=digest)
+    )
+
+
 def restore_activity(
     activity: activity_contracts.ActivityCore,
     db: Session,
+    *,
+    dedup_key: str | None = None,
 ) -> activity_schema.ActivityRead:
     """Persist an activity from a profile restore **without** publishing events.
 
@@ -286,13 +305,16 @@ def restore_activity(
     as one unit.
 
     Args:
-        activity: The activity to persist.
+        activity: The activity to persist, including its resolved counting decision.
         db: Database session.
+        dedup_key: Stable source or archive identity for the importing owner.
 
     Returns:
         The staged activity, with its generated id.
     """
-    return activity_crud.create_activity(activity_service.normalize_visibility(activity), db)
+    return activity_crud.create_activity(
+        activity_service.normalize_visibility(activity), db, dedup_key=dedup_key, preserve_hidden=True
+    )
 
 
 def get_equivalent_file_activity(

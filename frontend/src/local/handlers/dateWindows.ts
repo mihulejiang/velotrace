@@ -29,6 +29,20 @@ function requestedDateRange(search: URLSearchParams) {
   return { startDate, endDate }
 }
 
+/** Performance charts require a complete week, month or year range. */
+export function performanceWindow(search: URLSearchParams) {
+  const requested = requestedDateRange(search)
+  if (requested instanceof Response) return requested
+  const { startDate, endDate } = requested
+  if (!startDate || !endDate) {
+    return problemResponse(422, 'validation-failed', 'start_date and end_date are required')
+  }
+  if ((Date.parse(endDate) - Date.parse(startDate)) / 86_400_000 >= 366) {
+    return problemResponse(400, 'invalid-input', 'The window may span at most 366 days')
+  }
+  return { startDate, endDate }
+}
+
 /** Resolves the inclusive training chart window before reading or computing any loads. */
 export function trainingLoadWindow(
   search: URLSearchParams,

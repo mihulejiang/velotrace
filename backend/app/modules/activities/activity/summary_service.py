@@ -22,6 +22,35 @@ import modules.activities.activity.summary_schema as activity_summary_schema
 import modules.users.users.integration_service as users_integration
 
 logger = core_logger.get_logger(__name__)
+_MAX_PERFORMANCE_DAYS = 366
+
+
+def build_performance(
+    user_id: uuid.UUID,
+    start_date: date,
+    end_date: date,
+    db: Session,
+    *,
+    activity_type: activity_constants.ActivityType | None = None,
+) -> activity_summary_schema.SummaryPerformanceResponse:
+    """Return all the metrics needed by one week, month or year dashboard.
+
+    Args:
+        user_id: The authenticated rider.
+        start_date: First local day, inclusive.
+        end_date: Last local day, inclusive.
+        db: Database session.
+        activity_type: Optional activity type filter.
+
+    Returns:
+        The complete series for the requested period.
+
+    Raises:
+        InvalidInputError: When the period exceeds a leap year.
+    """
+    if (end_date - start_date).days + 1 > _MAX_PERFORMANCE_DAYS:
+        raise core_exceptions.InvalidInputError(f"The window may span at most {_MAX_PERFORMANCE_DAYS} days")
+    return activity_summary_crud.get_performance_rides(user_id, start_date, end_date, db, activity_type=activity_type)
 
 
 def _latest_plausible_year() -> int:

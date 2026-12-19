@@ -94,6 +94,7 @@ def store_parsed_activity(
         # key is present and already stored for this owner, return the existing
         # activity without creating a duplicate row, its children, or
         # re-publishing ``activity.created``.
+        parsed.reused = False
         source = parsed.source
         dedup_key = (
             source.dedup_key if source is not None and source.dedup_key else _derive_dedup_key(parsed.activity, source)
@@ -114,6 +115,12 @@ def store_parsed_activity(
 
         if dedup_key is not None and parsed.activity.user_id is not None:
             existing = activity_crud.get_activity_by_dedup_key(dedup_key, parsed.activity.user_id, db)
+            manifest_id = parsed.activity.strava_export_id
+            if manifest_id and source is not None and source.kind == "bulk_import":
+                if existing is None:
+                    existing = activity_crud.get_strava_export_activity(parsed.activity.user_id, manifest_id, db)
+                elif not (existing.import_info or {}).get("strava_activity_id"):
+                    activity_crud.remember_strava_export(parsed.activity.user_id, existing.id, manifest_id, db)
             if existing is not None:
                 logger.debug(
                     "Skipping re-import: dedup key already ingested",
@@ -123,6 +130,7 @@ def store_parsed_activity(
                         user_id=parsed.activity.user_id,
                     ),
                 )
+                parsed.reused = True
                 return existing
 
         activity = activity_service.normalize_visibility(parsed.activity)
@@ -215,6 +223,7 @@ def store_parsed_activity(
                 user_id=parsed.activity.user_id,
             ),
         )
+        parsed.reused = True
         return winner
     except core_exceptions.DomainError:
         # Roll back the in-flight unit of work so no partial rows survive and the

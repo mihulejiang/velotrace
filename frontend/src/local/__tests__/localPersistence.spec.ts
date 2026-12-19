@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { gzipDecompress } from '@/local/db/crypto'
+import { gzipCompress, gzipDecompress } from '@/local/db/crypto'
 import { LocalDatabase } from '@/local/db/database'
 import { MemoryLocalSqlDriver, PROFILE_EXPORT_PATH } from '@/local/db/driver'
 import { compareHlc, parseFieldClocks } from '@/local/db/hlc'
@@ -155,10 +155,17 @@ describe('local persistence and versioned writes', () => {
     const readStream = vi.spyOn(db, 'readActivityStreams')
     const raw = await driver.readFile(path)
     expect(raw).not.toBeNull()
-    expect(JSON.parse(new TextDecoder().decode(await gzipDecompress(raw!)))).toEqual(expected)
+    expect(JSON.parse(new TextDecoder().decode(await gzipDecompress(raw!)))).toEqual({
+      points: expected,
+      breaks: [],
+    })
     expect(await db.readActivityGpsCoordinates('track')).toEqual(expected)
     expect(readStream).not.toHaveBeenCalled()
-    await driver.deleteFile(path)
+    // A v1 cache can contain the correct points, yet lack breaks from the source stream.
+    await driver.writeFile(
+      path,
+      await gzipCompress(new TextEncoder().encode(JSON.stringify(expected))),
+    )
     const simultaneous = await Promise.all([
       db.readActivityGpsCoordinates('track'),
       db.readActivityGpsCoordinates('track'),

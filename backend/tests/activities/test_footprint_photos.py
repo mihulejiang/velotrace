@@ -198,6 +198,41 @@ def test_blob_route_refuses_a_forged_token() -> None:
 class TestFootprintPhotoProfileTransfer:
     """Round-trip profile export and restore tests for footprint photos and image blobs."""
 
+    def test_export_reports_the_missing_photo_and_unreadable_thumbnail(self, monkeypatch) -> None:
+        import modules.activities.activity.contracts as activity_contracts
+        import modules.activities.activity.footprint_photo_profile_service as profile_service
+        import modules.users.users_profile.contracts as users_profile_contracts
+
+        record = activity_contracts.FootprintPhotoArchiveRecord(
+            id=uuid.uuid4(),
+            latitude=31.23,
+            longitude=121.47,
+            photo_path="orig.jpg",
+            thumb_path="thumb.jpg",
+            source_hash=HASH,
+        )
+        monkeypatch.setattr(profile_service.footprint_photo_crud, "list_archive_records", lambda uid, db: [record])
+        storage = MagicMock()
+        storage.get.side_effect = [None, OSError("offline")]
+        ctx = users_profile_contracts.ProfileExportContext(
+            user_id=uuid.uuid4(),
+            db=MagicMock(),
+            storage=storage,
+            archive=MagicMock(),
+            counts={},
+            batch_size=50,
+            check_memory=MagicMock(),
+            check_timeout=MagicMock(),
+        )
+        after_commit = profile_service.export_profile(ctx)
+        assert after_commit is not None
+        after_commit()
+        assert ctx.warnings == [
+            {"entry": f"footprint_photos/{record.id}.jpg", "reason": "missing"},
+            {"entry": f"footprint_photos/{record.id}_thumb.jpg", "reason": "read_failed"},
+        ]
+        assert ctx.counts["footprint_photo_files"] == 0
+
     def test_export_and_restore_preserves_records_remaps_activity_and_copies_blobs(self, monkeypatch, tmp_path) -> None:
         import zipfile
         from unittest.mock import MagicMock
@@ -311,6 +346,29 @@ class TestFootprintPhotoProfileTransfer:
         assert dst_storage.get(constants.PHOTO_STORAGE_AREA, str(restored["photo_path"])) == photo_bytes
         assert dst_storage.get(constants.PHOTO_STORAGE_AREA, str(restored["thumb_path"])) == thumb_bytes
 
+        # A prior interrupted restore can leave only the thumbnail. Reuse both stored keys.
+        dst_storage.delete(constants.PHOTO_STORAGE_AREA, str(restored["photo_path"]))
+        monkeypatch.setattr(
+            profile_service.footprint_photo_crud, "get_by_source_hash", lambda uid, h, db: MagicMock(**restored)
+        )
+        with zipfile.ZipFile(io.BytesIO(zip_buf.getvalue()), "r") as zipf:
+            from dataclasses import replace
+
+            reader = profile_utils.ZipArchiveReader(
+                zipf,
+                max_json_bytes=16 * 1024 * 1024,
+                max_uncompressed_bytes=64 * 1024 * 1024,
+                max_memory_mb=1024,
+                enable_memory_monitoring=False,
+            )
+            repair = profile_service.restore_profile(replace(import_ctx, archive=reader))
+            assert repair is not None
+            repair()
+        assert import_counts["footprint_photos"] == 0
+        assert import_counts["footprint_photo_files"] == 1
+        assert len(staged_rows) == 1
+        assert dst_storage.get(constants.PHOTO_STORAGE_AREA, str(restored["photo_path"])) == photo_bytes
+
     def test_restore_handles_legacy_archive_without_footprint_photos_section(self) -> None:
         import zipfile
         from unittest.mock import MagicMock
@@ -398,7 +456,9 @@ class TestFootprintPhotoProfileTransfer:
         monkeypatch.setattr(
             profile_service.footprint_photo_crud,
             "get_by_source_hash",
-            lambda uid, h, db: object() if h == "1" * 64 else None,
+            lambda uid, h, db: (
+                MagicMock(photo_path="target/dup.jpg", thumb_path="target/dup_thumb.jpg") if h == "1" * 64 else None
+            ),
         )
         monkeypatch.setattr(
             profile_service.footprint_photo_crud,

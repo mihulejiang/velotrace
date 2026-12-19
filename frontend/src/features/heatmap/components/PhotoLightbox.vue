@@ -5,7 +5,7 @@ import { RouterLink } from 'vue-router'
 import { AnimatePresence, motion } from 'motion-v'
 import { Bike, ChevronLeft, ChevronRight, Trash2, X } from '@lucide/vue'
 
-import { resolveImageSource } from '@/components/ui/image/imageSource'
+import { vPhotoSource } from '@/features/heatmap/utils/photoSource'
 
 import type { FootprintPhoto } from '../types'
 
@@ -101,7 +101,7 @@ function onDelete(): void {
             class="glass flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-2xl"
           >
             <img
-              :src="resolveImageSource(current.url)"
+              v-photo-source="current.url"
               :alt="current.activityName ?? takenLabel"
               class="max-h-[72svh] w-full bg-black/40 object-contain"
             />

@@ -339,6 +339,9 @@ _TIERED_ENDPOINTS = [
     pytest.param(activity_summary_router.read_eddington, core_rate_limit.EXPENSIVE_READ, id="eddington-read"),
     pytest.param(activity_summary_router.read_training_load, core_rate_limit.EXPENSIVE_READ, id="training-load-read"),
     pytest.param(
+        activity_summary_router.read_summary_performance, core_rate_limit.EXPENSIVE_READ, id="performance-read"
+    ),
+    pytest.param(
         activity_summary_router.read_personal_records, core_rate_limit.EXPENSIVE_READ, id="personal-records-read"
     ),
     pytest.param(

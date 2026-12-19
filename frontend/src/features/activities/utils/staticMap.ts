@@ -5,8 +5,8 @@
  * context and the layout is unit-testable.
  */
 
-/** A `[longitude, latitude]` pair. */
-export type LonLat = readonly [number, number]
+/** A longitude/latitude pair with an optional segment start flag. */
+export type LonLat = readonly [number, number, breakBefore?: boolean]
 
 /** One raster tile placed in viewport pixels. */
 export interface StaticMapTile {

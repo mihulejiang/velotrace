@@ -315,7 +315,7 @@ def user_profile_summary(
         end_date=month_end.date(),
         user_is_owner=user_id == requester_user_id,
         followee_ids=followee_ids,
-        exclude_hidden=True,
+        is_hidden=False,
     )
     return activity_contracts.UserProfileActivitySummary(
         week_stats=week_stats(user_id, requester_user_id, db, anchor=anchor),
@@ -453,10 +453,11 @@ def list_user_activities_paginated(
     sort_by: str | None = None,
     sort_order: str | None = None,
     gear_id: uuid.UUID | None = None,
+    is_hidden: bool | None = None,
 ) -> list[activity_schema.ActivityRead]:
     """List a user's activities (filtered, paginated) scoped to the requester.
 
-    The owner sees all of their activities; any other requester sees only the
+    The owner can filter their activities by hidden state. Any other requester sees only the
     ones visible to them (the CRUD layer applies the mask from ``user_is_owner``
     plus the requester id).
 
@@ -473,6 +474,7 @@ def list_user_activities_paginated(
         sort_by: Field to sort by, or None.
         sort_order: Sort direction, or None.
         gear_id: Gear to filter by, or None.
+        is_hidden: Optional hidden-state filter for the owner's list.
 
     Returns:
         The visible activities on this page, or None when none can be read.
@@ -489,6 +491,7 @@ def list_user_activities_paginated(
         sort_by=sort_by,
         sort_order=sort_order,
         gear_id=gear_id,
+        is_hidden=is_hidden,
         user_is_owner=(user_id == requester_user_id),
         followee_ids=_followees_of(requester_user_id, db),
     )
@@ -527,6 +530,7 @@ def page_user_activities(
     sort_by: str | None = None,
     sort_order: str | None = None,
     gear_id: uuid.UUID | None = None,
+    is_hidden: bool | None = None,
 ) -> activity_schema.ActivityPage:
     """Return one page of a user's activities together with the matching total.
 
@@ -543,6 +547,7 @@ def page_user_activities(
         sort_by: Optional sort field.
         sort_order: Optional sort direction.
         gear_id: Gear to filter by, or None.
+        is_hidden: Optional hidden-state filter for the owner's list.
 
     Returns:
         The page envelope. ``total`` carries the same filters and the same
@@ -565,6 +570,7 @@ def page_user_activities(
         sort_by=sort_by,
         sort_order=sort_order,
         gear_id=gear_id,
+        is_hidden=is_hidden,
     )
     total = activity_crud.count_user_activities(
         user_id=user_id,
@@ -574,6 +580,7 @@ def page_user_activities(
         end_date=end_date,
         name_search=name_search,
         gear_id=gear_id,
+        is_hidden=is_hidden,
         user_is_owner=(user_id == requester_user_id),
         followee_ids=_followees_of(requester_user_id, db),
     )

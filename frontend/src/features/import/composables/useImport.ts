@@ -16,25 +16,9 @@ import type { ActivityIngestionJob } from '@/features/upload/types'
 /** How long to wait between progress polls of a running import. */
 const PROGRESS_POLL_MS = 3000
 
-/** Job ids started during this browser session so synchronous local completions still show progress/summary. */
-const submittedBulkJobIds = ref<Set<string>>(new Set())
-
-/**
- * Records a bulk-import job started in this session (including native incoming `.zip` imports)
- * so navigating to `/settings/import` displays its progress/completion summary card.
- */
-export function recordSubmittedBulkJob(
-  client: ReturnType<typeof useQueryClient>,
-  job: ActivityIngestionJob,
-): void {
-  const next = new Set(submittedBulkJobIds.value)
-  next.add(job.id)
-  submittedBulkJobIds.value = next
-  seedJob(client, job)
-  if (isTerminalJobState(job.status)) {
-    void invalidateActivityData(client)
-    void client.invalidateQueries({ queryKey: queryKeys.gears.all() })
-  }
+function refreshImportedData(client: ReturnType<typeof useQueryClient>) {
+  void invalidateActivityData(client)
+  void client.invalidateQueries({ queryKey: queryKeys.gears.all() })
 }
 
 /** Starts a bulk import of the files in the user's folder on the server. */
@@ -42,20 +26,27 @@ export function useBulkImportFromFolderMutation() {
   const client = useQueryClient()
   return useMutation<ActivityIngestionJob, Error, BulkImportSource>({
     mutationFn: (source) => bulkImportFromFolder(source),
-    onSuccess: (job) => recordSubmittedBulkJob(client, job),
+    onSuccess: (job) => {
+      seedJob(client, job)
+      if (isTerminalJobState(job.status)) refreshImportedData(client)
+    },
     onError: (error) => refreshLatestJobOnConflict(client, 'activity_bulk_import', error),
   })
 }
 
-/** Uploads a ZIP archive for bulk import. */
-export function useBulkImportFromArchiveMutation() {
+/** Uploads a ZIP archive and follows the job in the submitting session. */
+export function useBulkImportFromArchiveMutation(
+  follow: (request: Promise<ActivityIngestionJob>) => Promise<ActivityIngestionJob>,
+) {
   const client = useQueryClient()
   return useMutation<ActivityIngestionJob, Error, { file: File; source: BulkImportSource }>({
     // One key per submit, so a replay of this same request (the 401-refresh retry inside apiFetch)
     // is answered with the original import instead of starting another.
-    mutationFn: ({ file, source }) =>
-      bulkImportFromArchive(file, source, { idempotencyKey: crypto.randomUUID() }),
-    onSuccess: (job) => recordSubmittedBulkJob(client, job),
+    mutationFn: ({ file, source }) => {
+      const request = bulkImportFromArchive(file, source, { idempotencyKey: crypto.randomUUID() })
+      return follow(request)
+    },
+    onSuccess: () => refreshImportedData(client),
     onError: (error) => refreshLatestJobOnConflict(client, 'activity_bulk_import', error),
   })
 }
@@ -78,8 +69,7 @@ export function useBulkImportJobQuery(jobId: Ref<string | null>) {
     () => query.data.value?.status,
     (status) => {
       if (status !== undefined && isTerminalJobState(status)) {
-        void invalidateActivityData(client)
-        void client.invalidateQueries({ queryKey: queryKeys.gears.all() })
+        refreshImportedData(client)
       }
     },
   )
@@ -93,16 +83,22 @@ export function useBulkImportJobQuery(jobId: Ref<string | null>) {
  * a 409 stays visible after it ends, so the user sees the outcome. An import of the other source
  * is ignored.
  *
- * @param source - The archive layout this screen imports.
+ * @param source - The folder layout this screen imports.
+ * @param submitted - The folder job started from this screen.
  * @returns The import job's current state, or `null` when there is none to show.
  */
-export function useBulkImportJob(source: BulkImportSource) {
+export function useBulkImportJob(
+  source: BulkImportSource,
+  submitted: Ref<ActivityIngestionJob | undefined>,
+) {
   const latest = useLatestJobQuery('activity_bulk_import')
   const mine = computed(() => {
     const job = latest.data.value
-    return job && job.import_source === source ? job : null
+    return job && !job.filename && job.import_source === source ? job : null
   })
-  const jobId = computed(() => mine.value?.id ?? null)
+  const jobId = computed(() =>
+    mine.value && !isTerminalJobState(mine.value.status) ? mine.value.id : null,
+  )
   const followed = useBulkImportJobQuery(jobId)
   const current = computed(() => followed.data.value ?? mine.value)
 
@@ -122,7 +118,7 @@ export function useBulkImportJob(source: BulkImportSource) {
     return job &&
       (!isTerminalJobState(job.status) ||
         seenActiveId.value === job.id ||
-        submittedBulkJobIds.value.has(job.id))
+        submitted.value?.id === job.id)
       ? job
       : null
   })

@@ -11,29 +11,25 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToasts } from '@/composables/useToasts'
 import { useUnitFormat } from '@/composables/useUnitFormat'
-import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import {
   useActivityQuery,
   useActivityStreamsQuery,
   useDisplayUnits,
 } from '@/features/activities/composables/useActivityDetail'
-import {
-  buildMetricVisibility,
-  canViewField,
-  streamMetricVisibility,
-} from '@/features/activities/utils/privacy'
-import { withVisibleMetrics } from '@/features/activities/utils/trackSegment'
-import { buildAlignedTrack } from '@/features/activities/utils/trackTelemetry'
-import { downloadBlob } from '@/lib/download'
+import { buildMetricVisibility } from '@/features/activities/utils/privacy'
+import { shareTrack, shareActivity } from '@/features/activities/utils/sharePrivacy'
+import { downloadBlob, downloadImages } from '@/lib/download'
 import { rideLocalDay } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 import type { PosterMetric } from '../utils/posterRender'
 import { buildPosterFieldCatalog, type PosterFieldKey } from '../utils/posterFields'
-import type { RouteSample } from '../utils/route3d'
+import { routeSamples } from '../utils/route3d'
 import {
   SHARE_SET_HEIGHT,
-  SHARE_SET_PAGES,
+  drawShareSetPage,
+  shareSetPages,
+  sampleSeries,
   SHARE_SET_WIDTH,
   type ShareSetContent,
   type ShareSetSeries,
@@ -43,7 +39,6 @@ const route = useRoute()
 const { t, locale } = useI18n()
 const { unitLabel } = useUnitFormat()
 const toasts = useToasts()
-const { data: currentUser } = useCurrentUser()
 const { config } = useAppConfig()
 const units = useDisplayUnits()
 
@@ -51,24 +46,16 @@ const activityId = computed(() => {
   const raw = route.params.id
   return typeof raw === 'string' && isUuid(raw) ? raw.toLowerCase() : null
 })
-const { data: activity, isLoading } = useActivityQuery(activityId)
+const { data: sourceActivity, isLoading } = useActivityQuery(activityId)
+const activity = computed(() => sourceActivity.value && shareActivity(sourceActivity.value))
 const activityLoaded = computed(() => !!activity.value)
-const { data: streams } = useActivityStreamsQuery(activityId, activityLoaded)
-const currentUserId = computed(() => currentUser.value?.id ?? null)
+const { data: streams, isLoading: streamsLoading } = useActivityStreamsQuery(
+  activityId,
+  activityLoaded,
+)
 
 const track = computed(() =>
-  activity.value
-    ? withVisibleMetrics(
-        buildAlignedTrack(streams.value ?? [], activity.value),
-        streamMetricVisibility(activity.value, currentUserId.value),
-      )
-    : [],
-)
-const canShowRoute = computed(
-  () =>
-    !!activity.value &&
-    canViewField(activity.value, 'hideMap', currentUserId.value) &&
-    track.value.length > 1,
+  activity.value ? shareTrack(activity.value, streams.value ?? []) : [],
 )
 const catalog = computed(() =>
   activity.value
@@ -76,7 +63,7 @@ const catalog = computed(() =>
         activity.value,
         track.value,
         units.value,
-        buildMetricVisibility(activity.value, currentUserId.value),
+        buildMetricVisibility(activity.value, null),
         locale.value,
       )
     : {},
@@ -84,9 +71,9 @@ const catalog = computed(() =>
 
 const title = ref('')
 watch(
-  activity,
-  (a) => {
-    if (a && !title.value) title.value = a.name ?? ''
+  [activityId, () => activity.value?.name],
+  ([, name]) => {
+    title.value = name ?? ''
   },
   { immediate: true },
 )
@@ -107,6 +94,7 @@ const pick = (keys: PosterFieldKey[]) =>
 const fontFamily = ref('sans-serif')
 const content = computed<ShareSetContent>(() => {
   const points = track.value
+  const breaks = points.flatMap((p, i) => (p.breakBefore ? [i] : []))
   const series: ShareSetSeries[] = []
   for (const [key, field, color, values] of [
     ['speed', 'avgSpeed', '#38bdf8', points.map((p) => p.speedKmh)],
@@ -114,12 +102,14 @@ const content = computed<ShareSetContent>(() => {
     ['power', 'avgPower', '#f97316', points.map((p) => p.power)],
   ] as const) {
     const average = metric(field)
-    if (average && values.some((v) => v !== null)) {
+    if (!average) continue
+    const samples = sampleSeries(values, 500, breaks, Math.max(1, Math.round(values.length / 100)))
+    if (samples.some((v, i) => Number.isFinite(v) && Number.isFinite(samples[i - 1]))) {
       series.push({
         label: t(`poster.shareSet.series.${key}`),
         unit: average.unit,
         color,
-        values,
+        values: samples,
         average: `${t('poster.shareSet.average')} ${average.value} ${average.unit}`.trim(),
       })
     }
@@ -145,7 +135,8 @@ const content = computed<ShareSetContent>(() => {
       'avgCadence',
       'calories',
     ]),
-    samples: canShowRoute.value ? points.map((p): RouteSample => [p.lng, p.lat, p.elevationM]) : [],
+    samples: routeSamples(points, points.length),
+    breaks,
     elevations: points.map((p) => p.elevationM),
     routeFacts: pick(['elevationGain', 'elevationLoss', 'maxElevation', 'maxGrade']),
     series,
@@ -161,17 +152,23 @@ const content = computed<ShareSetContent>(() => {
   }
 })
 
+const pages = computed(() => shareSetPages(content.value))
+const labels = computed(() =>
+  pages.value.map((page, i) =>
+    t('poster.shareSet.page', { n: i + 1, name: t(`poster.shareSet.heading.${page}`) }),
+  ),
+)
 const canvases = ref<(HTMLCanvasElement | null)[]>([])
 function setCanvas(index: number, el: unknown): void {
   canvases.value[index] = el instanceof HTMLCanvasElement ? el : null
 }
 
 function redraw(): void {
-  SHARE_SET_PAGES.forEach((draw, i) => {
+  pages.value.forEach((_, i) => {
     const ctx = canvases.value[i]?.getContext('2d')
     if (!ctx) return
     ctx.clearRect(0, 0, SHARE_SET_WIDTH, SHARE_SET_HEIGHT)
-    draw(ctx, content.value)
+    drawShareSetPage(ctx, content.value, pages.value, i)
   })
 }
 watch(content, () => void nextTick(redraw))
@@ -184,33 +181,37 @@ onMounted(async () => {
 })
 
 const saving = ref(false)
-async function download(index: number): Promise<void> {
+async function image(index: number) {
   const canvas = canvases.value[index]
-  if (!canvas) return
+  if (!canvas) throw new Error('missing canvas')
+  const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw new Error('empty image')
-  const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
-  await downloadBlob(blob, `velotrace-${day}-share-${index + 1}.png`)
+  return { blob, filename: `velotrace-${day}-share-${index + 1}.png` }
 }
-async function downloadAll(): Promise<void> {
+
+async function download(index?: number): Promise<void> {
   saving.value = true
   try {
-    for (let i = 0; i < SHARE_SET_PAGES.length; i++) {
-      await download(i)
-      // Browsers drop rapid successive downloads; space them out.
-      await new Promise((resolve) => setTimeout(resolve, 400))
-    }
+    const images = await Promise.all(
+      (index === undefined ? pages.value.map((_, i) => i) : [index]).map(image),
+    )
+    const receipt =
+      images.length === 1
+        ? await downloadBlob(images[0]!.blob, images[0]!.filename)
+        : await downloadImages(images)
+    if (!receipt) return
+    if (!receipt.shared) toasts.info(t('app.share.cancelled'))
+    else
+      toasts.info(
+        images.length === 1
+          ? t('app.share.handedOff')
+          : t('app.share.imagesHandedOff', { n: images.length }),
+      )
   } catch {
     toasts.error(t('poster.saveError'))
   } finally {
     saving.value = false
-  }
-}
-async function downloadOne(index: number): Promise<void> {
-  try {
-    await download(index)
-  } catch {
-    toasts.error(t('poster.saveError'))
   }
 }
 </script>
@@ -225,8 +226,13 @@ async function downloadOne(index: number): Promise<void> {
         </RouterLink>
       </Button>
       <h1 class="text-item-title font-semibold">{{ t('poster.shareSet.title') }}</h1>
-      <p class="text-hint">{{ t('poster.shareSet.subtitle') }}</p>
-      <Button class="ms-auto" size="sm" :disabled="!activity || saving" @click="downloadAll">
+      <Button
+        v-if="pages.length > 1"
+        class="ms-auto"
+        size="sm"
+        :disabled="!activity || streamsLoading || saving"
+        @click="download()"
+      >
         <Download class="size-4" aria-hidden="true" />
         {{ saving ? t('poster.saving') : t('poster.shareSet.downloadAll') }}
       </Button>
@@ -242,19 +248,27 @@ async function downloadOne(index: number): Promise<void> {
         </div>
         <p class="text-hint">{{ t('poster.shareSet.localOnly') }}</p>
       </Card>
-      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <figure v-for="(_, i) in SHARE_SET_PAGES" :key="i" class="flex flex-col gap-2">
+      <div
+        class="grid grid-cols-2 gap-3"
+        :class="pages.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'"
+      >
+        <figure v-for="(label, i) in labels" :key="i" class="flex flex-col gap-2">
           <canvas
             :ref="(el) => setCanvas(i, el)"
             :width="SHARE_SET_WIDTH"
             :height="SHARE_SET_HEIGHT"
             class="aspect-3/4 w-full rounded-card shadow-sm"
             role="img"
-            :aria-label="t(`poster.shareSet.page${i + 1}`)"
+            :aria-label="label"
           />
           <figcaption class="flex items-center justify-between gap-2">
-            <span class="text-meta text-foreground">{{ t(`poster.shareSet.page${i + 1}`) }}</span>
-            <Button variant="outline" size="sm" @click="downloadOne(i)">
+            <span class="text-meta text-foreground">{{ label }}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              :disabled="saving || streamsLoading"
+              @click="download(i)"
+            >
               <Download class="size-4" aria-hidden="true" />
               {{ t('poster.shareSet.download') }}
             </Button>

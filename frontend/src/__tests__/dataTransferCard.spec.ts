@@ -6,6 +6,7 @@ import type { ProfileExportStatus, ProfileImportStatus } from '@/features/profil
 import type { IdpStepUpResume } from '@/features/security/composables/useIdpStepUp'
 
 import i18n from '@/i18n'
+import { buildTestZip } from '@/local/__tests__/buildTestZip'
 import DataTransferCard from '@/features/profile/components/DataTransferCard.vue'
 import { downloadBlob } from '@/lib/download'
 import { HttpError } from '@/services/http'
@@ -18,11 +19,12 @@ const downloadMutate =
   vi.fn<(input: void, callbacks: { onSuccess: (blob: Blob) => void }) => void>()
 const toastError = vi.fn<(message: string) => void>()
 const toastSuccess = vi.fn<(message: string) => void>()
+const toastInfo = vi.fn<(message: string) => void>()
 const challenge = vi.fn<(error: unknown) => boolean>()
 
 vi.mock('@/lib/download', () => ({ downloadBlob: vi.fn<typeof downloadBlob>() }))
 vi.mock('@/composables/useToasts', () => ({
-  useToasts: () => ({ success: toastSuccess, error: toastError }),
+  useToasts: () => ({ success: toastSuccess, error: toastError, info: toastInfo }),
 }))
 vi.mock('@/features/security/composables/useIdpStepUp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/security/composables/useIdpStepUp')>()),
@@ -83,6 +85,7 @@ afterEach(() => {
   exportStatus.value = null
   toastError.mockReset()
   toastSuccess.mockReset()
+  toastInfo.mockReset()
   challenge.mockReset()
   mounted.splice(0).forEach((wrapper) => wrapper.unmount())
 })
@@ -103,14 +106,53 @@ async function startDownload() {
 }
 
 describe('DataTransferCard', () => {
+  it('keeps a partial export downloadable and points to the list of missing files', async () => {
+    exportStatus.value = {
+      id: '00000000-0000-4000-8000-0000000000c1',
+      kind: 'profile_export',
+      status: 'succeeded',
+      created_at: '2026-01-01T00:00:00Z',
+      warning_count: 2,
+    }
+    const wrapper = mountCard()
+    const status = wrapper.get('[role="status"]')
+    expect(status.text()).toContain('2')
+    expect(status.text()).toContain('export_warnings.json')
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Download export')).toBe(true)
+    exportStatus.value.warning_count = 0
+    await nextTick()
+    expect(status.text()).toBe(
+      i18n.global.t('settings.profile.dataTransfer.exportStatus.succeeded'),
+    )
+  })
+
   it('imports a ZIP directly in server mode', async () => {
     const wrapper = mountCard()
     expect(wrapper.text()).toContain(i18n.global.t('settings.profile.dataTransfer.note'))
     const input = wrapper.get('input[type="file"]')
-    const archive = new File([], 'server.zip')
+    const archive = new File(
+      [buildTestZip([{ name: 'data/activities_1.json', data: '[]' }])],
+      'server.zip',
+    )
     Object.defineProperty(input.element, 'files', { value: [archive] })
     await input.trigger('change')
-    expect(importMutate).toHaveBeenCalledExactlyOnceWith(archive, expect.any(Object))
+    await vi.waitFor(() =>
+      expect(importMutate).toHaveBeenCalledExactlyOnceWith(archive, expect.any(Object)),
+    )
+  })
+
+  it('rejects a phone backup locally before a direct upload on the server', async () => {
+    const input = mountCard().get('input[type="file"]')
+    const archive = new File(
+      [buildTestZip([{ name: 'velotrace-local-backup.json', data: '{}' }])],
+      'mobile.zip',
+    )
+    Object.defineProperty(input.element, 'files', { value: [archive] })
+    await input.trigger('change')
+    await vi.waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(i18n.global.t('home.upload.mobileBackup')),
+    )
+    expect(importMutate).not.toHaveBeenCalled()
   })
 
   it('waits for the file share before reporting download success', async () => {
@@ -134,6 +176,21 @@ describe('DataTransferCard', () => {
     )
     expect(toastError).not.toHaveBeenCalled()
   })
+
+  it.each([true, false])(
+    'reports the native receipt without claiming the backup was saved (%s)',
+    async (shared) => {
+      vi.mocked(downloadBlob).mockResolvedValueOnce({ shared })
+      const { button } = await startDownload()
+      await flushPromises()
+      expect(button.element.disabled).toBe(false)
+      expect(toastInfo).toHaveBeenCalledWith(
+        i18n.global.t(shared ? 'app.share.handedOff' : 'app.share.cancelled'),
+      )
+      expect(toastSuccess).not.toHaveBeenCalled()
+      expect(toastError).not.toHaveBeenCalled()
+    },
+  )
 
   it('reports file sharing errors and allows downloading the archive again', async () => {
     vi.mocked(downloadBlob).mockRejectedValueOnce(new Error('share failed'))

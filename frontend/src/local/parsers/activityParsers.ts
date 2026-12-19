@@ -8,6 +8,7 @@
 
 import type { ActivityType } from '@/features/activities/types'
 import { parseFixedUtcOffsetMinutes } from '@/utils/datetime'
+import { isValidGpsPoint } from '@/utils/validation'
 
 import {
   calculateAvgAndMax,
@@ -26,13 +27,13 @@ import {
   formatUtcIso,
   formatUtcSecond,
   geodesicDistanceMeters,
-  gpsCoordinates,
+  gpsTrack,
+  type GpsTrack,
   isRunningCadenceType,
-  isValidGpsPoint,
   offsetSecondsToTimezone,
   pauseThresholdSeconds,
   parseTimestampMs,
-  resampleTrackByDistance,
+  simplifyGpsTrack,
   ROUTE_PREVIEW_MAX_POINTS,
   smoothElevationStream,
   sumElevationDeltas,
@@ -118,7 +119,7 @@ export interface ParsedActivityPayload {
   streams: ActivityStreamsBundle
   powerBests: Record<number, number>
   explorerTiles: Array<[number, number]>
-  routePreview: Array<[number, number]>
+  routePreview: GpsTrack | null
   dedupKey: string
   fileExt: 'fit' | 'gpx' | 'tcx'
 }
@@ -309,11 +310,16 @@ function generateDistanceLaps(
 /** Derives the same map and power summaries for tracks and archived sensor streams. */
 export function deriveStreamMetrics(streams: ActivityStreamsBundle) {
   const powerBests = streams.power?.length ? computePowerBests(streams.power) : {}
-  const gpsPairs = gpsCoordinates(streams.lat_lon ?? [])
-  const explorerTiles = gpsPairs.length > 0 ? tilesOfTrack(gpsPairs) : []
+  const track = gpsTrack(streams.lat_lon ?? [])
+  const explorerTiles = track.points.length > 0 ? tilesOfTrack(track.points) : []
   const routePreview =
-    gpsPairs.length >= 2 ? resampleTrackByDistance(gpsPairs, ROUTE_PREVIEW_MAX_POINTS) : []
+    track.points.length >= 2 ? simplifyGpsTrack(track, ROUTE_PREVIEW_MAX_POINTS) : null
   return { powerBests, explorerTiles, routePreview }
+}
+
+/** Match a retained file and start instant when the archive lacks its local session index. */
+export function fileSessionKey(key: string, start: string | number | null | undefined) {
+  return key.split('#')[0] + ':' + parseTimestampMs(start)
 }
 
 function finalizePayload(
@@ -333,6 +339,20 @@ function finalizePayload(
     dedupKey,
     fileExt,
   }
+}
+
+function heartRateStream() {
+  const readings: NonNullable<ActivityStreamsBundle['heart_rate']> = []
+  let gap = false
+  function pause() {
+    gap = readings.length > 0
+  }
+  function record(time: string, hr: number | null) {
+    if (hr === null) return pause()
+    readings.push({ time, hr, ...(gap ? { segment_start: true } : {}) })
+    gap = false
+  }
+  return { readings, pause, record }
 }
 
 /** Parses a GPX 1.0/1.1 XML file matching `backend/.../gpx_parser.py`. */
@@ -384,7 +404,7 @@ export async function parseGpxBytes(
   const latLonWps: Array<{ time: string; lat: number; lon: number; segment_start?: boolean }> = []
   const latLonSegments: Array<Array<{ time: string; lat: number; lon: number }>> = []
   const eleWps: Array<{ time: string; ele: number }> = []
-  const hrWps: Array<{ time: string; hr: number }> = []
+  const { readings: hrWps, pause: pauseHr, record: recordHr } = heartRateStream()
   const cadWps: Array<{ time: string; cad: number }> = []
   const powerWps: Array<{ time: string; power: number }> = []
   const tempWps: Array<{ time: string; temp: number }> = []
@@ -403,6 +423,7 @@ export async function parseGpxBytes(
   let segmentStartIdx = 0
 
   const resetSegment = () => {
+    pauseHr()
     prevGps = null
     prevTimeMs = null
   }
@@ -509,7 +530,7 @@ export async function parseGpxBytes(
         }
         const instantPace = instantSpeed > 0 ? 1 / instantSpeed : 0
         if (ele !== null) eleWps.push({ time: timestamp, ele })
-        if (hr !== null) hrWps.push({ time: timestamp, hr })
+        recordHr(timestamp, hr)
         if (cad !== null) cadWps.push({ time: timestamp, cad })
         if (power !== null) powerWps.push({ time: timestamp, power })
         if (temp !== null) tempWps.push({ time: timestamp, temp })
@@ -774,7 +795,7 @@ export async function parseTcxBytes(
     const latLonWps: Array<{ time: string; lat: number; lon: number; segment_start?: boolean }> = []
     const latLonSegments: Array<Array<{ time: string; lat: number; lon: number }>> = []
     const eleWps: Array<{ time: string; ele: number }> = []
-    const hrWps: Array<{ time: string; hr: number }> = []
+    const { readings: hrWps, pause: pauseHr, record: recordHr } = heartRateStream()
     const cadWps: Array<{ time: string; cad: number }> = []
     const powerWps: Array<{ time: string; power: number }> = []
     const velWps: Array<{ time: string; vel: number }> = []
@@ -800,6 +821,7 @@ export async function parseTcxBytes(
         const delta = (tp.timeMs - lastTimeMs) / 1000
         if (delta > pauseThreshold) {
           flushSeg()
+          pauseHr()
           lastTimeMs = null
           prevLat = null
           prevLon = null
@@ -810,7 +832,7 @@ export async function parseTcxBytes(
       }
       const timestamp = formatUtcSecond(tp.timeMs)
       if (tp.ele !== null) eleWps.push({ time: timestamp, ele: tp.ele })
-      if (tp.hr !== null) hrWps.push({ time: timestamp, hr: tp.hr })
+      recordHr(timestamp, tp.hr)
       const cadVal = hasDirectCad ? tp.cad : tp.runCad
       if (cadVal !== null) cadWps.push({ time: timestamp, cad: cadVal })
       if (tp.power !== null) powerWps.push({ time: timestamp, power: tp.power })
@@ -1099,7 +1121,7 @@ export async function parseFitBytes(
   > = []
   const latLonWps: Array<{ time: string; lat: number; lon: number; segment_start?: boolean }> = []
   const eleWps: Array<{ time: string; ele: number }> = []
-  const hrWps: Array<{ time: string; hr: number }> = []
+  const { readings: hrWps, pause: pauseHr, record: recordHr } = heartRateStream()
   const cadWps: Array<{ time: string; cad: number }> = []
   const powerWps: Array<{ time: string; power: number }> = []
   const velWps: Array<{ time: string; vel: number }> = []
@@ -1174,6 +1196,7 @@ export async function parseFitBytes(
         prevLon = null
         prevTimeMs = null
         segmentStart = latLonWps.length > 0
+        pauseHr()
       }
     } else if (msg.globalMsgNum === FIT_MSG.RECORD) {
       const timeMs = numField(f, 'timestamp')
@@ -1206,7 +1229,7 @@ export async function parseFitBytes(
         prevTimeMs = timeMs
       }
       if (ele !== null) eleWps.push({ time: timestamp, ele })
-      if (hr !== null) hrWps.push({ time: timestamp, hr: Math.round(hr) })
+      recordHr(timestamp, hr === null ? null : Math.round(hr))
       if (cad !== null) cadWps.push({ time: timestamp, cad })
       if (power !== null) powerWps.push({ time: timestamp, power: Math.round(power) })
       if (temp !== null) tempWps.push({ time: timestamp, temp })

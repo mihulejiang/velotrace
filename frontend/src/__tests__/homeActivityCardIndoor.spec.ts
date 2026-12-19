@@ -52,6 +52,14 @@ async function mountCard(activity = indoorRide) {
 }
 
 describe('HomeActivityCard for a ride without a route', () => {
+  it('shows only the excluded badge even with public visibility', async () => {
+    vi.mocked(fetchRoutePreview).mockResolvedValue([])
+    vi.mocked(fetchEffortPreview).mockResolvedValue({ power: [], heartRate: [] })
+    const card = await mountCard({ ...indoorRide, visibility: 'public', isHidden: true })
+    expect(card.text()).toContain(i18n.global.t('activities.hidden'))
+    expect(card.text()).not.toContain(i18n.global.t('activities.visibility.public'))
+  })
+
   it('names an indoor ride and leads with power and heart rate instead of a zero climb', async () => {
     vi.mocked(fetchRoutePreview).mockResolvedValue([])
     vi.mocked(fetchEffortPreview).mockResolvedValue({ power: [], heartRate: [] })

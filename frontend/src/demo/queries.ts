@@ -8,6 +8,7 @@ import {
   healthChart,
   healthIntervalCutoff,
   healthWindow,
+  performanceWindow,
   trainingLoadWindow,
 } from '@/local/handlers/dateWindows'
 import { buildPage, parseIntParam } from '@/local/handlers/httpHelpers'
@@ -209,6 +210,7 @@ export function createDemoQueries(
     return [...rows.values()]
   }
   const activities = () => distinctItems<Activity>(activityPages)
+  const countedRides = async () => (await activities()).filter((ride) => !ride.is_hidden)
   const englishName = (name: string) => names[name] ?? name
 
   // The short, daily chart recordings share a local day even when one metric has no entry that day.
@@ -411,7 +413,10 @@ export function createDemoQueries(
       return undefined
     }
     if (path === ACTIVITIES) {
-      return activityList((await activities()).filter(selected), search, englishName, locale)
+      const rows = (await activities()).filter(
+        (row) => selected(row) && matchesParam(search, 'is_hidden', row.is_hidden),
+      )
+      return activityList(rows, search, englishName, locale)
     }
     if (path === GEARS) {
       // The activity filter requests all gear, while the recording has overlapping active and bike lists.
@@ -480,10 +485,35 @@ export function createDemoQueries(
       }
     }
     if (path === ACTIVITIES + '/summaries') {
-      return demoSummary((await activities()).filter(selected), search, today)
+      return demoSummary((await countedRides()).filter(selected), search, today)
+    }
+    if (path === ACTIVITIES + '/summaries/performance') {
+      const window = performanceWindow(search)
+      if (window instanceof Response) return window
+      const rides = (await countedRides())
+        .filter((row) => selected(row) && row.start_time)
+        .sort((a, b) => a.start_time!.localeCompare(b.start_time!) || a.id.localeCompare(b.id))
+        .map((row): Schemas['SummaryPerformanceRide'] => ({
+          id: row.id,
+          name: row.name,
+          start_time: row.start_time!,
+          timezone: row.timezone ?? null,
+          distance: row.distance,
+          total_elapsed_time: row.total_elapsed_time ?? null,
+          total_timer_time: row.total_timer_time ?? null,
+          elevation_gain: row.elevation_gain ?? null,
+          average_speed: row.average_speed ?? null,
+          average_hr: row.average_hr ?? null,
+          max_hr: row.max_hr ?? null,
+          average_power: row.average_power ?? null,
+          max_power: row.max_power ?? null,
+          average_cad: row.average_cad ?? null,
+          max_cad: row.max_cad ?? null,
+        }))
+      return { rides }
     }
     if (path === ACTIVITIES + '/summaries/eddington') {
-      return demoEddington((await activities()).filter((row) => !row.is_hidden && selected(row)))
+      return demoEddington((await countedRides()).filter(selected))
     }
     if (path === TRAINING) {
       const window = trainingLoadWindow(search, today)
@@ -495,7 +525,7 @@ export function createDemoQueries(
         .sort((a, b) => span(b) - span(a))[0]
       const reference = source && (await load<Schemas['TrainingLoadResponse']>(source))
       return demoTrainingLoad(
-        (await activities()).filter(matches),
+        (await countedRides()).filter(matches),
         reference,
         window.startDate,
         window.endDate,
@@ -503,7 +533,7 @@ export function createDemoQueries(
     }
     if (path === ACTIVITIES + '/power-curve') {
       return demoPowerCurve(
-        (await activities()).filter(selected),
+        (await countedRides()).filter(selected),
         async (id) => base<Schemas['ActivityPowerCurve']>(ACTIVITIES + '/' + id + '/power-curve'),
         start,
         end ?? today,

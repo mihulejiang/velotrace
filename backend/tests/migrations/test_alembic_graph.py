@@ -32,9 +32,8 @@ def test_revision_graph_has_exactly_one_head(script_directory: ScriptDirectory) 
     )
 
 
-def test_the_head_is_revision_99() -> None:
-    # The v0_21_0 baseline ends at revision 95 (17_session_digest_and_strava_scope); versions/velotrace/ adds 18-21.
-    assert alembic_chain.script_directory().get_heads() == ["a7c3e91f2b54"]
+def test_the_head_is_velotrace_25() -> None:
+    assert alembic_chain.script_directory().get_heads() == ["2e948b573acd"]
 
 
 def test_the_v0_21_chain_starts_from_the_v0_20_head() -> None:

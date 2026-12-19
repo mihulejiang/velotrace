@@ -444,7 +444,7 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         return cache
     }
 
-    private static func stageShareFile(_ target: URL, filename: String?, cache: URL) throws -> URL {
+    private static func stageShareFile(_ target: URL, filename: String?, shareDir: URL) throws -> URL {
         let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\"))
         let clean = String((filename ?? "").components(separatedBy: forbidden).joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -452,43 +452,45 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         let safeFilename = clean.isEmpty ? target.lastPathComponent : clean
 
         let fm = FileManager.default
-        let shareDir = cache.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: shareDir, withIntermediateDirectories: false)
         let staged = shareDir.appendingPathComponent(safeFilename)
         do {
             try fm.linkItem(at: target, to: staged)
         } catch {
-            do {
-                try Data().write(to: staged, options: .withoutOverwriting)
-                try withWriteHandle(at: staged) { output in
-                    try copyContents(of: target, to: output)
-                }
-            } catch {
-                removeShareDirectory(shareDir)
-                throw error
+            try Data().write(to: staged, options: .withoutOverwriting)
+            try withWriteHandle(at: staged) { output in
+                try copyContents(of: target, to: output)
             }
         }
         return staged
     }
 
     @objc public func shareFile(_ call: CAPPluginCall) {
-        let relPath = call.getString("path")
+        let paths = (call.getArray("paths") as? [String]) ?? [call.getString("path")].compactMap { $0 }
+        guard !paths.isEmpty else {
+            call.reject("Missing share paths")
+            return
+        }
         let filename = call.getString("filename")
         queue.async {
             do {
-                let cache = try Self.prepareShareCache()
-                guard let relPath else {
-                    call.reject("Missing path")
-                    return
-                }
-                let target = try Self.resolveSandboxFile(relPath)
-                guard try Self.isRegularFile(target) else {
-                    call.reject("File to share does not exist or is not a regular file")
-                    return
-                }
-                let shareURL = try Self.stageShareFile(target, filename: filename, cache: cache)
-                DispatchQueue.main.async {
-                    self.presentShareSheet(shareURL, call: call)
+                let shareDir = try Self.prepareShareCache().appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: shareDir, withIntermediateDirectories: false)
+                do {
+                    let urls = try paths.map { path -> URL in
+                        let target = try Self.resolveSandboxFile(path)
+                        guard try Self.isRegularFile(target) else {
+                            throw NSError(domain: "LocalStorage", code: 3, userInfo: [
+                                NSLocalizedDescriptionKey: "File to share does not exist or is not a regular file",
+                            ])
+                        }
+                        return try Self.stageShareFile(target, filename: filename, shareDir: shareDir)
+                    }
+                    DispatchQueue.main.async {
+                        self.presentShareSheet(urls, shareDir: shareDir, call: call)
+                    }
+                } catch {
+                    Self.removeShareDirectory(shareDir)
+                    throw error
                 }
             } catch {
                 call.reject(error.localizedDescription)
@@ -496,8 +498,7 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    @MainActor private func presentShareSheet(_ shareURL: URL, call: CAPPluginCall) {
-        let shareDir = shareURL.deletingLastPathComponent()
+    @MainActor private func presentShareSheet(_ urls: [URL], shareDir: URL, call: CAPPluginCall) {
         func presentationFailed() {
             Self.removeShareDirectory(shareDir)
             call.reject("Share presenter unavailable")
@@ -514,7 +515,7 @@ public final class LocalStoragePlugin: CAPPlugin, CAPBridgedPlugin {
             presentationFailed()
             return
         }
-        let sheet = UIActivityViewController(activityItems: [shareURL], applicationActivities: nil)
+        let sheet = UIActivityViewController(activityItems: urls, applicationActivities: nil)
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = presenter.view
             popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)

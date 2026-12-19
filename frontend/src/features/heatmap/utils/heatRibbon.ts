@@ -152,7 +152,8 @@ export class HeatRibbon {
   private build() {
     if (this.busy) return
     const { rides, level, worker } = this
-    const tracks = this.sent === rides ? undefined : rides.map((t) => packCoordinates(t.points))
+    const tracks =
+      this.sent === rides ? undefined : rides.map((t) => packCoordinates(t.points, t.breaks))
     const complete = (grid: HeatGrid) => {
       this.busy = false
       if (!this.pending) return

@@ -60,6 +60,20 @@ describe('ActivityEditDialog name', () => {
 
     expect(name.attributes('maxlength')).toBe('250')
   })
+
+  it('defaults a previously excluded public ride to private when including it again', async () => {
+    const wrapper = await openDialog(makeActivity({ visibility: 'public', isHidden: true }))
+    const visibility = wrapper.findAll('select').at(-1)!
+    expect(visibility.attributes('disabled')).toBeDefined()
+    await wrapper.get('input[role=switch]').setValue(false)
+    expect(visibility.attributes('disabled')).toBeUndefined()
+    expect(visibility.element.value).toBe('private')
+    await visibility.setValue('public')
+    expect(visibility.element.value).toBe('public')
+    await wrapper.get('input[role=switch]').setValue(true)
+    expect(visibility.element.value).toBe('private')
+    wrapper.unmount()
+  })
 })
 
 describe('ActivityEditDialog from a list row', () => {

@@ -34,7 +34,7 @@ import zipfile
 import zlib
 from bisect import bisect_right
 from collections.abc import Generator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import jasil.audit as jasil_audit
 import jasil.providers as platform_providers
@@ -777,6 +777,11 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
                 )
                 return False
 
+            if state.receipt is not None:
+                source = replace(source, receipt=state.receipt)
+            # A legacy job with a cursor has already processed uncounted activities.
+            receipt = source.receipt if state.cursor is None or state.receipt is not None else None
+
             # Start the per-file budget after verification so the first batch can advance its cursor.
             max_files, seconds = _batch_budget()
             deadline = None if seconds is None else time.monotonic() + seconds
@@ -800,7 +805,7 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
                 handled += 1
                 if handled % _PROGRESS_EVERY_FILES == 0:
                     retention.flush_reclaims(storage, state.user_id, job_id)
-                    outcome = _save_progress(job_id, cursor, done, failed)
+                    outcome = _save_progress(job_id, cursor, done, failed, receipt)
                     if outcome is not _WriteOutcome.UPDATED:
                         if outcome is _WriteOutcome.MISSING:
                             _cleanup_deleted_bulk_import(state.user_id, state.staged_key, storage)
@@ -814,10 +819,10 @@ def _run_batch(job_id: uuid.UUID, storage: platform_providers.StorageProvider) -
             # An empty manifest distinguishes skipped failures from legacy files on resume.
             with retention._handle_reclaim_outage(state.user_id, job_id):
                 retention.save(storage, _failed_job_prefix(state.user_id, job_id), retention.known_sizes)
-        outcome = _checkpoint(job_id, cursor, done, failed)
+        outcome = _checkpoint(job_id, cursor, done, failed, receipt)
     else:
         with core_database.SessionLocal() as db:
-            outcome = activity_ingestion_crud.mark_bulk_completed(job_id, cursor, done, failed, db)
+            outcome = activity_ingestion_crud.mark_bulk_completed(job_id, cursor, done, failed, db, receipt=receipt)
             if outcome is _WriteOutcome.UPDATED:
                 db.commit()
 
@@ -1140,6 +1145,9 @@ def _import_member(
                 "Bulk import: a file could not be imported", err, user_id=user_id, job_id=job_id, file=base_name
             )
             _keep_failed_member(archive, member, user_id, job_id, storage, retention)
+            # Return relative names only for uploaded archives, never server directory paths.
+            label = member.name if retention and retention.enforce_cap else base_name
+            source.receipt.record_failure(label, activity_ingestion_service.error_code_for(err))
             return False
 
     if retention is not None and retention.enforce_cap:
@@ -1205,7 +1213,13 @@ def _keep_failed_member(
         )
 
 
-def _save_progress(job_id: uuid.UUID, cursor: str | None, done: int, failed: int) -> _WriteOutcome:
+def _save_progress(
+    job_id: uuid.UUID,
+    cursor: str | None,
+    done: int,
+    failed: int,
+    receipt: activity_ingestion_contracts.ActivityImportReceipt | None,
+) -> _WriteOutcome:
     """Record a bulk import's resume point in its own short transaction.
 
     Args:
@@ -1213,12 +1227,13 @@ def _save_progress(job_id: uuid.UUID, cursor: str | None, done: int, failed: int
         cursor: The last member handled.
         done: Files imported so far.
         failed: Files that failed.
+        receipt: Activity counts and failed archive members through this checkpoint.
 
     Returns:
         Whether progress was saved or the job was already terminal or missing.
     """
     with core_database.SessionLocal() as db:
-        outcome = activity_ingestion_crud.record_bulk_progress(job_id, cursor, done, failed, db)
+        outcome = activity_ingestion_crud.record_bulk_progress(job_id, cursor, done, failed, db, receipt=receipt)
         if outcome is _WriteOutcome.UPDATED:
             db.commit()
             logger.debug(
@@ -1227,7 +1242,13 @@ def _save_progress(job_id: uuid.UUID, cursor: str | None, done: int, failed: int
     return outcome
 
 
-def _checkpoint(job_id: uuid.UUID, cursor: str | None, done: int, failed: int) -> _WriteOutcome:
+def _checkpoint(
+    job_id: uuid.UUID,
+    cursor: str | None,
+    done: int,
+    failed: int,
+    receipt: activity_ingestion_contracts.ActivityImportReceipt | None,
+) -> _WriteOutcome:
     """End a batch that left files over: record progress and release the job's claim.
 
     Releasing returns the job to ``pending`` so the next batch can claim it. Without
@@ -1239,12 +1260,15 @@ def _checkpoint(job_id: uuid.UUID, cursor: str | None, done: int, failed: int) -
         cursor: The last member handled.
         done: Files imported so far.
         failed: Files that failed.
+        receipt: Activity counts and failed archive members through this checkpoint.
 
     Returns:
         Whether the job was released for continuation or was already terminal or missing.
     """
     with core_database.SessionLocal() as db:
-        outcome = activity_ingestion_crud.record_bulk_progress(job_id, cursor, done, failed, db, release=True)
+        outcome = activity_ingestion_crud.record_bulk_progress(
+            job_id, cursor, done, failed, db, receipt=receipt, release=True
+        )
         if outcome is _WriteOutcome.UPDATED:
             db.commit()
             logger.debug("Bulk import batch finished; files left", extra=core_logger.context(job_id=job_id))

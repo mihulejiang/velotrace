@@ -44,6 +44,27 @@ def read_eddington(
 
 
 @router.get(
+    "/performance",
+    response_model=activity_summary_schema.SummaryPerformanceResponse,
+    dependencies=[Security(auth_dependencies.check_scopes, scopes=["activities:read"])],
+)
+@core_rate_limit.limiter.limit(core_rate_limit.EXPENSIVE_READ)
+def read_summary_performance(
+    request: Request,
+    token_user_id: auth_dependencies.CurrentUserId,
+    db: core_dependencies.DbSession,
+    start_date: Annotated[core_date_range.WindowDate, Query(description="First local day to include")],
+    end_date: Annotated[core_date_range.WindowDate, Query(description="Last local day to include")],
+    activity_type: activity_dependencies.ActivityTypeFilter = None,
+) -> activity_summary_schema.SummaryPerformanceResponse:
+    """Return the caller's per-ride chart and ranking data for up to 366 local days, oldest first."""
+    core_date_range.refuse_reversed_range(start_date, end_date)
+    return activity_summary_service.build_performance(
+        token_user_id, start_date, end_date, db, activity_type=activity_type
+    )
+
+
+@router.get(
     "/training-load",
     response_model=training_schema.TrainingLoadResponse,
     dependencies=[Security(auth_dependencies.check_scopes, scopes=["activities:read"])],

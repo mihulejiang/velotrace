@@ -7,7 +7,7 @@ import {
   computeRideLoad,
   DEFAULT_RESTING_HEART_RATE,
   EXPLORER_ZOOM,
-  resampleTrackByDistance,
+  simplifyGpsTrack,
   sportOfActivityType,
   tilesOfTrack,
   toLocalDateString,
@@ -48,10 +48,19 @@ export function demoHeatmap(
 ): Schemas['HeatmapResponse'] & { ride_count: number } {
   const limit = Math.max(0, parseIntParam(search, 'limit', 500))
   const budget = parseIntParam(search, 'max_points_per_track', Infinity)
-  const tracks = rows.slice(0, limit).map((track) => {
+  const offset = parseIntParam(search, 'offset', 0)
+  const reference = Number(search.get('compare_distance'))
+  const candidates =
+    reference > 0
+      ? rows.filter(
+          ({ distance }) =>
+            !distance || (distance >= reference * 0.3 && distance <= reference / 0.3),
+        )
+      : rows
+  const tracks = candidates.slice(offset, offset + limit).map((track) => {
     const points = track.points ?? []
     return points.length > budget
-      ? { ...track, points: resampleTrackByDistance(points, budget) }
+      ? { ...track, ...simplifyGpsTrack({ points, breaks: track.breaks ?? [] }, budget) }
       : track
   })
   const { total_distance, total_duration, total_elevation_gain } = totals(tracks)
@@ -63,7 +72,8 @@ export function demoHeatmap(
     total_duration,
     total_elevation_gain,
     total_points: tracks.reduce((sum, track) => sum + (track.points?.length ?? 0), 0),
-    truncated: rows.length > tracks.length,
+    truncated: candidates.length > offset + limit,
+    next_offset: candidates.length > offset + limit ? offset + limit : null,
   }
 }
 
@@ -291,6 +301,7 @@ export function demoTrainingLoad(
     end_date: end,
     ftp_watts: athlete.ftp,
     max_heart_rate_bpm: athlete.maxHr,
+    max_heart_rate_estimated: reference?.max_heart_rate_estimated ?? false,
     resting_heart_rate_bpm: athlete.restingHr,
     has_measured_resting_heart_rate: reference?.has_measured_resting_heart_rate ?? false,
     rides_without_load: withoutLoad,

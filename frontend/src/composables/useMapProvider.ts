@@ -16,6 +16,8 @@ export interface GeoPoint {
   lat: number
   /** Longitude in decimal degrees. */
   lng: number
+  /** Do not draw a line from the preceding fix. */
+  breakBefore?: boolean
 }
 
 /** A polyline track plus optional start/finish emphasis markers. */

@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
-import type { ActivitySummary as ActivityRecord } from '@/features/activities/types'
+import type { SummaryRide } from '@/features/summary/types'
 import type { Units } from '@/features/activities/utils/format'
 import type { UnitKey } from '@/i18n'
 
@@ -12,7 +12,7 @@ import { useUnitFormat } from '@/composables/useUnitFormat'
 import {
   clockLabel,
   localStartMinute,
-  rideBests,
+  type RideBests,
   rideStamp,
   startWindow,
 } from '@/features/summary/utils/dashboard'
@@ -21,7 +21,9 @@ import { kmToMiles } from '@/utils/units'
 
 const props = defineProps<{
   /** The period's rides. */
-  activities: ActivityRecord[]
+  activities: SummaryRide[]
+  leaders: SummaryRide[]
+  records: RideBests
   units: Units
 }>()
 
@@ -32,11 +34,9 @@ const imperial = computed(() => props.units === 'imperial')
 const distUnit = computed<UnitKey>(() => (imperial.value ? 'mi' : 'km'))
 const dist = (m: number) => (imperial.value ? kmToMiles(m / 1000) : m / 1000)
 
-const MAX_ROWS = 6
-
 /** The longest rides, farthest first, with their bar width against the farthest. */
 const ranked = computed(() => {
-  const sorted = [...props.activities].sort((a, b) => b.distance - a.distance).slice(0, MAX_ROWS)
+  const sorted = props.leaders
   const top = sorted[0]?.distance ?? 1
   return sorted.map((a) => ({
     activity: a,
@@ -57,7 +57,7 @@ function clock(seconds: number | null): string {
 }
 
 const bests = computed(() => {
-  const b = rideBests(props.activities)
+  const b = props.records
   const speed = (ms: number) => (imperial.value ? kmToMiles(ms * 3.6) : ms * 3.6)
   const elev = (m: number) => (imperial.value ? m * 3.28084 : m)
   const time = (s: number) => s / 3600

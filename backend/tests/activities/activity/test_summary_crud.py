@@ -26,6 +26,56 @@ def sqlite_session():
         session.bind.dispose()
 
 
+def test_period_ranks_include_late_rides_but_exclude_hidden_ones(sqlite_session):
+    import modules.activities.activity.models as models
+    import modules.activities.activity.summary_crud as crud
+
+    day = date(2026, 1, 1)
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    sqlite_session.execute(
+        insert(models.Activity),
+        [
+            dict(
+                id=uuid.UUID(int=i),
+                user_id=_USER_1,
+                activity_type=6,
+                name="Ride",
+                visibility=0,
+                start_time=start,
+                end_time=start,
+                created_at=start,
+                distance=i,
+                is_hidden=i == 1002,
+                average_speed=4 if i < 1002 else 12,
+                elevation_gain=0,
+                total_elapsed_time=i,
+                total_timer_time=i,
+                **{
+                    "hide_start_time": False,
+                    "hide_location": False,
+                    "hide_map": False,
+                    "hide_hr": False,
+                    "hide_power": False,
+                    "hide_cadence": False,
+                    "hide_elevation": False,
+                    "hide_speed": False,
+                    "hide_pace": False,
+                    "hide_laps": False,
+                    "hide_workout_sets_steps": False,
+                    "hide_gear": False,
+                },
+            )
+            for i in range(1, 1003)
+        ],
+    )
+    result = crud.get_performance_rides(_USER_1, day, day, sqlite_session)
+    assert len(result.rides) == 1001
+    assert result.ranking.distance == [uuid.UUID(int=i) for i in range(1001, 995, -1)]
+    assert result.ranking.fastest == uuid.UUID(int=1)
+    assert result.ranking.climbiest is None
+    assert result.ranking.longest_time == uuid.UUID(int=1001)
+
+
 class TestGetWeeklySummary:
     def test_success(self, mock_db):
         from datetime import datetime

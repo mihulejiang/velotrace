@@ -425,6 +425,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/activities/summaries/performance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Summary Performance
+         * @description Return the caller's per-ride chart and ranking data for up to 366 local days, oldest first.
+         */
+        get: operations["read_summary_performance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/activities/summaries/personal-records": {
         parameters: {
             query?: never;
@@ -4832,6 +4852,24 @@ export interface components {
             };
         };
         /**
+         * ActivityImportReceipt
+         * @description Counts of activity outcomes and a bounded list of failed archive members.
+         */
+        ActivityImportReceipt: {
+            /**
+             * Created Count
+             * @default 0
+             */
+            created_count: number;
+            /**
+             * Duplicate Count
+             * @default 0
+             */
+            duplicate_count: number;
+            /** Failed Files */
+            failed_files?: components["schemas"]["FailedActivityFile"][];
+        };
+        /**
          * ActivityIngestionJobRead
          * @description An accepted ingestion request and the current state of its import.
          *
@@ -4856,7 +4894,8 @@ export interface components {
          *             with ``retry_after`` set.
          *         retry_after: When a deferred refresh runs again.
          *         error_code: Sanitized failure reason when ``status`` is ``failed``.
-         *         activity_ids: Ids created by the import once it completes.
+         *         activity_ids: Ids resolved by an upload, including a previously imported activity.
+         *         import_receipt: Activity counts and up to 100 failed archive member names when available.
          *         created_at: When the request was accepted.
          *         updated_at: When the job last changed state.
          *         finished_at: When the job reached a terminal state.
@@ -4891,6 +4930,7 @@ export interface components {
              * Format: uuid
              */
             readonly id: string;
+            import_receipt?: components["schemas"]["ActivityImportReceipt"] | null;
             /** Import Source */
             import_source?: string | null;
             /**
@@ -6421,6 +6461,15 @@ export interface components {
          */
         ExportFailure: "timed_out" | "processing_failed";
         /**
+         * FailedActivityFile
+         * @description An archive member with a safe, translatable reason for failure.
+         */
+        FailedActivityFile: {
+            error_code: components["schemas"]["IngestionJobErrorCode"];
+            /** Name */
+            name: string;
+        };
+        /**
          * FastingStatus
          * @description Enumeration of fasting session statuses.
          *
@@ -6532,8 +6581,14 @@ export interface components {
          *     Attributes:
          *         photos: Photos, newest first.
          *         truncated: Whether more photos matched than were returned.
+         *         next_offset: Offset of the next page, if any.
          */
         FootprintPhotoList: {
+            /**
+             * Next Offset
+             * @description Offset for the next page or null at the end
+             */
+            next_offset?: number | null;
             /**
              * Photos
              * @description Photos, newest first
@@ -9506,6 +9561,11 @@ export interface components {
              */
             hr?: number | null;
             /**
+             * Segment Start
+             * @description First reading after a pause or gap
+             */
+            segment_start?: boolean | null;
+            /**
              * Time
              * @description When the sample was taken: a UTC timestamp, or seconds from the start for a Strava stream
              */
@@ -9550,6 +9610,11 @@ export interface components {
              */
             average_speed?: number | null;
             /**
+             * Breaks
+             * @description Zero-based indices starting a new GPS segment
+             */
+            breaks?: number[];
+            /**
              * Distance
              * @description Total distance in meters
              * @default 0
@@ -9560,6 +9625,11 @@ export interface components {
              * @description Elevation gain in meters
              */
             elevation_gain?: number | null;
+            /**
+             * Hidden Fields
+             * @description Activity hide flags applied to shared media
+             */
+            hidden_fields?: string[];
             /**
              * Id
              * Format: uuid
@@ -9607,8 +9677,14 @@ export interface components {
          *         total_duration: Sum of active timer durations across included activities in seconds.
          *         total_points: Total coordinate points returned across all tracks.
          *         truncated: Whether more activities matched than the limit returned.
+         *         next_offset: First uninspected row, including on a page with no GPS tracks.
          */
         HeatmapResponse: {
+            /**
+             * Next Offset
+             * @description Next activity offset, null on the last page
+             */
+            next_offset?: number | null;
             /**
              * Total Activities
              * @description Number of activities with GPS tracks
@@ -9656,9 +9732,9 @@ export interface components {
          * @description One heart-rate zone of a breakdown.
          *
          *     Attributes:
-         *         percent: Share of the heart-rate samples in the zone, 0-100.
+         *         percent: Percentage of timed heart-rate coverage, or of samples when untimed.
          *         hr: The zone's heart-rate range, e.g. ``"120 - 139"``.
-         *         time_seconds: Timer time spent in the zone, in seconds.
+         *         time_seconds: Covered seconds in the zone, capped by the activity timer.
          */
         HrZone: {
             /**
@@ -9668,12 +9744,12 @@ export interface components {
             hr: string;
             /**
              * Percent
-             * @description Share of the heart-rate samples in the zone, as a percentage (0-100)
+             * @description Share of covered heart-rate time, or of samples when untimed (0-100)
              */
             percent: number;
             /**
              * Time Seconds
-             * @description Timer time spent in the zone in seconds
+             * @description Covered seconds in the zone, zero for untimed samples
              */
             time_seconds: number;
         };
@@ -11816,6 +11892,7 @@ export interface components {
          *     Attributes:
          *         error_code: Why the export failed; set only when it failed.
          *         size_bytes: Size of the archive; set only when it succeeded and can be downloaded.
+         *         warning_count: Number of entries in export_warnings.json, if the exporter tracked omissions.
          *         expires_at: When the download stops working; set only when it succeeded and can be downloaded.
          */
         ProfileExportStatus: {
@@ -11855,6 +11932,11 @@ export interface components {
             size_bytes?: number | null;
             /** @description Where the job is */
             status: components["schemas"]["JobState"];
+            /**
+             * Warning Count
+             * @description File or listing problems noted in export_warnings.json, once it succeeded
+             */
+            warning_count?: number | null;
         };
         /**
          * ProfileImportStatus
@@ -12388,6 +12470,11 @@ export interface components {
          *         points: Ordered ``[longitude, latitude]`` pairs, empty when the activity has no GPS track.
          */
         RoutePreviewResponse: {
+            /**
+             * Breaks
+             * @description Zero-based indices starting a new GPS segment
+             */
+            breaks?: number[];
             /**
              * Id
              * Format: uuid
@@ -13236,6 +13323,90 @@ export interface components {
             status: components["schemas"]["JobState"];
         };
         /**
+         * SummaryPerformanceResponse
+         * @description Every ride counted in the period, oldest first.
+         */
+        SummaryPerformanceResponse: {
+            ranking?: components["schemas"]["SummaryRanking"] | null;
+            /** Rides */
+            rides: components["schemas"]["SummaryPerformanceRide"][];
+        };
+        /**
+         * SummaryPerformanceRide
+         * @description One counted ride's chart, ranking and sensor values, without its route or other detail.
+         */
+        SummaryPerformanceRide: {
+            /**
+             * Average Cad
+             * @description Average cadence in rpm
+             */
+            average_cad: number | null;
+            /**
+             * Average Hr
+             * @description Average heart rate in beats per minute
+             */
+            average_hr: number | null;
+            /**
+             * Average Power
+             * @description Average power in watts
+             */
+            average_power: number | null;
+            /**
+             * Average Speed
+             * @description Average speed in meters per second
+             */
+            average_speed: number | null;
+            /**
+             * Distance
+             * @description Distance in meters
+             */
+            distance: number;
+            /**
+             * Elevation Gain
+             * @description Total elevation gain in meters
+             */
+            elevation_gain: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /**
+             * Max Cad
+             * @description Maximum cadence in rpm
+             */
+            max_cad: number | null;
+            /**
+             * Max Hr
+             * @description Maximum heart rate in beats per minute
+             */
+            max_hr: number | null;
+            /**
+             * Max Power
+             * @description Maximum power in watts
+             */
+            max_power: number | null;
+            /** Name */
+            name: string | null;
+            /**
+             * Start Time
+             * Format: date-time
+             */
+            start_time: string;
+            /** Timezone */
+            timezone: string | null;
+            /**
+             * Total Elapsed Time
+             * @description Elapsed time in seconds
+             */
+            total_elapsed_time: number | null;
+            /**
+             * Total Timer Time
+             * @description Active timer time in seconds
+             */
+            total_timer_time: number | null;
+        };
+        /**
          * SummaryPeriod
          * @description The periods an activity summary covers.
          *
@@ -13247,6 +13418,23 @@ export interface components {
          * @enum {string}
          */
         SummaryPeriod: "week" | "month" | "year" | "lifetime";
+        /**
+         * SummaryRanking
+         * @description Counted ride IDs for the period's highlights. Ties prefer the earliest ride.
+         */
+        SummaryRanking: {
+            /** Climbiest */
+            climbiest?: string | null;
+            /**
+             * Distance
+             * @description Up to six longest rides in descending distance
+             */
+            distance?: string[];
+            /** Fastest */
+            fastest?: string | null;
+            /** Longest Time */
+            longest_time?: string | null;
+        };
         /**
          * SyncPage
          * @description A slice of the changes since a cursor, oldest first.
@@ -13517,6 +13705,7 @@ export interface components {
          *         end_date: Last day of the window.
          *         ftp_watts: The rider's FTP, which power-based loads are computed against.
          *         max_heart_rate_bpm: The rider's maximum heart rate, which heart-rate-based loads are computed against.
+         *         max_heart_rate_estimated: Whether the maximum was estimated from the rider's age.
          *         resting_heart_rate_bpm: The resting heart rate used for heart-rate-based loads.
          *         has_measured_resting_heart_rate: Whether that resting heart rate comes from a sleep record.
          *         rides_without_load: Rides in the window with neither power and an FTP nor heart rate and a maximum.
@@ -13543,6 +13732,12 @@ export interface components {
              * @description Maximum heart rate in bpm
              */
             max_heart_rate_bpm?: number | null;
+            /**
+             * Max Heart Rate Estimated
+             * @description Maximum estimated as 220 minus age in years
+             * @default false
+             */
+            max_heart_rate_estimated: boolean;
             /**
              * Resting Heart Rate Bpm
              * @description Resting heart rate in bpm
@@ -15733,6 +15928,8 @@ export interface operations {
                 sort_order?: components["schemas"]["ActivitySortOrder"] | null;
                 /** @description Keep only the activities recorded with this gear */
                 gear_id?: string | null;
+                /** @description False for activities counted in summaries, true for hidden activities, omitted for both */
+                is_hidden?: boolean | null;
                 page_number?: number | null;
                 num_records?: number | null;
                 /** @description First day to include (inclusive, `YYYY-MM-DD`). */
@@ -16338,6 +16535,12 @@ export interface operations {
                 type?: components["schemas"]["ActivityType"] | null;
                 /** @description Optional sport family filter (e.g. `bike`, `run`) when no single type is chosen. */
                 sport?: ("bike" | "run" | "walk" | "hike" | "swim") | null;
+                /** @description Start at the previous response's next_offset. */
+                offset?: number;
+                /** @description Activities inspected per page. */
+                limit?: number;
+                /** @description Reference ride length in metres for comparison. */
+                compare_distance?: number | null;
                 /** @description Resample each track to at most this many points; omit to get every recorded GPS sample. */
                 max_points_per_track?: number | null;
                 /** @description First day to include (inclusive, `YYYY-MM-DD`). */
@@ -16519,6 +16722,8 @@ export interface operations {
     list_footprint_photos: {
         parameters: {
             query?: {
+                /** @description Start at the previous response's next_offset. */
+                offset?: number;
                 /** @description First day to include (inclusive, `YYYY-MM-DD`). */
                 start_date?: string | null;
                 /** @description Last day to include (inclusive, `YYYY-MM-DD`). Defaults to no upper bound. */
@@ -17543,6 +17748,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EddingtonResponse"];
+                };
+            };
+            /** @description The credential is missing, invalid or no longer valid. */
+            401: {
+                headers: {
+                    /** @description The authentication challenge. */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The caller is signed in but not allowed, for example a scope is missing. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The rate limit was reached. */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    /** @description The number of requests the limit that was reached allows in its window. */
+                    "X-RateLimit-Limit"?: number;
+                    /** @description The requests left in the window: always 0 on a 429. */
+                    "X-RateLimit-Remaining"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description A dependency is unavailable for a moment. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before the request can succeed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    read_summary_performance: {
+        parameters: {
+            query: {
+                /** @description First local day to include */
+                start_date: string;
+                /** @description Last local day to include */
+                end_date: string;
+                type?: components["schemas"]["ActivityType"] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryPerformanceResponse"];
                 };
             };
             /** @description The credential is missing, invalid or no longer valid. */

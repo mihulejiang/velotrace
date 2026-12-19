@@ -3,12 +3,14 @@
 import json
 import uuid
 import zipfile
+from dataclasses import replace
 from io import BytesIO
 from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy.orm import Session
 from tests._helpers.auth import MOCK_USER_ID, OTHER_USER_ID
+from tests._helpers.db import create_sqlite_session
 
 import core.exceptions as core_exceptions
 import modules.activities.activity.schema as activity_schema
@@ -166,6 +168,117 @@ class TestRestoreProfile:
 
 
 class TestRestoreActivities:
+    @pytest.mark.parametrize(
+        ("flags", "existing", "expected"),
+        [
+            ([True, False], None, [True, False]),
+            ([False, True], None, [False, True]),
+            ([True, True], None, [True, True]),
+            (["1", "0"], None, [True, False]),
+            ([True, None, False], None, [True, False, True]),
+            ([True, False], False, [True, True]),
+            ([True, False], True, [True, False]),
+            ([True, False, False], None, [True, False, False]),
+        ],
+    )
+    def test_hidden_archive_rows_do_not_displace_the_counted_ride_across_batches(self, flags, existing, expected):
+        ride = {
+            **_ACTIVITY,
+            "activity_type": "ride",
+            "total_elapsed_time": 3600,
+            "timezone": "UTC",
+            "visibility": "private",
+            **{field: True for field in activity_schema.ActivityFields.model_fields if field.startswith("hide_")},
+        }
+        rows = [
+            {**ride, "id": str(uuid.uuid4()), "name": str(i), **({} if flag is None else {"is_hidden": flag})}
+            for i, flag in enumerate(flags)
+        ]
+        db = create_sqlite_session()
+        try:
+            activity_patch, global_patch = _no_contributors()
+            with activity_patch, global_patch:
+                if existing is not None:
+                    seed = {**ride, "name": "existing", "is_hidden": existing}
+                    import_service.restore_profile(replace(_ctx({"data/activities.json": [seed]}), db=db))
+                ctx = replace(_ctx({"data/activities.json": rows}, batch_size=1), db=db)
+                import_service.restore_profile(ctx)
+            restored = import_service.activity_integration.list_user_activities_page(
+                MOCK_USER_ID, db, page_number=1, num_records=10
+            )
+            states = {item.name: item.is_hidden for item in restored}
+            if existing is not None:
+                assert states.pop("existing") is existing
+            assert states == {str(i): flag for i, flag in enumerate(expected)}
+            assert all(item.hide_map and item.visibility == "private" for item in restored)
+        finally:
+            db.close()
+            db.bind.dispose()
+
+    def test_reimport_reuses_activities_and_maps_children_without_overwriting_changes(self):
+        ride = {
+            **_ACTIVITY,
+            "activity_type": "ride",
+            "total_elapsed_time": 3600,
+            "timezone": "UTC",
+            "visibility": "private",
+            **{field: True for field in activity_schema.ActivityFields.model_fields if field.startswith("hide_")},
+        }
+        rides = [
+            {**ride, "is_hidden": False, "name": "original"},
+            {**ride, "id": str(_OTHER_ACT), "is_hidden": True, "name": "other"},
+        ]
+        db = create_sqlite_session()
+        try:
+            first = replace(_ctx({"data/activities.json": rides}, batch_size=1), db=db)
+            second = replace(_ctx({"data/activities.json": list(reversed(rides))}, batch_size=1), db=db)
+            activity_patch, global_patch = _no_contributors()
+            with (
+                activity_patch,
+                global_patch,
+                patch.object(import_service, "_restore_activity_components") as components,
+            ):
+                import_service.restore_profile(first)
+                db.commit()
+                import_service.restore_profile(second)
+            assert second.ids == first.ids
+            assert second.counts["activities"] == 0
+            assert second.counts["reused_activities"] == 2
+            assert components.call_count == 2
+        finally:
+            db.close()
+            db.bind.dispose()
+
+    @pytest.mark.parametrize("file_first", [False, True])
+    def test_reimport_matches_strava_manifest_when_archive_ids_and_file_bytes_change(self, file_first):
+        ride = {
+            **_ACTIVITY,
+            "activity_type": "ride",
+            "total_elapsed_time": 3600,
+            "timezone": "UTC",
+            "import_info": {"strava_activity_id": 123456},
+            "visibility": "private",
+            **{field: True for field in activity_schema.ActivityFields.model_fields if field.startswith("hide_")},
+        }
+        db = create_sqlite_session()
+        try:
+            first_row = {**ride, "source_file_hash": "a" * 64}
+            next_row = {**ride, "source_file_hash": "b" * 64, "id": str(_OTHER_ACT)}
+            first = replace(_ctx({"data/activities.json": [first_row]}), db=db)
+            second = replace(_ctx({"data/activities.json": [next_row]}), db=db)
+            activity_patch, global_patch = _no_contributors()
+            with activity_patch, global_patch:
+                if file_first:
+                    original = {**first_row, "id": str(uuid.uuid4()), "import_info": None}
+                    import_service.restore_profile(replace(_ctx({"data/activities.json": [original]}), db=db))
+                import_service.restore_profile(first)
+                import_service.restore_profile(second)
+            assert second.ids["activities"][_OTHER_ACT] == first.ids["activities"][_OLD_ACT]
+            assert second.counts["activities"] == 0
+        finally:
+            db.close()
+            db.bind.dispose()
+
     def test_an_archive_without_activities_gives_an_empty_mapping(self) -> None:
         assert import_service._restore_activities(_ctx({"data/activities.json": []}), {}) == {}
 

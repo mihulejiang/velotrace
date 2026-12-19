@@ -26,6 +26,7 @@ import type {
 } from '@/composables/useMapProvider'
 
 import { loadMapLibre } from '@/features/activities/utils/map3d'
+import { trackGeoJson } from '@/features/activities/utils/trackTelemetry'
 import { DEFAULT_MAP_CONFIG } from '@/features/config/defaults'
 import { themeColor } from '@/lib/themeColor'
 
@@ -167,23 +168,6 @@ function isDegenerateBounds(bounds: [LngLatTuple, LngLatTuple]): boolean {
   return bounds[0][0] === bounds[1][0] && bounds[0][1] === bounds[1][1]
 }
 
-function trackGeoJson(track: MapTrack): GeoJSON.FeatureCollection<GeoJSON.LineString> {
-  const coordinates = toLngLats(track.points)
-  return {
-    type: 'FeatureCollection',
-    features:
-      coordinates.length > 0
-        ? [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: { type: 'LineString', coordinates },
-            },
-          ]
-        : [],
-  }
-}
-
 function endpointsGeoJson(
   track: MapTrack,
 ): GeoJSON.FeatureCollection<GeoJSON.Point, { role: string }> {
@@ -245,7 +229,7 @@ export function createMapLibreMapProvider(config: MapLibreMapProviderConfig = {}
       const syncTrack = (track: MapTrack): void => {
         if (!map || !styleReady) return
         const trackSource = map.getSource('track') as GeoJSONSource | undefined
-        trackSource?.setData(trackGeoJson(track))
+        trackSource?.setData(trackGeoJson(track.points))
         const endpointsSource = map.getSource('endpoints') as GeoJSONSource | undefined
         endpointsSource?.setData(endpointsGeoJson(track))
         fit(track)
@@ -283,7 +267,7 @@ export function createMapLibreMapProvider(config: MapLibreMapProviderConfig = {}
           if (!map || destroyed) return
           map.addSource('track', {
             type: 'geojson',
-            data: trackGeoJson(currentTrack),
+            data: trackGeoJson(currentTrack.points),
           })
           map.addLayer({
             id: 'track-line',

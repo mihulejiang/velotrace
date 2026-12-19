@@ -671,6 +671,13 @@ class TestImportServiceFromZip:
         service.performance_config.max_file_size_mb = 100
         return service, mock_db
 
+    def test_archive_omissions_are_reported_in_the_import_receipt(self):
+        service, _ = self._atomic_service()
+        data = _make_zip_with_json({"export_warnings.json": [{"entry": "activity_files/abc.*", "reason": "missing"}]})
+        service.counts["gears"] = 1
+        with patch.object(service, "restore_profile_sections", return_value=[]):
+            assert service.import_from_zip_data(data)["warning_count"] == 1
+
     def test_the_database_part_commits_once_before_any_file_is_written(self) -> None:
         service, mock_db = self._atomic_service()
         order = MagicMock()

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { projectRoute, type RouteSample, type RouteView } from '@/features/poster/utils/route3d'
+import {
+  projectRoute,
+  routeSamples,
+  type RouteSample,
+  type RouteView,
+} from '@/features/poster/utils/route3d'
 
 // A climb heading north-east: west end low, east end high.
 const CLIMB: RouteSample[] = [
@@ -23,6 +28,21 @@ function bounds(points: { x: number; y: number }[]) {
 }
 
 describe('projectRoute', () => {
+  it('keeps both sides of a break when simplified and skips the curtain between them', () => {
+    const points = Array.from({ length: 10 }, (_, i) => ({
+      lng: 116 + i * 0.001,
+      lat: 40,
+      elevationM: i * 10,
+      breakBefore: i === 4,
+    }))
+    const samples = routeSamples(points, 2)
+    expect(samples.map((p) => p[2])).toEqual([0, 30, 40, 50, 90])
+    expect(samples[2]![3]).toBe(true)
+    const route = projectRoute(samples, { ...FLAT, mode: '3d' }, BOX)!
+    expect(route.segmentOrder).not.toContain(1)
+    expect(route.segmentOrder).toHaveLength(3)
+  })
+
   it('returns null without a drawable route', () => {
     expect(projectRoute([[116, 40, 1]], FLAT, BOX)).toBeNull()
   })

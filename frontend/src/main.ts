@@ -98,28 +98,12 @@ async function bootstrap(): Promise<void> {
 
   if (isLocalMobileMode()) {
     const { installIncomingFileListener } = await import('./local/incomingFiles')
+    const { useActivityImport } = await import('./features/upload/stores/activityImport')
+    const imports = useActivityImport(pinia)
     installIncomingFileListener({
       router,
-      onSuccess: () => useToasts().success(i18n.global.t('home.upload.success')),
-      onArchiveSuccess: (result) =>
-        useToasts().success(
-          i18n.global.t('settings.import.incomingArchiveSummary', {
-            created: result.createdCount,
-            duplicates: result.duplicateCount,
-            gears: result.gearsCreated,
-            failed: result.failedCount,
-          }),
-        ),
+      onReport: imports.recordReport,
       onError: () => useToasts().error(i18n.global.t('home.upload.error')),
-      onRejected: (filename, reason) =>
-        useToasts().error(
-          i18n.global.t(
-            reason === 'tooLarge'
-              ? 'settings.import.incomingTooLarge'
-              : 'settings.import.incomingUnsupported',
-            { filename },
-          ),
-        ),
     })
   }
 }

@@ -60,6 +60,10 @@ def list_own_activities(
         uuid.UUID | None,
         Query(description="Keep only the activities recorded with this gear"),
     ] = None,
+    is_hidden: Annotated[
+        bool | None,
+        Query(description="False for activities counted in summaries, true for hidden activities, omitted for both"),
+    ] = None,
 ) -> activity_schema.ActivityPage:
     """List the authenticated user's activities, with the matching total.
 
@@ -78,6 +82,7 @@ def list_own_activities(
         sort_by=sort_by,
         sort_order=sort_order,
         gear_id=gear_id,
+        is_hidden=is_hidden,
     )
 
 

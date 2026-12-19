@@ -39,6 +39,7 @@ const sample: Schemas['TrainingLoadResponse'] = {
   end_date: '2026-12-02',
   ftp_watts: 245,
   max_heart_rate_bpm: 190,
+  max_heart_rate_estimated: false,
   resting_heart_rate_bpm: 60,
   has_measured_resting_heart_rate: false,
   rides_without_load: 0,
@@ -162,7 +163,9 @@ describe('TrainingView', () => {
     await chart.trigger('keydown', { key: 'Enter' })
     await flushPromises()
     expect(apiFetch).toHaveBeenCalledWith(
-      expect.stringContaining('/activities?start_date=2026-12-02&end_date=2026-12-02'),
+      expect.stringContaining(
+        '/activities?start_date=2026-12-02&end_date=2026-12-02&is_hidden=false',
+      ),
       expect.anything(),
     )
     expect(view.text()).toContain('Missing HR')
@@ -242,6 +245,15 @@ describe('TrainingView', () => {
     const ride = view.getComponent(RouterLinkStub)
     expect(ride.props('to')).toEqual({ name: 'activity', params: { id: '1' } })
     expect(ride.text()).toContain('0.85')
+  })
+
+  it('identifies an age-derived maximum in the calculation details', async () => {
+    const view = mountTraining({ ...sample, max_heart_rate_estimated: true })
+    await flushPromises()
+    expect(view.get('details').text()).toContain(
+      t('training.load.maxHrEstimated', { bpm: '190 bpm' }),
+    )
+    expect(view.text()).not.toContain(t('training.load.missingMaxHr'))
   })
 
   it('keeps a tapped day readable, allows keyboard navigation and resets on range changes', async () => {

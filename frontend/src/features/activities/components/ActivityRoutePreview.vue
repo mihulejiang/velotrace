@@ -122,7 +122,10 @@ const trackFrame = computed(() => {
 const pathD = computed(() =>
   layout.value
     ? layout.value.path
-        .map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`)
+        .map(
+          ([x, y], i) =>
+            `${i === 0 || query.data.value?.[i]?.[2] ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`,
+        )
         .join(' ')
     : '',
 )

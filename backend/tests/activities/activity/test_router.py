@@ -121,6 +121,19 @@ def _assert_summary(item):
 class TestListOwnActivities:
     """The list endpoint carries its own total, so no second /count call."""
 
+    @pytest.mark.parametrize(("query", "hidden"), [("", None), ("?is_hidden=false", False), ("?is_hidden=true", True)])
+    def test_hidden_filter_applies_to_the_items_and_total(self, mock_db, query, hidden):
+        with (
+            patch("modules.activities.activity.service.activity_crud.get_user_activities_with_pagination") as rows,
+            patch("modules.activities.activity.service.activity_crud.count_user_activities", return_value=0) as count,
+        ):
+            rows.return_value = []
+            response = TestClient(_build_app(mock_db)).get("/activities" + query, headers={"Authorization": "Bearer x"})
+
+        assert response.status_code == 200
+        assert rows.call_args.kwargs["is_hidden"] is hidden
+        assert count.call_args.kwargs["is_hidden"] is hidden
+
     def test_list_returns_page_envelope(self, mock_db):
         with (
             patch("modules.activities.activity.service.activity_crud.get_user_activities_with_pagination") as m,

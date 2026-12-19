@@ -16,6 +16,7 @@ export interface RecapRide {
   gain: number | null
   timerS: number | null
   points: [number, number][]
+  breaks?: number[]
 }
 
 export interface RecapSlot {

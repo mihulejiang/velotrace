@@ -9,12 +9,13 @@
  */
 
 import type { ActivityType } from '@/features/activities/types'
+import type { IngestionJobErrorCode } from '@/features/upload/types'
 
 import { parseTimestampMs } from '../compute/metrics'
 import { LOCAL_USER_ID } from '../db/database'
 import type { SqlRow } from '../db/driver'
 import { serializeFieldClocks, stampFieldClocks } from '../db/hlc'
-import type { ParsedActivityPayload } from '../parsers/activityParsers'
+import { ActivityParseError, type ParsedActivityPayload } from '../parsers/activityParsers'
 import {
   openZipArchive,
   openZipBlob,
@@ -877,15 +878,17 @@ async function executePreparedBulkImport(
   let mediaAttached = 0
   let filesDone = 0
   let filesFailed = 0
+  const failedFiles: { name: string; error_code: IngestionJobErrorCode }[] = []
 
   try {
     for (let idx = 0; idx < activityEntries.length; idx += 1) {
       const entry = activityEntries[idx]!
       const baseName = fileBasename(entry.normalizedName)
+      let errorCode: IngestionJobErrorCode | undefined
       try {
         const rawBytes = await archive.readEntry(entry)
         if (!rawBytes || rawBytes.byteLength === 0) {
-          filesFailed += 1
+          errorCode = 'invalid_file'
         } else {
           const row = manifest?.get(baseName) ?? null
           const ingestOptions: IngestActivityOptions = { transferBytes: true }
@@ -904,7 +907,6 @@ async function executePreparedBulkImport(
           const ingested = await ingestActivityFileBytes(ctx, rawBytes, baseName, ingestOptions)
           createdIds.push(...ingested.activityIds)
           duplicateCount += ingested.duplicateIds.length
-          filesDone += 1
 
           // Attach sidecar photos from `media/` (idempotent on content hash; safely skips .mp4).
           const targetActivityId =
@@ -925,11 +927,23 @@ async function executePreparedBulkImport(
               if (attached) mediaAttached += 1
             }
           }
+          filesDone += 1
         }
-      } catch {
-        filesFailed += 1
+      } catch (error) {
+        errorCode = error instanceof ActivityParseError ? error.code : 'processing_failed'
       }
 
+      if (errorCode) {
+        filesFailed += 1
+        if (failedFiles.length < 100 && entry.name.length <= 255) {
+          failedFiles.push({ name: entry.name, error_code: errorCode })
+        }
+      }
+      job.import_receipt = {
+        created_count: createdIds.length,
+        duplicate_count: duplicateCount,
+        failed_files: failedFiles,
+      }
       job.files_done = filesDone
       job.files_failed = filesFailed
       job.activity_ids = [...createdIds]

@@ -4,6 +4,7 @@ import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import i18n, { loadLocaleMessages } from '@/i18n'
 import SummaryAnalyticsCharts from '@/features/summary/components/SummaryAnalyticsCharts.vue'
 import SummaryFocusPanel from '@/features/summary/components/SummaryFocusPanel.vue'
+import { rideBests } from '@/features/summary/utils/dashboard'
 import SummaryHero from '@/features/summary/components/SummaryHero.vue'
 import SummaryPeriodStats from '@/features/summary/components/SummaryPeriodStats.vue'
 import SummaryRideHighlights from '@/features/summary/components/SummaryRideHighlights.vue'
@@ -67,7 +68,12 @@ describe('summary dashboard', () => {
     expect(rideStamp(east.startTime, east.timezone)).toBe('01/01 00:30')
     expect(rideStamp(west.startTime, west.timezone)).toBe('12/31 22:30')
     const highlights = mount(SummaryRideHighlights, {
-      props: { activities: [east, west], units: 'metric' },
+      props: {
+        activities: [east, west],
+        leaders: [east, west],
+        records: rideBests([east, west]),
+        units: 'metric',
+      },
       global,
     })
     expect(highlights.text()).toContain('01/01 00:30')
@@ -104,10 +110,7 @@ describe('summary dashboard', () => {
         totals: { ...totals, activityCount: 2 },
         viewType: 'week',
         previous: null,
-        activities: [
-          makeActivitySummary({ activityType: 'ride', averageSpeed: 8 }),
-          makeActivitySummary({ activityType: 'ride', averageSpeed: 6 }),
-        ],
+        fastestSpeed: 8,
         units: 'metric',
         elapsedDays: 7,
       },
@@ -324,7 +327,12 @@ describe('summary dashboard', () => {
     await charts.setProps({ activities: [ride, { ...another, averageHr: 158 }] })
     expect(charts.text()).toContain(i18n.global.t('summary.charts.performanceTitle'))
     const highlights = mount(SummaryRideHighlights, {
-      props: { activities: [ride, { ...another, startTime: null }], units: 'metric' },
+      props: {
+        activities: [ride, { ...another, startTime: null }],
+        leaders: [ride, another],
+        records: rideBests([ride, another]),
+        units: 'metric',
+      },
       global,
     })
     expect(highlights.text()).not.toContain(i18n.global.t('summary.dash.clock.title'))

@@ -7,8 +7,9 @@ read from storage after the export's read transaction is committed.
 """
 
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 
+import jasil.providers as platform_providers
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -22,6 +23,12 @@ import modules.activities.contributor_registry as activities_contributor_registr
 import modules.users.users_profile.contracts as users_profile_contracts
 
 logger = core_logger.get_logger(__name__)
+
+
+class _FileActivity(activity_schema.ActivityRead):
+    """A file-backed activity carries its source digest only inside its owner's archive."""
+
+    source_file_hash: str
 
 
 def export_profile(ctx: users_profile_contracts.ProfileExportContext) -> users_profile_contracts.ExportFiles | None:
@@ -43,24 +50,26 @@ def export_profile(ctx: users_profile_contracts.ProfileExportContext) -> users_p
     logger.debug("Starting batched activity collection", extra=core_logger.context(batch_size=ctx.batch_size))
 
     activity_ids: list[uuid.UUID] = []
-    ctx.archive.write_json_stream(constants.ACTIVITIES_PATH, _iter_activity_batches(activity_ids, ctx))
+    sources = {
+        ref.id: ref.dedup_key
+        for ref in activity_integration.profile_activity_refs(ctx.user_id, ctx.db)
+        if ref.dedup_key and ref.dedup_key.startswith(("file:", "garmin:"))
+    }
+    ctx.archive.write_json_stream(constants.ACTIVITIES_PATH, _iter_activity_batches(activity_ids, ctx, sources))
     logger.debug("Written activities to the archive", extra=core_logger.context(count=len(activity_ids)))
 
-    if activity_ids:
-        _write_activity_components(ctx, activity_ids)
-    else:
-        logger.debug("No activities found for the user", extra=core_logger.context(user_id=ctx.user_id))
-
-    _write_global_components(ctx)
-
     if not activity_ids:
+        logger.debug("No activities found for the user", extra=core_logger.context(user_id=ctx.user_id))
+        _write_global_components(ctx)
         return None
+    expected_media = _write_activity_components(ctx, activity_ids)
+    _write_global_components(ctx)
 
     def write_files() -> None:
         """Write the activities' retained source files and media."""
-        _write_activity_files(ctx, activity_ids)
+        _write_activity_files(ctx, activity_ids, sources.keys())
         ctx.check_timeout()
-        _write_activity_media(ctx, activity_ids)
+        _write_activity_media(ctx, activity_ids, expected_media)
 
     return write_files
 
@@ -81,13 +90,14 @@ def _report_zero_counts(counts: dict[str, int]) -> None:
 
 
 def _iter_activity_batches(
-    activity_ids: list[uuid.UUID], ctx: users_profile_contracts.ProfileExportContext
+    activity_ids: list[uuid.UUID], ctx: users_profile_contracts.ProfileExportContext, sources: dict[uuid.UUID, str]
 ) -> Iterator[list[activity_schema.ActivityRead]]:
     """Yield the user's activities a page at a time, recording each activity's id.
 
     Args:
         activity_ids: Receives the id of every activity read, so the caller keeps ids and not rows.
         ctx: The export context.
+        sources: Identities of file-backed activities from this snapshot.
 
     Yields:
         One page of activities.
@@ -102,6 +112,10 @@ def _iter_activity_batches(
             "Collected a batch of activities",
             extra=core_logger.context(batch_count=len(batch), total_count=len(activity_ids)),
         )
+        for index, activity in enumerate(batch):
+            key = sources.get(activity.id, "")
+            if key.startswith("file:"):
+                batch[index] = _FileActivity(**activity.model_dump(), source_file_hash=key.split(":")[1])
         yield batch
 
 
@@ -144,13 +158,17 @@ def _get_activities_batch(
 
 def _write_activity_components(
     ctx: users_profile_contracts.ProfileExportContext, activity_ids: list[uuid.UUID]
-) -> None:
+) -> dict[uuid.UUID, set[str]]:
     """Write the activity-scoped components, a batch of activities at a time.
 
     Args:
         ctx: The export context.
         activity_ids: IDs of the exported activities.
+
+    Returns:
+        Media keys referenced by the exported records, grouped by activity.
     """
+    expected_media: dict[uuid.UUID, set[str]] = {}
     # Smaller batches for components
     batch_size = ctx.batch_size // 2
 
@@ -161,9 +179,13 @@ def _write_activity_components(
                 ctx, contributor.count_key, contributor.archive_path, contributor.export, activity_ids, batch_size
             )
         else:
-            _write_component_simple(
+            rows = _write_component_simple(
                 ctx, contributor.count_key, contributor.archive_path, contributor.export, activity_ids, batch_size
             )
+            if contributor.key == "media":
+                for activity_id, path in activity_media_integration.exported_media_paths(rows):
+                    expected_media.setdefault(activity_id, set()).add(path)
+    return expected_media
 
 
 def _chunk_path(base_filename: str, file_counter: int) -> str:
@@ -273,7 +295,7 @@ def _write_component_simple(
     export: Callable[[list[uuid.UUID], Session], Sequence[BaseModel]],
     activity_ids: list[uuid.UUID],
     batch_size: int,
-) -> None:
+) -> list[BaseModel]:
     """Write a small component as a single file.
 
     Args:
@@ -283,6 +305,9 @@ def _write_component_simple(
         export: Reads the component's records for some activities.
         activity_ids: List of activity IDs.
         batch_size: Number of items per batch.
+
+    Returns:
+        Records written to the archive.
     """
     all_component_data: list[BaseModel] = []
 
@@ -308,9 +333,14 @@ def _write_component_simple(
         "Written component items to the archive",
         extra=core_logger.context(count=len(all_component_data), component_key=component_key),
     )
+    return all_component_data
 
 
-def _write_activity_files(ctx: users_profile_contracts.ProfileExportContext, activity_ids: list[uuid.UUID]) -> None:
+def _write_activity_files(
+    ctx: users_profile_contracts.ProfileExportContext,
+    activity_ids: list[uuid.UUID],
+    expected: Collection[uuid.UUID] = (),
+) -> None:
     """Write each activity's retained source file into the archive.
 
     Reads the files through the platform ``StorageProvider`` (local disk or object storage) and writes
@@ -319,56 +349,58 @@ def _write_activity_files(ctx: users_profile_contracts.ProfileExportContext, act
     Args:
         ctx: The export context.
         activity_ids: IDs of the exported activities.
+        expected: Activities that originated from a retained file.
     """
     for activity_id in activity_ids:
         try:
             stored = activity_file_storage_integration.get_activity_file(activity_id, ctx.storage)
-            if stored is None:
-                continue
-            key, data = stored
-            ctx.archive.write_bytes(f"{constants.ACTIVITY_FILES_FOLDER}{key}", data)
-            ctx.counts["activity_files"] += 1
-        except OSError as err:
+        except (OSError, platform_providers.StorageBackendUnavailableError) as err:
             logger.warning(
-                "Failed to add activity file", exc_info=err, extra=core_logger.context(activity_id=activity_id)
+                "Failed to read activity file", exc_info=err, extra=core_logger.context(activity_id=activity_id)
             )
+            ctx.warnings.append({"entry": f"{constants.ACTIVITY_FILES_FOLDER}{activity_id}.*", "reason": "read_failed"})
             continue
-        except Exception as err:
-            logger.warning(
-                "Unexpected error adding activity file",
-                exc_info=err,
-                extra=core_logger.context(activity_id=activity_id),
-            )
+        if stored is None:
+            if activity_id in expected:
+                ctx.warnings.append({"entry": f"{constants.ACTIVITY_FILES_FOLDER}{activity_id}.*", "reason": "missing"})
             continue
+        key, data = stored
+        ctx.archive.write_bytes(f"{constants.ACTIVITY_FILES_FOLDER}{key}", data)
+        ctx.counts["activity_files"] += 1
 
 
-def _write_activity_media(ctx: users_profile_contracts.ProfileExportContext, activity_ids: list[uuid.UUID]) -> None:
-    """Write each activity's media files into the archive.
-
-    Read through the platform ``StorageProvider`` rather than by walking a local directory, so an
-    export is complete regardless of which storage backend is configured. Keys are
-    ``{activity_id}_{suffix}{ext}``, so each activity's blobs are listed by its own prefix instead of
-    scanning every stored file and filtering.
+def _write_activity_media(
+    ctx: users_profile_contracts.ProfileExportContext,
+    activity_ids: list[uuid.UUID],
+    expected_media: dict[uuid.UUID, set[str]],
+) -> None:
+    """Write media and reconcile the blobs with the metadata already in the ZIP.
 
     Args:
         ctx: The export context.
         activity_ids: IDs of the exported activities.
+        expected_media: Keys referenced by the exported media records, grouped by activity.
     """
+    folder = constants.ACTIVITY_MEDIA_FOLDER
     for activity_id in activity_ids:
+        failures: dict[str, str] = {}
         try:
-            blobs = activity_media_integration.list_media_blobs(activity_id, ctx.storage)
-        except Exception as err:
+            blobs = activity_media_integration.list_media_blobs(activity_id, ctx.storage, failures=failures)
+        except (OSError, platform_providers.StorageBackendUnavailableError) as err:
             logger.warning(
                 "Failed to list media for activity",
                 exc_info=err,
                 extra=core_logger.context(activity_id=activity_id),
             )
+            ctx.warnings.append({"entry": f"{folder}{activity_id}_*", "reason": "list_failed"})
             continue
 
+        missing = expected_media.get(activity_id, set()).copy()
         for key, data in blobs:
-            try:
-                ctx.archive.write_bytes(f"{constants.ACTIVITY_MEDIA_FOLDER}{key}", data)
-                ctx.counts["media"] += 1
-            except Exception as err:
-                logger.warning("Unexpected error adding media file", exc_info=err, extra=core_logger.context(key=key))
-                continue
+            ctx.archive.write_bytes(f"{folder}{key}", data)
+            ctx.counts["media"] += 1
+            missing.discard(key)
+
+        for key in sorted(missing):
+            failures.setdefault(key, "missing")
+        ctx.warnings.extend({"entry": f"{folder}{key}", "reason": reason} for key, reason in failures.items())

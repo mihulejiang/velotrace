@@ -1,5 +1,10 @@
 {
   "logoAlt": "VeloTrace logo",
+  "share": {
+    "handedOff": "File handed off to another app.",
+    "imagesHandedOff": "1 image handed off to another app. | {n} images handed off to other apps.",
+    "cancelled": "Sharing cancelled."
+  },
   "close": "Close",
   "notFound": {
     "title": "Page not found",

@@ -34,6 +34,7 @@ def test_missing_timezone_replays_exact_recording_and_preserves_retained_source(
     for user_id in (owner, other):
         ensure_user(factory, user_id)
     storage = MagicMock(wraps=LocalStorage(str(tmp_path / "objects")))
+    source = ingestion_contracts.UploadSource()
 
     def ingest(data, user_id):
         staged = tmp_path / "ride.fit"
@@ -60,7 +61,7 @@ def test_missing_timezone_replays_exact_recording_and_preserves_retained_source(
             patch("modules.activities.activity.ingestion_service.activity_event_publishers.publish_activity_created"),
         ):
             [saved] = pipeline.store_activities_from_file(
-                user_id, str(staged), ".fit", "ride.fit", db, source=ingestion_contracts.UploadSource(), storage=storage
+                user_id, str(staged), ".fit", "ride.fit", db, source=source, storage=storage
             )
         assert not staged.exists()
         return saved.id
@@ -86,6 +87,8 @@ def test_missing_timezone_replays_exact_recording_and_preserves_retained_source(
     assert storage.save.call_args.args[-1] == first
     assert ingest(different, owner) != original_id
     assert ingest(second, other) != original_id
+    assert source.receipt.created_count == 3
+    assert source.receipt.duplicate_count == (3 if storage_outage else 2)
     with factory() as db:
         original = db.get(activity_models.Activity, original_id)
         assert original.dedup_key == f"file:{hashlib.sha256(first).hexdigest()}:{int(_START.timestamp())}"

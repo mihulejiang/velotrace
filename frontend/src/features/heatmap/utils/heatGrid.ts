@@ -7,11 +7,22 @@ export interface HeatRequest {
 }
 
 /** Interleave lng/lat for transfer without detaching any application-owned data. */
-export function packCoordinates(points: readonly (readonly number[])[]) {
-  const packed = new Float64Array(points.length * 2)
+export function packCoordinates(
+  points: readonly (readonly number[])[],
+  breaks: readonly number[] = [],
+) {
+  const packed = new Float64Array((points.length + breaks.length) * 2)
+  let segment = 0
+  let cursor = 0
   for (let i = 0; i < points.length; i++) {
-    packed[i * 2] = points[i]![0]!
-    packed[i * 2 + 1] = points[i]![1]!
+    if (breaks[segment] === i) {
+      // A non-coordinate separates runs inside the same transferred ride.
+      packed[cursor++] = Number.NaN
+      packed[cursor++] = Number.NaN
+      segment++
+    }
+    packed[cursor++] = points[i]![0]!
+    packed[cursor++] = points[i]![1]!
   }
   return packed
 }

@@ -1,1 +1,8 @@
-{}
+{
+  "load": {
+    "maxHrEstimated": "{bpm}（按 220 − 年齡估算）",
+    "restingAssumed": "{bpm} 次/分（預設值，近 90 天無靜息心率紀錄）",
+    "restingMeasured": "{bpm} 次/分（近 90 天睡眠紀錄中的最新值）",
+    "missingMaxHr": "設定最大心率，或填寫生日用於估算，即可計入僅有心率資料的騎乘。"
+  }
+}
