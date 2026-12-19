@@ -13,6 +13,7 @@ import { fetchRoutePreview } from '@/features/heatmap/services/heatmap'
 import { queryKeys } from '@/services/queryKeys'
 import { fetchJob, JobTimeoutError } from '@/services/jobStatus'
 import { uploadActivityFile } from '@/features/upload/services/upload'
+import { useActivityImport } from '@/features/upload/stores/activityImport'
 import { bulkImportFromArchive } from '@/features/import/services/import'
 import { takePendingProfileBackup } from '@/features/profile/composables/useDataTransfer'
 import { type ActivityIngestionJob } from '@/features/upload/types'
@@ -511,11 +512,12 @@ describe('HomeView ride feed and upload', () => {
 
   it('declines local-only backups in server mode without staging or posting them', async () => {
     const wrapper = mountHome()
+    const upload = vi.spyOn(useActivityImport(), 'uploadFiles')
     const mobile = archive('mobile.zip', ['velotrace-local-backup.json'])
     await wrapper.trigger('drop', { dataTransfer: { files: [mobile] } })
-    await vi.waitFor(() =>
-      expect(wrapper.text()).toContain(i18n.global.t('home.upload.mobileBackup')),
-    )
+    // Finish ZIP detection before the next test changes the runtime mode.
+    await upload.mock.results[0]!.value
+    expect(wrapper.text()).toContain(i18n.global.t('home.upload.mobileBackup'))
     expect(push).not.toHaveBeenCalled()
     expect(takePendingProfileBackup()).toBeUndefined()
     expect(importArchive).not.toHaveBeenCalled()
@@ -525,6 +527,7 @@ describe('HomeView ride feed and upload', () => {
   it('routes GZ, ZIP, a wrapped Strava export and both kinds of backups through one mobile picker', async () => {
     vi.stubEnv('VITE_LOCAL_MOBILE', 'true')
     const wrapper = mountHome()
+    const upload = vi.spyOn(useActivityImport(), 'uploadFiles')
     const input = wrapper.get('input[type=file]')
     expect(input.attributes('accept')).toContain('.zip')
     const gzip = new File(['a'], 'ride.fit.gz')
@@ -539,7 +542,8 @@ describe('HomeView ride feed and upload', () => {
       value: [gzip, generic, mobile, strava, server],
     })
     await input.trigger('change')
-    await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(1))
+    await upload.mock.results[0]!.value
+    expect(push).toHaveBeenCalledTimes(1)
     expect(push).toHaveBeenCalledWith({ name: 'settings-profile', query: { tab: 'privacy' } })
     expect(takePendingProfileBackup()).toBe(mobile)
     expect(takePendingProfileBackup()).toBe(server)
