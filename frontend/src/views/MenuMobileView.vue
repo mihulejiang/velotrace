@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Activity, Bike, FolderInput, Heart, LogOut, Settings, User } from '@lucide/vue'
+import { Activity, Bike, Heart, LogOut, Settings, User } from '@lucide/vue'
 
 import LocaleSwitcher from '@/components/LocaleSwitcher.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
@@ -44,12 +44,6 @@ const groups = computed(() => [
     { key: 'health', to: { name: 'health' }, label: t('nav.health'), icon: Heart },
   ],
   [
-    {
-      key: 'import',
-      to: { name: 'settings-import' },
-      label: t('nav.importData'),
-      icon: FolderInput,
-    },
     { key: 'settings', to: { name: 'settings' }, label: t('nav.settings'), icon: Settings },
     { key: 'profile', to: profileRoute.value, label: t('nav.profile'), icon: User },
   ],

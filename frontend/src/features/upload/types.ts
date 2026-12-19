@@ -77,6 +77,9 @@ export const ACTIVITY_FILE_MIME_TYPES = [
 export const ACTIVITY_FILE_ACCEPT = [
   ...ACTIVITY_FILE_EXTENSIONS.map((ext) => `.${ext}`),
   ...ACTIVITY_FILE_MIME_TYPES,
+  '.zip',
+  'application/zip',
+  'application/x-zip-compressed',
 ].join(',')
 
 /**

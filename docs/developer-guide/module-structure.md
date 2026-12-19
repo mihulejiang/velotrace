@@ -792,8 +792,8 @@ code it describes changes.
   design (a claim and response held through the platform `StateProvider` with a TTL, replay and conflict rules),
   and no client sends one yet, so it waits for one. A create sends `Location` (`core.location.set_location`) when
   its resource has a GET-by-id route (`test_a_create_sends_location_and_etag`).
-- **Broad exception handling.** The 94 `except Exception` and `BaseException` handlers outside the migrations
-  sit in `core` and `main.py` (25), `activities` (21, mostly ingestion), `users` (17, mostly the profile export
+- **Broad exception handling.** The 92 `except Exception` and `BaseException` handlers outside the migrations
+  sit in `core` and `main.py` (25), `activities` (21, mostly ingestion), `users` (15, mostly the profile export
   and import), `auth` (17, mostly the identity providers), the provider services of `strava` (10) and `garmin`
   (2) and `gears` (2); `followers`, `health`, `jobs`, `notifications`, `server_settings`, `sync` and `websocket` have none. The
   migrations hold 18 more. Many are deliberate boundaries (a job records a failure and re-raises, a

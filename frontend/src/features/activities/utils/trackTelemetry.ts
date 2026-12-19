@@ -1,3 +1,4 @@
+import { isValidGpsPoint } from '@/utils/validation'
 import type { Activity, ActivityStream } from '../types'
 import { STREAM_TYPE } from '../types'
 import { computeBearing, haversineMeters } from './map3d'
@@ -165,6 +166,33 @@ export function trackSegments(
   return ranges
 }
 
+/** Compact routes carry segment start indices separately from the coordinate array. */
+export function splitTrackLines<T>(points: readonly T[], breaks?: readonly number[] | null): T[][] {
+  const starts = new Set(breaks)
+  return trackSegments(points.length, (i) => starts.has(i))
+    .filter(({ start, end }) => end - start >= 2)
+    .map(({ start, end }) => points.slice(start, end))
+}
+
+/** One line per continuous run, with the original range for distance-based playback. */
+export function trackGeoJson(
+  points: readonly Pick<AlignedTrackPoint, 'lng' | 'lat' | 'breakBefore'>[],
+): GeoJSON.FeatureCollection<GeoJSON.LineString, SegmentRange> {
+  return {
+    type: 'FeatureCollection',
+    features: trackSegments(points.length, (i) => !!points[i]!.breakBefore)
+      .filter(({ start, end }) => end - start >= 2)
+      .map(({ start, end }) => ({
+        type: 'Feature',
+        properties: { start, end },
+        geometry: {
+          type: 'LineString',
+          coordinates: points.slice(start, end).map((p) => [p.lng, p.lat]),
+        },
+      })),
+  }
+}
+
 function timeIndex(times: readonly number[], time: number, after: boolean): number {
   let lo = 0
   let hi = times.length
@@ -247,17 +275,14 @@ export function buildAlignedTrack(
 
   const rawCoords: Array<{ lat: number; lng: number; time: number | null; segmentStart: boolean }> =
     []
+  let segmentStart = false
   for (const wp of gpsStream.waypoints) {
+    segmentStart ||= wp.segment_start === true
     const lat = validNumber(wp.lat)
     const lng = validNumber(wp.lon)
-    if (lat !== null && lng !== null) {
-      rawCoords.push({
-        lat,
-        lng,
-        time: parseStreamTime(wp.time),
-        segmentStart: wp.segment_start === true,
-      })
-    }
+    if (lat === null || lng === null || !isValidGpsPoint(lat, lng)) continue
+    rawCoords.push({ lat, lng, time: parseStreamTime(wp.time), segmentStart })
+    segmentStart = false
   }
   if (rawCoords.length === 0) {
     return []

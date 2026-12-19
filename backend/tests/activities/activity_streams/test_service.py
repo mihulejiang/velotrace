@@ -337,6 +337,37 @@ class TestZonesAreComputedWhenServed:
     def parent(self):
         return MagicMock(user_id=OWNER_ID, total_timer_time=3.0)
 
+    @patch("modules.activities.activity_streams.service.server_settings_integration")
+    @patch("modules.activities.activity_streams.service.users_integration.get_user")
+    @patch("modules.activities.activity_streams.service.activity_streams_crud")
+    @patch("modules.activities.activity_streams.service.activity_integration")
+    def test_hidden_start_preserves_zone_durations_without_exposing_timestamps(
+        self, mock_gate, mock_crud, mock_get_user, settings, parent
+    ):
+        from modules.activities.activity_streams import service
+
+        parent.hide_start_time = True
+        parent.hide_hr = False
+        parent.total_timer_time = 60
+        mock_gate.resolve_readable_parent.return_value = parent
+        mock_gate.resolve_public_parent.return_value = parent
+        mock_get_user.return_value = MagicMock(max_heart_rate=200)
+        settings.public_shareable_links_user_info_enabled.return_value = True
+        hr = _hr_stream([{"time": 0, "hr": 100}, {"time": 5, "hr": 180}])
+        mock_crud.get_activity_streams.return_value = [hr]
+        mock_crud.get_activity_stream_by_type.return_value = hr
+        db = MagicMock()
+
+        for stream in [
+            service.list_activity_streams(ACTIVITY_ID, OTHER_ID, db).items[0],
+            service.get_activity_stream(ACTIVITY_ID, 1, OTHER_ID, db),
+            service.list_public_activity_streams(ACTIVITY_ID, db).items[0],
+            service.get_public_activity_stream(ACTIVITY_ID, 1, db),
+        ]:
+            assert stream.stream_waypoints == [{"hr": 100}, {"hr": 180}]
+            assert stream.zone_percentages.hr["zone_1"]["time_seconds"] == 5
+            assert stream.zone_percentages.hr["zone_5"]["time_seconds"] == 1
+
     @patch("modules.activities.activity_streams.service.users_integration.get_user")
     @patch("modules.activities.activity_streams.service.activity_streams_crud")
     @patch("modules.activities.activity_streams.service.activity_integration")

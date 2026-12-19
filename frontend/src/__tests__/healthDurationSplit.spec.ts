@@ -115,6 +115,7 @@ describe('hours and minutes seeded from a duration', () => {
       props: { goal, units: 'metric' },
       global: { plugins: [i18n] },
     })
+    expect(wrapper.text()).toContain('Elapsed time (including pauses)')
     expect(wrapper.text()).toContain('8h 0m')
     expect(wrapper.text()).not.toContain('60m')
   })

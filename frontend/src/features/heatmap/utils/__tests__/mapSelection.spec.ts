@@ -92,15 +92,44 @@ describe('heatmap interactions', () => {
       [116.01, 40],
       [116.1, 40],
     ])!
-    expect(at(0).lng).toBeCloseTo(116)
-    expect(at(0.5).lng).toBeCloseTo(116.05)
-    expect(at(1).lng).toBeCloseTo(116.1)
+    expect(at(0).point.lng).toBeCloseTo(116)
+    expect(at(0.5).point.lng).toBeCloseTo(116.05)
+    expect(at(1).point.lng).toBeCloseTo(116.1)
     expect(replayCursor([])).toBeNull()
     expect(
       replayCursor([
         [116, 40],
         [116, 40],
       ]),
+    ).toBeNull()
+  })
+  it('skips single fixes and assigns progress only to travelled lengths', () => {
+    const at = replayCursor(
+      [
+        [10, 20],
+        [0, 10],
+        [45, 10],
+        [70, 20],
+        [90, 10],
+        [105, 10],
+      ],
+      [1, 3, 4],
+    )!
+    expect(at(0).point.lng).toBeCloseTo(0)
+    expect(at(0.375).progress).toBeCloseTo(0.5)
+    expect(at(0.375).point.lng).toBeCloseTo(22.5)
+    expect(at(0.75).point.lng).toBeCloseTo(45)
+    expect(at(0.875).segment).toBe(1)
+    expect(at(0.875).point.lng).toBeCloseTo(97.5)
+    expect(at(0.875).progress).toBeCloseTo(0.5)
+    expect(
+      replayCursor(
+        [
+          [0, 10],
+          [45, 10],
+        ],
+        [1],
+      ),
     ).toBeNull()
   })
   it('snaps the mobile panel to the nearest stop and follows a quick flick', () => {

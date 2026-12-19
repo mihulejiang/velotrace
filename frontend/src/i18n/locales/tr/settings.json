@@ -1287,7 +1287,7 @@
         "too_large": "arşiv çok büyük. Hiçbir şey içe aktarılmadı.",
         "too_many_activities": "arşivde çok fazla etkinlik var. Hiçbir şey içe aktarılmadı.",
         "timed_out": "çok uzun sürdü. Hiçbir şey içe aktarılmadı, bu yüzden tekrar deneyebilirsiniz.",
-        "files_incomplete": "verileriniz içe aktarıldı ancak bazı dosyalar eksik. Tekrar içe aktarmayın; verileriniz çoğalır.",
+        "files_incomplete": "verileriniz içe aktarıldı ancak bazı dosyalar eksik.",
         "processing_failed": "bir şeyler ters gitti. Hiçbir şey içe aktarılmadı, bu yüzden tekrar deneyebilirsiniz.",
         "wrong_account": "arşiv farklı bir hesaptan dışa aktarılmış. Hiçbir şey içe aktarılmadı.",
         "older_version": "arşiv VeloTrace'in eski bir sürümüyle dışa aktarılmış. Hiçbir şey içe aktarılmadı."

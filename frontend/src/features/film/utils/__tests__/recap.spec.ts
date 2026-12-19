@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as recap from '../recapScript'
+import * as renderer from '../filmRenderer'
 
-import { flyBetween, gapLinks, recapCameraAt } from '../recapRenderer'
+import { flyBetween, gapLinks, recapCameraAt, RecapMap } from '../recapRenderer'
 import {
   buildRecapScript,
   homeRides,
@@ -32,6 +34,85 @@ function ride(i: number, dayOfYear: number, distance = 30_000, gain = 200): Reca
 
 // Three rides in January, one each in May and November.
 const RIDES = [ride(0, 2), ride(1, 5), ride(2, 9, 120_000, 1500), ride(3, 130), ride(4, 310)]
+
+it('computes the home cluster just once when fitting a large recap', async () => {
+  const home = vi.spyOn(recap, 'homeRides').mockReturnValue(new Set([0]))
+  const base = vi
+    .spyOn(renderer, 'createFilmBaseMap')
+    .mockRejectedValueOnce(new Error('stop before tiles'))
+  try {
+    const map = new RecapMap(document.createElement('div'), {
+      width: 800,
+      height: 400,
+      basemap: 'satellite',
+      accent: 'red',
+    })
+    await expect(map.init(Array.from({ length: 501 }, (_, i) => ride(i, 1)))).rejects.toThrow(
+      'stop before tiles',
+    )
+    expect(home).toHaveBeenCalledTimes(1)
+  } finally {
+    base.mockRestore()
+    home.mockRestore()
+  }
+})
+
+it('reveals one segment at a time and projects the active head at the same distance', async () => {
+  const setData = vi.fn<(data: GeoJSON.FeatureCollection<GeoJSON.LineString>) => void>()
+  const setPaintProperty = vi.fn<(id: string, property: string, value: unknown) => void>()
+  const map = {
+    addSource: vi.fn<() => void>(),
+    addLayer: vi.fn<() => void>(),
+    jumpTo: vi.fn<() => void>(),
+    getSource: () => ({ setData }),
+    setPaintProperty,
+    project: ({ lng, lat }: { lng: number; lat: number }) => ({ x: lng, y: lat }),
+  }
+  const base = vi
+    .spyOn(renderer, 'createFilmBaseMap')
+    .mockResolvedValue({ map } as unknown as Awaited<ReturnType<typeof renderer.createFilmBaseMap>>)
+  const tiles = vi.spyOn(renderer, 'waitForMapTiles').mockResolvedValue(true)
+  try {
+    const layer = new RecapMap(document.createElement('div'), {
+      width: 800,
+      height: 400,
+      basemap: 'satellite',
+      accent: 'red',
+    })
+    const trip: RecapRide = {
+      ...ride(0, 1),
+      points: [
+        [0, 10],
+        [45, 10],
+        [90, 10],
+        [135, 10],
+      ],
+      breaks: [2],
+    }
+    await layer.init([trip])
+    const state = recapStateAt(buildRecapScript([trip], 30, 30), 0)
+    const camera = { center: [0, 10] as [number, number], zoom: 4, pitch: 0, bearing: 0 }
+    for (const progress of [0.25, 0.75, 0.25]) {
+      const head = layer.setFrame(camera, { ...state, active: { index: 0, progress } })
+      const features = setData.mock.calls.at(-1)![0].features
+      expect(features.map((f) => f.geometry.coordinates)).toEqual([
+        progress < 0.5 ? trip.points.slice(0, 2) : trip.points.slice(2),
+      ])
+      const gradient = setPaintProperty.mock.calls
+        .slice()
+        .reverse()
+        .find(([id]) => id === 'recap-active-line')![2]
+      expect(gradient).toContain(0.5)
+      expect(head).toEqual({
+        x: expect.closeTo((progress < 0.5 ? 22.5 : 112.5) * renderer.FILM_PIXEL_RATIO),
+        y: expect.closeTo(10 * renderer.FILM_PIXEL_RATIO),
+      })
+    }
+  } finally {
+    base.mockRestore()
+    tiles.mockRestore()
+  }
+})
 
 describe('recap script', () => {
   const s = buildRecapScript([...RIDES].reverse(), 30, 30)

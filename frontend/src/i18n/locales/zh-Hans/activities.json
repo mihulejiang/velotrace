@@ -2,7 +2,7 @@
   "back": "返回",
   "athlete": "运动员",
   "virtual": "虚拟",
-  "hidden": "已隐藏",
+  "hidden": "已排除",
   "privateNotes": "私人备注",
   "openInStrava": "在 Strava 中打开",
   "openInGarmin": "在 Garmin Connect 中打开",
@@ -21,6 +21,9 @@
     "filters": {
       "type": "活动类型",
       "allTypes": "所有类型",
+      "counting": "统计状态",
+      "allStatuses": "全部活动",
+      "counted": "已计入",
       "gear": "装备",
       "allGears": "全部装备",
       "fromDate": "从",
@@ -68,7 +71,7 @@
   "visibility": {
     "public": "公开",
     "followers": "关注者",
-    "private": "私密"
+    "private": "仅自己可见"
   },
   "map": {
     "label": "活动路线地图",
@@ -109,6 +112,8 @@
   },
   "hrZones": {
     "title": "心率区间",
+    "coverage": "有效心率时长 {duration}，占计时时长的 {share}。",
+    "untimed": "缺少采样时间，仅显示各区间的样本占比。",
     "zone": "区间"
   },
   "laps": {
@@ -214,7 +219,8 @@
     "description": "描述",
     "privateNotes": "私人备注",
     "visibility": "可见性",
-    "isHidden": "对所有人隐藏此活动",
+    "isHidden": "从统计中排除",
+    "exclusionHint": "仅自己可见的活动仍计入统计。排除后仅自己可见，且不计入统计、训练负荷、目标和装备里程。",
     "privacyTitle": "对他人隐藏",
     "hideStartTime": "隐藏开始时间",
     "hideLocation": "隐藏地点",
@@ -233,7 +239,9 @@
     "staleError": "编辑期间，此活动已在别处被修改。您的更改未保存。请重新打开以查看当前版本。"
   },
   "alerts": {
-    "hidden": "此活动已隐藏，只有您可以看到。",
+    "hidden": "该活动已从统计中排除。恢复计入后仅自己可见。",
+    "restore": "恢复计入",
+    "restored": "已恢复计入，仅自己可见。",
     "privacy": "部分详情对他人已隐藏。"
   },
   "error": {
@@ -355,6 +363,8 @@
     "estimated": "按本次骑行估算，去设置 FTP"
   },
   "heatmap": {
+    "loadingHistory": "正在加载历史轨迹 · 已读取 {count} 条",
+    "incomplete": "部分轨迹未加载，请重试。",
     "title": "骑行轨迹热力图",
     "subtitle": "在 2D / 3D 地形上聚合呈现你的全部骑行与运动轨迹。",
     "statsRoutes": "轨迹数",

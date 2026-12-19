@@ -1287,7 +1287,7 @@
         "too_large": "archyvas per didelis. Nieko neimportuota.",
         "too_many_activities": "archyve per daug veiklų. Nieko neimportuota.",
         "timed_out": "tai truko per ilgai. Nieko neimportuota, todėl galite bandyti dar kartą.",
-        "files_incomplete": "jūsų duomenys importuoti, bet kai kurių failų trūksta. Neimportuokite iš naujo, nes duomenys dubliuotųsi.",
+        "files_incomplete": "jūsų duomenys importuoti, bet kai kurių failų trūksta.",
         "processing_failed": "kažkas nepavyko. Nieko neimportuota, todėl galite bandyti dar kartą.",
         "wrong_account": "archyvas buvo eksportuotas iš kitos paskyros. Nieko neimportuota.",
         "older_version": "archyvas buvo eksportuotas senesne VeloTrace versija. Nieko neimportuota."

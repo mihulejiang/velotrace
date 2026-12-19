@@ -590,6 +590,29 @@ def test_an_export_imported_into_a_fresh_account_exports_the_same_archive(pg_fac
             assert second_data[name] == rows, name
 
 
+def test_reimport_repairs_missing_files_without_duplicating_activities_or_components(pg_factory, storage):
+    user_id = _seed(pg_factory, storage)
+    original = _export(pg_factory, storage, user_id)
+    document = _document_of(original)
+    for folder in ("activity_files/", "activity_media/"):
+        path = next(name for name in document if name.startswith(folder))
+        del document[path]
+    # A missing row and its image should both be recoverable on the existing activity.
+    document["data/activity_media.json"]["json"] = [
+        row for row in document["data/activity_media.json"]["json"] if path != f"activity_media/{row['media_path']}"
+    ]
+    document["export_warnings.json"] = {"json": [{"entry": path, "reason": "missing"}]}
+    _wipe(pg_factory, storage, user_id)
+    target = _create_account(pg_factory)
+    first = _import(pg_factory, storage, target, _archive_of(document))
+    second = _import(pg_factory, storage, target, original)
+    assert first["warning_count"] > 0
+    assert second["activities"] == second["gear_components"] == 0
+    assert second["reused_activities"] == 3
+    assert second["activity_files"] == second["media"] == second["activity_media"] == 1
+    assert _normalised(_export(pg_factory, storage, target)) == _normalised(original)
+
+
 def _document_of(archive: bytes) -> dict[str, dict[str, Any]]:
     """Describe an archive as a text document: JSON entries as JSON, the rest as base64."""
     return {

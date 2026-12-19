@@ -182,7 +182,7 @@ def _with_zones(
     permission to see profile information even when the samples are visible.
 
     Args:
-        streams: The streams about to be served, already masked.
+        streams: Only the permitted stream types, with timestamps still available.
         activity: The parent activity, for its owner and timer time.
         db: Database session.
         is_owner: Whether the viewer owns this activity.
@@ -217,6 +217,19 @@ def _with_zones(
     return with_zones
 
 
+def _prepare_streams(
+    streams: list[activity_streams_schema.ActivityStreamsRead],
+    activity: activity_schema.ActivityRead,
+    db: Session,
+    *,
+    is_owner: bool,
+) -> list[activity_streams_schema.ActivityStreamsRead]:
+    """Compute durations on permitted streams before removing private timestamps."""
+    visible = streams if is_owner else _filter_visible_streams(streams, activity)
+    result = _with_zones(visible, activity, db, is_owner=is_owner)
+    return result if is_owner else _without_sample_times(result, activity)
+
+
 def list_activity_streams(
     activity_id: uuid.UUID,
     requester_user_id: uuid.UUID,
@@ -248,10 +261,7 @@ def list_activity_streams(
 
     streams = activity_streams_crud.get_activity_streams(activity_id, db)
     is_owner = requester_user_id is not None and requester_user_id == activity.user_id
-    if not is_owner:
-        streams = _without_sample_times(_filter_visible_streams(streams, activity), activity)
-
-    return _page_of(_with_zones(streams, activity, db, is_owner=is_owner), page_number, num_records)
+    return _page_of(_prepare_streams(streams, activity, db, is_owner=is_owner), page_number, num_records)
 
 
 def get_activity_stream(
@@ -285,12 +295,10 @@ def get_activity_stream(
         raise core_exceptions.NotFoundError("Activity stream not found")
 
     is_owner = requester_user_id is not None and requester_user_id == activity.user_id
-    if not is_owner:
-        if _is_stream_hidden(activity, stream.stream_type):
-            raise core_exceptions.NotFoundError("Activity stream not found")
-        [stream] = _without_sample_times([stream], activity)
-
-    return _with_zones([stream], activity, db, is_owner=is_owner)[0]
+    visible = _prepare_streams([stream], activity, db, is_owner=is_owner)
+    if not visible:
+        raise core_exceptions.NotFoundError("Activity stream not found")
+    return visible[0]
 
 
 def list_public_activity_streams(
@@ -320,8 +328,7 @@ def list_public_activity_streams(
         return _page_of([], page_number, num_records)
 
     streams = activity_streams_crud.get_activity_streams(activity_id, db)
-    visible = _without_sample_times(_filter_visible_streams(streams, activity), activity)
-    return _page_of(_with_zones(visible, activity, db, is_owner=False), page_number, num_records)
+    return _page_of(_prepare_streams(streams, activity, db, is_owner=False), page_number, num_records)
 
 
 def get_public_activity_stream(
@@ -352,10 +359,10 @@ def get_public_activity_stream(
     if stream is None:
         raise core_exceptions.NotFoundError("Activity stream not found")
 
-    if _is_stream_hidden(activity, stream.stream_type):
+    visible = _prepare_streams([stream], activity, db, is_owner=False)
+    if not visible:
         raise core_exceptions.NotFoundError("Activity stream not found")
-
-    return _with_zones(_without_sample_times([stream], activity), activity, db, is_owner=False)[0]
+    return visible[0]
 
 
 def downsample_series(values: list[float | None], points: int) -> list[int | None]:

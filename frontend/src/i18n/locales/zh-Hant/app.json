@@ -1,5 +1,10 @@
 {
   "logoAlt": "VeloTrace 標誌",
+  "share": {
+    "handedOff": "檔案已交給其他應用程式。",
+    "imagesHandedOff": "已將 {n} 張圖片交給其他應用程式。",
+    "cancelled": "已取消分享。"
+  },
   "notFound": {
     "title": "找不到頁面",
     "message": "您所尋找的頁面不存在或已移動",

@@ -28,6 +28,22 @@ def _write_gpx(tmp_path, body: str) -> str:
     return str(path)
 
 
+@pytest.mark.parametrize(
+    "separator", ["</trkseg><trkseg>", '<trkpt lat="31" lon="120"><time>2026-01-01T00:00:04Z</time></trkpt>']
+)
+def test_heart_rate_breaks_on_missing_sample_or_segment(tmp_path, monkeypatch, separator):
+    _patch_parser_side_effects(monkeypatch)
+    point = (
+        '<trkpt lat="31" lon="120.00{0}"><time>2026-01-01T00:00:0{0}Z</time>'
+        "<extensions><hr>114</hr></extensions></trkpt>"
+    )
+    path = _write_gpx(
+        tmp_path, f'<gpx version="1.1"><trk><trkseg>{point.format(0)}{separator}{point.format(8)}</trkseg></trk></gpx>'
+    )
+    parsed = gpx_parser.parse_gpx_file(path, user_id=MOCK_USER_ID, default_timezone=_SERVER_TZ)
+    assert parsed["hr_waypoints"][-1].get("segment_start")
+
+
 def _patch_parser_side_effects(monkeypatch) -> None:
     """
     Disable external services and database-dependent parser lookups.

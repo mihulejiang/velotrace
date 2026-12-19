@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import type { ActivitySummary as ActivityRecord } from '@/features/activities/types'
 import type { Units } from '@/features/activities/utils/format'
 import type { Schemas } from '@/types'
 import type { SummaryBreakdownRow, SummaryTotals, SummaryViewType } from '@/features/summary/types'
@@ -27,8 +26,7 @@ const props = defineProps<{
   loadingComparison?: boolean
   viewType: SummaryViewType
   units: Units
-  /** The period's rides, for the fastest one. */
-  activities: ActivityRecord[]
+  fastestSpeed: number | null
   /** Days the period has run, or `null` (lifetime). */
   elapsedDays: number | null
   periodStart?: string | null
@@ -141,7 +139,7 @@ const tiles = computed<Tile[]>(() => {
   const prev = props.previous
   const count = tot.activityCount
   const speed = averageSpeedKmh(tot)
-  const fastest = props.activities.reduce((top, a) => Math.max(top, (a.averageSpeed ?? 0) * 3.6), 0)
+  const fastest = (props.fastestSpeed ?? 0) * 3.6
   const compare = (pick: Metric) => {
     if (!prev) return { change: null, trend: null }
     const now = pick(tot)

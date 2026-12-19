@@ -102,10 +102,12 @@ class FootprintPhotoList(BaseModel):
     Attributes:
         photos: Photos, newest first.
         truncated: Whether more photos matched than were returned.
+        next_offset: Offset of the next page, if any.
     """
 
     photos: list[FootprintPhotoRead] = Field(default_factory=list, description="Photos, newest first")
     truncated: bool = Field(default=False, description="Whether more photos matched than were returned")
+    next_offset: int | None = Field(default=None, description="Offset for the next page or null at the end")
 
     model_config = ConfigDict(extra="forbid")
 

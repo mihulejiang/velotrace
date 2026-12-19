@@ -34,6 +34,7 @@ import core.local_pool as core_local_pool
 import core.logger as core_logger
 import modules.activities.activity.integration_service as activity_integration
 import modules.activities.activity_ingestion.constants as activity_ingestion_constants
+import modules.activities.activity_ingestion.contracts as activity_ingestion_contracts
 import modules.activities.activity_ingestion.crud as activity_ingestion_crud
 import modules.activities.activity_ingestion.dispatch_service as activity_ingestion_dispatch_service
 import modules.activities.activity_ingestion.event_publishers as activity_ingestion_event_publishers
@@ -656,7 +657,10 @@ def run_upload_job(job_id: uuid.UUID, storage: platform_providers.StorageProvide
 
     with core_database.SessionLocal() as db:
         try:
-            created = activity_ingestion_upload_entry_service.process_staged_upload(user_id, staged_key, storage, db)
+            receipt = activity_ingestion_contracts.ActivityImportReceipt()
+            created = activity_ingestion_upload_entry_service.process_staged_upload(
+                user_id, staged_key, storage, db, receipt=receipt
+            )
         except (
             core_exceptions.UnsupportedFormatError,
             core_exceptions.InvalidInputError,
@@ -707,7 +711,7 @@ def run_upload_job(job_id: uuid.UUID, storage: platform_providers.StorageProvide
                 extra=core_logger.context(user_id=user_id, job_id=job_id),
             )
             return
-        activity_ingestion_crud.mark_completed(job_id, activity_ids, db)
+        activity_ingestion_crud.mark_completed(job_id, activity_ids, db, receipt=receipt)
         db.commit()
         announce_job(user_id, job_id, activity_ingestion_constants.IngestionJobKind.UPLOAD)
         activity_ingestion_upload_entry_service.discard_staged_upload(staged_key, storage)

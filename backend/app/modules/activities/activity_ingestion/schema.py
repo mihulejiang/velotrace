@@ -7,6 +7,7 @@ from pydantic import Field
 
 import core.job_status as core_job_status
 import modules.activities.activity_ingestion.constants as activity_ingestion_constants
+import modules.activities.activity_ingestion.contracts as activity_ingestion_contracts
 
 
 class ActivityIngestionJobRead(core_job_status.JobStatus):
@@ -33,7 +34,8 @@ class ActivityIngestionJobRead(core_job_status.JobStatus):
             with ``retry_after`` set.
         retry_after: When a deferred refresh runs again.
         error_code: Sanitized failure reason when ``status`` is ``failed``.
-        activity_ids: Ids created by the import once it completes.
+        activity_ids: Ids resolved by an upload, including a previously imported activity.
+        import_receipt: Activity counts and up to 100 failed archive member names when available.
         created_at: When the request was accepted.
         updated_at: When the job last changed state.
         finished_at: When the job reached a terminal state.
@@ -50,5 +52,6 @@ class ActivityIngestionJobRead(core_job_status.JobStatus):
     error_code: activity_ingestion_constants.IngestionJobErrorCode | None = None
     retry_after: datetime | None = None
     activity_ids: list[uuid.UUID] = Field(default=[])
+    import_receipt: activity_ingestion_contracts.ActivityImportReceipt | None = None
     created_at: datetime
     updated_at: datetime

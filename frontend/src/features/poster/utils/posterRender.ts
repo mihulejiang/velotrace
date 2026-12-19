@@ -199,7 +199,9 @@ export function drawRoute(
   const [r, g, b] = hexToRgb(color)
   const line = (pts: { x: number; y: number }[]): void => {
     ctx.beginPath()
-    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
+    pts.forEach((p, i) =>
+      i === 0 || overlay.samples[i]![3] ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y),
+    )
   }
 
   ctx.save()
@@ -311,14 +313,16 @@ export function drawPosterOverlay(
     const { x, y, width: w, height: h } = b.profile
     ctx.save()
     ctx.beginPath()
-    ctx.moveTo(x, y + h)
     values.forEach((v, i) => {
+      if (v === null) return
       const px = x + (i / Math.max(1, values.length - 1)) * w
-      const py = v === null ? y + h : y + h - ((v - min) / span) * h
-      ctx.lineTo(px, py)
+      if (values[i - 1] == null) ctx.moveTo(px, y + h)
+      ctx.lineTo(px, y + h - ((v - min) / span) * h)
+      if (values[i + 1] == null) {
+        ctx.lineTo(px, y + h)
+        ctx.closePath()
+      }
     })
-    ctx.lineTo(x + w, y + h)
-    ctx.closePath()
     ctx.fillStyle = light ? 'rgba(255,255,255,0.28)' : 'rgba(17,24,39,0.18)'
     ctx.fill()
     ctx.strokeStyle = content.routeColor

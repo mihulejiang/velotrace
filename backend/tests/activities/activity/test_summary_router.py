@@ -57,6 +57,22 @@ def _build_app(mock_db):
     return app
 
 
+class TestReadSummaryPerformance:
+    @patch(f"{_SERVICE}.activity_summary_crud.get_performance_rides", return_value={"rides": []})
+    def test_validates_period_before_reading_the_authenticated_rider(self, mock_get, mock_db):
+        client = TestClient(_build_app(mock_db))
+        path = "/activities/summaries/performance"
+        assert client.get(path).status_code == 422
+        assert client.get(path + "?start_date=2024-12-31&end_date=2024-01-01").status_code == 422
+        assert client.get(path + "?start_date=2024-01-01&end_date=2025-01-01").status_code == 400
+        mock_get.assert_not_called()
+        response = client.get(path + "?start_date=2024-01-01&end_date=2024-12-31&type=ride")
+        assert response.status_code == 200
+        assert response.json() == {"rides": []}
+        assert mock_get.call_args.args == (1, date(2024, 1, 1), date(2024, 12, 31), mock_db)
+        assert mock_get.call_args.kwargs["activity_type"].value == "ride"
+
+
 class TestReadWeeklySummary:
     @patch(f"{_SERVICE}.activity_summary_crud.get_weekly_summary")
     def test_weekly_summary_success(self, mock_get, mock_db):

@@ -7,7 +7,7 @@ import {
   pathDistanceAtIndex,
   unwrapBearings,
 } from '@/features/activities/utils/cameraPath'
-import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
+import { trackSegments, type AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 import type { FilmEvent } from './filmEvents'
 import { distanceAt, segmentAt, type FilmScript } from './filmScript'
@@ -42,6 +42,8 @@ export interface FilmFrame {
   t: number
   distanceM: number
   camera: FilmCamera
+  /** Cut directly from the previous frame when the GPS recording resumes elsewhere. */
+  cutBefore?: boolean
 }
 
 const FOLLOW_PITCH = 60
@@ -125,9 +127,21 @@ export function buildFilmFrames(
   const half = Math.max(1, Math.round(fps / 2))
   const climbs = events.flatMap((e) => (e.climb ? [e.climb] : []))
   const style = options.style ?? FILM_TEMPLATES.documentary
-  const path = buildCameraPath(points, cameraPathOptions(totalM, script))
-  const camAt = (d: number) =>
-    cameraAtDistance(path, pathDistanceAtIndex(path, fractionalIndexAtDistance(points, d)))
+  const pathOptions = cameraPathOptions(totalM, script)
+  const runAtPoint = new Uint32Array(points.length)
+  const paths = trackSegments(points.length, (i) => !!points[i]!.breakBefore).map(
+    ({ start, end }, i) => {
+      runAtPoint.fill(i, start, end)
+      return { start, path: buildCameraPath(points.slice(start, end), pathOptions) }
+    },
+  )
+  const positions = dist.map((d) => {
+    const index = fractionalIndexAtDistance(points, d)
+    const run = runAtPoint[Math.floor(index)]!
+    const { start, path } = paths[run]!
+    return { run, camera: cameraAtDistance(path, pathDistanceAtIndex(path, index - start)) }
+  })
+  const cuts = trackSegments(frameCount, (i) => positions[i]!.run !== positions[i - 1]!.run)
 
   const rawBearing: number[] = []
   const rawZoom: number[] = []
@@ -138,7 +152,7 @@ export function buildFilmFrames(
     const b = dist[Math.min(frameCount - 1, i + half)]!
     const span = (Math.min(frameCount - 1, i + half) - Math.max(0, i - half)) / fps
     const metresPerSecond = span > 0 ? Math.abs(b - a) / span : 0
-    let bearing = camAt(d).bearing
+    let bearing = positions[i]!.camera.bearing
     let zoom =
       Math.min(15.4, Math.max(12.3, 15.4 - 0.7 * Math.log2(Math.max(1, metresPerSecond / 120)))) -
       (options.portrait ? 0.25 : 0) +
@@ -170,11 +184,16 @@ export function buildFilmFrames(
   // The path heading is already steady; smooth over time as well so the turns into climbs and the
   // summit orbit glide.
   const sigma = style.smoothSigmaS * fps
-  const bearings = gaussianSmooth(unwrapBearings(rawBearing), sigma)
-  const zooms = gaussianSmooth(rawZoom, sigma)
-  const pitches = gaussianSmooth(rawPitch, sigma)
+  const smooth = (values: number[], heading = false) =>
+    cuts.flatMap(({ start, end }) => {
+      const part = values.slice(start, end)
+      return gaussianSmooth(heading ? unwrapBearings(part) : part, sigma)
+    })
+  const bearings = smooth(rawBearing, true)
+  const zooms = smooth(rawZoom)
+  const pitches = smooth(rawPitch)
   const rideCam = (i: number): FilmCamera => {
-    const c = camAt(dist[i]!)
+    const c = positions[i]!.camera
     return {
       center: [c.lng, c.lat],
       zoom: zooms[i]!,
@@ -184,8 +203,13 @@ export function buildFilmFrames(
     }
   }
   // The overview hovers at the route's mean ground height, so the intro and outro glide too.
-  const overview: FilmCamera = path.ground
-    ? { ...options.overview, groundM: path.ground.reduce((a, b) => a + b, 0) / path.ground.length }
+  const ground = paths.reduce(
+    (sum, { path }) => sum + (path.ground?.reduce((a, b) => a + b, 0) ?? 0),
+    0,
+  )
+  const count = paths.reduce((sum, { path }) => sum + (path.ground?.length ?? 0), 0)
+  const overview: FilmCamera = count
+    ? { ...options.overview, groundM: ground / count }
     : options.overview
 
   const intro = script.segments.find((s) => s.kind === 'intro')
@@ -205,7 +229,12 @@ export function buildFilmFrames(
     } else {
       camera = rideCam(i)
     }
-    return { t, distanceM: dist[i]!, camera }
+    return {
+      t,
+      distanceM: dist[i]!,
+      camera,
+      cutBefore: i > 0 && positions[i]!.run !== positions[i - 1]!.run,
+    }
   })
 }
 
@@ -225,6 +254,9 @@ export function frameAtTime(frames: readonly FilmFrame[], t: number, fps: number
   const a = frames[i]!
   const b = frames[Math.min(last, i + 1)]!
   const f = last > 0 ? x - i : 0
+  if (f === 0) return a
+  if (f === 1) return b
+  if (b.cutBefore) return { ...a, t: a.t + (b.t - a.t) * f }
   return {
     t: a.t + (b.t - a.t) * f,
     distanceM: a.distanceM + (b.distanceM - a.distanceM) * f,

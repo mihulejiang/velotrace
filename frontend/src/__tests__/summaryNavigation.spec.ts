@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '@/i18n'
 import SummaryView from '@/features/summary/views/SummaryView.vue'
 import SummaryTrendPanel from '@/features/summary/components/SummaryTrendPanel.vue'
-import {
-  fetchUserActivitiesPage,
-  type ActivityListFilters,
-} from '@/features/activities/services/activities'
+import SummaryRideHighlights from '@/features/summary/components/SummaryRideHighlights.vue'
+import SummaryAnalyticsCharts from '@/features/summary/components/SummaryAnalyticsCharts.vue'
+import { apiFetch } from '@/services/http'
+import type { ActivityListFilters } from '@/features/activities/services/activities'
 import { authedPinia } from './fixtures/authedPinia'
 
 const query = { viewType: 'month', month: '2026-11', type: 'ride' }
@@ -25,11 +25,9 @@ vi.mock('@/features/auth/composables/useCurrentUser', () => ({
 vi.mock('@/features/config/composables/useRecordsPerPage', () => ({
   useRecordsPerPage: () => ({ recordsPerPage: ref(25) }),
 }))
-vi.mock('@/features/activities/services/activities', async (original) => ({
-  ...(await original<typeof import('@/features/activities/services/activities')>()),
-  fetchUserActivitiesPage: vi
-    .fn<typeof fetchUserActivitiesPage>()
-    .mockResolvedValue({ records: [], total: 0 }),
+vi.mock('@/services/http', async (original) => ({
+  ...(await original<typeof import('@/services/http')>()),
+  apiFetch: vi.fn<typeof apiFetch>().mockResolvedValue({ rides: [] }),
 }))
 vi.mock('@/features/activities/composables/useActivities', () => ({
   useUserActivityTypesQuery: () => ({ data: ref(['ride']) }),
@@ -43,7 +41,7 @@ vi.mock('@/features/activities/composables/useActivities', () => ({
     return {
       data: computed(() => ({
         records: [],
-        total: params.value.startDate === '2026-11-23' ? 1 : 0,
+        total: params.value.endDate === '2026-11-01' ? 0 : 1,
       })),
       isPending: ref(false),
       isError: ref(false),
@@ -70,7 +68,7 @@ function load() {
     global: {
       plugins: [i18n, authedPinia(), [VueQueryPlugin, { queryClient: new QueryClient() }]],
       stubs: {
-        RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)" />' },
+        RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' },
         Button: { template: '<button><slot /></button>' },
         ListPanel: { template: '<section><slot name="header"/></section>' },
       },
@@ -81,14 +79,15 @@ function load() {
 describe('summary drill-down', () => {
   afterEach(() => {
     vi.useRealTimers()
+    vi.mocked(apiFetch).mockReset().mockResolvedValue({ rides: [] })
   })
   it('reserves the daily breakdown while showing the available totals and trend', async () => {
     let finish!: () => void
-    vi.mocked(fetchUserActivitiesPage).mockImplementationOnce(async () => {
+    vi.mocked(apiFetch).mockImplementationOnce(async () => {
       await new Promise<void>((resolve) => {
         finish = resolve
       })
-      return { records: [], total: 0 }
+      return { rides: [] }
     })
     const wrapper = load()
     await flushPromises()
@@ -97,6 +96,50 @@ describe('summary drill-down', () => {
     finish()
     await flushPromises()
     expect(wrapper.find('[aria-busy=true]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('uses the 1001st ride in every highlight and the performance chart', async () => {
+    const rides = Array.from({ length: 1001 }, (_, i) => ({
+      id: String(i),
+      start_time: '2026-11-23T01:00:00Z',
+      distance: 1000 + i,
+      average_speed: 1 + i / 100,
+      total_timer_time: 3600 + i,
+      elevation_gain: i,
+    }))
+    vi.mocked(apiFetch).mockImplementation(async (path) => {
+      if (path.startsWith('/activities/summaries/performance?'))
+        return {
+          rides,
+          ranking: {
+            distance: ['1000', '999', '998', '997', '996', '995'],
+            fastest: '1000',
+            climbiest: '1000',
+            longest_time: '1000',
+          },
+        }
+      const page = Number(new URL(path, 'http://local').searchParams.get('page') ?? '1')
+      return { items: rides.slice((page - 1) * 200, page * 200), total: rides.length }
+    })
+    const wrapper = load()
+    await flushPromises()
+    const points = wrapper.getComponent(SummaryRideHighlights).props('activities')
+    expect(points).toHaveLength(1001)
+    const highlights = wrapper.getComponent(SummaryRideHighlights)
+    expect(highlights.props('leaders').map((r) => r.id)).toEqual([
+      '1000',
+      '999',
+      '998',
+      '997',
+      '996',
+      '995',
+    ])
+    expect(Object.values(highlights.props('records')).map((ride) => ride?.id)).toEqual(
+      Array(4).fill('1000'),
+    )
+    expect(wrapper.getComponent(SummaryAnalyticsCharts).props('activities')).toBe(points)
+    expect(apiFetch).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
@@ -116,7 +159,6 @@ describe('summary drill-down', () => {
     vi.setSystemTime(new Date(2026, 11, 12))
     const saved = { ...query }
     Object.assign(query, { viewType: 'lifetime' })
-    vi.mocked(fetchUserActivitiesPage).mockResolvedValueOnce({ records: [], total: 3 })
     const wrapper = load()
     await flushPromises()
     const routes = wrapper
@@ -124,6 +166,7 @@ describe('summary drill-down', () => {
       .map((link) => JSON.parse(link.attributes('data-to')!).name)
     expect(routes).toContain('heatmap')
     expect(routes).not.toContain('recap-film')
+    expect(apiFetch).not.toHaveBeenCalled()
     wrapper.unmount()
     Object.assign(query, saved)
   })
@@ -133,6 +176,7 @@ describe('summary drill-down', () => {
     const wrapper = load()
     await flushPromises()
     expect(wrapper.get('time[datetime="2026-11"]').text()).toBe('November 2026')
+    expect(wrapper.text()).toContain(i18n.global.t('summary.period.monthRecap'))
     wrapper.unmount()
   })
 
@@ -151,10 +195,13 @@ describe('summary drill-down', () => {
       startDate: '2026-11-23',
       endDate: '2026-11-29',
       type: 'ride',
+      isHidden: false,
     })
-    expect(
-      vi.mocked(fetchUserActivitiesPage).mock.calls.map(([args]) => args.filters?.startDate),
-    ).toEqual(['2026-11-01'])
+    expect(apiFetch).toHaveBeenCalledTimes(1)
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/activities/summaries/performance?start_date=2026-11-01&end_date=2026-11-30&type=ride',
+      expect.anything(),
+    )
     const routes = wrapper
       .findAll('a[data-to]')
       .map((link) => JSON.parse(link.attributes('data-to')!))
@@ -164,6 +211,7 @@ describe('summary drill-down', () => {
       query: { range: 'custom', mode: 'lines', ...dates },
     })
     expect(routes).toContainEqual({ name: 'recap-film', query: { mode: 'range', ...dates } })
+    expect(wrapper.text()).toContain(i18n.global.t('summary.period.rideRecap'))
     expect(replace).toHaveBeenLastCalledWith({ query: { ...query, bucket: '5' } })
     await wrapper.get('[data-clear-period]').trigger('click')
     expect(filters.value.startDate).toBe('2026-11-01')

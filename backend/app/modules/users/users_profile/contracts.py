@@ -8,7 +8,7 @@ the profile package itself.
 
 import uuid
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import jasil.providers as platform_providers
@@ -155,6 +155,7 @@ class ProfileExportContext:
         storage: The platform storage provider.
         archive: Where to write entries.
         counts: Exported item counts, by key.
+        warnings: File or listing problems as ZIP-relative entry names and reason codes.
         batch_size: How many records to hold at a time.
         check_memory: Raises when the memory limit is exceeded; takes a description of the operation.
         check_timeout: Raises when the export is out of time.
@@ -164,6 +165,7 @@ class ProfileExportContext:
     db: Session
     storage: platform_providers.StorageProvider
     archive: ProfileArchiveWriter
+    warnings: list[dict[str, str]] = field(default_factory=list)
     counts: dict[str, int]
     batch_size: int
     check_memory: Callable[[str], None]

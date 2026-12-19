@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Activity as ActivityIcon, ListFilter, Plus, RefreshCw, Upload } from '@lucide/vue'
+import { Activity as ActivityIcon, ListFilter, RefreshCw, Upload } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 
 import HomeMonthDivider from '@/features/home/components/HomeMonthDivider.vue'
@@ -19,16 +19,14 @@ import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useDisplayUnits } from '@/features/activities/composables/useActivityDetail'
 import { ACTIVITY_FILE_ACCEPT } from '@/features/upload/types'
+import { useActivityImport } from '@/features/upload/stores/activityImport'
+import { isLocalMobileMode } from '@/services/runtime'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { useActivitySummaryQuery } from '@/features/summary/composables/useSummary'
 import { currentMonth, monthLabel, monthStart } from '@/features/summary/utils/period'
 import { rideLocalDay } from '@/utils/datetime'
 import { formatFixed } from '@/utils/formatNumber'
 import { kmToMiles } from '@/utils/units'
-import {
-  uploadErrorMessage,
-  useUploadActivityFileMutation,
-} from '@/features/upload/composables/useUpload'
 import {
   useGoalResultsQuery,
   useRefreshActivitiesMutation,
@@ -45,7 +43,9 @@ const currentUserId = computed(() => currentUser.value?.id ?? null)
 
 /** Whether the viewer can pull fresh activities from a linked integration. */
 const canRefresh = computed(
-  () => !!currentUser.value?.isStravaLinked || !!currentUser.value?.isGarminConnectLinked,
+  () =>
+    !isLocalMobileMode() &&
+    (!!currentUser.value?.isStravaLinked || !!currentUser.value?.isGarminConnectLinked),
 )
 
 // --- Goal results (sidebar, only once the viewer has set a goal) ---
@@ -84,79 +84,14 @@ useInfiniteScroll(sentinel, () => fetchNextPage(), {
 
 // --- Add activity (file upload: multi-file picker + page drag-and-drop) ---
 const fileInput = ref<HTMLInputElement | null>(null)
-const uploadMutation = useUploadActivityFileMutation()
-const acceptedFileTypes = ACTIVITY_FILE_ACCEPT
-const uploadBatch = ref<{ done: number; total: number } | null>(null)
-const isUploading = computed(() => uploadBatch.value !== null || uploadMutation.isPending.value)
+const imports = useActivityImport()
+const isUploading = computed(() => !!imports.progress)
+const uploadButtonLabel = computed(() =>
+  isUploading.value ? t('home.upload.uploading') : t('home.addActivity'),
+)
 
-const uploadButtonLabel = computed(() => {
-  if (uploadBatch.value && uploadBatch.value.total > 1) {
-    return t('home.upload.uploadingBatch', {
-      done: uploadBatch.value.done,
-      total: uploadBatch.value.total,
-    })
-  }
-  return isUploading.value ? t('home.upload.uploading') : t('home.addActivity')
-})
-
-/** Opens the hidden file picker. */
 function pickFile(): void {
   fileInput.value?.click()
-}
-
-/**
- * Uploads one or more activity files sequentially so concurrent uploads never
- * trip the server's in-flight upload limit, reporting a single-file or summary toast.
- */
-async function uploadFiles(files: File[]): Promise<void> {
-  if (files.length === 0 || isUploading.value) {
-    return
-  }
-
-  if (files.length === 1) {
-    const file = files[0]!
-    uploadBatch.value = { done: 0, total: 1 }
-    try {
-      await uploadMutation.mutateAsync(file)
-      toasts.success(t('home.upload.success'))
-    } catch (error) {
-      toasts.error(uploadErrorMessage(error, t))
-    } finally {
-      uploadBatch.value = null
-    }
-    return
-  }
-
-  let succeeded = 0
-  let failed = 0
-  uploadBatch.value = { done: 0, total: files.length }
-  try {
-    for (const file of files) {
-      try {
-        await uploadMutation.mutateAsync(file)
-        succeeded += 1
-      } catch {
-        failed += 1
-      }
-      uploadBatch.value = { done: succeeded + failed, total: files.length }
-    }
-  } finally {
-    uploadBatch.value = null
-  }
-
-  if (failed === 0) {
-    toasts.success(t('home.upload.batchSuccess', { count: succeeded }))
-  } else if (succeeded === 0) {
-    toasts.error(t('home.upload.batchFailed', { count: failed }))
-  } else {
-    toasts.warning(
-      t('home.upload.batchPartial', {
-        succeeded,
-        total: files.length,
-        failed,
-      }),
-    )
-  }
 }
 
 /** Uploads the chosen file(s), resetting the input so the same files can be re-selected. */
@@ -164,7 +99,7 @@ function onFileChange(event: Event): void {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = ''
-  void uploadFiles(files)
+  void imports.uploadFiles(files)
 }
 
 // Page-level drag-and-drop upload state. Track nested enter/leave depth so moving
@@ -177,7 +112,7 @@ function hasDraggedFiles(event: DragEvent): boolean {
 }
 
 function onDragEnter(event: DragEvent): void {
-  if (!hasDraggedFiles(event)) return
+  if (isUploading.value || !hasDraggedFiles(event)) return
   event.preventDefault()
   dragDepth.value += 1
 }
@@ -186,7 +121,7 @@ function onDragOver(event: DragEvent): void {
   if (!hasDraggedFiles(event)) return
   event.preventDefault()
   if (event.dataTransfer) {
-    event.dataTransfer.dropEffect = 'copy'
+    event.dataTransfer.dropEffect = isUploading.value ? 'none' : 'copy'
   }
 }
 
@@ -199,7 +134,7 @@ function onDrop(event: DragEvent): void {
   event.preventDefault()
   dragDepth.value = 0
   const files = Array.from(event.dataTransfer?.files ?? [])
-  void uploadFiles(files)
+  void imports.uploadFiles(files)
 }
 
 // --- Refresh integrations ---
@@ -303,21 +238,21 @@ const headerSummary = computed(() => {
           }}</span>
         </Button>
         <Button
+          v-if="!isEmpty"
           size="sm"
-          class="max-sm:size-8"
           :title="uploadButtonLabel"
           :disabled="isUploading"
           @click="pickFile"
         >
-          <Plus class="size-4" aria-hidden="true" />
-          <span class="max-sm:sr-only">{{ uploadButtonLabel }}</span>
+          <Upload class="size-4" aria-hidden="true" />
+          {{ uploadButtonLabel }}
         </Button>
         <input
           ref="fileInput"
           type="file"
           multiple
           class="hidden"
-          :accept="acceptedFileTypes"
+          :accept="ACTIVITY_FILE_ACCEPT"
           @change="onFileChange"
         />
       </div>
@@ -328,6 +263,42 @@ const headerSummary = computed(() => {
 
     <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
       <div class="grid min-w-0 gap-4 lg:col-span-8 2xl:col-span-9">
+        <div
+          v-if="isUploading"
+          role="status"
+          class="flex items-center gap-2 text-body tabular-nums"
+        >
+          <Upload class="size-4" aria-hidden="true" />
+          {{ imports.progress }}
+        </div>
+        <p v-if="imports.unconfirmed" role="status" class="text-body">
+          {{ t('home.upload.unconfirmed', { count: imports.unconfirmed }) }}
+        </p>
+        <details v-if="imports.failedCount" open class="rounded-card border bg-card p-3 text-body">
+          <summary class="cursor-pointer font-medium">
+            {{ t('home.upload.failures', { count: imports.failedCount }) }}
+          </summary>
+          <ul class="mt-2 max-h-48 space-y-1 overflow-auto text-hint">
+            <li v-for="(item, i) in imports.failures" :key="i" class="break-words">
+              <span class="text-foreground">{{ item.name }}</span>
+              <span v-if="item.reason"> · {{ item.reason }}</span>
+            </li>
+          </ul>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <Button
+              v-if="imports.retryCount"
+              size="sm"
+              variant="outline"
+              :disabled="isUploading"
+              @click="imports.retryFailed()"
+            >
+              {{ t('home.upload.retryFailed', { count: imports.retryCount }) }}
+            </Button>
+            <Button size="sm" variant="ghost" @click="imports.clearResults()">{{
+              t('home.upload.dismiss')
+            }}</Button>
+          </div>
+        </details>
         <HomeActivityCardSkeleton v-if="isPending" aria-busy="true" />
         <ErrorState
           v-else-if="isError"
@@ -340,20 +311,22 @@ const headerSummary = computed(() => {
           </template>
         </ErrorState>
         <EmptyState
-          v-else-if="isEmpty && !isUploading"
+          v-else-if="isEmpty"
           :title="t('home.feed.empty.mine.title')"
           :description="t('home.feed.empty.mine.description')"
         >
           <template #icon>
             <ActivityIcon class="size-8" aria-hidden="true" />
           </template>
+          <template #action>
+            <Button size="sm" :disabled="isUploading" @click="pickFile">
+              <Upload class="size-4" aria-hidden="true" />
+              {{ uploadButtonLabel }}
+            </Button>
+          </template>
         </EmptyState>
 
         <template v-else>
-          <div v-if="isUploading" role="status" class="flex items-center gap-2 text-body">
-            <Upload class="size-4" aria-hidden="true" />
-            {{ uploadButtonLabel }}
-          </div>
           <HomeActivityCard
             v-if="latest"
             :key="latest.id"

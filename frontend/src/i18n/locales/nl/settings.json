@@ -1287,7 +1287,7 @@
         "too_large": "het archief is te groot. Er is niets geïmporteerd.",
         "too_many_activities": "het archief bevat te veel activiteiten. Er is niets geïmporteerd.",
         "timed_out": "het duurde te lang. Er is niets geïmporteerd, dus je kunt het opnieuw proberen.",
-        "files_incomplete": "je gegevens zijn geïmporteerd, maar sommige bestanden ontbreken. Importeer ze niet opnieuw; dat zou je gegevens dupliceren.",
+        "files_incomplete": "je gegevens zijn geïmporteerd, maar sommige bestanden ontbreken.",
         "processing_failed": "er ging iets mis. Er is niets geïmporteerd, dus je kunt het opnieuw proberen.",
         "wrong_account": "het archief is geëxporteerd vanaf een ander account. Er is niets geïmporteerd.",
         "older_version": "het archief is geëxporteerd door een oudere VeloTrace-versie. Er is niets geïmporteerd."

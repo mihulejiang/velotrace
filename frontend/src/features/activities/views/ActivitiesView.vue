@@ -86,6 +86,8 @@ const page = ref(parsePageParam(route.query.page))
 // Initial values are read from the URL query so that navigating to an activity
 // and back doesn't reset the list back to its defaults.
 const typeFilter = ref(parseActivityTypeFilterQuery(route.query.type))
+const initialHidden = getScalarQueryString(route.query.isHidden)
+const hiddenFilter = ref(initialHidden === 'true' || initialHidden === 'false' ? initialHidden : '')
 const gearFilter = ref(parseGearIdParam(route.query.gearId))
 const startDate = ref(parseIsoDateQuery(route.query.startDate))
 const endDate = ref(parseIsoDateQuery(route.query.endDate))
@@ -136,6 +138,7 @@ function clearSearch(): void {
 /** The active server-side filters, recomputed whenever any input changes. */
 const filters = computed<ActivityListFilters>(() => ({
   type: typeFilter.value || null,
+  isHidden: hiddenFilter.value === '' ? undefined : hiddenFilter.value === 'true',
   gearId: gearFilter.value || null,
   startDate: startDate.value || null,
   endDate: endDate.value || null,
@@ -145,6 +148,7 @@ const filters = computed<ActivityListFilters>(() => ({
 const hasActiveFilters = computed(
   () =>
     typeFilter.value !== '' ||
+    hiddenFilter.value !== '' ||
     gearFilter.value !== '' ||
     startDate.value !== '' ||
     endDate.value !== '' ||
@@ -154,6 +158,7 @@ const hasActiveFilters = computed(
 /** Resets every filter and the search back to their defaults. */
 function clearFilters(): void {
   typeFilter.value = ''
+  hiddenFilter.value = ''
   gearFilter.value = ''
   startDate.value = ''
   endDate.value = ''
@@ -237,6 +242,7 @@ const activitiesQueryState = computed<Record<string, string>>(() => {
   if (typeFilter.value) {
     params.type = typeFilter.value
   }
+  if (hiddenFilter.value) params.isHidden = hiddenFilter.value
   if (gearFilter.value) {
     params.gearId = gearFilter.value
   }
@@ -274,9 +280,9 @@ useRouteQueryReplacement(activitiesQueryState)
       <!-- Controls rail: name search + type + date range filters. -->
       <aside class="xl:sticky xl:top-[4.25rem]">
         <Card
-          class="grid grid-cols-2 items-end gap-3 sm:grid-cols-[1fr_1fr_2fr] lg:grid-cols-[1.5fr_1fr_1fr_1.8fr] xl:flex xl:flex-col xl:items-stretch"
+          class="grid grid-cols-2 items-end gap-3 sm:grid-cols-[1fr_1fr_1fr_2fr] lg:grid-cols-[1.5fr_1fr_1fr_1fr_1.8fr] xl:flex xl:flex-col xl:items-stretch"
         >
-          <div class="relative col-span-full lg:col-span-1">
+          <div class="relative min-w-0 sm:col-span-full lg:col-span-1">
             <Search
               class="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
@@ -298,6 +304,21 @@ useRouteQueryReplacement(activitiesQueryState)
               <X class="size-4" aria-hidden="true" />
             </button>
           </div>
+
+          <Label class="flex min-w-0 flex-col gap-1.5">
+            {{ t('activities.list.filters.counting') }}
+            <TypePicker
+              v-model="hiddenFilter"
+              field
+              :label="t('activities.list.filters.counting')"
+              :all-label="t('activities.list.filters.allStatuses')"
+              :options="['false', 'true']"
+              :option-label="
+                (value) =>
+                  value === 'true' ? t('activities.hidden') : t('activities.list.filters.counted')
+              "
+            />
+          </Label>
 
           <Label class="flex min-w-0 flex-col gap-1.5">
             {{ t('activities.list.filters.type') }}
@@ -431,7 +452,7 @@ useRouteQueryReplacement(activitiesQueryState)
             <template v-if="!hasActiveFilters" #action>
               <div class="flex flex-wrap justify-center gap-2">
                 <Button as-child size="sm">
-                  <RouterLink :to="{ name: 'settings-import' }">
+                  <RouterLink :to="{ name: 'home' }">
                     {{ t('activities.list.empty.importAction') }}
                   </RouterLink>
                 </Button>

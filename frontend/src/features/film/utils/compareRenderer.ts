@@ -1,10 +1,10 @@
-import type { ExpressionSpecification, Map as MapLibreMap } from 'maplibre-gl'
+import type { Map as MapLibreMap } from 'maplibre-gl'
 
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 import { coordinateBounds, type BasemapId } from '@/features/activities/utils/map3d'
 
 import type { FilmCamera } from './filmCamera'
-import { progressGradient } from './filmLayers'
+import { addFilmRoute, type RoutePainter } from './filmLayers'
 import { createFilmBaseMap, FILM_PIXEL_RATIO, waitForMapTiles } from './filmRenderer'
 
 /** Colours of the two riders: this ride, and the one it races. */
@@ -21,6 +21,7 @@ export interface CompareMapOptions {
 export class CompareMap {
   map: MapLibreMap | null = null
   private lib: typeof import('maplibre-gl') | null = null
+  private paintRoutes: RoutePainter[] = []
   private routes: (readonly AlignedTrackPoint[])[] = []
 
   constructor(
@@ -45,49 +46,19 @@ export class CompareMap {
     ;[1, 0].forEach((k) => {
       const route = routes[k as 0 | 1]
       const id = `cmp-${k}`
-      map.addSource(id, {
-        type: 'geojson',
-        lineMetrics: true,
-        data: {
-          type: 'Feature',
-          properties: {},
-          geometry: { type: 'LineString', coordinates: route.map((p) => [p.lng, p.lat]) },
+      this.paintRoutes[k] = addFilmRoute(
+        map,
+        id,
+        route,
+        [{ p: 0, color: RIDER_COLORS[k as 0 | 1] }],
+        {
+          width: k === 0 ? 3.5 : 8,
+          ghost: k === 1,
+          compare: true,
         },
-      })
-      if (k === 1) {
-        map.addLayer({
-          id: 'cmp-ghost',
-          type: 'line',
-          source: id,
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': '#ffffff', 'line-width': 3, 'line-opacity': 0.35 },
-        })
-      }
-      map.addLayer({
-        id: `${id}-glow`,
-        type: 'line',
-        source: id,
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: {
-          'line-gradient': this.gradient(k, 0),
-          'line-width': 11,
-          'line-blur': 6,
-          'line-opacity': 0.5,
-        },
-      })
-      map.addLayer({
-        id: `${id}-line`,
-        type: 'line',
-        source: id,
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-gradient': this.gradient(k, 0), 'line-width': k === 0 ? 3.5 : 8 },
-      })
+      )
     })
     await waitForMapTiles(map)
-  }
-
-  private gradient(k: number, progress: number): ExpressionSpecification {
-    return progressGradient([{ p: 0, color: RIDER_COLORS[k as 0 | 1] }], progress)
   }
 
   /** Camera framing both routes, tilted. */
@@ -123,11 +94,7 @@ export class CompareMap {
       bearing: camera.bearing,
       pitch: camera.pitch,
     })
-    progress.forEach((p, k) => {
-      const g = this.gradient(k, p)
-      map.setPaintProperty(`cmp-${k}-line`, 'line-gradient', g)
-      map.setPaintProperty(`cmp-${k}-glow`, 'line-gradient', g)
-    })
+    progress.forEach((p, k) => this.paintRoutes[k]?.(p))
   }
 
   project(lng: number, lat: number): { x: number; y: number } | null {
@@ -148,5 +115,6 @@ export class CompareMap {
   destroy(): void {
     this.map?.remove()
     this.map = null
+    this.paintRoutes = []
   }
 }

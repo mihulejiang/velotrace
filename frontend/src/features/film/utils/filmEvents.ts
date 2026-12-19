@@ -58,7 +58,7 @@ const PHOTO_TIME_MATCH_M = 300
  * and ends at its high point, once the road has dropped back by 10 m (or a fifth of the gain) or
  * stayed below that high point for 1.5 km.
  *
- * @param points - Prepared track with strictly increasing distance.
+ * @param points - Prepared track with non-decreasing distance.
  * @returns Climbs in route order.
  */
 export function detectClimbs(
@@ -91,6 +91,11 @@ export function detectClimbs(
   }
 
   for (let i = 0; i < points.length; i += 1) {
+    if (points[i]!.breakBefore) {
+      if (climbing) close()
+      climbing = false
+      lowIdx = -1
+    }
     const e = ele[i]
     if (e === null || e === undefined) continue
     if (lowIdx < 0) {
@@ -186,7 +191,7 @@ export function photoDistance(
  * they are usually GPS settling or stopping at the door. A peak's value is the activity's recorded
  * maximum when one is given; otherwise the track's.
  *
- * @param points - Prepared track with strictly increasing distance.
+ * @param points - Prepared track with non-decreasing distance.
  * @param photos - Photos taken during the ride.
  * @param rideStartMs - Epoch ms of the first track sample, for matching photos by time.
  * @param maxima - The activity's recorded maxima, shown on the peak cards.

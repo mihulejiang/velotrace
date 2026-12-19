@@ -9,7 +9,7 @@ import {
 } from '@/features/activities/utils/map3d'
 
 import type { FilmCamera } from './filmCamera'
-import { progressGradient, type ColorStop } from './filmLayers'
+import { addFilmRoute, type ColorStop, type RoutePainter } from './filmLayers'
 
 /** The map is drawn at this many device pixels per CSS pixel, whatever the screen. */
 export const FILM_PIXEL_RATIO = 2
@@ -106,6 +106,7 @@ export class FilmMap {
   map: MapLibreMap | null = null
   private options: FilmMapOptions
   private totalM = 0
+  private paintRoute?: RoutePainter
   private lib: typeof import('maplibre-gl') | null = null
 
   constructor(
@@ -131,38 +132,9 @@ export class FilmMap {
     this.map = map
     this.lib = lib
 
-    const line: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
-      type: 'FeatureCollection',
-      features: [
-        { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } },
-      ],
-    }
-    map.addSource('film-route', { type: 'geojson', data: line, lineMetrics: true })
-    map.addLayer({
-      id: 'film-route-ghost',
-      type: 'line',
-      source: 'film-route',
-      layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': '#ffffff', 'line-width': 3, 'line-opacity': 0.35 },
-    })
-    map.addLayer({
-      id: 'film-route-glow',
-      type: 'line',
-      source: 'film-route',
-      layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: {
-        'line-gradient': progressGradient(this.options.colorStops, 0),
-        'line-width': 12,
-        'line-blur': 6,
-        'line-opacity': 0.55,
-      },
-    })
-    map.addLayer({
-      id: 'film-route-done',
-      type: 'line',
-      source: 'film-route',
-      layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-gradient': progressGradient(this.options.colorStops, 0), 'line-width': 5 },
+    this.paintRoute = addFilmRoute(map, 'film-route', points, this.options.colorStops, {
+      width: 5,
+      ghost: true,
     })
     await this.waitForTiles()
   }
@@ -203,12 +175,7 @@ export class FilmMap {
         ? {}
         : { elevation: camera.groundM * this.options.exaggeration }),
     })
-    const gradient = progressGradient(
-      this.options.colorStops,
-      this.totalM > 0 ? distanceM / this.totalM : 0,
-    )
-    map.setPaintProperty('film-route-done', 'line-gradient', gradient)
-    map.setPaintProperty('film-route-glow', 'line-gradient', gradient)
+    this.paintRoute?.(this.totalM > 0 ? distanceM / this.totalM : 0, this.options.colorStops)
   }
 
   /** Recolours the ridden part (on the next {@link setFrame}). */
@@ -243,5 +210,6 @@ export class FilmMap {
   destroy(): void {
     this.map?.remove()
     this.map = null
+    this.paintRoute = undefined
   }
 }

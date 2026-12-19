@@ -29,7 +29,7 @@ _TIME = "2026-06-20T08:20:00"
 
 # stream_type -> the waypoints as the writers store them.
 _STORED: dict[int, list[dict[str, Any]]] = {
-    1: [{"time": _TIME, "hr": 120}, {"time": "2026-06-20T08:20:01", "hr": 0}],
+    1: [{"time": _TIME, "hr": 120}, {"time": "2026-06-20T08:20:01", "hr": 0, "segment_start": True}],
     2: [{"time": _TIME, "power": 250.5}, {"time": "2026-06-20T08:20:01", "power": 300}],
     3: [{"time": _TIME, "cad": 85}, {"time": "2026-06-20T08:20:01", "cad": 86.0}],
     4: [{"time": _TIME, "ele": 1250.0}, {"time": "2026-06-20T08:20:01", "ele": 1250.25}],
@@ -181,7 +181,7 @@ class TestOpenApi:
         assert stream["properties"]["stream_type"] == {"$ref": "#/components/schemas/ActivityStreamType"}
         assert stream["properties"]["stream_waypoints"]["items"] == {"$ref": f"#/components/schemas/{waypoint_name}"}
         expected = {"time", *keys}
-        if stream_type == ActivityStreamType.MAP.stored:
+        if stream_type in (ActivityStreamType.MAP.stored, ActivityStreamType.HEART_RATE.stored):
             expected.add("segment_start")
             assert {"type": "boolean"} in waypoint["properties"]["segment_start"]["anyOf"]
             assert "segment_start" not in waypoint.get("required", [])

@@ -1287,7 +1287,7 @@
         "too_large": "arkivet er for stort. Ingenting ble importert.",
         "too_many_activities": "arkivet har for mange aktiviteter. Ingenting ble importert.",
         "timed_out": "det tok for lang tid. Ingenting ble importert, så du kan prøve igjen.",
-        "files_incomplete": "dataene dine ble importert, men noen filer mangler. Ikke importer på nytt, da det ville duplisere dataene dine.",
+        "files_incomplete": "dataene dine ble importert, men noen filer mangler.",
         "processing_failed": "noe gikk galt. Ingenting ble importert, så du kan prøve igjen.",
         "wrong_account": "arkivet ble eksportert fra en annen konto. Ingenting ble importert.",
         "older_version": "arkivet ble eksportert av en eldre VeloTrace-versjon. Ingenting ble importert."

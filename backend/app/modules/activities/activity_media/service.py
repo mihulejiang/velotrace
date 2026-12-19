@@ -567,7 +567,9 @@ def delete_media_files_for_activity(activity_id: uuid.UUID, storage: platform_pr
     return removed
 
 
-def list_media_blobs(activity_id: uuid.UUID, storage: platform_providers.StorageProvider) -> list[tuple[str, bytes]]:
+def list_media_blobs(
+    activity_id: uuid.UUID, storage: platform_providers.StorageProvider, *, failures: dict[str, str] | None = None
+) -> list[tuple[str, bytes]]:
     """Return every readable media blob attached to an activity.
 
     Best-effort per blob for the profile export: a blob that cannot be read is
@@ -577,6 +579,7 @@ def list_media_blobs(activity_id: uuid.UUID, storage: platform_providers.Storage
     Args:
         activity_id: The activity whose blobs to read.
         storage: The blob-storage provider.
+        failures: Receives skipped keys and their reason codes when requested.
 
     Returns:
         ``(storage_key, bytes)`` pairs for the blobs that could be read.
@@ -590,7 +593,9 @@ def list_media_blobs(activity_id: uuid.UUID, storage: platform_providers.Storage
     for key in keys:
         try:
             data = storage.get(activity_media_constants.MEDIA_STORAGE_AREA, key)
-        except platform_providers.StorageBackendUnavailableError as err:
+        except (OSError, platform_providers.StorageBackendUnavailableError) as err:
+            if failures is not None:
+                failures[key] = "read_failed"
             logger.warning(
                 "Could not read a media blob; skipping it",
                 exc_info=err,
@@ -598,6 +603,8 @@ def list_media_blobs(activity_id: uuid.UUID, storage: platform_providers.Storage
             )
             continue
         if data is None:
+            if failures is not None:
+                failures[key] = "missing"
             logger.warning("Media blob is missing behind its key", extra=core_logger.context(storage_key=key))
             continue
         blobs.append((key, data))

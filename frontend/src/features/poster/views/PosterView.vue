@@ -17,7 +17,6 @@ import { Switch } from '@/components/ui/switch'
 import { resolveImageSource } from '@/components/ui/image/imageSource'
 import { useToasts } from '@/composables/useToasts'
 import { useUnitFormat } from '@/composables/useUnitFormat'
-import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import { useAppConfig } from '@/features/config/composables/useAppConfig'
 import {
   useActivityMediaQuery,
@@ -25,13 +24,8 @@ import {
   useActivityStreamsQuery,
   useDisplayUnits,
 } from '@/features/activities/composables/useActivityDetail'
-import {
-  buildMetricVisibility,
-  canViewField,
-  streamMetricVisibility,
-} from '@/features/activities/utils/privacy'
-import { withVisibleMetrics } from '@/features/activities/utils/trackSegment'
-import { buildAlignedTrack } from '@/features/activities/utils/trackTelemetry'
+import { buildMetricVisibility, canViewField } from '@/features/activities/utils/privacy'
+import { shareTrack, shareActivity } from '@/features/activities/utils/sharePrivacy'
 import { downloadBlob } from '@/lib/download'
 import { formatZonedDateTime } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
@@ -55,7 +49,8 @@ import {
   type PosterLayout,
   type PosterTemplate,
 } from '../utils/posterFields'
-import type { RouteSample } from '../utils/route3d'
+import { routeSamples } from '../utils/route3d'
+import { sampleSeries } from '../utils/shareSetRender'
 
 type BackgroundKind = 'map' | 'photo' | 'local' | 'color'
 
@@ -63,7 +58,6 @@ const route = useRoute()
 const { t, locale } = useI18n()
 const { unitLabel } = useUnitFormat()
 const toasts = useToasts()
-const { data: currentUser } = useCurrentUser()
 const { config } = useAppConfig()
 const units = useDisplayUnits()
 
@@ -71,28 +65,22 @@ const activityId = computed(() => {
   const raw = route.params.id
   return typeof raw === 'string' && isUuid(raw) ? raw.toLowerCase() : null
 })
-const { data: activity, isLoading, isError, refetch } = useActivityQuery(activityId)
+const { data: sourceActivity, isLoading, isError, refetch } = useActivityQuery(activityId)
+const activity = computed(() => sourceActivity.value && shareActivity(sourceActivity.value))
 const activityLoaded = computed(() => !!activity.value)
 const { data: streams } = useActivityStreamsQuery(activityId, activityLoaded)
 const { data: media } = useActivityMediaQuery(activityId)
-const currentUserId = computed(() => currentUser.value?.id ?? null)
 
 const track = computed(() =>
-  activity.value
-    ? withVisibleMetrics(
-        buildAlignedTrack(streams.value ?? [], activity.value),
-        streamMetricVisibility(activity.value, currentUserId.value),
-      )
-    : [],
+  activity.value ? shareTrack(activity.value, streams.value ?? []) : [],
 )
 const canShowRoute = computed(
-  () =>
-    !!activity.value &&
-    canViewField(activity.value, 'hideMap', currentUserId.value) &&
-    track.value.length > 1,
+  () => !!activity.value && canViewField(activity.value, 'hideMap', null) && track.value.length > 1,
 )
 const routeCoords = computed(() =>
-  canShowRoute.value ? track.value.map((p) => [p.lng, p.lat] as const) : [],
+  canShowRoute.value
+    ? track.value.map(({ lng, lat, breakBefore }) => ({ lng, lat, breakBefore }))
+    : [],
 )
 
 // Every field this activity can show this viewer, formatted once.
@@ -102,7 +90,7 @@ const catalog = computed(() =>
         activity.value,
         track.value,
         units.value,
-        buildMetricVisibility(activity.value, currentUserId.value),
+        buildMetricVisibility(activity.value, null),
         locale.value,
       )
     : {},
@@ -196,14 +184,7 @@ const routeBearing = ref(0)
 const routePitch = ref(55)
 const routeExaggeration = ref(1.5)
 const routeOffset = ref({ x: 0, y: 0 })
-const MAX_ROUTE_SAMPLES = 600
-const routeSamples = computed<RouteSample[]>(() => {
-  if (!canShowRoute.value) return []
-  const step = Math.max(1, Math.ceil(track.value.length / MAX_ROUTE_SAMPLES))
-  return track.value
-    .filter((_, i) => i % step === 0 || i === track.value.length - 1)
-    .map((p) => [p.lng, p.lat, p.elevationM] as const)
-})
+const overlaySamples = computed(() => (canShowRoute.value ? routeSamples(track.value) : []))
 
 watch(
   activity,
@@ -237,7 +218,7 @@ const subtitle = computed(() => {
 
 const content = computed<PosterContent>(() => {
   const elevations = track.value.map((p) => p.elevationM)
-  const step = Math.max(1, Math.floor(elevations.length / 240))
+  const breaks = track.value.flatMap((p, i) => (p.breakBefore ? [i] : []))
   return {
     title: title.value,
     subtitle: subtitle.value,
@@ -252,13 +233,13 @@ const content = computed<PosterContent>(() => {
         : []
     }),
     layout: layout.value,
-    elevations: showProfile.value ? elevations.filter((_, i) => i % step === 0) : null,
+    elevations: showProfile.value ? sampleSeries(elevations, 240, breaks) : null,
     // On the map the route is a map layer; elsewhere the overlay draws its shape.
     route:
       background.value === 'map' || !canShowRoute.value
         ? null
         : {
-            samples: routeSamples.value,
+            samples: overlaySamples.value,
             view: {
               mode: routeMode.value,
               bearing: routeBearing.value,
@@ -440,7 +421,8 @@ async function save(): Promise<void> {
     const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'))
     if (!blob) throw new Error('empty image')
     const day = activity.value?.startTime?.slice(0, 10) ?? 'ride'
-    await downloadBlob(blob, `velotrace-${day}-${sizeId.value}.png`)
+    const receipt = await downloadBlob(blob, `velotrace-${day}-${sizeId.value}.png`)
+    if (receipt) toasts.info(t(receipt.shared ? 'app.share.handedOff' : 'app.share.cancelled'))
   } catch {
     toasts.error(t('poster.saveError'))
   } finally {

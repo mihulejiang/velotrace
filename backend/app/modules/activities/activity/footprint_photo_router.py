@@ -3,7 +3,7 @@
 import functools
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Request, Response, Security, UploadFile, status
+from fastapi import APIRouter, File, Form, Query, Request, Response, Security, UploadFile, status
 
 import core.date_range as core_date_range
 import core.dependencies as core_dependencies
@@ -33,10 +33,11 @@ def list_footprint_photos(
     token_user_id: auth_dependencies.CurrentUserId,
     db: core_dependencies.DbSession,
     date_range: core_date_range.DateRangeQuery,
+    offset: Annotated[int, Query(ge=0, description="Start at the previous response's next_offset.")] = 0,
 ) -> footprint_photo_schema.FootprintPhotoList:
     """Return the caller's geotagged photos within the date window, newest first."""
     return footprint_photo_service.list_photos(
-        token_user_id, db, start_date=date_range.start_date, end_date=date_range.end_date
+        token_user_id, db, start_date=date_range.start_date, end_date=date_range.end_date, offset=offset
     )
 
 

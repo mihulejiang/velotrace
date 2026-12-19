@@ -19,6 +19,7 @@ import {
   gradeColor,
   movingSpeedKmh,
   sampleAtTime,
+  splitTrackLines,
   summarizeTrackMetrics,
 } from '@/features/activities/utils/trackTelemetry'
 
@@ -76,6 +77,36 @@ describe('map3d utilities', () => {
 })
 
 describe('trackTelemetry', () => {
+  it('splits compact GPS lines at break indices and never connects isolated points', () => {
+    const points = [0, 1, 2, 3, 4, 5]
+    expect(splitTrackLines(points, [1, 3, 4])).toEqual([
+      [1, 2],
+      [4, 5],
+    ])
+    expect(splitTrackLines(points)).toEqual([points])
+    expect(splitTrackLines([0, 1], [1])).toEqual([])
+  })
+
+  it('excludes invalid endpoints and carries segment starts to the next usable fix', () => {
+    const points = buildAlignedTrack([
+      {
+        id: 'm',
+        streamType: 'map',
+        hrZones: null,
+        waypoints: [
+          { lat: 0, lon: 0 },
+          { lat: 45, lon: 10 },
+          { lat: 99, lon: 11, segment_start: true },
+          { lat: 45, lon: 12 },
+          { lat: 45, lon: 200 },
+        ],
+      },
+    ])
+    expect(points.map((p) => p.lng)).toEqual([10, 12])
+    expect(points[1]!.breakBefore).toBe(true)
+    expect(points[1]!.distanceM).toBe(0)
+  })
+
   it('aligns GPS coordinates with metrics and calculates smoothed grade', () => {
     const streams = makeClimbStreams()
     const aligned = buildAlignedTrack(streams, { distance: 4400 })
@@ -305,7 +336,7 @@ describe('ride detail averages', () => {
       'map',
       sec.map((time, i) => ({
         time: new Date(time * 1000).toISOString(),
-        lat: 0,
+        lat: 0.01,
         lon: metres[i]! / 111195,
       })),
     )

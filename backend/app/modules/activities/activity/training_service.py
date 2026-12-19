@@ -22,6 +22,7 @@ import modules.activities.activity.constants as activity_constants
 import modules.activities.activity.contracts as activity_contracts
 import modules.activities.activity.training_crud as training_crud
 import modules.activities.activity.training_schema as training_schema
+import modules.activities.heart_rate_computation as activities_heart_rate_computation
 import modules.health.health_sleep.integration_service as health_sleep_integration
 import modules.users.users.integration_service as users_integration
 
@@ -58,7 +59,9 @@ def ride_load(
         return None
     if ftp and ride.normalized_power:
         intensity = ride.normalized_power / ftp
-        return ride.timer_seconds / 3600 * intensity * intensity * 100, intensity, _Source.POWER
+        # Keep full intensity for load. Scale the integer numerator before division to preserve exact half ties.
+        reported_intensity = round(ride.normalized_power * 100 / ftp) / 100
+        return ride.timer_seconds / 3600 * intensity * intensity * 100, reported_intensity, _Source.POWER
     if max_hr and ride.average_hr and max_hr > resting_hr:
         span = max_hr - resting_hr
         threshold_bpm = activity_constants.THRESHOLD_HEART_RATE_SHARE * max_hr - resting_hr
@@ -97,10 +100,10 @@ def daily_loads(loads: dict[date, float], start: date, end: date) -> list[traini
             days.append(
                 training_schema.TrainingLoadDay(
                     date=day,
-                    load=round(load, 1),
-                    fitness=round(fitness, 1),
-                    fatigue=round(fatigue, 1),
-                    form=round(form, 1),
+                    load=round(load * 10) / 10,
+                    fitness=round(fitness * 10) / 10,
+                    fatigue=round(fatigue * 10) / 10,
+                    form=round(form * 10) / 10,
                 )
             )
         day += timedelta(days=1)
@@ -128,7 +131,8 @@ def build_training_load(
     Raises:
         InvalidInputError: When the window is longer than the chart allows.
     """
-    end = end_date or users_integration.local_today(user_id, db)
+    today = users_integration.local_today(user_id, db)
+    end = end_date or today
     start = start_date or end - timedelta(days=_DEFAULT_WINDOW_DAYS - 1)
     if (end - start).days + 1 > activity_constants.MAX_TRAINING_LOAD_WINDOW_DAYS:
         raise core_exceptions.InvalidInputError(
@@ -136,9 +140,12 @@ def build_training_load(
         )
 
     user = users_integration.require_user(user_id, db)
-    measured_rhr = health_sleep_integration.get_latest_resting_heart_rate(
-        user_id, end - timedelta(days=activity_constants.RESTING_HEART_RATE_LOOKBACK_DAYS), end, db
-    )
+    max_hr = user.max_heart_rate
+    if not max_hr and user.birthdate is not None:
+        max_hr = activities_heart_rate_computation.estimate_max_heart_rate(user.birthdate, today)
+    # Keep a historical ride's references independent of the requested chart window.
+    since = today - timedelta(days=activity_constants.RESTING_HEART_RATE_LOOKBACK_DAYS - 1)
+    measured_rhr = health_sleep_integration.get_latest_resting_heart_rate(user_id, since, today, db)
     resting_hr = measured_rhr or activity_constants.DEFAULT_RESTING_HEART_RATE
 
     warmup_start = start - timedelta(days=activity_constants.TRAINING_LOAD_WARMUP_DAYS)
@@ -146,7 +153,7 @@ def build_training_load(
     rides: list[training_schema.TrainingLoadRide] = []
     without_load = 0
     for ride in training_crud.get_training_refs(user_id, warmup_start, end, db):
-        computed = ride_load(ride, ftp=user.ftp, max_hr=user.max_heart_rate, resting_hr=resting_hr)
+        computed = ride_load(ride, ftp=user.ftp, max_hr=max_hr, resting_hr=resting_hr)
         if computed is None:
             without_load += ride.local_date >= start
             continue
@@ -158,8 +165,8 @@ def build_training_load(
                     activity_id=ride.id,
                     name=ride.name,
                     date=ride.local_date,
-                    load=round(load, 1),
-                    intensity_factor=None if intensity is None else round(intensity, 2),
+                    load=round(load * 10) / 10,
+                    intensity_factor=intensity,
                     source=source,
                 )
             )
@@ -168,7 +175,8 @@ def build_training_load(
         start_date=start,
         end_date=end,
         ftp_watts=user.ftp,
-        max_heart_rate_bpm=user.max_heart_rate,
+        max_heart_rate_bpm=max_hr,
+        max_heart_rate_estimated=not user.max_heart_rate and max_hr is not None,
         resting_heart_rate_bpm=resting_hr,
         has_measured_resting_heart_rate=measured_rhr is not None,
         rides_without_load=without_load,

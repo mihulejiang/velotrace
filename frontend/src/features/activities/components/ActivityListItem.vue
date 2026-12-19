@@ -11,6 +11,7 @@ import type {
 import type { FormattedMetric, Units } from '@/features/activities/utils/format'
 
 import { NA_METRIC } from '@/features/activities/utils/activityListColumns'
+import { Badge } from '@/components/ui/badge'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { formatZonedDateTime } from '@/utils/datetime'
 import {
@@ -48,7 +49,7 @@ const props = defineProps<{
   columns: readonly ActivityMetricColumn[]
 }>()
 
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const { unitLabel, formatMetric } = useUnitFormat()
 
 const presentation = computed(() => presentActivityType(props.activity.activityType))
@@ -151,12 +152,17 @@ const mobileSummary = computed(() => {
         <component :is="presentation.icon" class="size-6" aria-hidden="true" />
       </ActivityRoutePreview>
       <div class="min-w-0 flex-1">
-        <RouterLink
-          :to="{ name: 'activity', params: { id: activity.id } }"
-          class="block truncate font-medium text-foreground hover:underline"
-        >
-          {{ activity.name }}
-        </RouterLink>
+        <div class="flex items-center gap-2">
+          <RouterLink
+            :to="{ name: 'activity', params: { id: activity.id } }"
+            class="truncate font-medium text-foreground hover:underline"
+          >
+            {{ activity.name }}
+          </RouterLink>
+          <Badge v-if="activity.isHidden" variant="secondary" class="shrink-0">
+            {{ t('activities.hidden') }}
+          </Badge>
+        </div>
         <p v-if="dateLabel || locationLabel" class="truncate text-hint">
           <span v-if="dateLabel">{{ dateLabel }}</span>
           <span v-if="dateLabel && locationLabel"> · </span>

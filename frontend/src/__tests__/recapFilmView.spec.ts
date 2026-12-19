@@ -4,6 +4,7 @@ import { ref, type ComputedRef } from 'vue'
 import { createMemoryHistory, createRouter, RouterView, type LocationQueryRaw } from 'vue-router'
 
 import * as filmExport from '@/features/film/utils/filmExport'
+import * as hud from '@/features/film/utils/recapHud'
 import { RecapMap } from '@/features/film/utils/recapRenderer'
 import RecapFilmView from '@/features/film/views/RecapFilmView.vue'
 import type { HeatmapFilters } from '@/features/heatmap/types'
@@ -11,6 +12,10 @@ import i18n from '@/i18n'
 import { createNativeFileBlob } from '@/lib/download'
 import { parseIsoDate, todayIsoDate, toIsoDate } from '@/utils/datetime'
 
+const hidden = ref(false)
+const photoError = ref(false)
+const photoTruncated = ref(false)
+let failThumbnail = false
 let filters: ComputedRef<HeatmapFilters>
 vi.mock('@/features/heatmap/composables/useHeatmapQuery', () => ({
   useHeatmapQuery: (params: ComputedRef<HeatmapFilters>) => {
@@ -21,6 +26,9 @@ vi.mock('@/features/heatmap/composables/useHeatmapQuery', () => ({
           {
             id: 'one',
             name: 'January',
+            get hiddenFields() {
+              return hidden.value ? ['hide_start_time'] : []
+            },
             activityType: 'gravel_ride',
             startTime: '2024-12-31T21:00:00Z',
             timezone: 'UTC+05:30',
@@ -32,6 +40,18 @@ vi.mock('@/features/heatmap/composables/useHeatmapQuery', () => ({
             elevationGain: 5,
             totalTimerTime: 90,
           },
+          {
+            id: 'two',
+            name: 'Second ride',
+            startTime: '2025-01-02T10:00:00Z',
+            points: [
+              [20, 30],
+              [21, 31],
+            ],
+            distance: 1000,
+            elevationGain: 4,
+            totalTimerTime: 80,
+          },
         ],
       }),
       isLoading: ref(false),
@@ -39,7 +59,10 @@ vi.mock('@/features/heatmap/composables/useHeatmapQuery', () => ({
     }
   },
   useFootprintPhotosQuery: () => ({
+    isError: photoError,
+    isFetching: ref(false),
     data: ref({
+      truncated: photoTruncated,
       photos: [
         { activityId: 'one', thumbUrl: '/one.jpg' },
         { activityId: 'other', thumbUrl: '/other.jpg' },
@@ -49,12 +72,19 @@ vi.mock('@/features/heatmap/composables/useHeatmapQuery', () => ({
   }),
 }))
 vi.mock('@/features/film/utils/recapRenderer', () => ({
+  recapCameraAt: () => ({}),
   RecapMap: class {
     init() {
       return new Promise<void>(() => {})
     }
     cameraFor() {
       return {}
+    }
+    setFrame() {
+      return { x: 30, y: 45 }
+    }
+    waitForTiles() {
+      return true
     }
     destroy() {}
   },
@@ -65,7 +95,8 @@ vi.mock('@/features/config/composables/useAppConfig', () => ({
 vi.mock('@/features/activities/composables/useActivityDetail', () => ({
   useDisplayUnits: () => ref('metric'),
 }))
-vi.mock('@/services/runtime', () => ({
+vi.mock('@/services/runtime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/runtime')>()),
   useVelocutInstalled: () => ref(false),
   useVelocutUrl: () => ref(null),
 }))
@@ -74,6 +105,10 @@ const previousState = window.history.state
 const previousFonts = Object.getOwnPropertyDescriptor(document, 'fonts')
 enableAutoUnmount(afterEach)
 afterEach(() => {
+  hidden.value = false
+  photoError.value = false
+  photoTruncated.value = false
+  failThumbnail = false
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   window.history.replaceState(previousState, '')
@@ -85,8 +120,11 @@ async function mountView(query: LocationQueryRaw, back: string | null = null) {
   vi.stubGlobal(
     'Image',
     class {
+      onload?: () => void
+      onerror?: () => void
       set src(url: string) {
         photos.push(url)
+        queueMicrotask(() => (failThumbnail ? this.onerror?.() : this.onload?.()))
       }
     },
   )
@@ -120,6 +158,56 @@ async function mountView(query: LocationQueryRaw, back: string | null = null) {
 }
 const period = { mode: 'range', from: '2025-01-01', to: '2025-01-07' }
 describe('RecapFilmView from statistics', () => {
+  it.each(['query', 'thumbnail', 'legacy'])(
+    'reports incomplete %s photo data on the recap itself',
+    async (source) => {
+      photoError.value = source === 'query'
+      failThumbnail = source === 'thumbnail'
+      photoTruncated.value = source === 'legacy'
+      const { wrapper } = await mountView(period)
+      expect(wrapper.get('[role="status"]').text()).toContain(
+        i18n.global.t('film.recap.photosIncomplete'),
+      )
+    },
+  )
+  it('omits calendar labels across the film, keeps trip days and invalidates stale exports', async () => {
+    hidden.value = true
+    vi.spyOn(RecapMap.prototype, 'init').mockResolvedValue(undefined)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const draw = vi.spyOn(hud, 'drawRecapHud').mockImplementation(() => {})
+    vi.spyOn(filmExport, 'exportFilm').mockImplementation(async ({ drawFrame, fps }) => {
+      for (let i = 0; i < 30; i++) await drawFrame(i * fps, {} as CanvasRenderingContext2D)
+      return { blob: createNativeFileBlob('exports/trip.mp4', 'video/mp4'), incompleteFrames: 0 }
+    })
+    const shareFile = vi
+      .fn<() => Promise<{ shared: boolean }>>()
+      .mockResolvedValue({ shared: false })
+    const deleteFile = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: { shareFile, deleteFile } } })
+    const { wrapper } = await mountView({ ...period, mode: 'trip' })
+    await wrapper
+      .findAll('button')
+      .find((el) => el.text() === i18n.global.t('film.export.start'))!
+      .trigger('click')
+    await flushPromises()
+    expect(draw).toHaveBeenCalled()
+    const content = draw.mock.calls[0]![3]
+    expect(content.highlights.join(' ')).not.toMatch(/[:：]\s*·|January|Second ride/)
+    const frames = draw.mock.calls.map((args) => args[4])
+    const duration = content.counters.at(-1)!.value(frames.at(-1)!.recap)
+    expect(duration).toEqual({ value: '02:50', unit: '' })
+    expect.soft(frames.some((frame) => frame.activeLabel?.includes('2025-'))).toBe(false)
+    expect.soft(frames.some((frame) => frame.recap.chapter === 1)).toBe(true)
+    expect(frames.some((frame) => frame.recap.active && frame.head?.x === 30)).toBe(true)
+    expect(shareFile).toHaveBeenCalledWith(
+      expect.objectContaining({ filename: expect.stringContaining('trip-rides-') }),
+    )
+    expect(deleteFile).not.toHaveBeenCalled()
+    hidden.value = false
+    await flushPromises()
+    expect(deleteFile).toHaveBeenCalledOnce()
+  })
+
   it('keeps the export busy until the native file share completes', async () => {
     vi.spyOn(RecapMap.prototype, 'init').mockResolvedValue(undefined)
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
@@ -179,6 +267,19 @@ describe('RecapFilmView from statistics', () => {
       sport: 'bike',
     })
   })
+  it('loads photos only for selected rides, even without a sport filter', async () => {
+    const { wrapper, photos } = await mountView(period)
+    expect(photos).toEqual(['/one.jpg'])
+    photos.length = 0
+    const box = wrapper.get('input[type=checkbox]')
+    await box.setValue(false)
+    await flushPromises()
+    expect(photos).toEqual([])
+    await box.setValue(true)
+    await flushPromises()
+    expect(photos).toEqual(['/one.jpg'])
+  })
+
   it('uses the ride’s FIT offset across New Year', async () => {
     const { wrapper } = await mountView(period)
     const jan1 = new Intl.DateTimeFormat(i18n.global.locale.value, {

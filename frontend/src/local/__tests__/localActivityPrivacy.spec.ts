@@ -161,6 +161,19 @@ describe('local activity defaults and public reads', () => {
     })
   })
 
+  it('learns a Strava export ID on a file match and keeps it across byte changes', async () => {
+    const id = (await engine.ingestFile(gpx, 'track.gpx')).activityIds[0]
+    const options = { stravaActivityId: '12345' }
+    await ingestActivityFileBytes(engine.context, gpx, 'track.gpx', options)
+    const updated = new TextEncoder().encode(new TextDecoder().decode(gpx) + ' ')
+    const result = await ingestActivityFileBytes(engine.context, updated, 'track.gpx', options)
+    expect(result.duplicateIds).toEqual([id])
+    const row = await db.queryOne<{ field_clocks_json: string }>(
+      'SELECT field_clocks_json FROM activities',
+    )
+    expect(parseFieldClocks(row!.field_clocks_json).strava_activity_id).toBeDefined()
+  })
+
   it('keeps provider ids and their clocks on the owner record only', async () => {
     const options = { stravaActivityId: '12345' }
     const id = (await ingestActivityFileBytes(engine.context, gpx, 'track.gpx', options))

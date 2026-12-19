@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from tests._helpers.auth import MOCK_USER_ID
+from tests._helpers.db import create_sqlite_session
 
 import modules.activities.activity.schema as activity_schema
 import modules.activities.activity_exercise_titles.integration_service as activity_exercise_titles_integration
@@ -142,3 +143,15 @@ def test_global_profile_contributor_restores_valid_titles_once() -> None:
     assert not hasattr(restored_title, "id")
     assert restored_title.wkt_step_name == "Press"
     store.assert_called_once()
+
+
+def test_reimport_recognises_media_beyond_the_first_page():
+    rows = [{"activity_id": str(_OLD_ID), "media_path": f"{_OLD_ID}_photo{i}.png"} for i in range(201)]
+    db = create_sqlite_session()
+    try:
+        restore = activity_media_integration.restore_media_records
+        assert restore(rows, _OLD_ID, _NEW_ID, db, existing=False) == 201
+        assert restore(rows, _OLD_ID, _NEW_ID, db, existing=True) == 0
+    finally:
+        db.close()
+        db.bind.dispose()

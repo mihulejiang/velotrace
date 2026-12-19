@@ -399,6 +399,14 @@ describe('LocalApiEngine Strava & Generic bulk import', () => {
     expect(openZipArchive(zip).has('activities/𠮷骑行.gpx')).toBe(true)
     const result = await engine.ingestArchive(new Blob([zip]), 'rides.zip')
     expect(result.createdCount).toBe(1)
+    const changed = buildTestZip([
+      { name: 'activities.csv', data: manifest },
+      { name, data: sampleGpxXml('changed', '2026-12-10T00:00:10Z') },
+    ])
+    expect(await engine.ingestArchive(changed, 'rides.zip')).toMatchObject({
+      createdCount: 0,
+      duplicateCount: 1,
+    })
     const fromBytes = await engine.ingestArchive(zip, 'rides.zip')
     expect(fromBytes).toMatchObject({ createdCount: 0, duplicateCount: 1, gearsCreated: 0 })
     const row = await db.queryOne<{
@@ -612,6 +620,9 @@ describe('LocalApiEngine Strava & Generic bulk import', () => {
     const completed2 = await waitForBulkJob(engine, res2.data.id)
     expect(completed2.files_done).toBe(2)
     expect(completed2.activity_ids).toHaveLength(0)
+    expect(completed2).toMatchObject({
+      import_receipt: { created_count: 0, duplicate_count: 2, failed_files: [] },
+    })
 
     const gearsAfter = await apiJson<{ total: number }>(engine, '/gears')
     const actsAfter = await apiJson<{
@@ -656,6 +667,7 @@ describe('LocalApiEngine Strava & Generic bulk import', () => {
 
     // Generic ZIP import
     const genericZip = buildTestZip([
+      { name: 'folder/bad.fit', data: '' },
       {
         name: 'folder/generic-ride.gpx',
         data: sampleGpxXml('Generic Ride', '2026-08-01T06:00:00Z', 'cycling', 32.1),
@@ -672,6 +684,14 @@ describe('LocalApiEngine Strava & Generic bulk import', () => {
     const genericDone = await waitForBulkJob(engine, genericRes.data.id)
     expect(genericDone.import_source).toBe('generic')
     expect(genericDone.files_done).toBe(1)
+    expect(genericDone.files_failed).toBe(1)
+    expect(genericDone).toMatchObject({
+      import_receipt: {
+        created_count: 1,
+        duplicate_count: 0,
+        failed_files: [{ name: 'folder/bad.fit', error_code: 'invalid_file' }],
+      },
+    })
     expect(genericDone.activity_ids).toHaveLength(1)
   })
 

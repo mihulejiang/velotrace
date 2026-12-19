@@ -19,7 +19,7 @@ function ride(bucket: number, totalDistance = 20000, totalDuration = 3600): Summ
 const props = {
   totals: ride(0),
   previous: ride(0),
-  activities: [],
+  fastestSpeed: null,
   units: 'metric' as const,
   viewType: 'week' as const,
   periodStart: '2026-11-29',

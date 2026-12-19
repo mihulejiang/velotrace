@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { gzipCompress } from '@/local/db/crypto'
 import { LocalDatabase } from '@/local/db/database'
 import { MemoryLocalSqlDriver } from '@/local/db/driver'
 import { buildLocalRequest } from '@/local/handlers/httpHelpers'
@@ -49,6 +50,33 @@ describe('LocalApiEngine full SQLite DAO & API lifecycle', () => {
   afterEach(() => {
     for (const d of drivers) d.cleanup()
     drivers.length = 0
+  })
+
+  it('downloads decompressed GPS files with their real extension, including old records', async () => {
+    const driver = new NodeSqliteDriver()
+    drivers.push(driver)
+    const db = new LocalDatabase(driver)
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    const xml =
+      '<gpx version="1.1"><trk><type>cycling</type><trkseg>' +
+      '<trkpt lat="31" lon="121"><time>2026-12-01T00:00:00Z</time></trkpt>' +
+      '<trkpt lat="31" lon="121.01"><time>2026-12-01T00:01:00Z</time></trkpt>' +
+      '</trkseg></trk></gpx>'
+    const {
+      activityIds: [id],
+    } = await engine.ingestFile(await gzipCompress(new TextEncoder().encode(xml)), 'my.ride.gpx.GZ')
+    expect(id).toBeTruthy()
+    const download = () =>
+      engine.handleRequest(new Request(`http://local.velotrace/api/v1/activities/${id}/file`))
+    const fresh = await download()
+    expect(fresh.headers.get('Content-Disposition')).toContain('filename="my.ride.gpx"')
+    expect(await fresh.text()).toBe(xml)
+    await db.execute('UPDATE activities SET raw_file_name = ? WHERE id = ?', ['old.gz', id!])
+    const old = await download()
+    expect(old.headers.get('Content-Disposition')).toContain('filename="old.gpx"')
+    expect(await old.text()).toBe(xml)
+    await driver.close()
   })
 
   it('serves the recorded coordinates in order and only samples on explicit request', async () => {
@@ -159,7 +187,10 @@ describe('LocalApiEngine full SQLite DAO & API lifecycle', () => {
     // Uploading identical bytes again must NOT create a duplicate activity row.
     const form2 = new FormData()
     form2.append('file', gpxFile, gpxFile.name)
-    await apiJson(engine1, '/activities/upload', { method: 'POST', body: form2 })
+    const repeated = await apiJson(engine1, '/activities/upload', { method: 'POST', body: form2 })
+    expect(repeated.data).toMatchObject({
+      import_receipt: { created_count: 0, duplicate_count: 1, failed_files: [] },
+    })
     const listAfterDup = await apiJson<{ total: number; items: Array<{ id: string }> }>(
       engine1,
       '/activities',
@@ -384,7 +415,7 @@ describe('LocalApiEngine full SQLite DAO & API lifecycle', () => {
     expect(explorer.data.rides).toBe(1)
   })
 
-  it('excludes hidden types, mileage and time from goals, gear and gear components', async () => {
+  it('keeps excluded types filterable but omits their mileage and time from goals and gear', async () => {
     const driver = new NodeSqliteDriver()
     drivers.push(driver)
     const db = new LocalDatabase(driver)
@@ -404,14 +435,18 @@ describe('LocalApiEngine full SQLite DAO & API lifecycle', () => {
       ] as const) {
         await db.execute(
           `INSERT INTO activities (id,user_id,name,activity_type,visibility,is_hidden,
-          gear_id,start_time,timezone,local_date,distance,total_timer_time,privacy_json,created_at,updated_at,field_clocks_json)
-          VALUES (?, 'rider', 'ride', ?, 'private', ?, ?, '2026-11-10T12:00:00Z','UTC','2026-11-10',100,60,'{}','2026-11-10','2026-11-10','{}')`,
+          gear_id,start_time,timezone,local_date,distance,total_timer_time,total_elapsed_time,
+          privacy_json,created_at,updated_at,field_clocks_json)
+          VALUES (?, 'rider', 'ride', ?, 'private', ?, ?, '2026-11-10T12:00:00Z','UTC','2026-11-10',100,60,90,'{}','2026-11-10','2026-11-10','{}')`,
           [type, type, hidden, gear],
         )
       }
-      expect.soft((await apiJson(engine, '/activities/types')).data).toEqual({ ride: 'ride' })
+      expect.soft((await apiJson(engine, '/activities/types')).data).toEqual({
+        ride: 'ride',
+        gravel_ride: 'gravel_ride',
+      })
       expect.soft((await apiJson(engine, '/profile/goals/results')).data).toMatchObject({
-        items: [{ total_activities_number: 1, total_distance: 100, total_duration: 60 }],
+        items: [{ total_activities_number: 1, total_distance: 100, total_duration: 90 }],
       })
       expect
         .soft((await apiJson(engine, '/gears/' + gear)).data)
@@ -419,6 +454,46 @@ describe('LocalApiEngine full SQLite DAO & API lifecycle', () => {
       expect
         .soft((await apiJson(engine, '/gears/' + gear + '/components')).data)
         .toMatchObject({ items: [{ current_distance: 100, current_time: 60 }] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('counts pauses in duration goals and caps rounded progress like the desktop', async () => {
+    const driver = new NodeSqliteDriver()
+    drivers.push(driver)
+    const db = new LocalDatabase(driver)
+    await db.init()
+    const engine = new LocalApiEngine(db)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-10T12:00:00Z'))
+    try {
+      const goal = await apiJson(engine, '/profile/goals', {
+        method: 'POST',
+        body: JSON.stringify({
+          interval: 'weekly',
+          activity_type: 'bike',
+          goal_type: 'duration',
+          goal_duration: 3600,
+        }),
+      })
+      expect(goal.status).toBe(201)
+      const addRide = (id: string, elapsed: number | null, timer: number) =>
+        db.execute(
+          `INSERT INTO activities (id,user_id,name,activity_type,visibility,is_hidden,
+          start_time,timezone,local_date,total_timer_time,total_elapsed_time,privacy_json,created_at,updated_at,field_clocks_json)
+          VALUES (?, 'rider','ride','ride','private',0,'2026-11-10T12:00:00Z','UTC','2026-11-10',?,?,'{}','2026-11-10','2026-11-10','{}')`,
+          [id, timer, elapsed],
+        )
+      await addRide('with-pauses', 2250, 1800)
+      await addRide('unknown-elapsed', null, 120)
+      expect((await apiJson(engine, '/profile/goals/results')).data).toMatchObject({
+        items: [{ total_duration: 2250, percentage_completed: 62 }],
+      })
+      await addRide('over-target', 1800, 1600)
+      expect((await apiJson(engine, '/profile/goals/results')).data).toMatchObject({
+        items: [{ total_duration: 4050, percentage_completed: 100 }],
+      })
     } finally {
       vi.useRealTimers()
     }

@@ -61,7 +61,7 @@ If the portable archive exceeds the [import limits](../features/export-import.md
 
     - If VeloTrace exceeds the read limit before the database commit, it reports `too_large` and rolls back the entire import.
     - A stream JSON file of up to 500 MiB uncompressed can still exceed the JSON entry limit (256, 128 or 64 MiB depending on memory). If the ZIP passes upload validation and cumulative reads stay within 2 GiB, VeloTrace skips only that file. The import can succeed with some GPS or sensor streams missing.
-    - VeloTrace restores original activity files, media and your profile photo after the database commit. If it exceeds the read limit, encounters a storage error or times out here, it reports `files_incomplete`. **Do not re-import the same ZIP into this database.** The records are already saved, so a second import can duplicate activities and gear components.
+    - VeloTrace restores original activity files, media and your profile photo after the database commit. If it exceeds the read limit, encounters a storage error or times out here, it reports `files_incomplete`. After fixing the cause, [restore the same backup or a complete copy](../features/export-import.md#import) to fill missing files. Profile and health settings from the archive apply again.
 
 - If **Save Consistent Snapshot…** is available and you need to keep VeloTrace running, choose a destination outside the data folder and **back up `secrets.json` separately**. VeloTrace runs `pg_dump -F c` against PostgreSQL on `127.0.0.1` to create `velotrace-backup-<timestamp>/velotrace.dump`. It then copies `data/` if present and writes `backup-manifest.json`. The snapshot excludes `pgdata/` and `secrets.json`.
 

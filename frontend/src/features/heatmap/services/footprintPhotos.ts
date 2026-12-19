@@ -35,12 +35,23 @@ export async function fetchFootprintPhotos(
   const params = new URLSearchParams()
   if (range.startDate) params.set('start_date', range.startDate)
   if (range.endDate) params.set('end_date', range.endDate)
-  const qs = params.toString()
-  const dto = await apiFetch<Schemas['FootprintPhotoList']>(
-    qs ? `/activities/heatmap/photos?${qs}` : '/activities/heatmap/photos',
-    { signal },
-  )
-  return { photos: (dto.photos ?? []).map(mapPhoto), truncated: dto.truncated ?? false }
+  const photos = new Map<string, FootprintPhoto>()
+  let offset = 0
+  while (true) {
+    signal?.throwIfAborted()
+    if (offset) params.set('offset', String(offset))
+    const qs = params.toString()
+    const dto = await apiFetch<Schemas['FootprintPhotoList']>(
+      qs ? `/activities/heatmap/photos?${qs}` : '/activities/heatmap/photos',
+      { signal },
+    )
+    for (const item of dto.photos ?? []) photos.set(item.id, mapPhoto(item))
+    // Older servers report truncation without an offset. Keep their photos and warn once.
+    if (!dto.truncated || !dto.next_offset || dto.next_offset <= offset) {
+      return { photos: [...photos.values()], truncated: dto.truncated ?? false }
+    }
+    offset = dto.next_offset
+  }
 }
 
 /**

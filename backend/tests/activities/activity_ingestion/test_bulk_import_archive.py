@@ -113,13 +113,28 @@ def pipeline():
 
     def fake(user_id, file_path, db, *, source, storage):
         name = os.path.basename(file_path)
+        if name == "bad2.gpx":
+            raise core_exceptions.InvalidInputError("invalid GPX")
         if name.startswith("bad"):
             raise ValueError("unparseable")
+        if name.startswith("existing"):
+            source.receipt.duplicate_count += 1
+        else:
+            source.receipt.created_count += 1
         seen.append(name)
         return []
 
     with patch.object(bulk.activity_ingestion_pipeline_service, "validate_prepare_and_store_file", side_effect=fake):
         yield seen
+
+
+def test_failed_file_receipt_is_bounded_without_truncating_member_names():
+    receipt = ingestion_contracts.ActivityImportReceipt()
+    code = ingestion_constants.IngestionJobErrorCode.INVALID_FILE
+    receipt.record_failure("x" * 256, code)
+    for index in range(105):
+        receipt.record_failure(f"rides/{index}.fit", code)
+    assert [entry.name for entry in receipt.failed_files] == [f"rides/{index}.fit" for index in range(100)]
 
 
 class TestAcceptArchive:
@@ -406,6 +421,25 @@ class TestBatches:
         assert more is False
         assert (row.files_done, row.files_failed, row.cursor) == (2, 0, "c.fit")
         assert pipeline == ["b.fit", "c.fit"]
+
+    def test_receipt_survives_a_checkpoint_and_only_lists_failures(self, tmp_path, factory, storage, pipeline):
+        members = {"a.fit": b"a", "bad.fit": b"b", "existing.fit": b"c", "rides/bad2.gpx": b"d"}
+        job_id = self._accept(tmp_path, factory, storage, members)
+        with patch.object(bulk.core_config.settings, "JOBS_ENABLED", True), patch.object(bulk, "_BATCH_MAX_FILES", 2):
+            assert bulk.run_bulk_import_job(job_id, storage)
+            assert not bulk.run_bulk_import_job(job_id, storage)
+        with factory() as db:
+            job = ingestion_crud.get_ingestion_job(job_id, _USER, db)
+            assert job is not None
+            assert (job.files_done, job.files_failed) == (2, 2)
+            assert job.model_dump()["import_receipt"] == {
+                "created_count": 1,
+                "duplicate_count": 1,
+                "failed_files": [
+                    {"name": "bad.fit", "error_code": "processing_failed"},
+                    {"name": "rides/bad2.gpx", "error_code": "invalid_file"},
+                ],
+            }
 
     def test_the_next_batch_resumes_after_the_cursor_and_finishes(self, tmp_path, factory, storage, pipeline):
         job_id = self._accept(tmp_path, factory, storage, {f"{n}.fit": b"x" for n in "abcde"})

@@ -1287,7 +1287,7 @@
         "too_large": "das Archiv ist zu groß. Es wurde nichts importiert.",
         "too_many_activities": "das Archiv enthält zu viele Aktivitäten. Es wurde nichts importiert.",
         "timed_out": "er hat zu lange gedauert. Es wurde nichts importiert, daher kannst du es erneut versuchen.",
-        "files_incomplete": "deine Daten wurden importiert, aber einige Dateien fehlen. Importiere sie nicht erneut, sonst würden deine Daten doppelt vorhanden sein.",
+        "files_incomplete": "deine Daten wurden importiert, aber einige Dateien fehlen.",
         "processing_failed": "etwas ist schiefgelaufen. Es wurde nichts importiert, daher kannst du es erneut versuchen.",
         "wrong_account": "das Archiv wurde von einem anderen Konto exportiert. Es wurde nichts importiert.",
         "older_version": "das Archiv wurde mit einer älteren VeloTrace-Version exportiert. Es wurde nichts importiert."

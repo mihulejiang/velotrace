@@ -94,6 +94,14 @@ def activity_file_exists(activity_id: uuid.UUID, extension: str, storage: platfo
     )
 
 
+def has_activity_file(activity_id: uuid.UUID, storage: platform_providers.StorageProvider) -> bool:
+    """Return whether this activity already retains an original in any supported format."""
+    return any(
+        activity_file_exists(activity_id, extension, storage)
+        for extension in activity_file_storage_files.STORED_EXTENSIONS
+    )
+
+
 def get_activity_file(
     activity_id: uuid.UUID,
     storage: platform_providers.StorageProvider,

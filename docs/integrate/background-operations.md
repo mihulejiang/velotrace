@@ -80,8 +80,9 @@ These routes start a job of one shape, `ActivityIngestionJobRead`, whatever the 
 | `kind` | `activity_upload`, `activity_bulk_import` or `activity_refresh` |
 | `status` | `queued`, `running`, `succeeded` or `failed` |
 | `error_code` | Set when `status` is `failed`: `unsupported_format`, `invalid_file`, `no_activities_found`, `processing_failed` or `provider_unavailable` |
-| `activity_ids` | The activities the job created, once it succeeds |
+| `activity_ids` | Activity IDs resolved by the job. An upload can return an existing activity. Read `import_receipt` for the number created. |
 | `files_total`, `files_done`, `files_failed` | Bulk import progress. A finished import with failed files still ends `succeeded` |
+| `import_receipt` | Optional activity counts (`created_count`, `duplicate_count`) and `failed_files`. Each failure includes a member `name` and a sanitized `error_code` from the list above. Counts are per activity, so a multi-session FIT can yield several results. Older jobs may have no receipt. |
 | `import_source` | The archive layout of a bulk import |
 | `provider` | The provider a refresh syncs. Empty when it syncs every linked provider |
 | `retry_after` | When a refresh that is waiting for a provider's rate limit runs again |
@@ -110,6 +111,8 @@ Send an `Idempotency-Key` header (up to 255 characters) to make a retry safe. A 
 
 Poll `GET /jobs/{job_id}` and read `files_done` and `files_failed` against `files_total`. A file that cannot be read counts as failed and does not stop the import.
 
+The receipt lists up to 100 failed archive members whose relative names fit 255 characters. Server folder jobs expose only base names. Read `files_failed` for the full count. A timeout while following a job leaves its outcome unknown. Keep reading the same job ID. For a generic ZIP, a client retaining the original archive can retry individual failed members by their exact relative name. Strava exports need their original manifest and associated media.
+
 - `409` when you already have a bulk import running. One runs per user. The problem document carries `job_id`, the running import, and the response carries `Content-Location` naming it, so a client that lost the `202` picks the import up again from there.
 - `400` for an unknown `source`, a name that is not `.zip`, an archive with no importable files, or an empty folder.
 
@@ -131,9 +134,9 @@ A provider that answers with a rate limit makes the job `failed` (gear and healt
 
 ## Profile export and import
 
-**Export.** `POST /profile/export` takes the [step-up](account-security.md#step-up-authentication) body, `{"step_up": {...}}` (`current_password`, `idp_reauth` for an account without a password, and `mfa_code` when MFA is on) and answers `202` with a `profile_export` job. A succeeded export carries `size_bytes` and `expires_at`: fetch the ZIP with `GET /profile/export/download` before it expires (2 hours), from the same session that requested the export. A failed one carries `error_code`: `timed_out` or `processing_failed`. `409` while an export is running, `404` from the download when there is nothing finished to fetch for the calling session. A client that lost the job finds it with `GET /jobs?kind=profile_export`.
+**Export.** `POST /profile/export` takes the [step-up](account-security.md#step-up-authentication) body, `{"step_up": {...}}` (`current_password`, `idp_reauth` for an account without a password, and `mfa_code` when MFA is on) and answers `202` with a `profile_export` job. A succeeded export carries `size_bytes` and `expires_at`: fetch the ZIP with `GET /profile/export/download` before it expires (2 hours), from the same session that requested the export. A positive `warning_count` means the ZIP is incomplete. Read `export_warnings.json` for the affected entries and reasons. A failed one carries `error_code`: `timed_out` or `processing_failed`. `409` while an export is running, `404` from the download when there is nothing finished to fetch for the calling session. A client that lost the job finds it with `GET /jobs?kind=profile_export`.
 
-**Import.** `POST /profile/import` takes a `.zip` archive in `file`, validates and stages it, and answers `202` with a `profile_import` job. The status is `running` for the database part (one transaction: a failed import leaves nothing behind) and for the writing of the files that follows. A succeeded import carries `imported`, the number of items of each kind. A failed one carries `error_code`: `invalid_file`, `too_large`, `too_many_activities`, `timed_out`, `wrong_account`, `older_version`, `files_incomplete` or `processing_failed`. `409` while an import is running.
+**Import.** `POST /profile/import` takes a `.zip` archive in `file`, validates and stages it, and answers `202` with a `profile_import` job. The status is `running` for the database part (one transaction: a failed import leaves nothing behind) and for the writing of the files that follows. A succeeded import carries `imported`, the number of items of each kind. `imported.activities` counts new activities. When present, `imported.reused_activities` counts matches and `imported.warning_count` reports omissions listed in the archive and validation failures when restoring files. A failed one carries `error_code`: `invalid_file`, `too_large`, `too_many_activities`, `timed_out`, `wrong_account`, `older_version`, `files_incomplete` or `processing_failed`. `409` while an import is running.
 
 ## Bulk edits
 

@@ -60,6 +60,7 @@ class TrainingLoadResponse(BaseModel):
         end_date: Last day of the window.
         ftp_watts: The rider's FTP, which power-based loads are computed against.
         max_heart_rate_bpm: The rider's maximum heart rate, which heart-rate-based loads are computed against.
+        max_heart_rate_estimated: Whether the maximum was estimated from the rider's age.
         resting_heart_rate_bpm: The resting heart rate used for heart-rate-based loads.
         has_measured_resting_heart_rate: Whether that resting heart rate comes from a sleep record.
         rides_without_load: Rides in the window with neither power and an FTP nor heart rate and a maximum.
@@ -71,6 +72,7 @@ class TrainingLoadResponse(BaseModel):
     end_date: date
     ftp_watts: int | None = Field(default=None, description="FTP in watts")
     max_heart_rate_bpm: int | None = Field(default=None, description="Maximum heart rate in bpm")
+    max_heart_rate_estimated: bool = Field(default=False, description="Maximum estimated as 220 minus age in years")
     resting_heart_rate_bpm: int = Field(..., description="Resting heart rate in bpm")
     has_measured_resting_heart_rate: bool
     rides_without_load: int = Field(default=0, description="Count of rides in the window without a load")

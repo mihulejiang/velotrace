@@ -6,6 +6,7 @@ committed, because their storage keys name the restored activity ids.
 """
 
 import os
+import re
 import uuid
 from typing import Any
 
@@ -23,6 +24,7 @@ import modules.gears.gear.constants as gear_constants
 import modules.users.users_profile.contracts as users_profile_contracts
 
 logger = core_logger.get_logger(__name__)
+_SOURCE_HASH = re.compile(r"[a-f0-9]{64}")
 
 
 def restore_profile(ctx: users_profile_contracts.ProfileImportContext) -> users_profile_contracts.RestoreFiles | None:
@@ -135,6 +137,14 @@ def _restore_activities(
 
     ctx.check_activity_count(len(activities_data))
 
+    # Snapshot before the first insert. Explicit decisions inside the same archive can share a start.
+    existing = activity_integration.profile_activity_refs(ctx.user_id, ctx.db)
+    owned = {ref.id for ref in existing}
+    by_key = {ref.dedup_key: ref.id for ref in existing if ref.dedup_key}
+    by_manifest = {ref.strava_export_id: ref.id for ref in existing if ref.strava_export_id}
+    occupied = {ref.start_time for ref in existing if not ref.is_hidden}
+    included = set()
+
     contributors = activities_contributor_registry.profile_activity_contributors()
     component_files: dict[str, list[str]] = {}
     component_records: dict[str, list[dict[str, Any]]] = {}
@@ -188,6 +198,9 @@ def _restore_activities(
             activity_data["gear_id"] = gears_id_mapping.get(archived_gear_id) if archived_gear_id else None
 
             original_activity_id = users_profile_contracts.archived_id(activity_data.get("id"))
+            digest = activity_data.pop("source_file_hash", None)
+            if digest is not None and (not isinstance(digest, str) or not _SOURCE_HASH.fullmatch(digest)):
+                raise core_exceptions.InvalidInputError("Invalid activity source digest")
             fields = {
                 key: value
                 for key, value in users_profile_contracts.without_row_identity(activity_data).items()
@@ -195,9 +208,44 @@ def _restore_activities(
             }
 
             activity = activity_contracts.ActivityCore(**fields, user_id=ctx.user_id)
-            # Bulk restore deliberately does not publish activity.created;
-            # see integration_service.restore_activity for why.
-            new_activity = activity_integration.restore_activity(activity, ctx.db)
+            key = activity_integration.profile_source_key(activity, digest)
+            manifest_id = activity.strava_export_id
+            if original_activity_id is not None:
+                key = key or f"profile:{original_activity_id}"
+                matched = original_activity_id if original_activity_id in owned else by_key.get(key)
+                if manifest_id:
+                    if matched is None:
+                        matched = by_manifest.get(manifest_id)
+                    elif (
+                        manifest_id not in by_manifest
+                        and key.startswith("file:")
+                        and by_key.get(key) == matched
+                        and activity_integration.remember_strava_export(ctx.user_id, matched, manifest_id, ctx.db)
+                    ):
+                        by_manifest[manifest_id] = matched
+                if matched is not None:
+                    activities_id_mapping[original_activity_id] = matched
+                    if records := batch_components.get("media"):
+                        ctx.counts["activity_media"] += activity_media_integration.restore_media_records(
+                            records, original_activity_id, matched, ctx.db, existing=True
+                        )
+                    ctx.counts["reused_activities"] = ctx.counts.get("reused_activities", 0) + 1
+                    continue
+
+            if not activity.is_hidden:
+                start = activity.start_time
+                if start in occupied or ("is_hidden" not in fields and start in included):
+                    activity.is_hidden = True
+                else:
+                    included.add(start)
+                    if "is_hidden" not in fields:
+                        occupied.add(start)
+
+            new_activity = activity_integration.restore_activity(activity, ctx.db, dedup_key=key)
+            if key is not None:
+                by_key[key] = new_activity.id
+            if manifest_id:
+                by_manifest[manifest_id] = new_activity.id
 
             if original_activity_id is not None and new_activity.id is not None:
                 activities_id_mapping[original_activity_id] = new_activity.id
@@ -331,6 +379,10 @@ def _restore_activity_files(
             if new_id is None:
                 continue
 
+            if ctx.counts.get("reused_activities") and activity_file_storage_integration.has_activity_file(
+                new_id, ctx.storage
+            ):
+                continue
             new_file_name = f"{new_id}{ext}"
 
             # Read bytes from the archive, validate as an activity file, then
@@ -350,6 +402,7 @@ def _restore_activity_files(
                     "Profile import dropped an invalid activity file",
                     extra=core_logger.context(file_name=new_file_name, detail=err.detail),
                 )
+                ctx.counts["warning_count"] = ctx.counts.get("warning_count", 0) + 1
                 continue
             activity_file_storage_integration.store_activity_file(new_id, ext, file_bytes, ctx.storage)
             ctx.counts["activity_files"] += 1
@@ -388,6 +441,10 @@ def _restore_activity_media(
             continue
 
         new_file_name = f"{new_id}_{suffix}{ext}"
+        if ctx.counts.get("reused_activities") and activity_media_integration.media_blob_exists(
+            new_file_name, ctx.storage
+        ):
+            continue
 
         # Read bytes from the archive and validate them as an image
         # before storing, then write through the platform
@@ -406,6 +463,7 @@ def _restore_activity_media(
                 "Profile import dropped invalid activity media",
                 extra=core_logger.context(file_name=new_file_name, detail=err.detail),
             )
+            ctx.counts["warning_count"] = ctx.counts.get("warning_count", 0) + 1
             continue
         activity_media_integration.store_media_blob(new_id, suffix, ext, file_bytes, ctx.storage)
         ctx.counts["media"] += 1

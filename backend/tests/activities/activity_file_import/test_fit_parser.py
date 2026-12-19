@@ -9,6 +9,7 @@ from tests._helpers.auth import MOCK_USER_ID
 import core.exceptions as core_exceptions
 import modules.activities.activity_file_import.fit_frames as fit_frames
 import modules.activities.activity_file_import.fit_parser as fit_parser
+import modules.activities.activity_file_import.parser_utils as parser_utils
 import modules.activities.computation as activities_computation
 
 _SERVER_TZ = "UTC"
@@ -894,6 +895,20 @@ class TestRecordSpeed:
         for frame in self._frames(**speed_fields):
             fit_parser._handle_record_frame(frame, state)
         return [waypoint["vel"] for waypoint in state.vel_waypoints]
+
+    @pytest.mark.parametrize(("event", "kind"), [("timer", "stop"), ("timer", "stop_all"), (0, 8), (0, 9)])
+    def test_timer_stop_breaks_short_segments_without_deriving_motion(self, event, kind):
+        first, last = self._frames(heart_rate=114)
+        state = fit_parser.FitParseState()
+        fit_parser._handle_record_frame(first, state)
+        stop = _MockFrame(event=event, event_type=kind)
+        stop.name = "event"
+        fit_parser._dispatch_data_message(stop, state, 0)
+        fit_parser._handle_record_frame(last, state)
+        assert state.lat_lon_waypoints[-1].get("segment_start") is True
+        assert not state.vel_waypoints
+        assert state.hr_waypoints[-1].get("segment_start")
+        assert parser_utils.compute_distance_from_waypoints(state.lat_lon_waypoints) == 0
 
     def test_prefers_recorded_enhanced_speed(self):
         assert self._speeds(enhanced_speed=0.0, speed=0.0) == [0.0, 0.0]

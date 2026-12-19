@@ -10,6 +10,7 @@ import type { SqlRow } from '../db/driver'
 import {
   ActivityParseError,
   deriveStreamMetrics,
+  fileSessionKey,
   type ParsedActivityPayload,
 } from '../parsers/activityParsers'
 import { type ZipArchive, type ZipEntry, ZipFormatError } from '../parsers/zipReader'
@@ -221,7 +222,11 @@ function activityRow(input: Input, timezone: string) {
   if (!validWindowDate(stringField(row.local_date))) invalidBackup('Invalid local date')
   if (row.distance !== undefined && typeof row.distance !== 'number')
     invalidBackup('Invalid distance')
-  row.is_hidden ??= 0
+  const sourceId =
+    row.strava_activity_id ??
+    (isObject(input.import_info) ? input.import_info.strava_activity_id : null)
+  if (sourceId != null && /^[1-9]\d*$/.test(String(sourceId)))
+    row.strava_activity_id = String(sourceId)
   row.visibility ??= 'private'
   stringField(row.visibility)
   row.privacy_json = JSON.stringify(
@@ -261,7 +266,7 @@ export async function readServerRecords(
   originalFiles: Map<string, Uint8Array | null>,
 ) {
   const records: Records = {}
-  let incomplete = false
+  let incomplete = archive.has('export_warnings.json')
   const entries = new Map<string, ZipEntry[]>()
   const counts = new Map<string, number>()
   for (const entry of archive.entries) {
@@ -435,8 +440,15 @@ export async function readServerRecords(
     const row = activityRow(input, timezone)
     invalidActivities.delete(inputId)
     const id = stringField(row.id)
-    if ((input.raw_file_hash || input.raw_file_name || input.file_path) && !tracks.has(id))
-      incomplete = true
+    if (!tracks.has(id)) {
+      if (input.source_file_hash || input.raw_file_hash || input.raw_file_name || input.file_path)
+        incomplete = true
+      if (
+        typeof input.source_file_hash === 'string' &&
+        /^[0-9a-f]{64}$/.test(input.source_file_hash)
+      )
+        row.dedup_key = fileSessionKey('file:' + input.source_file_hash, row.start_time)
+    }
     activities.set(id, row)
   })
   // All account and entity IDs must be checked before staging even the avatar.
@@ -521,7 +533,11 @@ export async function readServerRecords(
           target.raw_file_ext = parsed.fileExt
         }
         target.raw_file_name ??= filename
-        target.dedup_key ??= activity.dedup_key ?? null
+        if (
+          !target.dedup_key ||
+          (payload && target.dedup_key === fileSessionKey(payload.dedupKey, activity.start_time))
+        )
+          target.dedup_key = activity.dedup_key ?? null
         if (!payload || activity.dedup_key !== payload.dedupKey) continue
         for (const [field, value] of Object.entries(payload.activity)) {
           if (field === 'description' || field === 'workout_feeling' || field === 'workout_rpe')
@@ -696,16 +712,20 @@ export async function readServerRecords(
     )
       invalidBackup('Invalid photo coordinates')
     photoIndex ??= await indexFootprintPhotos(db)
-    if (photoIndex.has(row)) {
+    const existing = photoIndex.find(row)
+    if (existing && !(await photoIndex.missing(existing))) {
       duplicatePhotos++
       return
     }
     if (row.activity_id && !known(stringField(row.activity_id))) row.activity_id = null
     Object.assign(row, await image(photos.get(id)))
-    if (!photoIndex.add(row)) {
+    if (existing || photoIndex.find(row)) {
       duplicatePhotos++
+      if (existing && existing.content_hash !== row.content_hash)
+        index.photoUpdates.set(stringField(existing.id), row)
       return
     }
+    photoIndex.remember(row)
     ;(records.footprint_photos ??= []).push(row)
     if (input.thumb_path) {
       const thumb = photos.get(id + '_thumb')

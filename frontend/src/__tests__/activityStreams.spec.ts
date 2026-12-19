@@ -288,6 +288,14 @@ describe('buildStreamCharts', () => {
 })
 
 describe('extractTrackPoints', () => {
+  it('keeps segment starts for the fallback map', () => {
+    const gps = stream('map', [
+      { lat: 1, lon: 2 },
+      { lat: 3, lon: 4, segment_start: true },
+    ])
+    expect(extractTrackPoints([gps])[1]).toEqual({ lat: 3, lng: 4, breakBefore: true })
+  })
+
   it('extracts lat/lon coordinates from the GPS stream (lon → GeoPoint lng)', () => {
     const streams = [
       stream('heart_rate', [{ hr: 100 }]),

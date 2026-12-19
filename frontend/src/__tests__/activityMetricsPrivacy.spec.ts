@@ -9,6 +9,13 @@ import {
   streamMetricVisibility,
 } from '@/features/activities/utils/privacy'
 
+import {
+  shareActivity,
+  maskRoute,
+  insideProtectedArea,
+  shareHistoryTrack,
+} from '@/features/activities/utils/sharePrivacy'
+
 import { makeActivity, NO_PRIVACY, userUuid } from './fixtures/activity'
 
 describe('isActivityOwner', () => {
@@ -156,5 +163,78 @@ describe('formatLapTempo', () => {
     expect(formatLapTempo(0.3, null, 'run', 'metric')).toEqual({ value: '5:00', unit: 'minPerKm' })
     expect(formatLapTempo(null, 10, 'ride', 'metric')).toEqual({ value: '36.00', unit: 'kmh' })
     expect(formatLapTempo(null, null, 'run', 'metric')).toBeNull()
+  })
+})
+
+describe('creation privacy', () => {
+  it('removes private text, time and sensors only from the shared copy', () => {
+    const ride = makeActivity({
+      name: 'Home, Jan 4',
+      city: 'Home',
+      averageHr: 171,
+      averagePower: 180,
+      privacy: {
+        ...NO_PRIVACY,
+        hideStartTime: true,
+        hideLocation: true,
+        hideHr: true,
+        hidePower: true,
+      },
+    })
+    const shared = shareActivity(ride)
+    expect(shared).toMatchObject({
+      name: '',
+      city: null,
+      startTime: null,
+      averageHr: null,
+      averagePower: null,
+    })
+    expect(ride.averageHr).toBe(171)
+    expect(ride.name).toBe('Home, Jan 4')
+    expect(ride.startTime).toBeTruthy()
+  })
+  it('excludes masked maps and fields from comparison and recap inputs', () => {
+    const track = {
+      id: 'a',
+      name: 'Location',
+      activityType: 'ride' as const,
+      startTime: '2026-12-01T10:00:00Z',
+      timezone: null,
+      distance: 10,
+      totalTimerTime: 5,
+      elevationGain: 10,
+      averagePower: 195,
+      averageHr: 125,
+      averageSpeed: 3,
+      points: [
+        [10, 20],
+        [10.5, 20],
+      ] as [number, number][],
+    }
+    expect(shareHistoryTrack({ ...track, hiddenFields: ['hide_map'] }, 0)).toBeNull()
+    expect(
+      shareHistoryTrack(
+        { ...track, hiddenFields: ['hide_start_time', 'hide_elevation', 'hide_hr', 'hide_power'] },
+        0,
+      ),
+    ).toMatchObject({ name: '', elevationGain: null, averageHr: null, averagePower: null })
+  })
+  it('breaks sparse lines crossing a protected endpoint between two visible samples', () => {
+    const points: [number, number][] = [0, 0.004, 0.003, -0.003, -0.004, -0.01].map((x) => [x, 0])
+    expect(maskRoute({ points }, 200).breaks).toEqual([2])
+  })
+
+  it('removes both endpoint regions even on a return visit and keeps the resulting gap', () => {
+    const points: [number, number][] = [
+      0, 0.001, 0.003, 0.004, 0.001, 0.005, 0.006, 0.009, 0.01,
+    ].map((x) => [x, 0])
+    expect(maskRoute({ points }, 200)).toMatchObject({
+      points: [points[2], points[3], points[5], points[6]],
+      breaks: [2],
+    })
+    expect(insideProtectedArea(points, 0.0001, 0, 200)).toBe(true)
+    expect(insideProtectedArea(points, 0.0099, 0, 200)).toBe(true)
+    expect(maskRoute({ points }, 1000).points).toEqual([])
+    expect(maskRoute({ points }, 0).points).toEqual(points)
   })
 })

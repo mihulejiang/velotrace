@@ -94,6 +94,10 @@ function samplePieces(points: Points, size: number, step: number, maxGap: number
   for (let i = 0; i < points.length;) {
     const ll =
       points instanceof Float64Array ? ([points[i++]!, points[i++]!] as const) : points[i++]!
+    if (!Number.isFinite(ll[0])) {
+      prev = null
+      continue
+    }
     const xy = project(ll)
     const len = prev ? Math.hypot(xy[0] - prev.xy[0], xy[1] - prev.xy[1]) : Infinity
     if (len === 0) continue

@@ -317,7 +317,11 @@ const ownerRoute = computed(() =>
               {{ t(presentation.labelKey) }}
             </ActivityTypeBadge>
             <Badge v-if="isVirtual" variant="outline">{{ t('activities.virtual') }}</Badge>
-            <Badge v-if="activity.visibility !== 'private'" variant="secondary" class="gap-1">
+            <Badge
+              v-if="!activity.isHidden && activity.visibility !== 'private'"
+              variant="secondary"
+              class="gap-1"
+            >
               <component :is="visibilityIcon" class="size-3.5 shrink-0" aria-hidden="true" />
               {{ t(visibilityLabel) }}
             </Badge>

@@ -13,6 +13,10 @@
     "allTypes": "所有類型"
   },
   "period": {
+    "weekRecap": "本週回顧",
+    "monthRecap": "本月回顧",
+    "yearRecap": "年度回顧",
+    "rideRecap": "騎行回顧",
     "previous": "上一週期",
     "next": "下一週期",
     "picker": "選擇週期",

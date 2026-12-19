@@ -18,13 +18,17 @@ describe('resolveHeatmapRange', () => {
 
   it('counts rolling presets back from the local date across month ends', () => {
     expect(resolveHeatmapRange('30d', '', '', TODAY)).toEqual({
-      startDate: '2026-01-31',
+      startDate: '2026-02-01',
       endDate: TODAY,
     })
     expect(resolveHeatmapRange('90d', '', '', TODAY)).toEqual({
-      startDate: '2025-12-02',
+      startDate: '2025-12-03',
       endDate: TODAY,
     })
+  })
+
+  it('includes the leap day exactly once across a rolling window', () => {
+    expect(resolveHeatmapRange('30d', '', '', '2024-03-01').startDate).toBe('2024-02-01')
   })
 
   it('passes custom dates through and treats blanks as open', () => {

@@ -5,6 +5,7 @@ import {
   createNativeFileBlob,
   disposeExportedBlob,
   downloadBlob,
+  downloadImages,
   getNativeFileBlobPath,
 } from '@/lib/download'
 import { base64ToUint8 } from '@/local/db/crypto'
@@ -46,7 +47,47 @@ describe('disposeExportedBlob', () => {
   })
 })
 
+describe('downloadImages', () => {
+  const images = ['1.png', '2.png'].map((filename) => ({
+    blob: new Blob(['x'], { type: 'image/png' }),
+    filename,
+  }))
+  it.each([true, false])(
+    'stages every image for a single chooser and preserves its receipt (%s)',
+    async (shared) => {
+      const writeFile = vi
+        .fn<NativeLocalStoragePlugin['writeFile']>()
+        .mockResolvedValue({ size: 1 })
+      const { shareFile, deleteFile } = nativeShare({ writeFile })
+      shareFile.mockResolvedValueOnce({ shared })
+      await expect(downloadImages(images)).resolves.toEqual({ shared })
+      const paths = ['exports/1.png', 'exports/2.png']
+      expect(writeFile.mock.calls.map(([file]) => file.path)).toEqual(paths)
+      expect(shareFile).toHaveBeenCalledExactlyOnceWith({ paths, mimeType: 'image/png' })
+      expect(deleteFile.mock.calls.map(([file]) => file.path)).toEqual(paths)
+    },
+  )
+  it('does not offer a partial set if staging fails', async () => {
+    const writeFile = vi
+      .fn<NativeLocalStoragePlugin['writeFile']>()
+      .mockResolvedValueOnce({ size: 1 })
+      .mockRejectedValueOnce(new Error('full'))
+    const { shareFile, deleteFile } = nativeShare({ writeFile })
+    await expect(downloadImages(images)).rejects.toThrow('full')
+    expect(shareFile).not.toHaveBeenCalled()
+    expect(deleteFile).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('downloadBlob', () => {
+  it('preserves a native cancellation and a successful handoff as distinct receipts', async () => {
+    const { shareFile } = nativeShare()
+    const file = createNativeFileBlob('exports/film.mp4')
+    shareFile.mockResolvedValueOnce({ shared: false })
+    await expect(downloadBlob(file, 'film.mp4')).resolves.toEqual({ shared: false })
+    await expect(downloadBlob(file, 'film.mp4')).resolves.toEqual({ shared: true })
+  })
+
   it('reads native file handles before a browser download and rejects missing files', async () => {
     vi.useFakeTimers()
     const readFile = vi

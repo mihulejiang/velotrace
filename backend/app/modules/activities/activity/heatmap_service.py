@@ -14,6 +14,7 @@ import modules.activities.activity.constants as activity_constants
 import modules.activities.activity.heatmap_crud as activity_heatmap_crud
 import modules.activities.activity.heatmap_schema as activity_heatmap_schema
 import modules.activities.contributor_registry as activities_contributor_registry
+import modules.activities.track_computation as track_computation
 
 #: Closest spacing of points along a track when a caller asks for resampling, in metres.
 MIN_POINT_SPACING_M = 25.0
@@ -41,20 +42,20 @@ def _resample_by_distance(points: list[tuple[float, float]], max_points: int) ->
         max_points: Upper bound on returned points.
 
     Returns:
-        Evenly spaced ``(lon, lat)`` points including both ends, rounded to 5 decimal places.
+        Evenly spaced ``(lon, lat)`` points with exact recorded ends and interiors rounded to 5 decimal places.
     """
     cumulative = [0.0]
     for a, b in itertools.pairwise(points):
         cumulative.append(cumulative[-1] + _haversine_m(a, b))
     total = cumulative[-1]
-    if total <= 0 or max_points < 2:
+    if total <= 0 or max_points <= 2:
         return [points[0], points[-1]] if len(points) > 1 else points
 
     intervals = max(1, min(max_points - 1, math.floor(total / MIN_POINT_SPACING_M)))
     spacing = total / intervals
-    out: list[tuple[float, float]] = []
+    out = [points[0]]
     seg = 0
-    for k in range(intervals + 1):
+    for k in range(1, intervals):
         target = min(total, k * spacing)
         while seg < len(points) - 2 and cumulative[seg + 1] < target:
             seg += 1
@@ -62,6 +63,7 @@ def _resample_by_distance(points: list[tuple[float, float]], max_points: int) ->
         f = 0.0 if span <= 0 else (target - cumulative[seg]) / span
         (lon0, lat0), (lon1, lat1) = points[seg], points[seg + 1]
         out.append((round(lon0 + (lon1 - lon0) * f, 5), round(lat0 + (lat1 - lat0) * f, 5)))
+    out.append(points[-1])
     return out
 
 
@@ -86,27 +88,52 @@ def _extract_valid_points(waypoints: list[dict[str, Any]]) -> list[tuple[float, 
             continue
         if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
             continue
+        # Devices without a fix can record a placeholder at Null Island.
+        if abs(lat) < 1e-6 and abs(lon) < 1e-6:
+            continue
         valid.append((lon, lat))
     return valid
 
 
-def _extract_simplified_points(
-    waypoints: list[dict[str, Any]],
-    max_points: int,
-) -> list[tuple[float, float]]:
-    """Extract valid ``(lon, lat)`` points and resample them evenly by distance.
-
-    Args:
-        waypoints: Raw GPS stream waypoints containing ``lat`` and ``lon`` keys.
-        max_points: Upper bound on returned points for one track.
-
-    Returns:
-        Ordered ``(longitude, latitude)`` tuples rounded to 5 decimal places (~1.1 m precision).
-    """
-    valid = [(round(lon, 5), round(lat, 5)) for lon, lat in _extract_valid_points(waypoints)]
-    if len(valid) < 2:
-        return valid
-    return _resample_by_distance(valid, max_points)
+def _track_geometry(
+    waypoints: list[dict[str, Any]], max_points: int | None
+) -> tuple[list[tuple[float, float]], list[int]]:
+    """Split before sampling. Keep recorded fixes when no display budget is requested."""
+    if not waypoints:
+        return [], []
+    times = [track_computation.sample_seconds(wp.get("time")) for wp in waypoints]
+    gaps = [b - a if b is not None and a is not None else 0.0 for a, b in itertools.pairwise(times)]
+    threshold = track_computation.pause_threshold(gaps)
+    starts = [0, *(i for i, gap in enumerate(gaps, 1) if gap > threshold or waypoints[i].get("segment_start"))]
+    segments = [
+        fixes
+        for start, end in itertools.pairwise([*starts, len(waypoints)])
+        if (fixes := _extract_valid_points(waypoints[start:end]))
+    ]
+    # Reserve both recorded ends before distributing spare points. If even the ends exceed the
+    # budget, keep whole runs across the ride, always including the first and last for privacy.
+    reserved = sum(min(len(segment), 2) for segment in segments)
+    if max_points is not None and reserved > max_points:
+        count = max_points // 2
+        if count < 2:
+            return [segments[0][0], segments[-1][-1]], [1]
+        segments = [segments[i * (len(segments) - 1) // (count - 1)] for i in range(count)]
+        reserved = sum(min(len(segment), 2) for segment in segments)
+    remaining = sum(map(len, segments))
+    points: list[tuple[float, float]] = []
+    breaks: list[int] = []
+    for segment in segments:
+        if points:
+            breaks.append(len(points))
+        if max_points is None:
+            points.extend(segment)
+            continue
+        available = max_points - len(points)
+        reserved -= min(len(segment), 2)
+        budget = min(available - reserved, max(2, available * len(segment) // remaining))
+        points.extend(_resample_by_distance(segment, budget))
+        remaining -= len(segment)
+    return points, breaks
 
 
 def _waypoints_in_chunks(
@@ -128,6 +155,8 @@ def build_heatmap(
     end_date: date | None = None,
     activity_type: activity_constants.ActivityType | None = None,
     sport: str | None = None,
+    offset: int = 0,
+    compare_distance: float | None = None,
     max_points_per_track: int | None = None,
     limit: int = DEFAULT_HEATMAP_LIMIT,
 ) -> activity_heatmap_schema.HeatmapResponse:
@@ -142,6 +171,8 @@ def build_heatmap(
         sport: Optional sport group key (e.g. ``"bike"``).
         max_points_per_track: When set, resample each track evenly to at most this many points;
             ``None`` (the default) returns every recorded GPS sample as is.
+        offset: Number of filtered activity rows already inspected.
+        compare_distance: Optional reference length in metres for the route comparison shortlist.
         limit: Maximum activities inspected.
 
     Returns:
@@ -154,6 +185,8 @@ def build_heatmap(
         end_date=end_date,
         activity_type=activity_type,
         sport=sport,
+        offset=offset,
+        compare_distance=compare_distance,
         # One more than the limit tells whether rides were left out.
         limit=limit + 1,
     )
@@ -171,11 +204,7 @@ def build_heatmap(
     for row, raw_waypoints in _waypoints_in_chunks(rows, db):
         if not raw_waypoints:
             continue
-        points = (
-            _extract_valid_points(raw_waypoints)
-            if max_points_per_track is None
-            else _extract_simplified_points(raw_waypoints, max_points_per_track)
-        )
+        points, breaks = _track_geometry(raw_waypoints, max_points_per_track)
         if len(points) < 2:
             continue
 
@@ -193,6 +222,8 @@ def build_heatmap(
                 average_hr=row.average_hr,
                 average_power=row.average_power,
                 points=points,
+                breaks=breaks,
+                hidden_fields=row.hidden_fields,
             )
         )
         total_distance += row.distance
@@ -208,6 +239,7 @@ def build_heatmap(
         total_duration=total_duration,
         total_points=total_points,
         truncated=truncated,
+        next_offset=offset + limit if truncated else None,
     )
 
 
@@ -236,5 +268,7 @@ def build_route_preview(
     if not activity_heatmap_crud.is_activity_owned_by(activity_id, user_id, db):
         raise core_exceptions.NotFoundError("Activity not found")
     waypoints = activities_contributor_registry.read_gps_waypoints([activity_id], db).get(activity_id)
-    points = _extract_simplified_points(waypoints, ROUTE_PREVIEW_MAX_POINTS) if waypoints else []
-    return activity_heatmap_schema.RoutePreviewResponse(id=activity_id, points=points if len(points) >= 2 else [])
+    points, breaks = _track_geometry(waypoints, ROUTE_PREVIEW_MAX_POINTS) if waypoints else ([], [])
+    return activity_heatmap_schema.RoutePreviewResponse(
+        id=activity_id, points=points if len(points) >= 2 else [], breaks=breaks
+    )

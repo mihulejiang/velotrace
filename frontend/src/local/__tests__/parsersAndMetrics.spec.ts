@@ -7,6 +7,7 @@ import {
   computeDailyTrainingLoads,
   computeDistanceFromWaypoints,
   computeEddingtonScore,
+  computeHrZoneBreakdown,
   computePowerBests,
   downsampleSeries,
   computeRideLoad,
@@ -20,6 +21,72 @@ import {
   parseGpxBytes,
   parseTcxBytes,
 } from '@/local/parsers/activityParsers'
+
+describe('heart rate zones', () => {
+  it.each([
+    '</trkseg><trkseg>',
+    '<trkpt lat="31" lon="120"><time>2026-01-01T00:00:04Z</time></trkpt>',
+  ])('counts only measured HR on either side of %s', async (separator) => {
+    const point = (i: number) =>
+      `<trkpt lat="31" lon="120.00${i}"><time>2026-01-01T00:00:0${i}Z</time><extensions><hr>114</hr></extensions></trkpt>`
+    const [ride] = await parseGpxBytes(
+      new TextEncoder().encode(
+        `<gpx version="1.1"><trk><trkseg>${point(0)}${separator}${point(8)}</trkseg></trk></gpx>`,
+      ),
+    )
+    const zones = computeHrZoneBreakdown(ride!.streams.heart_rate!, 191, null)!
+    expect(zones.zone_1).toEqual({ percent: 100, hr: '< 115', time_seconds: 2 })
+    expect(zones.zone_2.hr).toBe('115 - 133')
+  })
+
+  it('weights the elapsed intervals and excludes dropouts, invalid values and pauses', () => {
+    const zones = computeHrZoneBreakdown(
+      [
+        { time: 0, hr: 100 },
+        { time: 10, hr: 150 },
+        { time: 11, hr: 0 },
+        { time: 100, hr: 180 },
+        { time: 111, hr: 180 },
+        { time: 116, hr: 180, segment_start: true },
+      ],
+      200,
+      3600,
+    )!
+    expect(Object.values(zones).map((z) => z.time_seconds)).toEqual([10, 0, 1, 0, 3])
+    expect(Object.values(zones).map((z) => z.percent)).toEqual([71.43, 0, 7.14, 0, 21.43])
+  })
+
+  it('orders UTC samples, counts duplicate timestamps once and respects missing readings', () => {
+    const zones = computeHrZoneBreakdown(
+      [
+        { time: '2026-01-01T08:00:08+08:00', hr: 180 },
+        { time: '2026-01-01T00:00:00', hr: 160 },
+        { time: '2026-01-01T00:00:00Z', hr: 110 },
+        { time: '2026-01-01T00:00:04Z', hr: null },
+        { time: 'bad', hr: 160 },
+        { hr: 160 },
+      ],
+      200,
+      null,
+    )!
+    expect(Object.values(zones).map((z) => z.time_seconds)).toEqual([4, 0, 0, 0, 1])
+    expect(Object.values(zones).map((z) => z.percent)).toEqual([80, 0, 0, 0, 20])
+  })
+
+  it('caps timed coverage and never infers a duration for untimed samples', () => {
+    const samples = [
+      { time: 0, hr: 100 },
+      { time: 6, hr: 180 },
+      { time: 12, hr: 0 },
+    ]
+    const timed = computeHrZoneBreakdown(samples, 200, 10)!
+    expect(Object.values(timed).map((z) => z.time_seconds)).toEqual([5, 0, 0, 0, 5])
+    const untimed = computeHrZoneBreakdown([{ hr: 100 }, { hr: 180 }], 200, 3600)!
+    expect(untimed.zone_1).toMatchObject({ percent: 50, time_seconds: 0 })
+    expect(untimed.zone_5).toMatchObject({ percent: 50, time_seconds: 0 })
+    expect(computeHrZoneBreakdown([{ hr: 0 }, { hr: -1 }, { hr: NaN }], 200, 90)).toBeNull()
+  })
+})
 
 /** Builds a minimal, valid FIT binary file for unit testing (LE or BE, multi-session, compressed timestamps). */
 function buildTestFitBinary(options: {
@@ -398,7 +465,7 @@ describe('activity time and GPS integrity', () => {
             durationSec: 7,
             distanceM: 0,
             records: [
-              { offsetSec: 0, lat: 31, lon: 121 },
+              { offsetSec: 0, lat: 31, lon: 121, hr: 144 },
               { offsetSec: 1, lat: 31.0001, lon: 121, eventBefore: [3, eventType] },
               { offsetSec: 2, eventBefore: [0, eventType] },
               { offsetSec: 3, lat: 0, lon: 0, hr: 144, eventBefore: [0, 0] },
@@ -419,6 +486,7 @@ describe('activity time and GPS integrity', () => {
       expect(ride!.activity.distance).toBe(22)
       expect(ride!.streams.speed?.map((p) => Math.round(p.vel))).toEqual([0, 11, 0, 11])
       expect(ride!.activity.average_hr).toBe(144)
+      expect(ride!.streams.heart_rate?.at(-1)?.segment_start).toBe(true)
     },
   )
 })

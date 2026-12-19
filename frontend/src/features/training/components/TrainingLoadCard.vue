@@ -103,6 +103,11 @@ const zoneClass = {
   overreaching: 'text-destructive',
 }
 const whole = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 0 }))
+const maxHrReference = computed(() => {
+  if (!data.value?.maxHeartRate) return t('training.load.unset')
+  const bpm = withUnit(whole.value.format(data.value.maxHeartRate), 'bpm')
+  return data.value.maxHeartRateEstimated ? t('training.load.maxHrEstimated', { bpm }) : bpm
+})
 const decimal = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }))
 const intensity = computed(
   () => new Intl.NumberFormat(locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
@@ -306,9 +311,7 @@ const intensity = computed(
                   ftp: data.ftpWatts
                     ? withUnit(whole.format(data.ftpWatts), 'w')
                     : t('training.load.unset'),
-                  maxHr: data.maxHeartRate
-                    ? withUnit(whole.format(data.maxHeartRate), 'bpm')
-                    : t('training.load.unset'),
+                  maxHr: maxHrReference,
                   restHr: data.hasMeasuredRestingHeartRate
                     ? t('training.load.restingMeasured', { bpm: data.restingHeartRate })
                     : t('training.load.restingAssumed', { bpm: data.restingHeartRate }),

@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 
 import { HttpError, apiFetch } from '@/services/http'
+import { queryKeys } from '@/services/queryKeys'
 import i18n from '@/i18n'
 import { authedPinia } from './fixtures/authedPinia'
 import type { SleepListEntry } from '@/features/health/types'
@@ -26,11 +27,11 @@ vi.mock('@/services/http', () => {
 /** Passthrough stub so the reka-ui portal/focus-trap is skipped and the form renders inline. */
 const passthrough = { template: '<div><slot /></div>' }
 
-async function openDialog() {
+async function openDialog(queryClient = new QueryClient()) {
   const wrapper = mount(HealthSleepFormDialog, {
     props: { open: false, entry: null },
     global: {
-      plugins: [i18n, authedPinia(), [VueQueryPlugin, { queryClient: new QueryClient() }]],
+      plugins: [i18n, authedPinia(), [VueQueryPlugin, { queryClient }]],
       stubs: {
         Dialog: passthrough,
         DialogContent: passthrough,
@@ -117,11 +118,16 @@ describe('HealthSleepFormDialog validation', () => {
     expect(apiFetch).not.toHaveBeenCalled()
   })
 
-  it('saves a valid entry', async () => {
-    const wrapper = await openDialog()
+  it('saves a valid entry and refreshes training references', async () => {
+    const client = new QueryClient()
+    const training = queryKeys.activities.trainingLoad({ startDate: '2026-06-01' })
+    client.setQueryData(training, {})
+    const wrapper = await openDialog(client)
     await setInput(wrapper, 'input[type="number"]', '7')
+    await setInput(wrapper, 'input[type="number"][max="220"]', '54')
     await submit(wrapper)
     expect(apiFetch).toHaveBeenCalledTimes(1)
+    expect(client.getQueryState(training)?.isInvalidated).toBe(true)
   })
 })
 
@@ -220,18 +226,14 @@ describe('HealthSleepFormDialog edit', () => {
     ],
   }
 
-  async function openEdit(retry = true) {
+  async function openEdit(
+    retry = true,
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry } } }),
+  ) {
     const wrapper = mount(HealthSleepFormDialog, {
       props: { open: false, entry: row },
       global: {
-        plugins: [
-          i18n,
-          authedPinia(),
-          [
-            VueQueryPlugin,
-            { queryClient: new QueryClient({ defaultOptions: { queries: { retry } } }) },
-          ],
-        ],
+        plugins: [i18n, authedPinia(), [VueQueryPlugin, { queryClient }]],
         stubs: {
           Dialog: passthrough,
           DialogContent: passthrough,
@@ -277,12 +279,16 @@ describe('HealthSleepFormDialog edit', () => {
 
   it('sends the version of the full record as If-Match', async () => {
     vi.mocked(apiFetch).mockResolvedValue(fullDto)
-    const wrapper = await openEdit()
+    const client = new QueryClient()
+    const training = queryKeys.activities.trainingLoad({ endDate: '2026-06-25' })
+    client.setQueryData(training, {})
+    const wrapper = await openEdit(true, client)
     await flushPromises()
 
     await setInput(wrapper, 'input[type="number"]', '7', 0)
     await submit(wrapper)
 
+    expect(client.getQueryState(training)?.isInvalidated).toBe(true)
     expect(apiFetch).toHaveBeenCalledWith(
       '/health/sleep/00000000-0000-4000-8000-000000000005',
       expect.objectContaining({ method: 'PATCH', headers: { 'If-Match': '"4"' } }),

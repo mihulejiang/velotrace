@@ -13,9 +13,11 @@ import {
   ImageDown,
   LayoutGrid,
   Scissors,
+  Swords,
 } from '@lucide/vue'
 
 import type { ActivityOwner } from '@/features/activities/types'
+import { shareRadius, shareTrack } from '@/features/activities/utils/sharePrivacy'
 
 import { registerBackHandler } from '@/lib/nativeBack'
 import { inheritedRideView } from '@/utils/rideMapView'
@@ -36,6 +38,7 @@ import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
 import {
   buildVelocutActivityAppPath,
   buildVelocutActivityUrl,
+  isDesktopApp,
   openDesktopVelocut,
   openDesktopVeloRealm,
   useVelocutInstalled,
@@ -139,7 +142,7 @@ const isOwner = computed(
 
 /** VeloCut link for the owner's ride; VeloCut reads the ride with the owner's API key, so others get none. */
 const velocutUrl = computed(() =>
-  activity.value && isOwner.value
+  activity.value && isOwner.value && (!isDesktopApp() || velocutInstalled.value)
     ? buildVelocutActivityUrl(velocutOrigin.value, activity.value.id)
     : null,
 )
@@ -336,10 +339,16 @@ const showMap = computed(
     canViewField(activity.value, 'hideMap', currentUserId.value) &&
     trackPoints.value.length > 0,
 )
-const hasGpsRoute = computed(() => trackPoints.value.length > 0)
+// An owner can inspect a private map without being able to use it in a shared film.
+const canCreateRoute = computed(() => {
+  if (!activity.value || activity.value.privacy.hideMap || trackPoints.value.length < 2)
+    return false
+  if (!shareRadius()) return true
+  return (shareTrack(activity.value, streams.value ?? []).at(-1)?.distanceM ?? 0) > 0
+})
 /** Indoor-replay action in desktop mode when VeloRealm is installed and the activity carries a GPS route. */
 const canReplayInVeloRealm = computed(
-  () => !!activity.value && isOwner.value && hasGpsRoute.value && veloRealmInstalled.value,
+  () => isOwner.value && canCreateRoute.value && veloRealmInstalled.value,
 )
 const hasProfile = computed(
   () => showMap.value && alignedTrack.value.some((p) => p.elevationM !== null),
@@ -510,9 +519,14 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
                 <LayoutGrid class="size-4" />{{ t('poster.shareSet.open') }}
               </RouterLink>
             </DropdownMenuItem>
-            <DropdownMenuItem v-if="showMap" as-child>
+            <DropdownMenuItem v-if="canCreateRoute" as-child>
               <RouterLink :to="{ name: 'activity-film', params: { id: activity.id } }">
                 <Clapperboard class="size-4" />{{ t('film.open') }}
+              </RouterLink>
+            </DropdownMenuItem>
+            <DropdownMenuItem v-if="isOwner && canCreateRoute && !activity.isHidden" as-child>
+              <RouterLink :to="{ name: 'activity-compare', params: { id: activity.id } }">
+                <Swords class="size-4" />{{ t('film.compare.open') }}
               </RouterLink>
             </DropdownMenuItem>
             <DropdownMenuItem v-if="velocutUrl" as-child>
@@ -768,7 +782,7 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
               :zones="powerZoneData.zones"
             />
             <ActivityTrainingCard
-              v-if="activity?.startTime"
+              v-if="activity?.startTime && !activity.isHidden"
               :activity-id="activity.id"
               :start-time="activity.startTime"
               :is-owner="isOwner"
@@ -778,7 +792,11 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
                 <span class="bg-hr size-2.5 rounded-full" aria-hidden="true" />
                 <h3 class="text-card-heading">{{ t('activities.hrZones.title') }}</h3>
               </div>
-              <ActivityHrZones :zones="hrZones ?? []" class="w-full" />
+              <ActivityHrZones
+                :zones="hrZones ?? []"
+                :total-timer-time="activity.totalTimerTime"
+                class="w-full"
+              />
             </Card>
           </TabsContent>
 

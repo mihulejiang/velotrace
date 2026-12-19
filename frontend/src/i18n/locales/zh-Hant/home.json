@@ -1,8 +1,23 @@
 {
-  "addActivity": "新增活動",
+  "addActivity": "匯入",
   "upload": {
-    "uploading": "上傳中…",
-    "success": "活動已成功上傳",
+    "uploading": "匯入中…",
+    "uploadingBatch": "正在匯入 {done} / {total}…",
+    "success": "已匯入 1 個活動",
+    "batchSuccess": "已匯入 {count} 個活動",
+    "batchPartial": "已匯入 {succeeded} 個活動 · {failed} 個檔案失敗",
+    "dropTitle": "放開即可匯入",
+    "dropHint": "支援 FIT、GPX、TCX、GZ、活動 ZIP、Strava 匯出檔和 VeloTrace 備份",
+    "mobileBackup": "請使用 VeloTrace 手機應用程式還原本機備份。",
+    "gears": "已新增 {count} 件裝備",
+    "duplicates": "已略過 {count} 個重複活動",
+    "checking": "正在查詢原任務進度…",
+    "unconfirmed": "有 {count} 個檔案的匯入結果暫時無法確認，請先核對活動清單。",
+    "failures": "{count} 個檔案匯入失敗",
+    "retryFailed": "重試 {count} 個檔案",
+    "dismiss": "關閉",
+    "stravaFailure": "需保留 Strava 匯出檔中的關聯資訊，無法單獨重試。",
+    "unnamed": "另有 {count} 個失敗檔案未記錄名稱",
     "error": "無法上傳活動檔案",
     "tooLarge": "該檔案過大",
     "tooManyInProgress": "您已有上傳正在進行中。請等其中一個完成後再試一次。",
@@ -35,7 +50,7 @@
     "empty": {
       "mine": {
         "title": "尚無活動",
-        "description": "新增活動或連結整合服務以開始使用。"
+        "description": "支援 FIT、GPX、TCX、GZ、活動 ZIP、Strava 匯出檔和 VeloTrace 備份"
       }
     }
   },

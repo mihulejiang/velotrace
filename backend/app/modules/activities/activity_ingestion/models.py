@@ -197,6 +197,11 @@ class ActivityIngestionJob(Base):
         nullable=True,
         comment="Ids of the activities the import created",
     )
+    import_receipt: Mapped[dict[str, object] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=True,
+        comment="Activity counts and failed archive members at the last checkpoint",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

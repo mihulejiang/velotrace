@@ -17,15 +17,16 @@ import {
 } from '@lucide/vue'
 
 import {
-  fetchUserActivitiesPage,
   type ActivityListFilters,
   type ActivitySortBy,
   type ActivitySortOrder,
 } from '@/features/activities/services/activities'
-import type { ActivitySummary } from '@/features/activities/types'
 import { queryKeys } from '@/services/queryKeys'
 import { useAuthStore } from '@/features/auth/stores/auth'
-import type { ActivitySummaryParams } from '@/features/summary/services/summary'
+import {
+  fetchSummaryPerformance,
+  type ActivitySummaryParams,
+} from '@/features/summary/services/summary'
 import type { SummaryBreakdownRow, SummaryViewType } from '@/features/summary/types'
 
 import ActivitySortPicker from '@/features/activities/components/ActivitySortPicker.vue'
@@ -395,6 +396,10 @@ const rangeActions = computed(() => {
   const type = typeFilter.value ? { type: typeFilter.value } : {}
   const dates = startDate && endDate ? { from: startDate, to: endDate } : null
   const fullYear = viewType.value === 'year' && !pickedRange.value
+  const recapLabel =
+    pickedRange.value || viewType.value === 'lifetime'
+      ? t('summary.period.rideRecap')
+      : t(`summary.period.${viewType.value}Recap`)
   return [
     {
       label: t('summary.period.map'),
@@ -417,7 +422,7 @@ const rangeActions = computed(() => {
     ...(fullYear || dates
       ? [
           {
-            label: fullYear ? t('film.recap.open') : t('film.recap.openRange'),
+            label: recapLabel,
             icon: Clapperboard,
             to: {
               name: 'recap-film',
@@ -433,6 +438,7 @@ const rangeActions = computed(() => {
 
 const periodFilters = computed<ActivityListFilters>(() => ({
   type: selectedType.value,
+  isHidden: false,
   startDate: activityRange.value.startDate,
   endDate: activityRange.value.endDate,
   nameSearch: null,
@@ -453,52 +459,25 @@ const listQuery = useUserActivitiesQuery(
 
 const activities = computed(() => listQuery.data.value?.records ?? [])
 
-// The per-ride highlights and performance charts need every ride in the period,
-// not just the first page. Paginate cleanly up to PERF_CHART_MAX_PAGES (1,000 rides)
-// and show an explicit notice if a period still exceeds that cap.
-const PERF_CHART_PAGE_SIZE = 200
-const PERF_CHART_MAX_PAGES = 5
+// Highlights use the full period even when the list is drilled down to one day.
 const { isAuthenticated } = storeToRefs(useAuthStore())
 const perfQuery = useQuery({
   queryKey: computed(() =>
-    queryKeys.activities.list({
-      scope: 'summary-perf',
+    queryKeys.activities.summary({
+      scope: 'performance',
       userId: listUserId.value,
-      filters: periodFilters.value,
-      pageSize: PERF_CHART_PAGE_SIZE,
-      maxPages: PERF_CHART_MAX_PAGES,
+      ...activityRange.value,
+      type: selectedType.value,
     }),
   ),
-  queryFn: async ({ signal }) => {
-    const uid = listUserId.value
-    if (!uid) return { records: [] as ActivitySummary[], total: 0 }
-    const records: ActivitySummary[] = []
-    let total = 0
-    for (let currentPage = 1; currentPage <= PERF_CHART_MAX_PAGES; currentPage += 1) {
-      const slice = await fetchUserActivitiesPage(
-        {
-          userId: uid,
-          page: currentPage,
-          numRecords: PERF_CHART_PAGE_SIZE,
-          filters: periodFilters.value,
-          sortBy: 'start_time',
-          sortOrder: 'asc',
-        },
-        signal,
-      )
-      total = slice.total
-      records.push(...slice.records)
-      if (slice.records.length < PERF_CHART_PAGE_SIZE || records.length >= total) {
-        break
-      }
-    }
-    return { records, total }
+  queryFn: ({ signal }) => {
+    const { startDate, endDate } = activityRange.value
+    if (!startDate || !endDate) return null
+    return fetchSummaryPerformance(startDate, endDate, selectedType.value, signal)
   },
   enabled: computed(() => isAuthenticated.value && !!listUserId.value),
 })
-const perfActivities = computed(() => perfQuery.data.value?.records ?? [])
-const perfTotal = computed(() => perfQuery.data.value?.total ?? 0)
-const isPerfTruncated = computed(() => perfTotal.value > perfActivities.value.length)
+const perfActivities = computed(() => perfQuery.data.value?.rides ?? [])
 
 /** Days the period has run so far, for "a ride every N days". */
 const periodDays = computed(() =>
@@ -757,7 +736,7 @@ function refetchList(): void {
         :previous-rows="hasPreviousPeriod ? previousQuery.data.value?.breakdown : undefined"
         :view-type="viewType"
         :units="units"
-        :activities="perfActivities"
+        :fastest-speed="perfQuery.data.value?.bests.fastest?.averageSpeed ?? null"
         :elapsed-days="periodDays"
       />
       <!-- Totals and individual rides resolve independently. Reserve the daily
@@ -785,7 +764,7 @@ function refetchList(): void {
           </div>
         </Card>
         <SummaryPeriodStats
-          v-else-if="!isPerfTruncated && perfActivities.length === summary.totals.activityCount"
+          v-else-if="perfActivities.length === summary.totals.activityCount"
           :selection="pickedRange"
           :activities="perfActivities"
           :start="activityRange.startDate"
@@ -820,20 +799,20 @@ function refetchList(): void {
           :total-distance="summary.totals.totalDistance"
         />
       </div>
-      <p
-        v-if="isPerfTruncated"
-        class="rounded-xl border border-effort/30 bg-effort/10 px-3 py-2 text-hint text-foreground"
+      <ErrorState
+        v-if="perfQuery.isError.value"
+        :title="t('summary.error.performance')"
+        @retry="perfQuery.refetch()"
       >
-        {{
-          t('summary.perfTruncated', {
-            shown: perfActivities.length,
-            total: perfTotal,
-          })
-        }}
-      </p>
+        <template #action="{ retry }">
+          <Button variant="outline" size="sm" @click="retry">{{ t('summary.error.retry') }}</Button>
+        </template>
+      </ErrorState>
       <div class="flex min-w-0 flex-col gap-4" :class="pickedRange && 'order-last'">
         <SummaryRideHighlights
-          v-if="perfActivities.length >= 2"
+          v-if="perfQuery.data.value && perfActivities.length >= 2"
+          :leaders="perfQuery.data.value.ranked"
+          :records="perfQuery.data.value.bests"
           :activities="perfActivities"
           :units="units"
         />

@@ -8,7 +8,7 @@ For new activities, choose one of two visibility settings.
 
 | Visibility | Who sees it |
 | ---------- | ----------- |
-| Private | Only you. This is the default for new accounts. |
+| Only me | Only you. This is the default for new accounts. |
 | Public | Signed-in users on your server. Anyone with the link can also view it when an administrator enables public links. |
 
 Hidden activities and activities synced through the Strava API stay visible only to you, even if marked Public. Activities you upload from a [Strava bulk export](importing.md#importing-data-from-a-strava-bulk-export-beta) follow the usual visibility settings.
@@ -21,7 +21,13 @@ For activities that others can see, you can hide individual details: start time,
 
 VeloTrace removes hidden details before sending an activity to anyone else. Hiding the start time also hides the activity's end time and its created and updated times, which would place the start within minutes. Hiding the location also hides the activity's time zone, so times are then shown in the viewer's own zone. Ids that tie an activity to a provider account (Garmin Connect, Strava) and the record of how it was imported are never shown to others, whatever you hide. You always see your own activities in full.
 
-An activity can also be hidden from everyone with **Hide this activity from everyone**. VeloTrace uses this itself when an import looks like a duplicate (see [Duplicate detection](importing.md#duplicate-detection)); you can switch it off in the activity's edit dialog if the activity is not a duplicate.
+**Only me** rides still count in your statistics. **Exclude from statistics** makes a ride private and excludes it from totals. VeloTrace also excludes [possible duplicates](importing.md#duplicate-detection). To restore one, filter the activity list by **Excluded** and choose **Include in statistics** on the ride. It stays private.
+
+### Shared images and films
+
+Posters, image sets, ride films, recaps and comparisons use the ride’s privacy settings for both preview and export. Hiding the map removes the route from shared media. Check your own captions and photos before sharing.
+
+Under **Settings → My profile → Privacy**, **Hide route endpoints in shared media on this device** removes route sections and location markers near either endpoint, including return visits. Choose 200 m, 500 m or 1 km. The default is off. This preference is local to the current browser or phone. It leaves your activity details, original files, backups and public links unchanged.
 
 ## Finding people
 
@@ -45,7 +51,7 @@ Opening `/activity/<id>` directly returns the web app shell with `200 OK`. For a
 
 PR #11 retired following, follow requests, the user blocking UI and the `/followers` HTTP routes. Followers you accepted before that change can still see activities marked **Followers**. If you previously saved **Followers** as your **Default activity visibility**, newly imported regular activities inherit that setting until you change it.
 
-To stop sharing with those followers, set **Default activity visibility** to **Private** and change existing **Followers** activities to **Private** too. Use **Existing activities visibility** to update all activities, or edit individual activities. Choosing **Public** for either setting gives all signed-in users access, including those followers.
+To stop sharing with those followers, set **Default activity visibility** to **Only me** and change existing **Followers** activities to **Private** too. Use **Existing activities visibility** to update all activities, or edit individual activities. Choosing **Public** for either setting gives all signed-in users access, including those followers.
 
 ## For administrators
 

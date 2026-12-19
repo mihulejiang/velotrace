@@ -11,6 +11,11 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import {
+  SHARE_RADII,
+  SHARE_RADIUS_KEY,
+  shareRadius,
+} from '@/features/activities/utils/sharePrivacy'
 import { useForm } from '@/composables/useForm'
 import { isStaleWrite } from '@/services/ifMatch'
 import { useToasts } from '@/composables/useToasts'
@@ -26,6 +31,7 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const toasts = useToasts()
+const radius = ref(shareRadius())
 const updateMutation = useUpdatePrivacyMutation()
 const bulkVisibilityMutation = useUpdateExistingActivitiesVisibilityMutation()
 const isBulkConfirmOpen = ref(false)
@@ -76,6 +82,7 @@ const HIDE_FIELDS: { key: HideKey; labelKey: string }[] = [
 async function submitPrivacy(values: PrivacySettings): Promise<void> {
   try {
     await updateMutation.mutateAsync(values)
+    localStorage.setItem(SHARE_RADIUS_KEY, String(radius.value))
     toasts.success(t('settings.profile.privacy.saveSuccess'))
   } catch (error) {
     toasts.error(
@@ -128,6 +135,15 @@ const { values, isSubmitting, handleSubmit } = useForm<PrivacySettings>({
       </template>
     </FormField>
 
+    <FormField :label="t('settings.profile.privacy.shareRadius')">
+      <template #default="{ fieldId }">
+        <Select :id="fieldId" v-model="radius" :disabled="isSubmitting">
+          <option v-for="r in SHARE_RADII" :key="r" :value="r">
+            {{ r ? (r === 1000 ? '1 km' : r + ' m') : t('settings.profile.privacy.noMask') }}
+          </option>
+        </Select>
+      </template>
+    </FormField>
     <div class="rounded-input border border-border bg-muted-foreground/10 p-3">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <FormField

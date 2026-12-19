@@ -9,32 +9,35 @@ are computed.
 """
 
 import datetime
+import math
+from bisect import bisect_right
 from typing import Annotated, Any, TypedDict
 
-import numpy as np
 from pydantic import Field
 
 import core.timezone as core_timezone
+import modules.activities.heart_rate_computation as activities_heart_rate_computation
+import modules.activities.track_computation as track_computation
 
-_DEFAULT_MAX_HEART_RATE: int = 220
 _HR_ZONE_1_PERCENT: float = 0.6
 _HR_ZONE_2_PERCENT: float = 0.7
 _HR_ZONE_3_PERCENT: float = 0.8
 _HR_ZONE_4_PERCENT: float = 0.9
+_MAX_HR_GAP_SECONDS = 10
 
 
 class HrZone(TypedDict):
     """One heart-rate zone of a breakdown.
 
     Attributes:
-        percent: Share of the heart-rate samples in the zone, 0-100.
+        percent: Percentage of timed heart-rate coverage, or of samples when untimed.
         hr: The zone's heart-rate range, e.g. ``"120 - 139"``.
-        time_seconds: Timer time spent in the zone, in seconds.
+        time_seconds: Covered seconds in the zone, capped by the activity timer.
     """
 
-    percent: Annotated[float, Field(description="Share of the heart-rate samples in the zone, as a percentage (0-100)")]
+    percent: Annotated[float, Field(description="Share of covered heart-rate time, or of samples when untimed (0-100)")]
     hr: Annotated[str, Field(description="The zone's heart-rate range in beats per minute, such as 120 - 139")]
-    time_seconds: Annotated[int, Field(description="Timer time spent in the zone in seconds")]
+    time_seconds: Annotated[int, Field(description="Covered seconds in the zone, zero for untimed samples")]
 
 
 class HrZoneBreakdown(TypedDict):
@@ -63,33 +66,10 @@ def resolve_max_heart_rate(
     Returns:
         The stored max HR, the age-derived value (220 - age), or None.
     """
-    if max_heart_rate:
-        return max_heart_rate
-    if birthdate:
-        return _DEFAULT_MAX_HEART_RATE - _age_in_years(birthdate, timezone_name)
-    return None
-
-
-def _age_in_years(birthdate: datetime.date, timezone_name: str | None) -> int:
-    """Return completed years lived, as of today in the athlete's own timezone.
-
-    Subtracting birth years alone counts someone born in December as a year older
-    for the eleven months before their birthday, which skews the ``220 - age``
-    fallback by a full year; comparing (month, day) fixes that. Resolving "today"
-    in the athlete's zone rather than UTC then fixes the remaining one-day error
-    around the birthday itself, which would otherwise age a user in UTC+13 a day
-    early and one in UTC-11 a day late.
-
-    Args:
-        birthdate: The user's date of birth.
-        timezone_name: The user's IANA timezone, or None to use the server's.
-
-    Returns:
-        Completed years since ``birthdate``.
-    """
+    if max_heart_rate or birthdate is None:
+        return max_heart_rate or None
     today = core_timezone.today_in(core_timezone.or_default(timezone_name))
-    had_birthday = (today.month, today.day) >= (birthdate.month, birthdate.day)
-    return today.year - birthdate.year - (0 if had_birthday else 1)
+    return activities_heart_rate_computation.estimate_max_heart_rate(birthdate, today)
 
 
 def compute_hr_zone_breakdown_sync(
@@ -100,9 +80,9 @@ def compute_hr_zone_breakdown_sync(
     """Compute the HR zone breakdown for a set of waypoints.
 
     Args:
-        waypoints: The stored heart-rate stream: JSON samples, each of which may contain an "hr" key.
+        waypoints: Heart-rate samples with UTC timestamps or seconds from the start.
         max_heart_rate: The user's max heart rate.
-        total_timer_time: Activity total timer time in seconds (may be falsy).
+        total_timer_time: Upper bound on covered seconds, if recorded.
 
     Returns:
         A dict of zone_1..zone_5 entries, or None if it cannot be computed.
@@ -115,56 +95,59 @@ def compute_hr_zone_breakdown_sync(
     zone_3 = max_heart_rate * _HR_ZONE_3_PERCENT
     zone_4 = max_heart_rate * _HR_ZONE_4_PERCENT
 
-    def _compute_zone_counts(
-        waypoints: list[dict[str, Any]],
-        zone_1: float,
-        zone_2: float,
-        zone_3: float,
-        zone_4: float,
-    ) -> list[float] | None:
-        """Compute per-zone percentage counts from waypoints.
+    thresholds = (zone_1, zone_2, zone_3, zone_4)
+    samples: list[tuple[float, int | None, bool]] = []
+    counts = [0] * 5
+    for point in waypoints:
+        hr = point.get("hr")
+        zone = None
+        if isinstance(hr, int | float) and not isinstance(hr, bool) and math.isfinite(hr) and hr > 0:
+            zone = bisect_right(thresholds, hr)
+            counts[zone] += 1
+        at = track_computation.sample_seconds(point.get("time"))
+        if at is not None:
+            samples.append((at, zone, bool(point.get("segment_start"))))
 
-        Args:
-            waypoints: List of waypoint dicts with optional "hr" key.
-            zone_1: Upper bound of zone 1.
-            zone_2: Upper bound of zone 2.
-            zone_3: Upper bound of zone 3.
-            zone_4: Upper bound of zone 4.
+    # Retain missing readings as interval boundaries. Equal timestamps give
+    # zero weight to every reading except the last at that instant.
+    samples.sort(key=lambda sample: sample[0])
+    seconds = [0.0] * 5
+    for i, (at, zone, _) in enumerate(samples):
+        if zone is None:
+            continue
+        duration = 1.0
+        if i + 1 < len(samples):
+            following, _, new_segment = samples[i + 1]
+            gap = following - at
+            if gap <= _MAX_HR_GAP_SECONDS:
+                duration = min(1.0, gap) if new_segment else gap
+        seconds[zone] += duration
 
-        Returns:
-            List of five zone percentages (0-100), or None if no
-            HR data is present.
-        """
-        hr_values = np.array([float(hr) for wp in waypoints if (hr := wp.get("hr")) is not None])
-        total = len(hr_values)
-        if total == 0:
-            return None
-
-        zone_counts = [
-            np.sum(hr_values < zone_1),
-            np.sum((hr_values >= zone_1) & (hr_values < zone_2)),
-            np.sum((hr_values >= zone_2) & (hr_values < zone_3)),
-            np.sum((hr_values >= zone_3) & (hr_values < zone_4)),
-            np.sum(hr_values >= zone_4),
-        ]
-        return [round((count / total) * 100, 2) for count in zone_counts]
-
-    zone_percentages: list[float] | None = _compute_zone_counts(waypoints, zone_1, zone_2, zone_3, zone_4)
-
-    if zone_percentages is None:
+    covered = sum(seconds)
+    weights = seconds if covered else counts
+    total = sum(weights)
+    if not total:
         return None
 
-    if total_timer_time:
-        zone_time_seconds = [int((percent / 100) * float(total_timer_time)) for percent in zone_percentages]
-    else:
-        zone_time_seconds = [0, 0, 0, 0, 0]
+    # A timer can shorten coverage, never fill a dropout. Round cumulative
+    # boundaries so the five integer durations still add up to coverage.
+    limit = covered if total_timer_time is None else min(covered, max(0, total_timer_time))
+    zone_percentages = [math.floor(weight * 10000 / total + 0.5) / 100 for weight in weights]
+    zone_time_seconds: list[int] = []
+    cumulative = 0.0
+    previous = 0
+    for weight in weights:
+        cumulative += weight
+        boundary = math.floor(cumulative * limit / total + 0.5)
+        zone_time_seconds.append(boundary - previous)
+        previous = boundary
 
     zone_hr = {
-        "zone_1": f"< {int(zone_1)}",
-        "zone_2": f"{int(zone_1)} - {int(zone_2) - 1}",
-        "zone_3": f"{int(zone_2)} - {int(zone_3) - 1}",
-        "zone_4": f"{int(zone_3)} - {int(zone_4) - 1}",
-        "zone_5": f">= {int(zone_4)}",
+        "zone_1": f"< {math.ceil(zone_1)}",
+        "zone_2": f"{math.ceil(zone_1)} - {math.ceil(zone_2) - 1}",
+        "zone_3": f"{math.ceil(zone_2)} - {math.ceil(zone_3) - 1}",
+        "zone_4": f"{math.ceil(zone_3)} - {math.ceil(zone_4) - 1}",
+        "zone_5": f">= {math.ceil(zone_4)}",
     }
 
     return {

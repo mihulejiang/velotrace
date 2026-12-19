@@ -1,5 +1,7 @@
 import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 
+import { splitTrackLines } from '@/features/activities/utils/trackTelemetry'
+import { replayCursor } from '@/features/heatmap/utils/mapSelection'
 import { haversineMeters, type BasemapId } from '@/features/activities/utils/map3d'
 
 import type { FilmCamera } from './filmCamera'
@@ -44,15 +46,13 @@ export function gapLinks(
   return links
 }
 
-/**
- * The recap film's map: every ride as one feature with its order, shown once drawn as a soft glow
- * (opacity set per frame by an expression on the order), and the ride being drawn as its own line
- * revealed with the progress gradient.
- */
+/** Completed GPS segments glow in the background. Only the active segment uses a gradient. */
 export class RecapMap {
   map: MapLibreMap | null = null
   private lib: typeof import('maplibre-gl') | null = null
   private activeIndex = -1
+  private activeSegment = -1
+  private cursor: ReturnType<typeof replayCursor> = null
   private rides: readonly RecapRide[] = []
 
   constructor(
@@ -63,13 +63,14 @@ export class RecapMap {
   async init(rides: readonly RecapRide[]): Promise<void> {
     this.rides = rides
     const { width, height, basemap, tileUrl } = this.options
+    const home = homeRides(rides)
     const { map, lib } = await createFilmBaseMap(this.container, {
       width,
       height,
       basemap,
       exaggeration: 1.2,
       tileUrl,
-      bounds: robustBounds(rides.filter((_, i) => homeRides(rides).has(i))),
+      bounds: robustBounds(rides.filter((_, i) => home.has(i))),
     })
     this.map = map
     this.lib = lib
@@ -77,11 +78,13 @@ export class RecapMap {
       type: 'geojson',
       data: {
         type: 'FeatureCollection',
-        features: rides.map((r, order) => ({
-          type: 'Feature',
-          properties: { order },
-          geometry: { type: 'LineString', coordinates: r.points },
-        })),
+        features: rides.flatMap((r, order) =>
+          splitTrackLines(r.points, r.breaks).map((coordinates, segment) => ({
+            type: 'Feature',
+            properties: { order, segment },
+            geometry: { type: 'LineString', coordinates },
+          })),
+        ),
       },
     })
     map.addLayer({
@@ -175,16 +178,46 @@ export class RecapMap {
     }
   }
 
-  setFrame(camera: FilmCamera, state: RecapState): void {
+  /** Advance the route and project its head through the same frame's camera. */
+  setFrame(camera: FilmCamera, state: RecapState): { x: number; y: number } | null {
     const map = this.map
-    if (!map) return
+    if (!map) return null
     map.jumpTo({
       center: camera.center,
       zoom: camera.zoom,
       bearing: camera.bearing,
       pitch: camera.pitch,
     })
-    const drawn: ExpressionSpecification = ['<', ['get', 'order'], state.done]
+    const index = state.active?.index ?? -1
+    const changed = index !== this.activeIndex
+    if (changed) {
+      this.activeIndex = index
+      const ride = this.rides[index]
+      this.cursor = ride ? replayCursor(ride.points, ride.breaks) : null
+    }
+    const frame = this.cursor?.(state.active?.progress ?? 0)
+    const segment = frame?.segment ?? -1
+    if (changed || segment !== this.activeSegment) {
+      this.activeSegment = segment
+      const source = map.getSource('recap-active') as GeoJSONSource
+      source.setData({
+        type: 'FeatureCollection',
+        features: frame
+          ? [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: { type: 'LineString', coordinates: frame.coordinates },
+              },
+            ]
+          : [],
+      })
+    }
+    const drawn: ExpressionSpecification = [
+      'any',
+      ['<', ['get', 'order'], state.done],
+      ['all', ['==', ['get', 'order'], index], ['<', ['get', 'segment'], segment]],
+    ]
     map.setPaintProperty('recap-rides-glow', 'line-opacity', ['case', drawn, 0.35, 0])
     map.setPaintProperty('recap-rides-line', 'line-opacity', ['case', drawn, 0.75, 0])
     // A gap shows once the ride it leads to has started drawing.
@@ -195,32 +228,11 @@ export class RecapMap {
       0.8,
       0,
     ])
-    const index = state.active?.index ?? -1
-    if (index !== this.activeIndex) {
-      this.activeIndex = index
-      const ride = this.rides[index]
-      ;(map.getSource('recap-active') as GeoJSONSource).setData({
-        type: 'FeatureCollection',
-        features: ride
-          ? [
-              {
-                type: 'Feature',
-                properties: {},
-                geometry: { type: 'LineString', coordinates: ride.points },
-              },
-            ]
-          : [],
-      })
-    }
-    const g = this.gradient(state.active?.progress ?? 0)
+    const g = this.gradient(frame?.progress ?? 0)
     map.setPaintProperty('recap-active-line', 'line-gradient', g)
     map.setPaintProperty('recap-active-glow', 'line-gradient', g)
-  }
-
-  project(lng: number, lat: number): { x: number; y: number } | null {
-    const map = this.map
-    if (!map) return null
-    const pt = map.project([lng, lat])
+    if (!frame) return null
+    const pt = map.project(frame.point)
     return { x: pt.x * FILM_PIXEL_RATIO, y: pt.y * FILM_PIXEL_RATIO }
   }
 

@@ -5,7 +5,7 @@ import { HeartPulse, Mountain, RotateCw, Zap } from '@lucide/vue'
 
 import { Card } from '@/components/ui/card'
 import { useUnitFormat } from '@/composables/useUnitFormat'
-import type { ActivitySummary } from '@/features/activities/types'
+import type { SummaryRide } from '@/features/summary/types'
 import type { Units } from '@/features/activities/utils/format'
 import { formatSummaryDistance } from '../utils/summaryFormat'
 import { toLocalDateString } from '@/local/compute/metrics'
@@ -15,7 +15,7 @@ import { formatFixed, formatNumber } from '@/utils/formatNumber'
 import { kmToMiles } from '@/utils/units'
 
 const props = defineProps<{
-  activities: ActivitySummary[]
+  activities: SummaryRide[]
   start: string
   end: string
   units: Units

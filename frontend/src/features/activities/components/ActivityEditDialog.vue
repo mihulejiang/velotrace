@@ -60,7 +60,7 @@ function toFormValues(activity: ActivitySummary | Activity): ActivityEditInput {
     activityType: activity.activityType,
     description: activity.description ?? '',
     privateNotes: isFullActivity(activity) ? (activity.privateNotes ?? '') : '',
-    visibility: activity.visibility,
+    visibility: activity.isHidden ? 'private' : activity.visibility,
     isHidden: activity.isHidden,
     hideStartTime: activity.privacy.hideStartTime,
     hideLocation: activity.privacy.hideLocation,
@@ -78,6 +78,11 @@ function toFormValues(activity: ActivitySummary | Activity): ActivityEditInput {
 }
 
 const form = reactive<ActivityEditInput>(toFormValues(props.activity))
+
+function setExcluded(excluded: boolean): void {
+  form.isHidden = excluded
+  if (excluded) form.visibility = 'private'
+}
 
 const readFullActivity = useFullActivityReader()
 /** The full activity read for a list row, once it arrives. */
@@ -192,6 +197,7 @@ async function submit(): Promise<void> {
     await editMutation.mutateAsync({
       id: current.id,
       input: { ...form },
+      wasHidden: current.isHidden,
       version: current.version,
     })
     open.value = false
@@ -291,7 +297,7 @@ async function submit(): Promise<void> {
             :id="fieldId"
             v-model="form.visibility"
             :class="[inputFieldClass, 'w-full']"
-            :disabled="isSaving"
+            :disabled="isSaving || form.isHidden"
           >
             <option v-for="opt in visibilityOptions" :key="opt.value" :value="opt.value">
               {{ t(opt.labelKey) }}
@@ -300,9 +306,12 @@ async function submit(): Promise<void> {
         </template>
       </FormField>
 
-      <Switch v-model="form.isHidden" :disabled="isSaving">{{
-        t('activities.edit.isHidden')
-      }}</Switch>
+      <div>
+        <Switch :model-value="form.isHidden" :disabled="isSaving" @update:model-value="setExcluded">
+          {{ t('activities.edit.isHidden') }}
+        </Switch>
+        <p class="text-hint">{{ t('activities.edit.exclusionHint') }}</p>
+      </div>
 
       <div class="flex flex-col gap-2 border-t border-border pt-4">
         <p class="text-caption">{{ t('activities.edit.privacyTitle') }}</p>

@@ -49,6 +49,7 @@ export async function fetchGearActivities(
   signal?: AbortSignal,
 ): Promise<GearActivitiesPage> {
   const params = new URLSearchParams({
+    is_hidden: 'false',
     gear_id: gearId,
     page_number: String(page),
     num_records: String(numRecords),

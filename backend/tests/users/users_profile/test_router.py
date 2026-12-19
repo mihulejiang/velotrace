@@ -720,6 +720,7 @@ class TestExportProfileData:
             "created_at": body["created_at"],
             "finished_at": None,
             "size_bytes": None,
+            "warning_count": None,
             "expires_at": None,
         }
         assert publish.call_args.args[0] == MOCK_USER_ID

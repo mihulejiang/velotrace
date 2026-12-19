@@ -1287,7 +1287,7 @@
         "too_large": "archív je príliš veľký. Nič sa neimportovalo.",
         "too_many_activities": "archív obsahuje príliš veľa aktivít. Nič sa neimportovalo.",
         "timed_out": "trval príliš dlho. Nič sa neimportovalo, takže to môžete skúsiť znova.",
-        "files_incomplete": "vaše údaje boli importované, ale niektoré súbory chýbajú. Neimportujte ich znova, údaje by sa zduplikovali.",
+        "files_incomplete": "vaše údaje boli importované, ale niektoré súbory chýbajú.",
         "processing_failed": "niečo sa pokazilo. Nič sa neimportovalo, takže to môžete skúsiť znova.",
         "wrong_account": "archív bol exportovaný z iného účtu. Nič sa neimportovalo.",
         "older_version": "archív bol exportovaný staršou verziou VeloTrace. Nič sa neimportovalo."

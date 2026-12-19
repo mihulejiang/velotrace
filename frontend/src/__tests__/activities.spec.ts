@@ -711,6 +711,22 @@ describe('editActivity', () => {
 })
 
 describe('fetchUserActivitiesPage', () => {
+  it('asks the API to exclude hidden rides for analytics before pagination', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce({ items: [], total: 0 })
+    await fetchUserActivitiesPage({
+      userId: userUuid(1),
+      page: 1,
+      numRecords: 10,
+      filters: { type: 'ride', startDate: null, endDate: null, nameSearch: null, isHidden: false },
+      sortBy: 'distance',
+      sortOrder: 'desc',
+    })
+    expect(apiFetch).toHaveBeenCalledWith(
+      expect.stringContaining('is_hidden=false'),
+      expect.anything(),
+    )
+  })
+
   it('builds the list URL from the filters and reads the total from the envelope', async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({
       items: [activityDto],

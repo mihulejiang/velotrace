@@ -1,8 +1,9 @@
 /**
- * The four-page share set (cover, route, data, charts) at 3:4, drawn on a canvas with no map tiles, so it needs no
+ * The share set (cover, route, data, charts) at 3:4, drawn on a canvas with no map tiles, so it needs no
  * network and every page is exactly what is downloaded.
  */
 
+import { trackSegments } from '@/features/activities/utils/trackTelemetry'
 import type { Rect } from './posterLayout'
 import { drawRoute, type PosterMetric } from './posterRender'
 import type { RouteSample } from './route3d'
@@ -22,7 +23,7 @@ export interface ShareSetSeries {
   average: string
 }
 
-/** Everything the four pages show, already formatted. */
+/** Everything the selected pages show, already formatted. */
 export interface ShareSetContent {
   title: string
   /** Date and place line under the title. */
@@ -33,6 +34,7 @@ export interface ShareSetContent {
   metrics: PosterMetric[]
   /** Route samples in track order. */
   samples: RouteSample[]
+  breaks?: number[]
   /** Elevation per sample for the route page's profile, `null` where unknown. */
   elevations: (number | null)[]
   /** Route facts under the profile (climb, descent, top, steepest). */
@@ -90,6 +92,23 @@ export function smooth(values: readonly (number | null)[], window: number): (num
       }
     }
     return sum / count
+  })
+}
+
+/** Smooth only within a recording segment and keep a visible gap after downsampling. */
+export function sampleSeries(
+  values: readonly (number | null)[],
+  max: number,
+  breaks: readonly number[] = [],
+  window = 1,
+): (number | null)[] {
+  const starts = new Set(breaks)
+  const runs = trackSegments(values.length, (i) => starts.has(i))
+  return runs.flatMap(({ start, end }) => {
+    const count = Math.max(2, Math.round((max * (end - start)) / values.length))
+    const samples = values.slice(start, end)
+    const part = downsample(window > 1 ? smooth(samples, window) : samples, count)
+    return start === 0 ? part : [null, ...part]
   })
 }
 
@@ -179,14 +198,19 @@ function background(ctx: CanvasRenderingContext2D): void {
   ctx.fillRect(0, 0, SHARE_SET_WIDTH, SHARE_SET_HEIGHT)
 }
 
-function footer(ctx: CanvasRenderingContext2D, c: ShareSetContent, page: number): void {
+function footer(
+  ctx: CanvasRenderingContext2D,
+  c: ShareSetContent,
+  page: number,
+  total: number,
+): void {
   ctx.font = font(c, 26, 500)
   ctx.fillStyle = MUTED
   ctx.textBaseline = 'alphabetic'
   ctx.textAlign = 'left'
   ctx.fillText(c.brand, PAD, SHARE_SET_HEIGHT - PAD + 8)
   ctx.textAlign = 'right'
-  ctx.fillText(`${page} / 4`, SHARE_SET_WIDTH - PAD, SHARE_SET_HEIGHT - PAD + 8)
+  ctx.fillText(`${page} / ${total}`, SHARE_SET_WIDTH - PAD, SHARE_SET_HEIGHT - PAD + 8)
   ctx.textAlign = 'left'
 }
 
@@ -199,7 +223,11 @@ function heading(ctx: CanvasRenderingContext2D, c: ShareSetContent, text: string
   ctx.fillText(fitText(ctx, text, SHARE_SET_WIDTH - PAD * 2 - 30), PAD + 30, PAD)
   ctx.font = font(c, 28, 400)
   ctx.fillStyle = MUTED
-  ctx.fillText(fitText(ctx, `${c.title} · ${c.subtitle}`, SHARE_SET_WIDTH - PAD * 2), PAD, PAD + 78)
+  ctx.fillText(
+    fitText(ctx, [c.title, c.subtitle].filter(Boolean).join(' · '), SHARE_SET_WIDTH - PAD * 2),
+    PAD,
+    PAD + 78,
+  )
   return PAD + 140
 }
 
@@ -234,8 +262,8 @@ function metricValue(
   }
 }
 
-/** Page 1: the route in 3D over the title and the three headline numbers. */
-export function drawShareSetCover(ctx: CanvasRenderingContext2D, c: ShareSetContent): void {
+/** the route in 3D over the title and the three headline numbers. */
+function drawShareSetCover(ctx: CanvasRenderingContext2D, c: ShareSetContent): void {
   background(ctx)
   const glow = ctx.createRadialGradient(SHARE_SET_WIDTH / 2, 520, 40, SHARE_SET_WIDTH / 2, 520, 700)
   glow.addColorStop(0, 'rgba(249,115,22,0.18)')
@@ -265,6 +293,7 @@ export function drawShareSetCover(ctx: CanvasRenderingContext2D, c: ShareSetCont
     2,
     (text) => ctx.measureText(text).width,
   )
+  if (c.samples.length === 0) ctx.translate(0, -300)
   const titleTop = 1000 - (lines.length - 1) * 86
   lines.forEach((line, i) => ctx.fillText(line, PAD, titleTop + i * 86))
   ctx.font = font(c, 32, 400)
@@ -278,11 +307,10 @@ export function drawShareSetCover(ctx: CanvasRenderingContext2D, c: ShareSetCont
     ctx.fillText(m.label, x, 1150)
     metricValue(ctx, c, m, x, 1232, 72, columnWidth - 24)
   })
-  footer(ctx, c, 1)
 }
 
-/** Page 2: the route from above with an elevation profile and the route's facts. */
-export function drawShareSetRoute(ctx: CanvasRenderingContext2D, c: ShareSetContent): void {
+/** the route from above with an elevation profile and the route's facts. */
+function drawShareSetRoute(ctx: CanvasRenderingContext2D, c: ShareSetContent): void {
   background(ctx)
   const top = heading(ctx, c, c.headings.route)
   const mapBox = { x: PAD, y: top + 10, width: SHARE_SET_WIDTH - PAD * 2, height: 640 }
@@ -317,7 +345,7 @@ export function drawShareSetRoute(ctx: CanvasRenderingContext2D, c: ShareSetCont
     width: SHARE_SET_WIDTH - PAD * 2,
     height: 220,
   }
-  const runs = seriesRuns(downsample(c.elevations, 400), profileBox)
+  const runs = seriesRuns(sampleSeries(c.elevations, 400, c.breaks), profileBox)
   if (runs.length) {
     const fill = ctx.createLinearGradient(0, profileBox.y, 0, profileBox.y + profileBox.height)
     fill.addColorStop(0, 'rgba(249,115,22,0.55)')
@@ -347,11 +375,10 @@ export function drawShareSetRoute(ctx: CanvasRenderingContext2D, c: ShareSetCont
     ctx.fillText(m.label, x, factsY)
     metricValue(ctx, c, m, x, factsY + 54, 44, columnWidth - 16)
   })
-  footer(ctx, c, 2)
 }
 
-/** Page 3: every metric in a two-column grid. */
-export function drawShareSetData(ctx: CanvasRenderingContext2D, c: ShareSetContent): void {
+/** every metric in a two-column grid. */
+function drawShareSetData(ctx: CanvasRenderingContext2D, c: ShareSetContent): void {
   background(ctx)
   const top = heading(ctx, c, c.headings.data)
   const metrics = c.metrics.slice(0, 12)
@@ -371,14 +398,13 @@ export function drawShareSetData(ctx: CanvasRenderingContext2D, c: ShareSetConte
     ctx.fillText(fitText(ctx, m.label, columnWidth - 56), x + 28, y + 50)
     metricValue(ctx, c, m, x + 28, y + rowHeight - 50, 58, columnWidth - 56)
   })
-  footer(ctx, c, 3)
 }
 
-/** Page 4: up to three line charts against distance. */
-export function drawShareSetCharts(ctx: CanvasRenderingContext2D, c: ShareSetContent): void {
+/** up to three line charts against distance. */
+function drawShareSetCharts(ctx: CanvasRenderingContext2D, c: ShareSetContent): void {
   background(ctx)
   const top = heading(ctx, c, c.headings.charts)
-  const series = c.series.slice(0, 3)
+  const series = c.series
   const gap = 56
   const blockHeight =
     (SHARE_SET_HEIGHT - top - PAD * 2 - 60 - gap * (series.length - 1)) / Math.max(1, series.length)
@@ -399,9 +425,7 @@ export function drawShareSetCharts(ctx: CanvasRenderingContext2D, c: ShareSetCon
     ctx.strokeStyle = s.color
     ctx.lineWidth = 3
     ctx.lineJoin = 'round'
-    // Raw samples are noisy at this size: average over about 1 % of the ride before drawing.
-    const window = Math.max(1, Math.round(s.values.length / 100))
-    for (const run of seriesRuns(downsample(smooth(s.values, window), 500), box)) {
+    for (const run of seriesRuns(s.values, box)) {
       ctx.beginPath()
       run.forEach((p, j) => (j === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
       ctx.stroke()
@@ -414,13 +438,40 @@ export function drawShareSetCharts(ctx: CanvasRenderingContext2D, c: ShareSetCon
   ctx.textAlign = 'right'
   ctx.fillText(c.distanceLabel, SHARE_SET_WIDTH - PAD, SHARE_SET_HEIGHT - PAD - 52)
   ctx.textAlign = 'left'
-  footer(ctx, c, 4)
 }
 
-/** The four pages, in order. */
-export const SHARE_SET_PAGES = [
-  drawShareSetCover,
-  drawShareSetRoute,
-  drawShareSetData,
-  drawShareSetCharts,
-] as const
+const drawPage = {
+  cover: drawShareSetCover,
+  route: drawShareSetRoute,
+  data: drawShareSetData,
+  charts: drawShareSetCharts,
+}
+type Page = keyof typeof drawPage
+
+/** Select pages using only data that survives the activity's sharing settings. */
+export function shareSetPages(c: Pick<ShareSetContent, 'samples' | 'metrics' | 'series'>): Page[] {
+  const pages: Page[] = ['cover']
+  if (
+    c.samples.some(
+      ([lng, lat, , gap], i) =>
+        i > 0 && !gap && (lng !== c.samples[i - 1]![0] || lat !== c.samples[i - 1]![1]),
+    )
+  )
+    pages.push('route')
+  if (c.metrics.length) pages.push('data')
+  if (c.series.length) pages.push('charts')
+  return pages
+}
+
+/** Draw a single preview and its footer in the same order as the exported set. */
+export function drawShareSetPage(
+  ctx: CanvasRenderingContext2D,
+  c: ShareSetContent,
+  pages: Page[],
+  index: number,
+): void {
+  ctx.save()
+  drawPage[pages[index]!](ctx, c)
+  ctx.restore()
+  footer(ctx, c, index + 1, pages.length)
+}

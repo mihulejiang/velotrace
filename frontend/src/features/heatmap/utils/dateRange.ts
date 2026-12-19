@@ -1,8 +1,7 @@
-import { parseIsoDate, todayIsoDate, toIsoDate } from '@/utils/datetime'
+import { windowStart } from '@/features/training/utils/trainingWindow'
+import { todayIsoDate } from '@/utils/datetime'
 
 export type HeatmapDatePreset = 'all' | 'year' | '90d' | '30d' | 'custom'
-
-const MS_PER_DAY = 24 * 60 * 60 * 1000
 
 /**
  * Resolves a heatmap date preset to an inclusive `YYYY-MM-DD` range anchored on
@@ -20,15 +19,13 @@ export function resolveHeatmapRange(
   customEnd: string,
   today: string = todayIsoDate(),
 ): { startDate: string | null; endDate: string | null } {
-  const daysAgo = (days: number) =>
-    toIsoDate(new Date(parseIsoDate(today).getTime() - days * MS_PER_DAY))
   switch (preset) {
     case 'year':
       return { startDate: `${today.slice(0, 4)}-01-01`, endDate: today }
     case '90d':
-      return { startDate: daysAgo(90), endDate: today }
+      return { startDate: windowStart(90, today), endDate: today }
     case '30d':
-      return { startDate: daysAgo(30), endDate: today }
+      return { startDate: windowStart(30, today), endDate: today }
     case 'custom':
       return { startDate: customStart || null, endDate: customEnd || null }
     case 'all':

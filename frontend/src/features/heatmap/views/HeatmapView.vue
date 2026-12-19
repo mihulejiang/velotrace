@@ -36,6 +36,7 @@ import type {
 } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
+import { splitTrackLines } from '@/features/activities/utils/trackTelemetry'
 import type { ActivityType } from '@/features/activities/types'
 import type { HeatmapFilters, HeatmapTrack } from '../types'
 
@@ -284,9 +285,12 @@ const previews = computed(
       tracks.value.map((track) => {
         const step = Math.max(1, Math.ceil(track.points.length / 120))
         const points: [number, number][] = []
-        const last = track.points.length - 1
-        for (let i = 0; i < last; i += step) points.push(track.points[i]!)
-        if (last >= 0) points.push(track.points[last]!)
+        const starts = new Set<number>()
+        for (const part of splitTrackLines(track.points, track.breaks)) {
+          starts.add(points.length)
+          for (let i = 0; i < part.length - 1; i += step) points.push(part[i]!)
+          points.push(part[part.length - 1]!)
+        }
         const layout = buildStaticMap(points, {
           width: 40,
           height: 40,
@@ -296,7 +300,9 @@ const previews = computed(
         return [
           track.id,
           layout
-            ? 'M' + layout.path.map(([x, y]) => x.toFixed(1) + ',' + y.toFixed(1)).join('L')
+            ? layout.path
+                .map(([x, y], i) => (starts.has(i) ? 'M' : 'L') + x.toFixed(1) + ',' + y.toFixed(1))
+                .join('')
             : '',
         ]
       }),
@@ -500,11 +506,13 @@ function buildLineGeoJson(): GeoJSON.FeatureCollection<
     features:
       renderMode.value === 'lines3d'
         ? []
-        : tracks.value.map((tr) => ({
-            type: 'Feature',
-            properties: { id: tr.id, name: tr.name, order: orderOf(tr) },
-            geometry: { type: 'LineString', coordinates: tr.points },
-          })),
+        : tracks.value.flatMap((tr) =>
+            splitTrackLines(tr.points, tr.breaks).map((coordinates) => ({
+              type: 'Feature',
+              properties: { id: tr.id, name: tr.name, order: orderOf(tr) },
+              geometry: { type: 'LineString', coordinates },
+            })),
+          ),
   }
 }
 
@@ -721,24 +729,28 @@ const highlightedTracks = computed<HeatmapTrack[]>(() => {
 function syncSelectedLayer(): void {
   if (!map || !styleReady) return
   const src = map.getSource('heatmap-selected') as GeoJSONSource | undefined
-  const playingRide = chooser.value && previewId.value ? null : currentRide.value
   const geo: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
     type: 'FeatureCollection',
     features: (renderMode.value === 'lines3d' || (elevationMode.value && elevation.data.value)
       ? []
-      : playingRide
-        ? [playingRide]
+      : playingRide.value
+        ? [playingRide.value]
         : highlightedTracks.value
-    ).map((tr) => ({
-      type: 'Feature',
-      properties: {},
-      geometry: { type: 'LineString', coordinates: tr.points },
-    })),
+    ).flatMap((tr) =>
+      splitTrackLines(tr.points, tr.breaks).map((coordinates, segment) => ({
+        type: 'Feature',
+        properties: { segment },
+        geometry: { type: 'LineString', coordinates },
+      })),
+    ),
   }
   src?.setData(geo)
   if (map.getLayer('heatmap-selected-line')) {
-    if (playingRide && !ribbonMode.value) drawReplay()
-    else map.setPaintProperty('heatmap-selected-line', 'line-gradient', undefined)
+    if (replayPosition.value) drawReplay()
+    else {
+      selectReplaySegment(null)
+      map.setPaintProperty('heatmap-selected-line', 'line-gradient', undefined)
+    }
   }
 }
 
@@ -840,22 +852,25 @@ function syncHeatmapLayers(): void {
       lineMetrics: true,
       data: { type: 'FeatureCollection', features: [] },
     })
-    map.addLayer({
-      id: 'heatmap-selected-line',
+    replaySegment = null
+    const selectedLine = {
       type: 'line',
       source: 'heatmap-selected',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: {
-        'line-width': 4,
-        'line-opacity': 0.98,
-      },
+      paint: { 'line-width': 4, 'line-opacity': 0.98 },
+    } as const
+    map.addLayer({
+      ...selectedLine,
+      id: 'heatmap-replay-past',
+      filter: ['<', ['get', 'segment'], 0],
     })
+    map.addLayer({ ...selectedLine, id: 'heatmap-selected-line' })
   }
 
   applyRenderPaint()
   applyReplayFilter()
   syncSelectedLayer()
-  if (needsFit && tracks.value.length) {
+  if (needsFit && tracks.value.length && !data.value?.truncated) {
     needsFit = false
     const firstOverview =
       firstFit &&
@@ -994,7 +1009,8 @@ watch(renderMode, (mode, previous) => {
     replayIndex.value = null
     panelView.value = 'tracks'
   }
-  selectedTrackId.value = reconcileRide(selectedTrackId.value, data.value?.tracks, mode)
+  if (!data.value?.truncated)
+    selectedTrackId.value = reconcileRide(selectedTrackId.value, data.value?.tracks, mode)
   if (map && styleReady && (mode === 'lines3d' || previous === 'lines3d')) {
     const source = map.getSource('heatmap-lines') as GeoJSONSource | undefined
     source?.setData(buildLineGeoJson())
@@ -1047,6 +1063,7 @@ function applyRenderPaint(): void {
   }
   if (map.getLayer('heatmap-selected-line')) {
     map.setPaintProperty('heatmap-selected-line', 'line-color', outline)
+    map.setPaintProperty('heatmap-replay-past', 'line-color', brand)
     if (inkChanged && currentRide.value && !ribbonMode.value) drawReplay()
   }
   const size = heatRadius.value
@@ -1330,8 +1347,8 @@ async function initMap(): Promise<void> {
     if (cursor.value && !replaying.value) drawReplay()
   })
   map.on('render', () => {
-    if (!map || !cursor.value || replayFraction.value === null) return
-    const point = cursor.value(replayFraction.value)
+    if (!map || !replayPosition.value) return
+    const point = replayPosition.value.point
     const pixel = map.project(point)
     const hidden = map.getZoom() <= 5 && map.unproject(pixel).distanceTo(point) > 1000
     moveTip(hidden ? null : pixel)
@@ -1530,11 +1547,14 @@ function focusMaxSquare(): void {
 // --- Timeline replay: one ride at a time, then one continuous distance along that ride. ---
 const REPLAY_SPEED = 1.5
 const REPLAY_LAYERS = ['footprint-dots', 'heatmap-tracks-glow', 'heatmap-tracks-core'] as const
+// Older pages prepend rides to the chronological timeline. Only bind its indices once all have arrived.
 const replayRides = computed(() =>
-  tracks.value
-    .map((ride) => ({ time: trackTime(ride), ride }))
-    .filter(({ time }) => time > 0)
-    .sort((a, b) => a.time - b.time),
+  data.value?.truncated
+    ? []
+    : tracks.value
+        .map((ride) => ({ time: trackTime(ride), ride }))
+        .filter(({ time }) => time > 0)
+        .sort((a, b) => a.time - b.time),
 )
 // Two recordings can share a timestamp. Give each its own turn and keep undated rides visible.
 const orderById = computed(() => new Map(replayRides.value.map(({ ride }, i) => [ride.id, i])))
@@ -1550,9 +1570,13 @@ const currentRide = computed(() =>
     ? null
     : (replayRides.value[replayIndex.value]?.ride ?? null),
 )
+const playingRide = computed(() => (chooser.value && previewId.value ? null : currentRide.value))
 const cursor = computed(() =>
-  !ribbonMode.value && currentRide.value ? replayCursor(currentRide.value.points) : null,
+  !ribbonMode.value && playingRide.value
+    ? replayCursor(playingRide.value.points, playingRide.value.breaks)
+    : null,
 )
+const replayPosition = computed(() => cursor.value?.(replayFraction.value ?? 0))
 const replayTip = ref<HTMLElement>()
 const visibleTracks = computed(() => tracksUntil(tracks.value, replayIndex.value, orderById.value))
 const replayLabel = computed(() => {
@@ -1590,13 +1614,27 @@ function moveTip(at: { x: number; y: number } | null) {
   if (at) el.style.transform = 'translate3d(' + at.x + 'px,' + at.y + 'px,0)'
 }
 
+// Keep finished lines in the ride colour and only apply the gradient to the current segment.
+let replaySegment: number | null = null
+function selectReplaySegment(segment: number | null) {
+  if (!map || replaySegment === segment) return
+  replaySegment = segment
+  map.setFilter(
+    'heatmap-selected-line',
+    segment === null ? null : ['==', ['get', 'segment'], segment],
+  )
+  map.setFilter('heatmap-replay-past', ['<', ['get', 'segment'], segment ?? 0])
+}
+
 function drawReplay() {
   if (!map || !styleReady) return
-  const progress = replayFraction.value
   if (renderMode.value === 'lines3d') {
-    if (!buildingGrid.value) heatLayer?.reveal(currentRide.value?.id ?? null, progress ?? 1)
-  } else if (cursor.value && progress !== null && map.getLayer('heatmap-selected-line')) {
-    const length = replayTrailFraction(cursor.value.worldLength, map.getZoom())
+    if (!buildingGrid.value)
+      heatLayer?.reveal(currentRide.value?.id ?? null, replayFraction.value ?? 1)
+  } else if (replayPosition.value && map.getLayer('heatmap-selected-line')) {
+    const { segment, progress, worldLength } = replayPosition.value
+    selectReplaySegment(segment)
+    const length = replayTrailFraction(worldLength, map.getZoom())
     // Keep the untravelled section hidden. Negative gradient stops at the start
     // let the tail grow from the first point without duplicate stop positions.
     map.setPaintProperty('heatmap-selected-line', 'line-gradient', [
@@ -2005,6 +2043,10 @@ watch(
   data,
   (next) => {
     if (!next) return
+    if (next.truncated) {
+      syncHeatmapLayers()
+      return
+    }
     const ride = reconcileRide(selectedTrackId.value, next.tracks, renderMode.value)
     if (elevationMode.value && !ride && next.tracks.length > 1) {
       renderMode.value = overview?.mode ?? footprintMode.value
@@ -2173,7 +2215,11 @@ const expandTitle = computed(() =>
         >
           <ErrorState
             :title="t('activities.heatmap.errorTitle')"
-            :description="t('activities.heatmap.errorDescription')"
+            :description="
+              data?.truncated
+                ? t('activities.heatmap.incomplete')
+                : t('activities.heatmap.errorDescription')
+            "
           >
             <template #action>
               <Button variant="outline" size="sm" @click="() => heatmapQuery.refetch()">
@@ -2184,6 +2230,15 @@ const expandTitle = computed(() =>
         </div>
 
         <!-- Loading overlay -->
+        <div
+          v-else-if="data?.truncated"
+          class="pointer-events-none absolute inset-x-0 top-20 z-10 flex justify-center"
+          role="status"
+        >
+          <span class="glass rounded-full px-3 py-1 text-xs">{{
+            t('activities.heatmap.loadingHistory', { count: tracks.length })
+          }}</span>
+        </div>
         <div
           v-else-if="heatmapQuery.isPending.value"
           class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/30"
@@ -2598,9 +2653,6 @@ const expandTitle = computed(() =>
                   :class="sheetOpen && 'rotate-180'"
                 />
               </button>
-              <p v-if="data?.truncated" class="mt-2 text-hint" role="status">
-                {{ t('activities.heatmap.truncated', { count: tracks.length }) }}
-              </p>
             </div>
             <div
               v-if="!chooser && activeCard && selectedTrack && !(sideSheet && sheetOpen)"

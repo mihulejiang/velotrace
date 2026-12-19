@@ -183,6 +183,7 @@ const trackPoints = computed<AlignedTrackPoint[]>(() => {
     index,
     lat: p.lat,
     lng: p.lng,
+    breakBefore: p.breakBefore,
     distanceM: 0,
     elevationM: null,
     gradePct: null,

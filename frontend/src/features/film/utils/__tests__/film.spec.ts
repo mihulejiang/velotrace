@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { Map as MapLibreMap } from 'maplibre-gl'
 
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
@@ -14,7 +15,7 @@ import {
 import { buildFilmSummary, buildIntroLine, downsampleProfile, filmChannels } from '../filmContent'
 import { detectClimbs, detectFilmEvents, type FilmPhoto } from '../filmEvents'
 import { rideLocalDay, rideStartMs } from '@/utils/datetime'
-import { progressGradient, routeColorStops } from '../filmLayers'
+import { addFilmRoute, progressGradient, routeColorStops } from '../filmLayers'
 import { activeCards, buildFilmScript, distanceAt, segmentAt, timeAtDistance } from '../filmScript'
 import { indexAtDistance, prepareFilmTrack, sampleAtDistance } from '../filmTrack'
 
@@ -59,6 +60,19 @@ function syntheticRide(): AlignedTrackPoint[] {
 }
 
 const RIDE = prepareFilmTrack(syntheticRide(), 0)
+const SPLIT = [
+  ...RIDE.slice(0, 51),
+  ...RIDE.slice(0, 51).map((p, i) => ({
+    ...p,
+    breakBefore: i === 0,
+    distanceM: 1000 + p.distanceM,
+    timeS: 900 + p.timeS!,
+    lng: 116.04,
+    elevationM: 900 + p.distanceM * 0.02,
+    gradePct: 2,
+    speedKmh: 50,
+  })),
+]
 const START_MS = Date.UTC(2026, 10, 28, 1, 0, 0)
 
 function photoAt(id: string, d: number): FilmPhoto {
@@ -73,6 +87,28 @@ function photoAt(id: string, d: number): FilmPhoto {
 }
 
 describe('filmTrack', () => {
+  it('keeps both ends of a recording gap without smoothing or interpolating across it', () => {
+    const prepared = prepareFilmTrack(prepareFilmTrack(SPLIT, 0))
+    expect(prepared).toHaveLength(SPLIT.length)
+    expect(prepared[50]!.speedKmh).toBe(25)
+    expect(prepared[51]).toMatchObject({ breakBefore: true, speedKmh: 50 })
+    expect(sampleAtDistance(prepared, 999)).toMatchObject({ lng: 116, gradePct: 0, speedKmh: 25 })
+    expect(sampleAtDistance(prepared, 1000)).toMatchObject({ lng: 116.04, timeS: 900 })
+    expect(sampleAtDistance(prepared, 1001)).toMatchObject({
+      lng: 116.04,
+      gradePct: 2,
+      speedKmh: 50,
+    })
+    expect(indexAtDistance(prepared.slice(50), 1000)).toBe(1)
+  })
+
+  it('does not turn a gap into a climb or a continuous elevation profile', () => {
+    expect(detectClimbs(SPLIT)).toEqual([])
+    const profile = downsampleProfile(SPLIT, 6)!
+    expect(profile.d.filter((distance) => distance === 1000)).toHaveLength(2)
+    expect(profile.breaks).toEqual([profile.d.lastIndexOf(1000)])
+  })
+
   it('drops samples that do not move forward and smooths the HUD channels', () => {
     const base = syntheticRide().slice(0, 5)
     const withDup = [...base.slice(0, 3), { ...base[2]!, speedKmh: 99 }, ...base.slice(3)]
@@ -244,6 +280,19 @@ describe('filmScript', () => {
 })
 
 describe('filmCamera', () => {
+  it('cuts the follow camera between segments even on interpolated preview frames', () => {
+    const script = buildFilmScript(SPLIT, [], { durationS: 15, fps: 30 })
+    const overview: FilmCamera = { center: [116.02, 40], zoom: 11, bearing: 0, pitch: 45 }
+    const frames = buildFilmFrames(script, SPLIT, [], { overview, portrait: false })
+    const cut = frames.findIndex((f) => f.distanceM >= 1000)
+    const before = frames[cut - 1]!
+    const after = frames[cut]!
+    expect(before.camera.center[0]).toBeCloseTo(116, 6)
+    expect(after.camera.center[0]).toBeCloseTo(116.04, 6)
+    const mid = frameAtTime(frames, (before.t + after.t) / 2, script.fps)
+    expect(mid.camera.center[0]).toBeCloseTo(mid.distanceM < 1000 ? 116 : 116.04, 6)
+  })
+
   it('works on the shorter arc', () => {
     expect(bearingDelta(350, 10)).toBe(20)
     expect(bearingDelta(10, 350)).toBe(-20)
@@ -326,6 +375,36 @@ describe('filmCamera', () => {
 })
 
 describe('filmLayers', () => {
+  it('gives each line its own progress so later segments stay clear until reached', () => {
+    const map = {
+      addSource:
+        vi.fn<
+          (id: string, source: { data: GeoJSON.FeatureCollection<GeoJSON.LineString> }) => void
+        >(),
+      addLayer: vi.fn<MapLibreMap['addLayer']>(),
+      setPaintProperty: vi.fn<MapLibreMap['setPaintProperty']>(),
+    }
+    const stops = [
+      { p: 0, color: '#00ff00' },
+      { p: 0.5, color: '#ff0000' },
+    ]
+    const paint = addFilmRoute(map as unknown as MapLibreMap, 'route', SPLIT, stops, {
+      width: 5,
+      ghost: true,
+    })
+    const features = map.addSource.mock.calls[0]![1].data.features
+    expect(
+      features.map((f: GeoJSON.Feature<GeoJSON.LineString>) => f.geometry.coordinates.length),
+    ).toEqual([51, 51])
+    paint(0.25)
+    expect(map.setPaintProperty).toHaveBeenCalledTimes(2)
+    expect(map.setPaintProperty.mock.calls[0]![2]).toEqual(progressGradient([stops[0]!], 0.5))
+    paint(0.75)
+    expect(map.setPaintProperty.mock.calls.at(-1)![2]).toEqual(
+      progressGradient([{ p: 0, color: '#ff0000' }], 0.5),
+    )
+  })
+
   it('colours runs from the start with increasing positions', () => {
     const stops = routeColorStops(RIDE, 'grade', '#1d9e75')
     expect(stops[0]!.p).toBe(0)

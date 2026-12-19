@@ -267,6 +267,7 @@ def list_for_user(
     start_date: date | None = None,
     end_date: date | None = None,
     limit: int,
+    offset: int = 0,
 ) -> list[PhotoRow]:
     """List the user's photos, newest first, optionally within a local-date window.
 
@@ -283,7 +284,7 @@ def list_for_user(
         conditions.append(when < datetime.combine(end_date + timedelta(days=1), time.min))
     if conditions:
         stmt = stmt.where(and_(*conditions))
-    stmt = stmt.order_by(when.desc().nullslast(), Photo.created_at.desc()).limit(limit)
+    stmt = stmt.order_by(when.desc().nullslast(), Photo.created_at.desc(), Photo.id.desc()).offset(offset).limit(limit)
     return [PhotoRow(**row._asdict()) for row in db.execute(stmt).all()]
 
 

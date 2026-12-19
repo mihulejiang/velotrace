@@ -10,7 +10,7 @@
     "security": "Security",
     "apiKeys": "API keys",
     "integrations": "Integrations",
-    "import": "Import",
+    "import": "Advanced import",
     "users": "Users",
     "idp": "Identity providers",
     "server": "Server settings"
@@ -683,7 +683,7 @@
       "activities": "Number of activities",
       "distance": "Distance",
       "elevation": "Elevation",
-      "duration": "Duration"
+      "duration": "Elapsed time (including pauses)"
     },
     "list": {
       "edit": "Edit {name} goal",
@@ -1100,39 +1100,28 @@
     "retrieveAlreadyRunning": "A retrieval from {provider} is already running. You will be notified when it finishes."
   },
   "import": {
-    "title": "Import",
-    "subtitle": "Import activities and gear from files or a Strava bulk export",
+    "title": "Advanced import",
     "beta": "Beta",
     "bulk": {
       "title": "Bulk import",
-      "subtitle": "Import a ZIP of activity files, or the files in your folder on the server",
-      "uploadButton": "Upload ZIP",
+      "subtitle": "Import activities from your folder on the server.",
       "folderButton": "Import from folder",
-      "started": "Import started. You can leave this page; it continues in the background.",
       "alreadyRunning": "A bulk import is already running. Wait for it to finish.",
       "error": "Couldn't start the import. Please try again."
     },
     "strava": {
       "title": "Strava import",
-      "subtitle": "Upload an English or Chinese Strava export ZIP to import gear, activities, and photos in one step, or use the folder/CSV options.",
-      "import": "Import",
-      "uploadZipButton": "Upload Strava ZIP",
-      "moreOptions": "More",
-      "activities": "Import activities",
+      "subtitle": "Import Strava equipment from CSV files.",
       "bikes": "Import bikes (upload bikes.csv)",
       "shoes": "Import shoes (upload shoes.csv)",
-      "activitiesQueued": "Strava activities queued for import. You can leave this page; it continues in the background.",
       "activitiesError": "Couldn't queue the Strava activities import. Please try again.",
       "bikesSuccess": "Strava bikes imported",
       "bikesError": "Couldn't import Strava bikes. Please try again.",
       "shoesSuccess": "Strava shoes imported",
       "shoesError": "Couldn't import Strava shoes. Please try again.",
-      "activitiesUpload": "Import activities (upload ZIP)",
       "activitiesFolder": "Import activities (server folder)"
     },
-    "incomingArchiveSummary": "Archive imported: {created} new, {duplicates} skipped, {gears} gear added, {failed} failed.",
-    "incomingTooLarge": "\"{filename}\" is larger than 500 MB and was not imported. Re-zip only the activities folder of the export and share it again.",
-    "incomingUnsupported": "\"{filename}\" is not an activity file (FIT, GPX, TCX) or ZIP archive and was not imported.",
+    "incomingTooLarge": "This file exceeds the 500 MB sharing limit.",
     "job": {
       "preparing": "Preparing the import…",
       "progress": "Imported {done} of {total} file ({failed} failed)… | Imported {done} of {total} files ({failed} failed)…",
@@ -1187,7 +1176,9 @@
       "defaultVisibilityHint": "Applied to new activities; existing ones keep their visibility",
       "visibilityPublic": "Public",
       "visibilityFollowers": "Followers",
-      "visibilityPrivate": "Private",
+      "visibilityPrivate": "Only me",
+      "shareRadius": "Hide route endpoints in shared media on this device",
+      "noMask": "Off",
       "bulkVisibility": "Existing activities visibility",
       "bulkVisibilityHint": "Apply one visibility to every activity already in your account",
       "bulkVisibilityApply": "Apply to existing activities",
@@ -1275,6 +1266,7 @@
         "queued": "Waiting for the export to start…",
         "running": "Preparing your export…",
         "succeeded": "Your export is ready to download. It stays available for two hours.",
+        "partial": "Your ZIP is ready with warnings ({count}). Some files may be missing. Keep your originals and review export_warnings.json.",
         "localReady": "Your export is ready to download.",
         "failed": "The export didn't complete: {reason}"
       },
@@ -1302,7 +1294,7 @@
         "too_large": "the archive is too large. Nothing was imported.",
         "too_many_activities": "the archive has too many activities. Nothing was imported.",
         "timed_out": "it took too long. Nothing was imported, so you can try again.",
-        "files_incomplete": "your data was imported but some files are missing. Don't import it again; it would duplicate your data.",
+        "files_incomplete": "Data restored with missing files. A complete backup can supply the missing files.",
         "processing_failed": "something went wrong. Nothing was imported, so you can try again.",
         "wrong_account": "the archive was exported from a different account. Nothing was imported.",
         "older_version": "the archive was exported by an older VeloTrace version. Nothing was imported."

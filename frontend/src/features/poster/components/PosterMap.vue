@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
+import type { GeoPoint } from '@/composables/useMapProvider'
+import { trackGeoJson } from '@/features/activities/utils/trackTelemetry'
 import type { PosterMapStyle } from '../utils/posterMapStyles'
 
 import { coordinateBounds, loadMapLibre } from '@/features/activities/utils/map3d'
@@ -16,7 +18,7 @@ import { buildPosterMapStyle } from '../utils/posterMapStyles'
  */
 const props = defineProps<{
   mapStyle: PosterMapStyle
-  route: (readonly [number, number])[]
+  route: GeoPoint[]
   routeColor: string
   /** Export width in pixels; the canvas is rendered at this width. */
   exportWidth: number
@@ -27,17 +29,8 @@ const container = ref<HTMLElement | null>(null)
 let map: MapLibreMap | null = null
 let observer: ResizeObserver | null = null
 
-function routeGeoJson(): GeoJSON.FeatureCollection<GeoJSON.LineString> {
-  return {
-    type: 'FeatureCollection',
-    features: [
-      {
-        type: 'Feature',
-        properties: {},
-        geometry: { type: 'LineString', coordinates: props.route.map((c) => [...c]) },
-      },
-    ],
-  }
+function routeBounds() {
+  return coordinateBounds(props.route.map(({ lng, lat }) => [lng, lat] as const))
 }
 
 function pixelRatio(): number {
@@ -47,7 +40,7 @@ function pixelRatio(): number {
 
 /** Leaves the lower part of the frame for the poster's text block. */
 function fitRoute(animate: boolean): void {
-  const bounds = coordinateBounds(props.route)
+  const bounds = routeBounds()
   const el = container.value
   if (!map || !bounds || !el) return
   const h = el.clientHeight
@@ -60,7 +53,7 @@ function fitRoute(animate: boolean): void {
 
 function addRoute(): void {
   if (!map) return
-  map.addSource('poster-route', { type: 'geojson', data: routeGeoJson() })
+  map.addSource('poster-route', { type: 'geojson', data: trackGeoJson(props.route) })
   map.addLayer({
     id: 'poster-route-casing',
     type: 'line',
@@ -81,7 +74,7 @@ onMounted(async () => {
   const maplibregl = await loadMapLibre()
   const el = container.value
   if (!el) return
-  const bounds = coordinateBounds(props.route)
+  const bounds = routeBounds()
   map = new maplibregl.Map({
     container: el,
     style: buildPosterMapStyle(props.mapStyle),
@@ -136,7 +129,9 @@ watch(
 watch(
   () => props.route,
   () => {
-    ;(map?.getSource('poster-route') as GeoJSONSource | undefined)?.setData(routeGeoJson())
+    ;(map?.getSource('poster-route') as GeoJSONSource | undefined)?.setData(
+      trackGeoJson(props.route),
+    )
     fitRoute(true)
   },
 )

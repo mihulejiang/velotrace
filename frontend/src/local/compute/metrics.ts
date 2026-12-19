@@ -15,6 +15,7 @@
 import type { ActivityType } from '@/features/activities/types'
 import { isActivityType } from '@/features/activities/utils/activityType'
 import { parseFixedUtcOffsetMinutes } from '@/utils/datetime'
+import { isValidGpsPoint } from '@/utils/validation'
 
 export const ELEVATION_MEDIAN_WINDOW = 9
 export const ELEVATION_AVG_WINDOW = 21
@@ -36,6 +37,7 @@ export const TRAINING_FATIGUE_DAYS = 7
 export const TRAINING_LOAD_WARMUP_DAYS = 6 * TRAINING_FITNESS_DAYS
 export const THRESHOLD_HEART_RATE_SHARE = 0.9
 export const DEFAULT_RESTING_HEART_RATE = 60
+export const RESTING_HEART_RATE_LOOKBACK_DAYS = 90
 
 export const POWER_BEST_DURATIONS_SECONDS: readonly number[] = [
   1, 5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600,
@@ -803,7 +805,8 @@ export function computeRideLoad(
   if (athlete.ftp && ride.normalizedPower) {
     const intensity = ride.normalizedPower / athlete.ftp
     const load = (ride.timerSeconds / 3600) * intensity * intensity * 100
-    return { load, intensityFactor: intensity, source: 'power' }
+    const intensityFactor = roundHalfEven((ride.normalizedPower * 100) / athlete.ftp) / 100
+    return { load, intensityFactor, source: 'power' }
   }
   if (athlete.maxHr && ride.averageHr && athlete.maxHr > athlete.restingHr) {
     const span = athlete.maxHr - athlete.restingHr
@@ -854,10 +857,10 @@ export function computeDailyTrainingLoads(
     if (day >= startDate) {
       days.push({
         date: day,
-        load: Math.round(load * 10) / 10,
-        fitness: Math.round(fitness * 10) / 10,
-        fatigue: Math.round(fatigue * 10) / 10,
-        form: Math.round(form * 10) / 10,
+        load: roundHalfEven(load * 10) / 10,
+        fitness: roundHalfEven(fitness * 10) / 10,
+        fatigue: roundHalfEven(fatigue * 10) / 10,
+        form: roundHalfEven(form * 10) / 10,
       })
     }
     if (day === endDate) break
@@ -1033,40 +1036,76 @@ export function analyzeExplorerTiles(tiles: ReadonlyArray<[number, number]>): {
   return { tiles: uniqueTiles, clusterTiles, square }
 }
 
-/** Reject missing GPS fixes, including devices' near-zero Null Island placeholders. */
-export function isValidGpsPoint(lat: number | null, lon: number | null): boolean {
-  return (
-    lat !== null &&
-    lon !== null &&
-    Number.isFinite(lat) &&
-    Number.isFinite(lon) &&
-    Math.abs(lat) <= 90 &&
-    Math.abs(lon) <= 180 &&
-    (Math.abs(lat) >= 1e-6 || Math.abs(lon) >= 1e-6)
-  )
+export interface GpsTrack {
+  points: [number, number][]
+  breaks: number[]
 }
 
-/** Keep recorded positions in order at their original precision, including revisits. */
-export function gpsCoordinates(
-  samples: readonly { lon: number; lat: number }[],
-): [number, number][] {
+/** Cache the segment boundaries alongside the fixes so older tracks can be replayed offline. */
+export function gpsTrack(
+  samples: readonly { lon: number; lat: number; time: string; segment_start?: boolean }[],
+): GpsTrack {
+  const times = samples.map((p) => parseTimestampMs(p.time) ?? Number.NaN)
+  const threshold = pauseThresholdSeconds(times) * 1000
+  const breaks: number[] = []
   const points: [number, number][] = []
-  for (const { lon, lat } of samples) {
-    if (isValidGpsPoint(lat, lon)) {
-      points.push([lon, lat])
-    }
+  for (const [i, p] of samples.entries()) {
+    const count = points.length
+    if (
+      count &&
+      (p.segment_start || times[i]! - times[i - 1]! > threshold) &&
+      breaks.at(-1) !== count
+    )
+      breaks.push(count)
+    if (isValidGpsPoint(p.lat, p.lon)) points.push([p.lon, p.lat])
   }
-  return points
+  if (breaks.at(-1) === points.length) breaks.pop()
+  return { points, breaks }
 }
 
-/** Resamples a `(lon, lat)` track evenly by distance, matching `heatmap_service._resample_by_distance`. */
-export function resampleTrackByDistance(
-  points: ReadonlyArray<[number, number]>,
-  maxPoints: number,
-): Array<[number, number]> {
-  if (points.length < 2) {
-    return points.map(([lon, lat]) => [Math.round(lon * 1e5) / 1e5, Math.round(lat * 1e5) / 1e5])
+/** Reserve recorded segment ends first, including the exact endpoints used as privacy centres. */
+export function simplifyGpsTrack(track: GpsTrack, max: number): GpsTrack {
+  if (track.points.length < 2) return track
+  let segments = [0, ...track.breaks].map((start, i) => ({
+    start,
+    size: (track.breaks[i] ?? track.points.length) - start,
+  }))
+  const endpoints = () => segments.reduce((sum, { size }) => sum + Math.min(size, 2), 0)
+  let reserved = endpoints()
+  if (reserved > max) {
+    // Keep whole runs across the ride, including the first and last. Never join skipped runs.
+    const count = Math.floor(max / 2)
+    if (count < 2) return { points: [track.points[0]!, track.points.at(-1)!], breaks: [1] }
+    segments = Array.from(
+      { length: count },
+      (_, i) => segments[Math.floor((i * (segments.length - 1)) / (count - 1))]!,
+    )
+    reserved = endpoints()
   }
+
+  let remaining = segments.reduce((sum, { size }) => sum + size, 0)
+  const points: [number, number][] = []
+  const breaks: number[] = []
+  for (const { start, size } of segments) {
+    const available = max - points.length
+    reserved -= Math.min(size, 2)
+    const budget = Math.min(
+      available - reserved,
+      Math.max(2, Math.floor((available * size) / remaining)),
+    )
+    if (points.length) breaks.push(points.length)
+    points.push(...resampleTrackByDistance(track.points.slice(start, start + size), budget))
+    remaining -= size
+  }
+  return { points, breaks }
+}
+
+/** Resamples an uninterrupted GPS segment by distance, matching heatmap_service._resample_by_distance. */
+function resampleTrackByDistance(
+  points: [number, number][],
+  maxPoints: number,
+): [number, number][] {
+  if (points.length < 2) return points
   const cumulative = new Float64Array(points.length)
   for (let i = 1; i < points.length; i += 1) {
     const [lon0, lat0] = points[i - 1]!
@@ -1074,19 +1113,12 @@ export function resampleTrackByDistance(
     cumulative[i] = cumulative[i - 1]! + haversineMeters(lon0, lat0, lon1, lat1)
   }
   const total = cumulative[points.length - 1]!
-  if (total <= 0 || maxPoints < 2) {
-    const first = points[0]!
-    const last = points[points.length - 1]!
-    return [
-      [Math.round(first[0] * 1e5) / 1e5, Math.round(first[1] * 1e5) / 1e5],
-      [Math.round(last[0] * 1e5) / 1e5, Math.round(last[1] * 1e5) / 1e5],
-    ]
-  }
+  if (total <= 0 || maxPoints <= 2) return [points[0]!, points.at(-1)!]
   const intervals = Math.max(1, Math.min(maxPoints - 1, Math.floor(total / MIN_POINT_SPACING_M)))
   const spacing = total / intervals
-  const out: Array<[number, number]> = []
+  const out = [points[0]!]
   let seg = 0
-  for (let k = 0; k <= intervals; k += 1) {
+  for (let k = 1; k < intervals; k += 1) {
     const target = Math.min(total, k * spacing)
     while (seg < points.length - 2 && cumulative[seg + 1]! < target) {
       seg += 1
@@ -1100,6 +1132,7 @@ export function resampleTrackByDistance(
       Math.round((lat0 + (lat1 - lat0) * f) * 1e5) / 1e5,
     ])
   }
+  out.push(points.at(-1)!)
   return out
 }
 
@@ -1122,26 +1155,37 @@ export function resolveMaxHeartRate(
   maxHr: number | null,
   birthdate: string | null,
   timezone: string | null,
+  localDay?: string,
 ): number | null {
   if (maxHr) return maxHr
   if (!birthdate) return null
-  const today = toLocalDateString(new Date().toISOString(), timezone || 'UTC')
+  const today = localDay ?? toLocalDateString(new Date().toISOString(), timezone || 'UTC')
   const years = Number(today.slice(0, 4)) - Number(birthdate.slice(0, 4))
   const age = today.slice(5) < birthdate.slice(5) ? years - 1 : years
   return 220 - age
 }
 
-/** Computes 5-zone heart rate breakdown matching `activity_streams/hr_zones.py`. */
+const MAX_HR_GAP_SECONDS = 10
+
+/**
+ * Computes five heart rate zones matching `activity_streams/hr_zones.py`.
+ *
+ * @param waypoints - Sample times in UTC or seconds from the start.
+ * @param maxHeartRate - Heart rate reference for the zone boundaries.
+ * @param totalTimerTime - Upper bound on covered seconds, if recorded.
+ * @returns Covered seconds and percentages, or only percentages for untimed data.
+ * @throws Never.
+ */
 export function computeHrZoneBreakdown(
-  waypoints: ReadonlyArray<{ hr?: number | null }>,
+  waypoints: ReadonlyArray<{
+    hr?: number | null
+    time?: string | number | null
+    segment_start?: boolean
+  }>,
   maxHeartRate: number | null,
   totalTimerTime: number | null,
 ): HrZoneBreakdownDto | null {
   if (!maxHeartRate || maxHeartRate <= 0 || waypoints.length === 0) return null
-  const hrValues = waypoints
-    .map((w) => w.hr)
-    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
-  if (hrValues.length === 0) return null
 
   const z1 = maxHeartRate * 0.6
   const z2 = maxHeartRate * 0.7
@@ -1149,35 +1193,64 @@ export function computeHrZoneBreakdown(
   const z4 = maxHeartRate * 0.9
 
   const counts = [0, 0, 0, 0, 0]
-  for (const hr of hrValues) {
-    if (hr < z1) counts[0]! += 1
-    else if (hr < z2) counts[1]! += 1
-    else if (hr < z3) counts[2]! += 1
-    else if (hr < z4) counts[3]! += 1
-    else counts[4]! += 1
+  const samples: Array<{ at: number; zone: number | null; segmentStart: boolean }> = []
+  for (const { hr, time, segment_start } of waypoints) {
+    let zone = null
+    if (typeof hr === 'number' && Number.isFinite(hr) && hr > 0) {
+      zone = hr < z1 ? 0 : hr < z2 ? 1 : hr < z3 ? 2 : hr < z4 ? 3 : 4
+      counts[zone]!++
+    }
+    const ms = parseTimestampMs(time)
+    if (ms !== null) samples.push({ at: ms / 1000, zone, segmentStart: Boolean(segment_start) })
   }
-  const total = hrValues.length
-  const pcts = counts.map((c) => Math.round((c / total) * 10000) / 100)
-  const times = pcts.map((p) => (totalTimerTime ? Math.trunc((p / 100) * totalTimerTime) : 0))
+
+  // Missing readings end the preceding interval. At a repeated timestamp only the last sample counts.
+  samples.sort((a, b) => a.at - b.at)
+  const seconds = [0, 0, 0, 0, 0]
+  for (let i = 0; i < samples.length; i++) {
+    const { zone, at } = samples[i]!
+    if (zone === null) continue
+    const next = samples[i + 1]
+    const gap = next ? next.at - at : 1
+    const duration = next?.segmentStart ? Math.min(1, gap) : gap
+    seconds[zone]! += duration <= MAX_HR_GAP_SECONDS ? duration : 1
+  }
+
+  const covered = seconds.reduce((a, b) => a + b, 0)
+  const weights = covered ? seconds : counts
+  const total = weights.reduce((a, b) => a + b, 0)
+  if (!total) return null
+  const limit = Math.min(covered, Math.max(0, totalTimerTime ?? covered))
+  const pcts = weights.map((w) => Math.round((w * 10000) / total) / 100)
+  // Cumulative rounding keeps all five integer durations within the same timer budget.
+  let cumulative = 0
+  let previous = 0
+  const times = weights.map((w) => {
+    cumulative += w
+    const boundary = Math.round((cumulative * limit) / total)
+    const duration = boundary - previous
+    previous = boundary
+    return duration
+  })
 
   return {
-    zone_1: { percent: pcts[0]!, hr: `< ${Math.trunc(z1)}`, time_seconds: times[0]! },
+    zone_1: { percent: pcts[0]!, hr: `< ${Math.ceil(z1)}`, time_seconds: times[0]! },
     zone_2: {
       percent: pcts[1]!,
-      hr: `${Math.trunc(z1)} - ${Math.trunc(z2) - 1}`,
+      hr: `${Math.ceil(z1)} - ${Math.ceil(z2) - 1}`,
       time_seconds: times[1]!,
     },
     zone_3: {
       percent: pcts[2]!,
-      hr: `${Math.trunc(z2)} - ${Math.trunc(z3) - 1}`,
+      hr: `${Math.ceil(z2)} - ${Math.ceil(z3) - 1}`,
       time_seconds: times[2]!,
     },
     zone_4: {
       percent: pcts[3]!,
-      hr: `${Math.trunc(z3)} - ${Math.trunc(z4) - 1}`,
+      hr: `${Math.ceil(z3)} - ${Math.ceil(z4) - 1}`,
       time_seconds: times[3]!,
     },
-    zone_5: { percent: pcts[4]!, hr: `>= ${Math.trunc(z4)}`, time_seconds: times[4]! },
+    zone_5: { percent: pcts[4]!, hr: `>= ${Math.ceil(z4)}`, time_seconds: times[4]! },
   }
 }
 

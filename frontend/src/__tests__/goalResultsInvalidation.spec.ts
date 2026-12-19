@@ -128,7 +128,7 @@ describe('goal results follow activity changes', () => {
   it('an activity upload refreshes goal results', async () => {
     const client = seededClient()
     vi.mocked(uploadActivityFile).mockResolvedValue(completedJob)
-    const mutation = mountHook(client, useUploadActivityFileMutation)
+    const mutation = mountHook(client, () => useUploadActivityFileMutation((request) => request))
 
     await mutation.mutateAsync(new File(['x'], 'a.fit'))
     await flushPromises()

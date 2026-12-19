@@ -603,6 +603,34 @@ def test_export_writes_only_the_sync_preferences_of_the_integrations() -> None:
     assert exported == [{"strava_sync_gear": True, "garminconnect_sync_gear": False}]
 
 
+def test_export_names_missing_files_without_including_backend_error_text() -> None:
+    storage = MagicMock()
+    storage.list_keys.return_value = [f"{_USER_ID}.jpg"]
+    storage.get.side_effect = OSError("private storage address")
+    service = profile_export_service.ExportService(user_id=_USER_ID, storage=storage, db=MagicMock(spec=Session))
+    service.performance_config.enable_memory_monitoring = False
+
+    def write_section(ctx):
+        def after_commit():
+            ctx.warnings.append({"entry": "activity_media/photo.jpg", "reason": "missing"})
+
+        return after_commit
+
+    section = users_profile_contracts.ProfileArchiveSection(key="activities", export=write_section, restore=MagicMock())
+    with (
+        patch.object(users_contributor_registry, "profile_sections", return_value=(section,)),
+        patch.object(service, "collect_user_settings_data"),
+        service.build_export_archive({"id": str(_USER_ID)}) as archive,
+        zipfile.ZipFile(archive) as z,
+    ):
+        assert z.testzip() is None
+        assert json.loads(z.read("export_warnings.json")) == [
+            {"entry": "activity_media/photo.jpg", "reason": "missing"},
+            {"entry": f"user_images/{_USER_ID}.jpg", "reason": "read_failed"},
+        ]
+        assert json.loads(z.read("counts.json"))[0]["export_warnings"] == 2
+
+
 def test_the_database_phase_ends_before_the_storage_phase() -> None:
     mock_db = MagicMock(spec=Session)
     service = profile_export_service.ExportService(user_id=_USER_ID, storage=MagicMock(), db=mock_db)

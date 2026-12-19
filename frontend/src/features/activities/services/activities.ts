@@ -406,6 +406,8 @@ export type ActivitySortOrder = 'asc' | 'desc'
 export interface ActivityListFilters {
   /** Activity type, or `null` for all types. */
   type: ActivityType | null
+  /** False for counted activities, true for hidden ones, omitted for both. */
+  isHidden?: boolean
   /** Gear UUID, or `null` / omitted for all gears. */
   gearId?: string | null
   /** Inclusive start date (`YYYY-MM-DD`), or `null`. */
@@ -451,6 +453,9 @@ function appendActivityFilters(params: URLSearchParams, filters: ActivityListFil
   }
   if (filters.endDate) {
     params.set('end_date', filters.endDate)
+  }
+  if (filters.isHidden !== undefined) {
+    params.set('is_hidden', String(filters.isHidden))
   }
   const name = filters.nameSearch?.trim()
   if (name) {
@@ -876,6 +881,19 @@ export async function editActivity(
     hide_workout_sets_steps: input.hideWorkoutSetsSteps,
     hide_gear: input.hideGear,
   }
+  return patchActivity(id, body, version)
+}
+
+/** Count an excluded ride again without reactivating a previous public link. */
+export function restoreActivityToStats(id: string, version: number): Promise<Activity> {
+  return patchActivity(id, { is_hidden: false, visibility: 'private' }, version)
+}
+
+async function patchActivity(
+  id: string,
+  body: ActivityEditDto,
+  version: number,
+): Promise<Activity> {
   const dto = await apiFetch<ActivityDto>(`/activities/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(body),

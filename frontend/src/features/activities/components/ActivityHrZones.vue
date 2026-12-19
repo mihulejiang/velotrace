@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { HrZoneBucket } from '@/features/activities/types'
@@ -7,13 +8,28 @@ import { useUnitFormat } from '@/composables/useUnitFormat'
 import { formatHmsDuration } from '@/features/activities/utils/format'
 import { hrZoneColor } from '@/features/activities/utils/hrZones'
 
-defineProps<{
+const props = defineProps<{
   /** Ordered HR zone buckets (zones 1–5). */
   zones: HrZoneBucket[]
+  /** Activity timer in seconds, when recorded. */
+  totalTimerTime: number | null
 }>()
 
 const { t } = useI18n()
 const { percent } = useUnitFormat()
+
+const coverageNote = computed(() => {
+  const timer = props.totalTimerTime
+  if (!timer || timer <= 0 || !props.zones.length) return null
+  const covered = props.zones.reduce((total, zone) => total + zone.timeSeconds, 0)
+  if (covered === 0) return t('activities.hrZones.untimed')
+  const share = (100 * covered) / timer
+  if (share >= 90) return null
+  return t('activities.hrZones.coverage', {
+    duration: formatHmsDuration(covered),
+    share: percent(share, share < 1 ? 2 : 0),
+  })
+})
 
 /** Clamps a percentage to the 0–100 range for the bar width. */
 function barWidth(percent: number): string {
@@ -49,5 +65,6 @@ function barWidth(percent: number): string {
         </p>
       </div>
     </div>
+    <p v-if="coverageNote" class="text-caption">{{ coverageNote }}</p>
   </div>
 </template>

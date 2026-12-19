@@ -22,7 +22,7 @@ describe('linked metric tracks', () => {
         id: 'm',
         streamType: 'map',
         hrZones: null,
-        waypoints: [0, 40, 80, 120].map((time) => ({ lat: 0, lon: time / 111195, time })),
+        waypoints: [0, 40, 80, 120].map((time) => ({ lat: 0, lon: 10 + time / 111195, time })),
       },
       {
         id: 'p',

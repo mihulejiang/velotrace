@@ -164,6 +164,109 @@ class TestDuplicateStartTime:
         assert third.id is not None
 
 
+class TestFileIdentity:
+    def test_repeated_file_fills_a_missing_original_but_does_not_replace_one(
+        self, db, tmp_path, _publish_local_platform
+    ):
+        from unittest.mock import MagicMock
+
+        import core.hashing as hashing
+        import modules.activities.activity_file_storage.integration_service as files
+        import modules.activities.activity_ingestion.contracts as sources
+        import modules.activities.activity_ingestion.pipeline_service as pipeline
+
+        storage = _publish_local_platform.storage
+        raw = b"<gpx/>"
+        ride = _core()
+        key = f"file:{hashing.sha256_hex(raw)}:{int(ride.start_time.timestamp())}"
+        stored = activity_crud.create_activity(ride, db, dedup_key=key)
+        db.commit()
+
+        def upload():
+            path = tmp_path / "ride.gpx"
+            path.write_bytes(raw)
+            source = sources.UploadSource()
+            with (
+                patch.object(pipeline.users_integration, "get_user", return_value=MagicMock(units="metric")),
+                patch.object(pipeline.users_privacy_settings_integration, "get_privacy_settings"),
+                patch.object(pipeline.activity_ingestion_enrichment_service, "enrich_parsed_activity"),
+                patch.object(
+                    pipeline,
+                    "parse_file",
+                    return_value=activity_contracts.ParsedFile(activities=[activity_contracts.ParsedActivity(ride)]),
+                ),
+            ):
+                pipeline.store_activities_from_file(
+                    _USER_1, str(path), ".gpx", path.name, db, source=source, storage=storage
+                )
+            assert source.receipt.duplicate_count == 1
+
+        upload()
+        assert files.get_activity_file(stored.id, storage)[1] == raw
+        files.store_activity_file(stored.id, ".gpx", b"kept", storage)
+        upload()
+        assert files.get_activity_file(stored.id, storage)[1] == b"kept"
+
+    def test_export_identifies_an_absent_original_and_a_restore_keeps_its_file_identity(self, db):
+        from dataclasses import replace
+
+        from tests.activities.activity_profile_transfer import test_export_service, test_import_service
+
+        import modules.activities.activity_profile_transfer.export_service as profile_export
+        import modules.activities.activity_profile_transfer.import_service as profile_import
+
+        digest = "b" * 64
+        activity = _core()
+        key = f"file:{digest}:{int(activity.start_time.timestamp())}"
+        stored = activity_crud.create_activity(activity, db, dedup_key=key)
+        activity_crud.create_activity(_core(name="manual"), db)
+        ctx, archive = test_export_service._ctx(db=db)
+        ctx = replace(ctx, user_id=_USER_1)
+        ctx.storage.get.return_value = None
+        ctx.storage.list_keys.return_value = []
+        activity_patch, global_patch = test_export_service._no_contributors()
+        with activity_patch, global_patch:
+            after_commit = profile_export.export_profile(ctx)
+            db.commit()
+            assert after_commit is not None
+            after_commit()
+            assert ctx.warnings == [{"entry": f"activity_files/{stored.id}.*", "reason": "missing"}]
+            restored = replace(test_import_service._ctx(archive.entries), db=db, user_id=uuid.UUID(int=2))
+            profile_import.restore_profile(restored)
+        assert (
+            activity_crud.get_activity_by_dedup_key(key, restored.user_id, db).id
+            == restored.ids["activities"][stored.id]
+        )
+
+    @pytest.mark.parametrize("file_first", [False, True])
+    def test_strava_manifest_identity_survives_byte_changes_without_linking_the_provider(self, db, file_first):
+        info = {"imported": True, "import_source": "Strava bulk import", "strava_activity_id": 854}
+        with patch.object(ingestion_service.activity_event_publishers, "publish_activity_created") as publish:
+
+            def ingest(hash_char):
+                return ingestion_service.store_parsed_activity(
+                    activity_contracts.ParsedActivity(
+                        _core(import_info=info),
+                        source=activity_contracts.ImportSource(kind="bulk_import", content_hash=hash_char * 64),
+                    ),
+                    db,
+                )
+
+            if file_first:
+                raw = _core(import_info={"note": "preserved"})
+                key = f"file:{'a' * 64}:{int(raw.start_time.timestamp())}"
+                activity_crud.create_activity(raw, db, dedup_key=key)
+            first = ingest("a")
+            second = ingest("b")
+            assert second.id == first.id
+            assert second.strava_activity_id is None
+            if file_first:
+                assert second.import_info == {"note": "preserved", "strava_activity_id": "854"}
+                publish.assert_not_called()
+            else:
+                publish.assert_called_once()
+
+
 class TestLegacyVisibility:
     @pytest.mark.parametrize("restore", [False, True], ids=["ingestion", "profile-restore"])
     def test_new_activities_with_followers_visibility_are_private(self, db, restore):

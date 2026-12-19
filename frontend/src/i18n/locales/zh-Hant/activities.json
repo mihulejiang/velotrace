@@ -2,7 +2,7 @@
   "back": "返回",
   "athlete": "運動員",
   "virtual": "虛擬",
-  "hidden": "隱藏",
+  "hidden": "已排除",
   "privateNotes": "私人備註",
   "openInStrava": "在 Strava 中開啟",
   "openInGarmin": "在 Garmin Connect 中開啟",
@@ -12,6 +12,8 @@
   "openInVeloRealmError": "無法啟動 VeloRealm，請確認本機已安裝 VeloRealm。",
   "sourceVeloRealm": "VeloRealm",
   "heatmap": {
+    "loadingHistory": "正在載入歷史軌跡 · 已讀取 {count} 條",
+    "incomplete": "部分軌跡未載入，請重試。",
     "overlay": {
       "blockedByCsp": "頁面的內容安全性原則禁止連線至此圖磚伺服器。請聯絡管理員將其來源位址加入 CSP_ADDITIONAL_CONNECT_SRC。"
     }
@@ -25,6 +27,9 @@
     "filters": {
       "type": "活動類型",
       "allTypes": "所有類型",
+      "counting": "統計狀態",
+      "allStatuses": "全部活動",
+      "counted": "已計入",
       "fromDate": "起始日期",
       "toDate": "結束日期",
       "clear": "清除篩選"
@@ -68,7 +73,7 @@
   "visibility": {
     "public": "公開",
     "followers": "追蹤者",
-    "private": "私人"
+    "private": "僅自己可見"
   },
   "map": {
     "label": "活動路線地圖",
@@ -105,6 +110,8 @@
   },
   "hrZones": {
     "title": "心率區間",
+    "coverage": "有效心率時長 {duration}，占計時時長的 {share}。",
+    "untimed": "缺少取樣時間，僅顯示各區間的樣本占比。",
     "zone": "區間"
   },
   "laps": {
@@ -205,7 +212,8 @@
     "description": "描述",
     "privateNotes": "私人備註",
     "visibility": "可見性",
-    "isHidden": "對所有人隱藏此活動",
+    "isHidden": "從統計中排除",
+    "exclusionHint": "僅自己可見的活動仍計入統計。排除後僅自己可見，且不計入統計、訓練負荷、目標和裝備里程。",
     "privacyTitle": "對他人隱藏",
     "hideStartTime": "隱藏開始時間",
     "hideLocation": "隱藏地點",
@@ -224,7 +232,9 @@
     "staleError": "編輯期間，此活動已在別處被修改。您的變更未儲存。請重新開啟以查看目前版本。"
   },
   "alerts": {
-    "hidden": "此活動已隱藏，只有您能看見。",
+    "hidden": "此活動已從統計中排除。恢復計入後僅自己可見。",
+    "restore": "恢復計入",
+    "restored": "已恢復計入，僅自己可見。",
     "privacy": "部分詳情對其他人隱藏。"
   },
   "error": {

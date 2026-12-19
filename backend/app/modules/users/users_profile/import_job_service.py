@@ -312,8 +312,8 @@ def run_import(
     """Import one staged archive and record the outcome. Blocking; call it from a worker.
 
     A redelivery after a worker died is safe while the import was in its database part, because
-    that part rolled back with the worker. If it had reached the files, the rows are already in
-    and importing again would duplicate them, so that import is closed as incomplete instead.
+    that part rolled back with the worker. After commit, report the incomplete file phase to the user
+    so that a delayed delivery cannot reapply profile settings over newer edits.
 
     Args:
         payload: Which archive to import and for whom.

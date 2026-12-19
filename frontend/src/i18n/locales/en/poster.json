@@ -107,16 +107,13 @@
   "shareSet": {
     "open": "Poster set",
     "title": "Poster set",
-    "subtitle": "Four 3:4 images for a social post: cover, route, data and charts.",
     "titleLabel": "Title",
     "localOnly": "Drawn on this device; nothing is uploaded.",
-    "downloadAll": "Download all four",
+    "downloadAll": "Download all",
     "download": "Download",
-    "page1": "1 · Cover",
-    "page2": "2 · Route",
-    "page3": "3 · Data",
-    "page4": "4 · Charts",
+    "page": "{n} · {name}",
     "heading": {
+      "cover": "Cover",
       "route": "Route",
       "data": "Data",
       "charts": "Charts"

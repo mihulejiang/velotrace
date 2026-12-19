@@ -2,6 +2,7 @@
 
 import re
 import uuid
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 import jasil.providers as platform_providers
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session
 import core.logger as core_logger
 import modules.activities.activity.constants as activity_constants
 import modules.activities.activity.schema as activity_schema
+import modules.activities.activity_media.constants as activity_media_constants
 import modules.activities.activity_media.contracts as activity_media_contracts
 import modules.activities.activity_media.crud as activity_media_crud
 import modules.activities.activity_media.schema as activity_media_schema
@@ -71,22 +73,41 @@ def _restore_profile_records(
     Returns:
         The number of records restored.
     """
+    return restore_media_records(records, original_activity_id, new_activity.id, db, existing=False)
+
+
+def restore_media_records(
+    records: list[dict[str, Any]],
+    original_activity_id: uuid.UUID,
+    activity_id: uuid.UUID,
+    db: Session,
+    *,
+    existing: bool,
+) -> int:
+    """Stage archived images for the mapped activity, keeping existing paths and hashes."""
+    records_for_activity = [
+        row for row in records if users_profile_contracts.archived_id(row.get("activity_id")) == original_activity_id
+    ]
+    if not records_for_activity:
+        return 0
+    stored = activity_media_crud.get_media_for_activity(activity_id, db, num_records=None) if existing else []
+    seen_paths = {row.media_path for row in stored}
+    seen_hashes = {row.content_hash for row in stored if row.content_hash}
     media: list[activity_media_contracts.ActivityMediaCreate] = []
-    seen_hashes: set[str] = set()
-    for record in records:
-        if users_profile_contracts.archived_id(record.get("activity_id")) != original_activity_id:
-            continue
-        data = dict(record)
+    for data in records_for_activity:
         old_key = data.get("media_path")
         if not old_key:
             continue
-        media_path = activity_media_service.rekey_media_path(str(old_key), original_activity_id, new_activity.id)
+        media_path = activity_media_service.rekey_media_path(str(old_key), original_activity_id, activity_id)
         if media_path is None:
             logger.warning(
                 "Skipping activity media with invalid key",
                 extra=core_logger.context(media_path=old_key),
             )
             continue
+        if media_path in seen_paths:
+            continue
+        seen_paths.add(media_path)
         content_hash = data.get("content_hash")
         if content_hash is not None and not (isinstance(content_hash, str) and _HASH_PATTERN.fullmatch(content_hash)):
             logger.warning(
@@ -111,7 +132,7 @@ def _restore_profile_records(
         )
 
     if media:
-        _restore_media_records(media, new_activity.id, db)
+        _restore_media_records(media, activity_id, db)
     return len(media)
 
 
@@ -171,20 +192,42 @@ def attach_media_bytes(
     return activity_media_service.store_activity_media_bytes(activity_id, original_filename, data, storage, db)
 
 
+def exported_media_paths(records: Iterable[object]) -> Iterator[tuple[uuid.UUID, str]]:
+    """Yield the activity and blob key for each archived media record.
+
+    Args:
+        records: Activity component records written into a profile archive.
+
+    Yields:
+        Pairs used to reconcile archived metadata with the stored media.
+    """
+    for record in records:
+        if isinstance(record, activity_media_contracts.ActivityMediaRecord):
+            yield record.activity_id, record.media_path
+
+
 def list_media_blobs(
     activity_id: uuid.UUID,
     storage: platform_providers.StorageProvider,
+    *,
+    failures: dict[str, str] | None = None,
 ) -> list[tuple[str, bytes]]:
     """Return every readable media blob attached to an activity.
 
     Args:
         activity_id: ID of the activity.
         storage: The blob-storage provider.
+        failures: Receives skipped keys and their reason codes when requested.
 
     Returns:
         Every readable media blob attached to an activity.
     """
-    return activity_media_service.list_media_blobs(activity_id, storage)
+    return activity_media_service.list_media_blobs(activity_id, storage, failures=failures)
+
+
+def media_blob_exists(key: str, storage: platform_providers.StorageProvider) -> bool:
+    """Check a restored media key before repairing a missing image."""
+    return storage.exists(activity_media_constants.MEDIA_STORAGE_AREA, key)
 
 
 def store_media_blob(

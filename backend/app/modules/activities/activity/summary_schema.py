@@ -1,6 +1,8 @@
 """Pydantic schemas for activity summary responses."""
 
+import uuid
 from datetime import date as date_type
+from datetime import datetime
 
 from pydantic import (
     BaseModel,
@@ -11,6 +13,48 @@ from pydantic import (
 )
 
 import modules.activities.activity.constants as activity_constants
+
+
+class SummaryPerformanceRide(BaseModel):
+    """One counted ride's chart, ranking and sensor values, without its route or other detail."""
+
+    id: uuid.UUID
+    name: str | None
+    start_time: datetime
+    timezone: str | None
+    distance: int = Field(description="Distance in meters")
+    total_elapsed_time: float | None = Field(description="Elapsed time in seconds")
+    total_timer_time: float | None = Field(description="Active timer time in seconds")
+    elevation_gain: int | None = Field(description="Total elevation gain in meters")
+    average_speed: float | None = Field(description="Average speed in meters per second")
+    average_hr: int | None = Field(description="Average heart rate in beats per minute")
+    max_hr: int | None = Field(description="Maximum heart rate in beats per minute")
+    average_power: int | None = Field(description="Average power in watts")
+    max_power: int | None = Field(description="Maximum power in watts")
+    average_cad: int | None = Field(description="Average cadence in rpm")
+    max_cad: int | None = Field(description="Maximum cadence in rpm")
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class SummaryRanking(BaseModel):
+    """Counted ride IDs for the period's highlights. Ties prefer the earliest ride."""
+
+    distance: list[uuid.UUID] = Field(
+        default_factory=list, description="Up to six longest rides in descending distance"
+    )
+    fastest: uuid.UUID | None = None
+    climbiest: uuid.UUID | None = None
+    longest_time: uuid.UUID | None = None
+
+
+class SummaryPerformanceResponse(BaseModel):
+    """Every ride counted in the period, oldest first."""
+
+    rides: list[SummaryPerformanceRide]
+    ranking: SummaryRanking | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class SummaryMetrics(BaseModel):

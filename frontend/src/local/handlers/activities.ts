@@ -19,7 +19,11 @@ import {
 import { type ActivityStreamsBundle, LOCAL_USER_ID } from '../db/database'
 import type { SqlRow, SqlStatement } from '../db/driver'
 import { parseFieldClocks, serializeFieldClocks, stampFieldClocks } from '../db/hlc'
-import { ActivityParseError, type ParsedActivityPayload } from '../parsers/activityParsers'
+import {
+  ActivityParseError,
+  fileSessionKey,
+  type ParsedActivityPayload,
+} from '../parsers/activityParsers'
 import { parseActivityFileInWorker } from '../workers/parseClient'
 import {
   asUploadedFile,
@@ -409,7 +413,7 @@ function resolveActivityTypeWithOverride(
 
 /**
  * Ingests a raw `.fit`/`.gpx`/`.tcx`/`.gz` byte payload into SQLite + sandbox files.
- * Deduplicates deterministically via `activities.dedup_key` (SHA-256 of decompressed content).
+ * Match the original session or its Strava export ID, including restored sessions without a file.
  */
 export async function ingestActivityFileBytes(
   ctx: LocalEngineContext,
@@ -449,13 +453,62 @@ export async function ingestActivityFileBytes(
         continue
       }
 
-      const existing = await ctx.db.queryOne<{ id: string }>(
-        'SELECT id FROM activities WHERE dedup_key = ?',
-        [payload.dedupKey],
+      // Server backups can identify a missing file by the original digest and session time.
+      const matches = await ctx.db.query(
+        `SELECT id, dedup_key, raw_file_hash, raw_file_ext, strava_activity_id, field_clocks_json
+         FROM activities WHERE dedup_key IN (?, ?)`,
+        [payload.dedupKey, fileSessionKey(payload.dedupKey, payload.activity.start_time)],
       )
-      if (existing) {
-        duplicateIds.push(existing.id)
+      const restored = matches.find((row) => row.dedup_key === payload.dedupKey) ?? matches[0]
+      if (restored) {
+        const updates: SqlRow = {}
+        if (
+          !restored.raw_file_hash ||
+          !restored.raw_file_ext ||
+          !(await ctx.db.driver.existsFile(
+            `raw/${restored.raw_file_hash}.${restored.raw_file_ext}`,
+          ))
+        ) {
+          storedRaw ??= await ctx.db.writeRawFile(parsed.decompressedBytes, parsed.fileExt)
+          updates.dedup_key = payload.dedupKey
+          updates.raw_file_hash = storedRaw.hash
+          updates.raw_file_ext = parsed.fileExt
+          updates.raw_file_name = rawDownloadName(filename, parsed.fileExt)
+        }
+        if (options?.stravaActivityId && !restored.strava_activity_id) {
+          updates.strava_activity_id = options.stravaActivityId
+          updates.field_clocks_json = serializeFieldClocks(
+            stampFieldClocks(
+              parseFieldClocks(String(restored.field_clocks_json)),
+              ['strava_activity_id'],
+              await ctx.db.tickHlc(),
+            ),
+          )
+        }
+        const fields = Object.keys(updates)
+        if (fields.length) {
+          await ctx.db.execute(
+            `UPDATE activities SET ${fields.map((key) => key + ' = ?').join(', ')}, sync_seq = ?, updated_at = ? WHERE id = ?`,
+            [
+              ...Object.values(updates),
+              await ctx.db.nextSyncSeq(),
+              new Date().toISOString(),
+              String(restored.id),
+            ],
+          )
+        }
+        duplicateIds.push(String(restored.id))
         continue
+      }
+      if (options?.stravaActivityId) {
+        const source = await ctx.db.queryOne<{ id: string }>(
+          'SELECT id FROM activities WHERE strava_activity_id = ?',
+          [options.stravaActivityId],
+        )
+        if (source) {
+          duplicateIds.push(source.id)
+          continue
+        }
       }
 
       const resolvedType = resolveActivityTypeWithOverride(
@@ -486,7 +539,7 @@ export async function ingestActivityFileBytes(
           enrichedPayload,
           storedRaw.hash,
           parsed.fileExt,
-          filename,
+          rawDownloadName(filename, parsed.fileExt),
           defaultVisibility,
           gearId,
           privacy,
@@ -504,6 +557,13 @@ export async function ingestActivityFileBytes(
 
     return { activityIds, duplicateIds }
   })
+}
+
+/** Use the decoded format for retained bytes, including downloads from older databases. */
+function rawDownloadName(filename: string, extension: string): string {
+  if (!/\.gz$/i.test(filename)) return filename
+  const stem = filename.slice(0, -3) || 'activity'
+  return stem.toLowerCase().endsWith('.' + extension) ? stem : stem + '.' + extension
 }
 
 export function detectImageFormat(
@@ -657,7 +717,7 @@ async function persistParsedActivity(
   )
 
   const a = payload.activity
-  const hasGps = (payload.streams.lat_lon?.length ?? 0) >= 2 ? 1 : 0
+  const hasGps = Number(payload.routePreview !== null)
   // Same rule as the server: a different file with the start time of a stored activity is the same ride
   // from another source, so it is kept but hidden, and totals count the ride once.
   const sameStart = await ctx.db.queryOne<{ id: string }>(
@@ -728,7 +788,7 @@ async function persistParsedActivity(
         rawFileName,
         streamMeta.hash,
         hasGps,
-        payload.routePreview.length >= 2 ? JSON.stringify(payload.routePreview) : null,
+        payload.routePreview ? JSON.stringify(payload.routePreview) : null,
         nowIso,
         nowIso,
         seq,
@@ -961,6 +1021,11 @@ export async function handleActivityRoutes(
         status: 'succeeded',
         filename: file.name,
         activity_ids: activityIds.length > 0 ? activityIds : duplicateIds,
+        import_receipt: {
+          created_count: activityIds.length,
+          duplicate_count: duplicateIds.length,
+          failed_files: [],
+        },
         created_at: nowIso,
         updated_at: finishedIso,
         finished_at: finishedIso,
@@ -1035,8 +1100,7 @@ export async function handleActivityRoutes(
   // Recorded activity types map
   if (method === 'GET' && path === '/activities/types') {
     const rows = await ctx.db.query<{ activity_type: string }>(
-      'SELECT activity_type FROM activities WHERE is_hidden = ?',
-      [0],
+      'SELECT activity_type FROM activities',
     )
     const map: Record<string, string> = {}
     for (const row of rows) {
@@ -1067,9 +1131,19 @@ export async function handleActivityRoutes(
   // List & search activities (and `/users/{id}/activities`)
   const userActivitiesMatch = /^\/users\/([^/]+)\/activities$/.exec(path)
   if (method === 'GET' && (path === '/activities' || userActivitiesMatch)) {
-    const allRows = await ctx.db.query<ActivityRow>(
-      'SELECT * FROM activities ORDER BY start_time DESC, id DESC',
-    )
+    const hidden = path === '/activities' ? search.get('is_hidden')?.toLowerCase() : undefined
+    if (hidden !== undefined && !/^(true|false|1|0|t|f|on|off|yes|no|y|n)$/.test(hidden)) {
+      return problemResponse(422, 'validation-failed', 'Invalid is_hidden filter')
+    }
+    const allRows =
+      hidden === undefined
+        ? await ctx.db.query<ActivityRow>(
+            'SELECT * FROM activities ORDER BY start_time DESC, id DESC',
+          )
+        : await ctx.db.query<ActivityRow>(
+            'SELECT * FROM activities WHERE is_hidden = ? ORDER BY start_time DESC, id DESC',
+            [Number(/^(true|1|t|on|yes|y)$/.test(hidden))],
+          )
     const filtered = filterAndSortActivities(allRows, search)
     const pageNumber = parseIntParam(search, 'page_number', 1)
     const numRecords = parseIntParam(search, 'num_records', 25)
@@ -1242,7 +1316,9 @@ export async function handleActivityRoutes(
       if (bytes) {
         const copy = new Uint8Array(bytes.byteLength)
         copy.set(bytes)
-        const filename = row.raw_file_name || `${row.id}.${row.raw_file_ext}`
+        const filename = row.raw_file_name
+          ? rawDownloadName(row.raw_file_name, row.raw_file_ext)
+          : `${row.id}.${row.raw_file_ext}`
         const safeUnicode =
           filename.replace(/[\r\n"]/g, '').trim() || `${row.id}.${row.raw_file_ext}`
         const asciiFallback =

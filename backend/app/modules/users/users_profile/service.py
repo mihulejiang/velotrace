@@ -489,7 +489,7 @@ def delete_account(
     return status
 
 
-def stage_export(user_id: uuid.UUID, storage: platform_providers.StorageProvider, db: Session) -> int:
+def stage_export(user_id: uuid.UUID, storage: platform_providers.StorageProvider, db: Session) -> tuple[int, int]:
     """Build the export of the user's profile data as a ZIP archive and stage it for download.
 
     The archive is complete before it is staged, so a failure never leaves a download that stops
@@ -501,7 +501,7 @@ def stage_export(user_id: uuid.UUID, storage: platform_providers.StorageProvider
         db: Database session.
 
     Returns:
-        The staged archive's size in bytes.
+        The staged archive's size in bytes and its number of file or listing problems.
 
     Raises:
         NotFoundError: If the user does not exist.
@@ -527,7 +527,7 @@ def stage_export(user_id: uuid.UUID, storage: platform_providers.StorageProvider
             content_type="application/zip",
         )
     logger.info("Profile data exported", extra=core_logger.context(user_id=user_id, size_bytes=size))
-    return size
+    return size, len(exporter.warnings)
 
 
 def change_password(

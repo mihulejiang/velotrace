@@ -1,14 +1,23 @@
 {
-  "addActivity": "Add activity",
+  "addActivity": "Import",
   "upload": {
     "uploading": "Importing…",
     "uploadingBatch": "Importing {done} / {total}…",
-    "success": "Activity uploaded successfully",
-    "batchSuccess": "Uploaded {count} activities successfully",
-    "batchPartial": "Uploaded {succeeded} of {total} activities ({failed} failed)",
-    "batchFailed": "Could not upload any of the {count} files",
-    "dropTitle": "Drop activity files to import",
-    "dropHint": "Supports FIT, GPX, and TCX files — drop one or multiple files",
+    "success": "Imported 1 activity",
+    "batchSuccess": "Imported {count} activities",
+    "batchPartial": "Imported {succeeded} · {failed} failed",
+    "dropTitle": "Drop files to import",
+    "dropHint": "FIT, GPX, TCX, GZ, activity ZIP, Strava export or VeloTrace backup",
+    "mobileBackup": "Restore this on-device backup in the VeloTrace mobile app.",
+    "gears": "1 gear item added | {count} gear items added",
+    "duplicates": "{count} already imported",
+    "checking": "Checking import status…",
+    "unconfirmed": "Result unknown for {count} file. Check your activities before importing again. | Results unknown for {count} files. Check your activities before importing again.",
+    "failures": "{count} file failed | {count} files failed",
+    "retryFailed": "Retry {count} file | Retry {count} files",
+    "dismiss": "Dismiss",
+    "stravaFailure": "Keep this file with the Strava export to preserve its links.",
+    "unnamed": "{count} failed file without a recorded name | {count} failed files without recorded names",
     "error": "Could not upload the activity file",
     "tooLarge": "That file is too large",
     "tooManyInProgress": "You already have uploads in progress. Wait for one to finish, then try again.",
@@ -41,7 +50,7 @@
     "empty": {
       "mine": {
         "title": "No activities yet",
-        "description": "Add an activity or connect an integration to get started."
+        "description": "FIT, GPX, TCX, GZ, activity ZIP, Strava export or VeloTrace backup"
       }
     },
     "monthSummary": "{rides} ride · {distance} {unit} | {rides} rides · {distance} {unit}"

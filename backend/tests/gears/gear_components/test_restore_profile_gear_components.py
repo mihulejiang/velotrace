@@ -31,6 +31,15 @@ def test_a_component_moves_onto_the_restored_gear(db):
     assert [c.gear_id for c in crud.get_gear_components_user(MOCK_USER_ID, db)] == [gear.id]
 
 
+def test_restoring_again_keeps_the_archived_number_of_identical_parts(db):
+    gear = gear_crud.create_gear(gear_create(), MOCK_USER_ID, db)
+    mapping = {"gears": {_ARCHIVED_GEAR: gear.id}}
+    rows = [_record(), _record()]
+    for expected in (2, 0):
+        assert service.restore_profile_gear_components([dict(r) for r in rows], MOCK_USER_ID, mapping, db) == expected
+    assert len(crud.get_gear_components_user(MOCK_USER_ID, db)) == 2
+
+
 def test_a_component_whose_gear_is_not_in_the_archive_is_skipped(db):
     assert service.restore_profile_gear_components([_record()], MOCK_USER_ID, {"gears": {}}, db) == 0
     assert service.restore_profile_gear_components([_record()], MOCK_USER_ID, {}, db) == 0

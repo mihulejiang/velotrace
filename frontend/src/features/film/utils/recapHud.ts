@@ -64,7 +64,7 @@ function drawDashboard(
   const portrait = H > W
   const panelW = W - pad * 2
   const counterH = 92 * u
-  const chartH = 110 * u
+  const chartH = c.chapterNames.length ? 110 * u : 0
   const rows = portrait ? 2 : 1
   const cols = portrait ? 2 : c.counters.length
   const panelH = 28 * u * 2 + rows * counterH + chartH + 16 * u
@@ -100,7 +100,8 @@ function drawDashboard(
   const chartTop = y + 28 * u + rows * counterH + 8 * u
   const barW = innerW / Math.max(1, s.recap.chapterDistance.length)
   const max = Math.max(1, ...s.recap.chapterDistance)
-  s.recap.chapterDistance.forEach((d, m) => {
+  c.chapterNames.forEach((name, m) => {
+    const d = s.recap.chapterDistance[m] ?? 0
     const bx = x + 28 * u + m * barW
     const bh = (d / max) * (chartH - 30 * u)
     ctx.globalAlpha = s.dashboardAlpha * (m === s.recap.chapter ? 1 : 0.55)
@@ -118,7 +119,7 @@ function drawDashboard(
     ctx.fillStyle = '#ffffff'
     ctx.textAlign = 'center'
     ctx.font = font(c, 16 * u, 600)
-    ctx.fillText(c.chapterNames[m] ?? '', bx + barW / 2, chartTop + chartH - 4 * u, barW)
+    ctx.fillText(name, bx + barW / 2, chartTop + chartH - 4 * u, barW)
   })
   ctx.restore()
 
@@ -212,13 +213,15 @@ function drawIntro(
   ctx.textAlign = 'center'
   ctx.font = font(c, 150 * u, 900)
   ctx.fillText(c.title, W / 2, H * 0.44)
-  ctx.font = font(c, 40 * u, 600)
-  ctx.globalAlpha = alpha * 0.85
-  ctx.fillText(c.subtitle, W / 2, H * 0.44 + 70 * u)
+  if (c.subtitle) {
+    ctx.font = font(c, 40 * u, 600)
+    ctx.globalAlpha = alpha * 0.85
+    ctx.fillText(c.subtitle, W / 2, H * 0.44 + 70 * u)
+  }
   ctx.fillStyle = c.accent
   ctx.globalAlpha = alpha
   ctx.font = font(c, 40 * u, 700)
-  ctx.fillText(c.introLine, W / 2, H * 0.44 + 130 * u, W * 0.9)
+  ctx.fillText(c.introLine, W / 2, H * 0.44 + (c.subtitle ? 130 : 70) * u, W * 0.9)
   ctx.restore()
 }
 
@@ -238,7 +241,12 @@ function drawOutro(
   ctx.fillStyle = '#ffffff'
   ctx.textAlign = 'center'
   ctx.font = font(c, 72 * u, 900)
-  ctx.fillText(`${c.title} · ${c.subtitle}`, W / 2, H * (portrait ? 0.16 : 0.18), W * 0.9)
+  ctx.fillText(
+    [c.title, c.subtitle].filter(Boolean).join(' · '),
+    W / 2,
+    H * (portrait ? 0.16 : 0.18),
+    W * 0.9,
+  )
   const cols = portrait ? 2 : 4
   const items = c.summary.slice(0, portrait ? 6 : 8)
   const cellW = Math.min(W * 0.86, 1500 * u) / cols

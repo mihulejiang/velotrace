@@ -64,6 +64,7 @@ class ParseState:
     lat_lon_waypoints: list[activity_streams_contracts.LatLonWaypoint] = field(default_factory=list)
     ele_waypoints: list[activity_streams_contracts.ElevationWaypoint] = field(default_factory=list)
     hr_waypoints: list[activity_streams_contracts.HeartRateWaypoint] = field(default_factory=list)
+    hr_gap: bool = False
     cad_waypoints: list[activity_streams_contracts.CadenceWaypoint] = field(default_factory=list)
     power_waypoints: list[activity_streams_contracts.PowerWaypoint] = field(default_factory=list)
     vel_waypoints: list[activity_streams_contracts.VelocityWaypoint] = field(default_factory=list)
@@ -83,6 +84,7 @@ class ParseState:
 
     def reset_segment(self) -> None:
         """Clear cursors that must not carry across GPX segments."""
+        self.hr_gap = bool(self.hr_waypoints)
         self.prev_latitude = None
         self.prev_longitude = None
         self.prev_waypoint_time = None
@@ -355,6 +357,11 @@ def _process_trackpoint(
         state.ele_waypoints.append({"time": timestamp, "ele": elevation})
     if heart_rate is not None:
         state.hr_waypoints.append({"time": timestamp, "hr": heart_rate})
+        if state.hr_gap:
+            state.hr_waypoints[-1]["segment_start"] = True
+            state.hr_gap = False
+    else:
+        state.hr_gap = bool(state.hr_waypoints)
     if cadence is not None:
         state.cad_waypoints.append({"time": timestamp, "cad": cadence})
     if power is not None:

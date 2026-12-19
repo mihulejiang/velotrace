@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy import (
     Select,
+    String,
     and_,
     case,
     desc,
@@ -200,6 +201,7 @@ def _apply_user_activity_filters[*Ts](
     followee_ids: Sequence[uuid.UUID] | None,
     gear_id: uuid.UUID | None = None,
     every_type: bool = False,
+    is_hidden: bool | None = None,
 ) -> Select[*Ts]:
     """Apply the filters shared by the activity list, page and count queries.
 
@@ -218,11 +220,14 @@ def _apply_user_activity_filters[*Ts](
         gear_id: Optional gear filter.
         every_type: Keep every stored type when ``activity_type`` is ``None``,
             for reads of the whole library rather than the cycling product view.
+        is_hidden: Keep only activities with this hidden state when specified.
 
     Returns:
         The filtered statement.
     """
     stmt = _apply_activity_visibility_filter(stmt, user_is_owner=user_is_owner, followee_ids=followee_ids)
+    if is_hidden is not None:
+        stmt = stmt.where(activity_models.Activity.is_hidden.is_(is_hidden))
     if gear_id is not None:
         stmt = stmt.where(activity_models.Activity.gear_id == gear_id)
     if activity_type:
@@ -302,7 +307,7 @@ def count_user_activities(
     user_is_owner: bool,
     gear_id: uuid.UUID | None = None,
     followee_ids: Sequence[uuid.UUID] | None = None,
-    exclude_hidden: bool = False,
+    is_hidden: bool | None = None,
 ) -> int:
     """Count activities owned by a user (with optional filters).
 
@@ -321,7 +326,7 @@ def count_user_activities(
         gear_id: Optional gear filter.
         followee_ids: The requester's accepted-followee user ids, resolved
             by the caller; ``None`` for an owner-only or anonymous read.
-        exclude_hidden: Exclude hidden activities even for the owner's profile totals.
+        is_hidden: Keep only activities with this hidden state when specified.
 
     Returns:
         Number of matching activities.
@@ -336,9 +341,8 @@ def count_user_activities(
         user_is_owner=user_is_owner,
         gear_id=gear_id,
         followee_ids=followee_ids,
+        is_hidden=is_hidden,
     )
-    if exclude_hidden:
-        stmt = stmt.where(activity_models.Activity.is_hidden.is_(False))
     count = db.execute(stmt).scalar()
     return count or 0
 
@@ -393,6 +397,7 @@ def get_user_activities_with_pagination(
     gear_id: uuid.UUID | None = None,
     followee_ids: Sequence[uuid.UUID] | None = None,
     every_type: bool = False,
+    is_hidden: bool | None = None,
 ) -> list[activity_schema.ActivityRead]:
     """Get a page of user activities with filters and sorting.
 
@@ -414,6 +419,7 @@ def get_user_activities_with_pagination(
             by the caller; ``None`` for an owner-only or anonymous read.
         every_type: Keep every stored type, not only the cycling ones, when
             ``activity_type`` is ``None``.
+        is_hidden: Keep only activities with this hidden state when specified.
 
     Returns:
         The matching activity schemas, empty when there are none.
@@ -431,6 +437,7 @@ def get_user_activities_with_pagination(
         gear_id=gear_id,
         followee_ids=followee_ids,
         every_type=every_type,
+        is_hidden=is_hidden,
     )
 
     stmt = stmt.order_by(*_sort_order_by(sort_by, sort_order, mask_hidden_values=not user_is_owner))
@@ -999,6 +1006,51 @@ def get_activity_by_start_time(
     return activity_serializers.to_read_schema(activity)
 
 
+def profile_activity_refs(user_id: uuid.UUID, db: Session) -> list[activity_contracts.ActivityProfileRef]:
+    """Read the owner's activity identities and visibility before restoring or exporting any rows."""
+    model = activity_models.Activity
+    exported_id = model.import_info["strava_activity_id"].as_string().cast(String)
+    stmt = select(model.id, model.start_time, model.is_hidden, model.dedup_key, exported_id).where(
+        model.user_id == user_id
+    )
+    return [
+        activity_contracts.ActivityProfileRef(
+            activity_id, start if start.tzinfo else start.replace(tzinfo=UTC), hidden, key, manifest_id
+        )
+        for activity_id, start, hidden, key, manifest_id in db.execute(stmt)
+    ]
+
+
+def remember_strava_export(user_id: uuid.UUID, activity_id: uuid.UUID, manifest_id: str, db: Session) -> bool:
+    """Fill missing import metadata on an exact file match without changing account linkage."""
+    model = activity_models.Activity
+    row = db.scalar(select(model).where(model.user_id == user_id, model.id == activity_id).with_for_update())
+    if row is None or (row.import_info or {}).get("strava_activity_id") is not None:
+        return False
+    row.import_info = {**(row.import_info or {}), "strava_activity_id": manifest_id}
+    db.flush()
+    return True
+
+
+def get_strava_export_activity(
+    user_id: uuid.UUID, manifest_id: str, db: Session
+) -> activity_schema.ActivityRead | None:
+    """Match a Strava export id without treating the archive as a linked provider account."""
+    core_database.lock_user_scope(_EQUIVALENT_FILE_LOCK_NAMESPACE, user_id, db)
+    model = activity_models.Activity
+    stmt = (
+        select(model)
+        .where(
+            model.user_id == user_id,
+            model.import_info["strava_activity_id"].as_string().cast(String) == manifest_id,
+        )
+        .order_by(model.is_hidden, model.id)
+        .limit(1)
+    )
+    row = db.scalar(stmt)
+    return activity_serializers.to_read_schema(row) if row is not None else None
+
+
 def get_activity_by_dedup_key(dedup_key: str, user_id: uuid.UUID, db: Session) -> activity_schema.ActivityRead | None:
     """Get a user's activity by its idempotency dedup key.
 
@@ -1134,6 +1186,7 @@ def create_activity(
     db: Session,
     *,
     dedup_key: str | None = None,
+    preserve_hidden: bool = False,
 ) -> activity_schema.ActivityRead:
     """Stage a new activity; duplicate start-times are marked hidden.
 
@@ -1147,6 +1200,7 @@ def create_activity(
         db: Database session.
         dedup_key: Optional stable idempotency key stored on the row so future
             re-imports of the same source can be recognised as duplicates.
+        preserve_hidden: Use the visibility decision already made for a profile restore.
 
     Returns:
         The stored activity as the read schema, with the generated ``id`` and
@@ -1170,7 +1224,9 @@ def create_activity(
     # Best-effort: this check and the insert below are not atomic, so two concurrent
     # imports with the same start time can both stay visible. Idempotency does not
     # rest on it; ``dedup_key`` and its unique index do.
-    activity_start_time_exists = get_activity_by_start_time(normalized_start_time, activity.user_id, db)
+    activity_start_time_exists = not preserve_hidden and get_activity_by_start_time(
+        normalized_start_time, activity.user_id, db
+    )
 
     new_activity = activity_serializers.to_orm(activity)
     # Flagged on the ORM row rather than on the caller's input: ``create_activity``

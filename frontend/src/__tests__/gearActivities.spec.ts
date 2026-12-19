@@ -79,7 +79,7 @@ describe('fetchGearActivities', () => {
     // One request: the total arrives with the page.
     expect(apiFetch).toHaveBeenCalledTimes(1)
     expect(apiFetch).toHaveBeenCalledWith(
-      '/activities?gear_id=00000000-0000-4000-8000-000000000005&page_number=1&num_records=25',
+      '/activities?is_hidden=false&gear_id=00000000-0000-4000-8000-000000000005&page_number=1&num_records=25',
       expect.objectContaining({ signal: undefined }),
     )
     expect(result).toEqual({ records: [mappedActivity], total: 1 })

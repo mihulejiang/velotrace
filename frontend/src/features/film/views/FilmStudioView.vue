@@ -16,7 +16,6 @@ import {
   Send,
   RotateCcw,
   Shuffle,
-  Swords,
   Video,
   X,
   Zap,
@@ -30,7 +29,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
-import { resolveImageSource } from '@/components/ui/image/imageSource'
+import { vPhotoSource, setPhotoSource } from '@/features/heatmap/utils/photoSource'
 import { useToasts } from '@/composables/useToasts'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
@@ -40,15 +39,16 @@ import {
   useActivityStreamsQuery,
   useDisplayUnits,
 } from '@/features/activities/composables/useActivityDetail'
+import { buildMetricVisibility, canViewField } from '@/features/activities/utils/privacy'
 import {
-  buildMetricVisibility,
-  canViewField,
-  streamMetricVisibility,
-} from '@/features/activities/utils/privacy'
-import { withVisibleMetrics } from '@/features/activities/utils/trackSegment'
+  shareTrack,
+  shareActivity,
+  shareRadius,
+  insideProtectedArea,
+} from '@/features/activities/utils/sharePrivacy'
 import {
-  availableColorModes,
   buildAlignedTrack,
+  availableColorModes,
   computeGradeSummary,
   type TrackColorMode,
 } from '@/features/activities/utils/trackTelemetry'
@@ -125,7 +125,8 @@ const activityId = computed(() => {
   const raw = route.params.id
   return typeof raw === 'string' && isUuid(raw) ? raw.toLowerCase() : null
 })
-const { data: activity, isLoading, isError, refetch } = useActivityQuery(activityId)
+const { data: sourceActivity, isLoading, isError, refetch } = useActivityQuery(activityId)
+const activity = computed(() => sourceActivity.value && shareActivity(sourceActivity.value))
 const activityLoaded = computed(() => !!activity.value)
 const { data: streams } = useActivityStreamsQuery(activityId, activityLoaded)
 const currentUserId = computed(() => currentUser.value?.id ?? null)
@@ -133,25 +134,17 @@ const currentUserId = computed(() => currentUser.value?.id ?? null)
 // Samples as recorded (for peak values that match the activity's own maxima), and a copy with
 // speed, heart rate, power and cadence smoothed for the dashboard.
 const rawTrack = computed(() =>
-  activity.value
-    ? prepareFilmTrack(
-        withVisibleMetrics(
-          buildAlignedTrack(streams.value ?? [], activity.value),
-          streamMetricVisibility(activity.value, currentUserId.value),
-        ),
-        0,
-      )
-    : [],
+  activity.value ? prepareFilmTrack(shareTrack(activity.value, streams.value ?? []), 0) : [],
 )
 const track = computed(() => prepareFilmTrack(rawTrack.value))
 const canShowRoute = computed(
   () =>
     !!activity.value &&
-    canViewField(activity.value, 'hideMap', currentUserId.value) &&
-    track.value.length > 1,
+    canViewField(activity.value, 'hideMap', null) &&
+    (track.value.at(-1)?.distanceM ?? 0) > 0,
 )
 const visibility = computed(() =>
-  activity.value ? buildMetricVisibility(activity.value, currentUserId.value) : null,
+  activity.value ? buildMetricVisibility(activity.value, null) : null,
 )
 
 // --- Photos taken during this ride (the owner's geotagged footprint photos) ---
@@ -173,9 +166,22 @@ const { data: photoData } = useFootprintPhotosQuery(
   photoRange,
   computed(() => auth.isAuthenticated && isOwner.value && !!photoRange.value.startDate),
 )
+const showLocations = computed(
+  () => isOwner.value && !activity.value?.privacy.hideLocation && !shareRadius(),
+)
+const endpoints = computed<[number, number][]>(() => {
+  if (!shareRadius() || !activity.value) return []
+  const points = buildAlignedTrack(streams.value ?? [], activity.value)
+  return points.length ? [points[0]!, points[points.length - 1]!].map((p) => [p.lng, p.lat]) : []
+})
 const photos = computed<FilmPhoto[]>(() =>
   (photoData.value?.photos ?? [])
-    .filter((p) => p.activityId === activityId.value)
+    .filter(
+      (p) =>
+        p.activityId === activityId.value &&
+        !activity.value?.privacy.hideLocation &&
+        !insideProtectedArea(endpoints.value, p.longitude, p.latitude, shareRadius()),
+    )
     .map((p) => ({
       id: p.id,
       lat: p.latitude,
@@ -216,7 +222,9 @@ const colorMode = ref<TrackColorMode>('grade')
 watch(
   activity,
   (a) => {
-    if (a && !edits.value.title) edits.value.title = a.name
+    if (a && (!edits.value.title || edits.value.title === sourceActivity.value?.name)) {
+      edits.value.title = a.name
+    }
   },
   { immediate: true },
 )
@@ -367,9 +375,9 @@ const eventsById = computed(
 )
 
 // --- Places along the route (reverse-geocoded on the server, owner only) ---
-const routePlaces = useRoutePlaces(activityId, () => isOwner.value && edits.value.showPlaces)
+const routePlaces = useRoutePlaces(activityId, () => showLocations.value && edits.value.showPlaces)
 const filmPlaces = computed(() =>
-  edits.value.showPlaces ? buildFilmPlaces(routePlaces.places.value) : [],
+  showLocations.value && edits.value.showPlaces ? buildFilmPlaces(routePlaces.places.value) : [],
 )
 
 // --- Music ---
@@ -502,7 +510,7 @@ const copyFacts = computed(() => {
       : NaN
   const month =
     rideStart.value !== null ? Number(rideLocalDay(a.startTime, a.timezone).slice(5, 7)) : NaN
-  const places = routePlaces.places.value
+  const places = showLocations.value ? routePlaces.places.value : []
   return {
     distance: `${dist.value} ${dist.unit}`,
     gain: gain ? `${gain.value} ${gain.unit}` : null,
@@ -553,14 +561,14 @@ watch(
         images.value = new Map(images.value).set(p.id, img)
         renderPreview()
       }
-      img.src = resolveImageSource(p.url)
+      setPhotoSource(img, p.url)
     }
   },
   { immediate: true },
 )
 const clockFormatter = computed(() => {
   const a = activity.value
-  if (!a || !canViewField(a, 'hideStartTime', currentUserId.value)) return null
+  if (!a || !canViewField(a, 'hideStartTime', null)) return null
   try {
     return createZonedDateTimeFormatter(locale.value, {
       hour: '2-digit',
@@ -582,7 +590,10 @@ const content = computed<FilmHudContent | null>(() => {
   return {
     title: edits.value.title.trim() || a.name,
     hook: edits.value.hook.trim(),
-    placeAt: (d) => (edits.value.showPlaces ? placeAtDistance(routePlaces.places.value, d) : null),
+    placeAt: (d) =>
+      showLocations.value && edits.value.showPlaces
+        ? placeAtDistance(routePlaces.places.value, d)
+        : null,
     subtitle: [date, a.city ?? a.town].filter(Boolean).join(' · '),
     introLine: buildIntroLine(a, vis, fmt),
     ...fmt,
@@ -795,10 +806,12 @@ watch(script, () => {
 const exporting = ref(false)
 const prepareMusic = useFilmMusicExport(music, exporting)
 const exportProgress = ref(0)
-const { exportedFilm, clearExportedFilm, downloadFilm } = useExportedFilm(canUseVelocut)
+const { exportedFilm, clearExportedFilm, downloadFilm, canRetryShare, retryShare } =
+  useExportedFilm(canUseVelocut)
 let exportAbort: AbortController | null = null
 
-// Any edit invalidates the previously exported MP4 so a stale file is never sent to VeloCut.
+watch([activity, streams], () => exportAbort?.abort())
+watch([content, script], clearExportedFilm)
 watch(
   [edits, basemap, colorMode, () => clips.sources.value, () => music.mixed.value],
   clearExportedFilm,
@@ -857,6 +870,11 @@ async function startExport(): Promise<void> {
   const map = filmMap
   const { width, height } = size.value
   try {
+    if (canRetryShare.value) {
+      exportProgress.value = 1
+      await retryShare(exportAbort.signal)
+      return
+    }
     await document.fonts.ready
     if (!(await prepareMusic()) || exportAbort.signal.aborted) return
     const result = await exportFilm({
@@ -880,12 +898,7 @@ async function startExport(): Promise<void> {
     }).finally(() => clips.disposeExportFrames())
     const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
     const filename = `velotrace-${day}-${aspect.value}-${s.durationS}s${fps.value === 60 ? '-60fps' : ''}.mp4`
-    await downloadFilm(result.blob, filename, exportAbort.signal)
-    if (result.incompleteFrames > 0) {
-      toasts.warning(t('film.export.incomplete', { n: result.incompleteFrames }))
-    } else {
-      toasts.success(t('film.export.done'))
-    }
+    await downloadFilm(result, filename, exportAbort.signal)
   } catch (error) {
     if (error instanceof FilmExportError && error.code === 'aborted') return
     toasts.error(
@@ -959,12 +972,6 @@ const chip = (active: boolean) =>
         <p class="text-body">{{ t('film.subtitle') }}</p>
       </div>
       <div class="flex items-center gap-2">
-        <Button v-if="activityId && isOwner" as-child variant="outline" :disabled="exporting">
-          <RouterLink :to="{ name: 'activity-compare', params: { id: activityId } }">
-            <Swords class="size-4" />
-            {{ t('film.compare.open') }}
-          </RouterLink>
-        </Button>
         <Button
           v-if="canUseVelocut && activityId && exportedFilm && !exporting"
           variant="outline"
@@ -983,7 +990,7 @@ const chip = (active: boolean) =>
           {{
             exporting
               ? t('film.export.running', { percent: Math.round(exportProgress * 100) })
-              : t('film.export.start')
+              : t(canRetryShare ? 'film.export.retryShare' : 'film.export.start')
           }}
         </Button>
       </div>
@@ -1334,10 +1341,10 @@ const chip = (active: boolean) =>
           <Switch v-model="edits.showDashboard" :disabled="exporting">{{
             t('film.dashboard')
           }}</Switch>
-          <Switch v-if="isOwner" v-model="edits.showPlaces" :disabled="exporting">{{
+          <Switch v-if="showLocations" v-model="edits.showPlaces" :disabled="exporting">{{
             t('film.places.toggle')
           }}</Switch>
-          <p v-if="isOwner && edits.showPlaces" class="text-hint">
+          <p v-if="showLocations && edits.showPlaces" class="text-hint">
             {{
               routePlaces.pending.value
                 ? t('film.places.loading')
@@ -1505,7 +1512,7 @@ const chip = (active: boolean) =>
                 />
                 <img
                   v-if="e.photo"
-                  :src="resolveImageSource(e.photo.thumbUrl)"
+                  v-photo-source="e.photo.thumbUrl"
                   alt=""
                   class="size-7 rounded object-cover"
                 />

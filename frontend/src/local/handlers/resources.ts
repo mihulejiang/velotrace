@@ -974,7 +974,7 @@ export async function handleResourceRoutes(
     const [goals, activities] = await Promise.all([
       ctx.db.query<GoalRow>('SELECT * FROM goals ORDER BY created_at ASC'),
       ctx.db.query<ActivityRow>(
-        'SELECT local_date, activity_type, distance, total_timer_time, elevation_gain, calories FROM activities WHERE is_hidden = ?',
+        'SELECT local_date, activity_type, distance, total_elapsed_time, elevation_gain, calories FROM activities WHERE is_hidden = ?',
         [0],
       ),
     ])
@@ -1003,7 +1003,7 @@ export async function handleResourceRoutes(
       })
 
       const totalDistance = matching.reduce((s, a) => s + Number(a.distance ?? 0), 0)
-      const totalDuration = matching.reduce((s, a) => s + Number(a.total_timer_time ?? 0), 0)
+      const totalDuration = matching.reduce((s, a) => s + Number(a.total_elapsed_time ?? 0), 0)
       const totalElevation = matching.reduce((s, a) => s + Number(a.elevation_gain ?? 0), 0)
       const totalCalories = matching.reduce((s, a) => s + Number(a.calories ?? 0), 0)
       const totalCount = matching.length
@@ -1026,7 +1026,11 @@ export async function handleResourceRoutes(
         total = totalCount
         target = goal.goal_activities_number
       }
-      const pct = target && target > 0 ? Math.round((total / target) * 1000) / 10 : 0
+      const fraction = target && target > 0 ? total / target : 0
+      const pct =
+        goal.goal_type === 'duration'
+          ? roundHalfEven(Math.min(100, fraction * 100))
+          : Math.round(fraction * 1000) / 10
 
       return {
         goal_id: goal.id,
@@ -1041,7 +1045,7 @@ export async function handleResourceRoutes(
         goal_distance: goal.goal_distance,
         total_elevation: totalElevation,
         goal_elevation: goal.goal_elevation,
-        total_duration: totalDuration,
+        total_duration: roundHalfEven(totalDuration),
         goal_duration: goal.goal_duration,
         percentage_completed: pct,
       }

@@ -1,6 +1,7 @@
 import type { FitBoundsOptions, PaddingOptions } from 'maplibre-gl'
 import { MercatorCoordinate } from 'maplibre-gl'
 import { haversineMeters } from '@/features/activities/utils/map3d'
+import { splitTrackLines } from '@/features/activities/utils/trackTelemetry'
 import { toLocalDateString } from '@/local/compute/metrics'
 import { formatMediumDate } from '@/utils/datetime'
 import type { HeatmapTrack } from '../types'
@@ -44,21 +45,35 @@ export function tracksUntil<T extends Pick<HeatmapTrack, 'id'>>(
   return index === null ? tracks : tracks.filter((t) => (order.get(t.id) ?? -1) <= index)
 }
 
-/** Locate the head of the 2D line in the same Mercator distance units as MapLibre line-progress. */
-export function replayCursor(points: HeatmapTrack['points']) {
-  if (points.length < 2) return null
-  const path = points.map((point) => MercatorCoordinate.fromLngLat(point))
-  const lengths = [0]
+/** MapLibre measures line-progress in Mercator units and restarts it for each continuous line. */
+export function replayCursor(points: HeatmapTrack['points'], breaks: readonly number[] = []) {
   let total = 0
-  for (let i = 1; i < path.length; i++) {
-    const a = path[i - 1]!,
-      b = path[i]!
-    total += Math.hypot(b.x - a.x, b.y - a.y)
-    lengths.push(total)
-  }
+  const runs = splitTrackLines(points, breaks)
+    .map((coordinates, segment) => {
+      const path = coordinates.map((point) => MercatorCoordinate.fromLngLat(point))
+      const start = total
+      const lengths = [start]
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1]!,
+          b = path[i]!
+        total += Math.hypot(b.x - a.x, b.y - a.y)
+        lengths.push(total)
+      }
+      return { start, end: total, segment, coordinates, path, lengths }
+    })
+    .filter((run) => run.end > run.start)
   if (!total) return null
-  const at = (fraction: number) => {
+
+  return (fraction: number) => {
     const distance = fraction * total
+    let first = 0,
+      last = runs.length - 1
+    while (first < last) {
+      const mid = (first + last) >>> 1
+      if (runs[mid]!.end < distance) first = mid + 1
+      else last = mid
+    }
+    const { start, end, segment, coordinates, path, lengths } = runs[first]!
     let lo = 0,
       hi = path.length - 1
     while (hi - lo > 1) {
@@ -69,9 +84,15 @@ export function replayCursor(points: HeatmapTrack['points']) {
     const t = (distance - lengths[lo]!) / (lengths[hi]! - lengths[lo]! || 1)
     const a = path[lo]!,
       b = path[hi]!
-    return new MercatorCoordinate(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t).toLngLat()
+    const point = new MercatorCoordinate(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t).toLngLat()
+    return {
+      point,
+      segment,
+      coordinates,
+      worldLength: end - start,
+      progress: (distance - start) / (end - start),
+    }
   }
-  return Object.assign(at, { worldLength: total })
 }
 
 /** Project the user's release velocity briefly before snapping to a sheet height. */

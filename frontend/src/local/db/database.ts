@@ -4,7 +4,7 @@
  * typed helpers for tombstones and sandboxed binary files (`raw/`, `streams/`, `media/`).
  */
 
-import { gpsCoordinates } from '../compute/metrics'
+import { gpsTrack, type GpsTrack } from '../compute/metrics'
 import { gzipCompress, gzipDecompress, sha256Hex } from './crypto'
 import type { LocalSqlDriver, SqlRow, SqlStatement, SqlValue } from './driver'
 import {
@@ -22,7 +22,7 @@ export const LOCAL_HEALTH_TARGETS_ID = '00000000-0000-4000-8000-000000000002'
 export interface ActivityStreamsBundle {
   lat_lon?: Array<{ time: string; lat: number; lon: number; segment_start?: boolean }>
   elevation?: Array<{ time: string; ele: number }>
-  heart_rate?: Array<{ time: string; hr: number }>
+  heart_rate?: Array<{ time: string; hr: number; segment_start?: boolean }>
   cadence?: Array<{ time: string; cad: number }>
   power?: Array<{ time: string; power: number }>
   speed?: Array<{ time: string; vel: number }>
@@ -272,9 +272,9 @@ export class LocalDatabase {
     ])
     try {
       await this.driver.writeFile(path, compressed)
-      const points = gpsCoordinates(bundle.lat_lon ?? [])
-      if (points.length >= 2) {
-        await this.writeGpsCoordinates(activityId, points)
+      const track = gpsTrack(bundle.lat_lon ?? [])
+      if (track.points.length >= 2) {
+        await this.writeGpsCoordinates(activityId, track)
       } else if (previousGps && !(await this.driver.deleteFile(gpsPath))) {
         throw new Error('Could not remove the stale GPS file')
       }
@@ -288,8 +288,8 @@ export class LocalDatabase {
     return path
   }
 
-  private async writeGpsCoordinates(activityId: string, points: Array<[number, number]>) {
-    const data = await gzipCompress(new TextEncoder().encode(JSON.stringify(points)))
+  private async writeGpsCoordinates(activityId: string, track: GpsTrack) {
+    const data = await gzipCompress(new TextEncoder().encode(JSON.stringify(track)))
     await this.driver.writeFile(`streams/${activityId}.gps.json.gz`, data)
   }
 
@@ -317,8 +317,8 @@ export class LocalDatabase {
   /** Check the compact track without triggering a write outside the restore's rollback log. */
   async hasMatchingGpsFile(activityId: string, bundle: ActivityStreamsBundle): Promise<boolean> {
     const path = `streams/${activityId}.gps.json.gz`
-    const points = gpsCoordinates(bundle.lat_lon ?? [])
-    if (points.length < 2) return !(await this.driver.existsFile(path))
+    const track = gpsTrack(bundle.lat_lon ?? [])
+    if (track.points.length < 2) return !(await this.driver.existsFile(path))
     const raw = await this.driver.readFile(path)
     if (!raw) return false
     let bytes: Uint8Array
@@ -329,18 +329,24 @@ export class LocalDatabase {
       if (error instanceof TypeError) return false
       throw error
     }
-    return new TextDecoder().decode(bytes) === JSON.stringify(points)
+    return new TextDecoder().decode(bytes) === JSON.stringify(track)
   }
 
-  private async readGpsFile(activityId: string): Promise<Array<[number, number]> | null> {
+  private async readGpsFile(activityId: string): Promise<GpsTrack | null> {
     const raw = await this.driver.readFile(`streams/${activityId}.gps.json.gz`)
     if (!raw) return null
     const bytes = await gzipDecompress(raw)
-    return JSON.parse(new TextDecoder().decode(bytes)) as Array<[number, number]>
+    const stored = JSON.parse(new TextDecoder().decode(bytes)) as GpsTrack | [number, number][]
+    // Old caches contain only coordinates. Recover their breaks from the original streams once.
+    return Array.isArray(stored) ? null : stored
   }
 
   /** Reads compact tracks concurrently. Only legacy backfills queue with stream writes and deletes. */
   async readActivityGpsCoordinates(activityId: string): Promise<Array<[number, number]> | null> {
+    return (await this.readActivityGpsTrack(activityId))?.points ?? null
+  }
+
+  async readActivityGpsTrack(activityId: string): Promise<GpsTrack | null> {
     const cached = await this.readGpsFile(activityId)
     if (cached) return cached
     return this.runStreamWrite(async () => {
@@ -348,16 +354,16 @@ export class LocalDatabase {
       const restored = await this.readGpsFile(activityId)
       if (restored) return restored
       const bundle = await this.readActivityStreams(activityId)
-      const points = gpsCoordinates(bundle?.lat_lon ?? [])
-      if (points.length >= 2) {
+      const track = gpsTrack(bundle?.lat_lon ?? [])
+      if (track.points.length >= 2) {
         try {
-          await this.writeGpsCoordinates(activityId, points)
+          await this.writeGpsCoordinates(activityId, track)
         } catch {
           // The decoded stream is still usable if the derived cache cannot be saved.
           await this.driver.deleteFile(`streams/${activityId}.gps.json.gz`).catch(() => false)
         }
       }
-      return points
+      return track
     })
   }
 

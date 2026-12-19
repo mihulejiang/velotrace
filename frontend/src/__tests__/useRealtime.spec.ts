@@ -241,10 +241,13 @@ describe('useRealtime', () => {
       ])
     })
 
-    it('refetches health data when a health sync finishes', async () => {
+    it('refetches health data and all training windows when a health sync finishes', async () => {
       send(await openSocket(), 'HEALTH_CHANGED')
 
       expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['health'] })
+      expect(invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ['activities', 'summary', 'training-load', {}],
+      })
     })
 
     it('refetches gears, but not the static component-type catalogue, when a gear sync finishes', async () => {

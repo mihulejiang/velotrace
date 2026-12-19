@@ -153,6 +153,7 @@ def export_status(
             "status": state.status,
             "error_code": state.error_code,
             "size_bytes": state.size_bytes,
+            "warning_count": state.warning_count,
             "expires_at": state.expires_at,
         }
     )
@@ -237,7 +238,7 @@ def run_export(
     states.set_status(user_id, job_id, _Status.RUNNING)
     try:
         with core_database.SessionLocal() as db:
-            size = profile_service.stage_export(user_id, storage, db)
+            size, warning_count = profile_service.stage_export(user_id, storage, db)
     except Exception as err:
         if will_retry and profile_exceptions.is_transient(err):
             logger.warning(
@@ -251,7 +252,7 @@ def run_export(
         states.set_status(user_id, job_id, _Status.FAILED, error_code=failure)
         return
 
-    states.set_status(user_id, job_id, _Status.SUCCEEDED, size_bytes=size)
+    states.set_status(user_id, job_id, _Status.SUCCEEDED, size_bytes=size, warning_count=warning_count)
     logger.info("Profile data export ready", extra=core_logger.context(user_id=user_id, size_bytes=size))
 
 

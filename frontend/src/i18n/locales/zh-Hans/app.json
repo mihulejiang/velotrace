@@ -1,5 +1,10 @@
 {
   "logoAlt": "VeloTrace 标志",
+  "share": {
+    "handedOff": "文件已交给其他应用。",
+    "imagesHandedOff": "已将 {n} 张图片交给其他应用。",
+    "cancelled": "已取消分享。"
+  },
   "close": "关闭",
   "notFound": {
     "title": "页面未找到",

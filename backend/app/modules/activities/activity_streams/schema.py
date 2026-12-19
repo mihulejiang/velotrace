@@ -100,6 +100,9 @@ class HeartRateWaypoint(StreamWaypoint):
     """
 
     hr: _Number | None = Field(default=None, description="Heart rate in beats per minute")
+    segment_start: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None, description="First reading after a pause or gap"
+    )
 
 
 class PowerWaypoint(StreamWaypoint):

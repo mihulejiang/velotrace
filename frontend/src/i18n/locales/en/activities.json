@@ -2,7 +2,7 @@
   "back": "Back",
   "athlete": "Athlete",
   "virtual": "Virtual",
-  "hidden": "Hidden",
+  "hidden": "Excluded",
   "privateNotes": "Private notes",
   "openInStrava": "Open in Strava",
   "openInGarmin": "Open in Garmin Connect",
@@ -21,6 +21,9 @@
     "filters": {
       "type": "Activity type",
       "allTypes": "All types",
+      "counting": "Statistics",
+      "allStatuses": "All activities",
+      "counted": "Included",
       "gear": "Gear",
       "allGears": "All gear",
       "fromDate": "From",
@@ -68,7 +71,7 @@
   "visibility": {
     "public": "Public",
     "followers": "Followers",
-    "private": "Private"
+    "private": "Only me"
   },
   "map": {
     "label": "Activity route map",
@@ -109,6 +112,8 @@
   },
   "hrZones": {
     "title": "Heart rate zones",
+    "coverage": "Heart rate recorded for {duration} ({share} of timer time).",
+    "untimed": "No sample times available. Percentages are based on readings.",
     "zone": "Zone"
   },
   "laps": {
@@ -214,7 +219,8 @@
     "description": "Description",
     "privateNotes": "Private notes",
     "visibility": "Visibility",
-    "isHidden": "Hide this activity from everyone",
+    "isHidden": "Exclude from statistics",
+    "exclusionHint": "Private rides still count. Excluding a ride makes it private and removes it from statistics, training load, goals and gear totals.",
     "privacyTitle": "Hide from others",
     "hideStartTime": "Hide start time",
     "hideLocation": "Hide location",
@@ -233,7 +239,9 @@
     "staleError": "This activity was changed elsewhere while you were editing. Your changes were not saved. Reopen it to see the current version."
   },
   "alerts": {
-    "hidden": "This activity is hidden. Only you can see it.",
+    "hidden": "Excluded from statistics. Restoring the ride keeps it private.",
+    "restore": "Include in statistics",
+    "restored": "Ride included in statistics and kept private.",
     "privacy": "Some details are hidden from other people."
   },
   "error": {
@@ -355,6 +363,8 @@
     "estimated": "Estimated from this ride — set your FTP"
   },
   "heatmap": {
+    "loadingHistory": "Loading history · {count} routes",
+    "incomplete": "Some routes could not be loaded. Retry to complete the map.",
     "title": "Route heatmap",
     "subtitle": "Explore all your synced GPS routes in 2D or 3D terrain.",
     "statsRoutes": "GPS routes",

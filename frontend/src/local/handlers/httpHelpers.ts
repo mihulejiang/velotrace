@@ -4,6 +4,7 @@
  */
 
 import type { ProfileImportStatus } from '@/features/profile/types'
+import type { ActivityIngestionJob } from '@/features/upload/types'
 import { readBlobBuffer } from '@/lib/blob'
 
 import { toLocalDateString } from '../compute/metrics'
@@ -30,6 +31,7 @@ export interface LocalJobRecord {
   files_total?: number | null
   files_done?: number | null
   files_failed?: number | null
+  import_receipt?: ActivityIngestionJob['import_receipt']
   activity_ids?: string[]
   gear_id?: string
   updated_count?: number

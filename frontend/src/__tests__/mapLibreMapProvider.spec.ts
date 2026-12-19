@@ -246,6 +246,40 @@ describe('createMapLibreMapProvider', () => {
 
     handle.update({
       track: {
+        points: [
+          { lat: 1, lng: 2 },
+          { lat: 3, lng: 4 },
+          { lat: 5, lng: 6, breakBefore: true },
+          { lat: 7, lng: 8 },
+        ],
+      },
+    })
+    expect(map.sources.get('track')?.setData).toHaveBeenCalledWith({
+      type: 'FeatureCollection',
+      features: [
+        expect.objectContaining({
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [2, 1],
+              [4, 3],
+            ],
+          },
+        }),
+        expect.objectContaining({
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [6, 5],
+              [8, 7],
+            ],
+          },
+        }),
+      ],
+    })
+
+    handle.update({
+      track: {
         points: [{ lat: 39.9, lng: 116.4 }],
       },
     })

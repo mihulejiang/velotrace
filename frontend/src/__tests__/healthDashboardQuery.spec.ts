@@ -6,7 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HealthDashboard, HealthTargets } from '@/features/health/types'
 
 import { queryKeys } from '@/services/queryKeys'
-import { useHealthDashboardQuery } from '@/features/health/composables/useHealth'
+import {
+  useDeleteSleepEntryMutation,
+  useDeleteWaterEntryMutation,
+  useHealthDashboardQuery,
+} from '@/features/health/composables/useHealth'
 import { fetchHealthDashboard } from '@/features/health/services/health'
 
 vi.mock('pinia', async (importOriginal) => ({
@@ -19,6 +23,8 @@ vi.mock('@/features/auth/stores/auth', () => ({ useAuthStore: () => ({}) }))
 vi.mock('@/features/health/services/health', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/health/services/health')>()),
   fetchHealthDashboard: vi.fn<typeof fetchHealthDashboard>(),
+  deleteSleepEntry: vi.fn<() => Promise<void>>().mockResolvedValue(),
+  deleteWaterEntry: vi.fn<() => Promise<void>>().mockResolvedValue(),
 }))
 
 const targets: HealthTargets = {
@@ -53,6 +59,36 @@ afterEach(() => {
   wrapper?.unmount()
   wrapper = undefined
   vi.clearAllMocks()
+})
+
+describe('health entry invalidation', () => {
+  it.each([
+    { useMutation: useDeleteSleepEntryMutation, changesRestingHeartRate: true },
+    { useMutation: useDeleteWaterEntryMutation, changesRestingHeartRate: false },
+  ])(
+    'refreshes training windows only when resting HR may change ($changesRestingHeartRate)',
+    async ({ useMutation, changesRestingHeartRate }) => {
+      const client = new QueryClient()
+      const history = queryKeys.activities.trainingLoad({ startDate: '2026-01-01' })
+      const detail = queryKeys.activities.trainingLoad({ endDate: '2026-02-03' })
+      const power = queryKeys.activities.powerCurve()
+      for (const key of [history, detail, power]) client.setQueryData(key, {})
+      let mutation!: ReturnType<typeof useMutation>
+      wrapper = mount(
+        defineComponent({
+          setup() {
+            mutation = useMutation()
+            return () => h('div')
+          },
+        }),
+        { global: { plugins: [[VueQueryPlugin, { queryClient: client }]] } },
+      )
+      await mutation.mutateAsync({ id: 'night', version: 1 })
+      expect(client.getQueryState(history)?.isInvalidated).toBe(changesRestingHeartRate)
+      expect(client.getQueryState(detail)?.isInvalidated).toBe(changesRestingHeartRate)
+      expect(client.getQueryState(power)?.isInvalidated).toBe(false)
+    },
+  )
 })
 
 describe('useHealthDashboardQuery', () => {

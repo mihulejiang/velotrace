@@ -4,8 +4,7 @@
  * rides start. Pure functions over the summary rows and the period's activities.
  */
 
-import type { ActivitySummary as ActivityRecord } from '@/features/activities/types'
-import type { SummaryBreakdownRow, SummaryTotals } from '@/features/summary/types'
+import type { SummaryBreakdownRow, SummaryRide, SummaryTotals } from '@/features/summary/types'
 import { createZonedDateTimeFormatter, rideStartMs } from '@/utils/datetime'
 
 const DAY_MS = 86_400_000
@@ -93,17 +92,17 @@ export function averageSpeedKmh(totals: SummaryTotals): number | null {
 }
 
 export interface RideBests {
-  longest: ActivityRecord | null
-  fastest: ActivityRecord | null
-  climbiest: ActivityRecord | null
-  longestTime: ActivityRecord | null
+  longest: SummaryRide | null
+  fastest: SummaryRide | null
+  climbiest: SummaryRide | null
+  longestTime: SummaryRide | null
 }
 
 function best(
-  activities: readonly ActivityRecord[],
-  pick: (a: ActivityRecord) => number | null,
-): ActivityRecord | null {
-  let out: ActivityRecord | null = null
+  activities: readonly SummaryRide[],
+  pick: (a: SummaryRide) => number | null,
+): SummaryRide | null {
+  let out: SummaryRide | null = null
   let top = 0
   for (const a of activities) {
     const v = pick(a)
@@ -122,7 +121,7 @@ function best(
  * @param activities - The period's rides.
  * @returns The rides holding each best.
  */
-export function rideBests(activities: readonly ActivityRecord[]): RideBests {
+export function rideBests(activities: readonly SummaryRide[]): RideBests {
   return {
     longest: best(activities, (a) => a.distance),
     fastest: best(activities, (a) => a.averageSpeed),

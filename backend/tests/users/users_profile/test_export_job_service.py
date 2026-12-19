@@ -142,13 +142,26 @@ class TestRequestExport:
 
 
 class TestRunExport:
+    def test_a_partial_export_is_downloadable_and_reports_warnings_to_the_polling_client(self, states):
+        job = states.begin(_USER_ID, _SESSION_ID, conflict="held")
+        _run(job.id, states, (7, 2))
+        ref, state = states.read_job(job)
+        result = job_service.export_status(ref, state)
+        assert (result.status, result.size_bytes, result.warning_count) == (_Status.SUCCEEDED, 7, 2)
+        storage = MagicMock()
+        storage.open_stream.return_value = io.BytesIO(b"archive")
+        chunks, size = job_service.open_export(_USER_ID, _SESSION_ID, states, storage)
+        assert size == 7
+        assert b"".join(chunks) == b"archive"
+
     def test_a_finished_export_records_its_size(self, states):
         job = states.begin(_USER_ID, _SESSION_ID, conflict="held")
 
-        _run(job.id, states, 42)
+        _run(job.id, states, (42, 0))
 
         state = states.get(_USER_ID)
         assert (state.status, state.size_bytes) == (_Status.SUCCEEDED, 42)
+        assert state.warning_count == 0
         states.begin(_USER_ID, _SESSION_ID, conflict="held")
 
     @pytest.mark.parametrize("finished", [_Status.SUCCEEDED, _Status.FAILED])
@@ -156,7 +169,7 @@ class TestRunExport:
         job = states.begin(_USER_ID, _SESSION_ID, conflict="held")
         states.set_status(_USER_ID, job.id, finished)
 
-        stage = _run(job.id, states, 1)
+        stage = _run(job.id, states, (1, 0))
 
         stage.assert_not_called()
 
@@ -165,7 +178,7 @@ class TestRunExport:
         states = export_state_store.ProfileExportStateStore(state)
         first, second = _supersede(states, state)
 
-        stage = _run(first.id, states, 42)
+        stage = _run(first.id, states, (42, 0))
 
         stage.assert_not_called()
         assert states.get(_USER_ID, job_id=second.id).status == _Status.QUEUED
@@ -176,7 +189,7 @@ class TestRunExport:
         job = states.begin(_USER_ID, _SESSION_ID, conflict="held")
         states.set_status(_USER_ID, job.id, _Status.RUNNING)
 
-        stage = _run(job.id, states, 5)
+        stage = _run(job.id, states, (5, 0))
 
         stage.assert_called_once()
         assert states.get(_USER_ID).status == _Status.SUCCEEDED

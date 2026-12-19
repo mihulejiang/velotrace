@@ -1287,7 +1287,7 @@
         "too_large": "o arquivo é demasiado grande. Nada foi importado.",
         "too_many_activities": "o arquivo tem demasiadas atividades. Nada foi importado.",
         "timed_out": "demorou demasiado tempo. Nada foi importado, por isso podes tentar novamente.",
-        "files_incomplete": "os teus dados foram importados, mas faltam alguns ficheiros. Não voltes a importar; duplicaria os teus dados.",
+        "files_incomplete": "os teus dados foram importados, mas faltam alguns ficheiros.",
         "processing_failed": "algo correu mal. Nada foi importado, por isso podes tentar novamente.",
         "wrong_account": "o arquivo foi exportado de outra conta. Nada foi importado.",
         "older_version": "o arquivo foi exportado por uma versão mais antiga do VeloTrace. Nada foi importado."

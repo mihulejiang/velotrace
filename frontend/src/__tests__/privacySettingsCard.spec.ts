@@ -46,6 +46,23 @@ afterEach(() => {
 })
 
 describe('PrivacySettingsCard', () => {
+  it('saves one optional endpoint radius alongside the existing privacy form', async () => {
+    localStorage.clear()
+    mutateAsync.mockResolvedValue(undefined)
+    const wrapper = mount(PrivacySettingsCard, {
+      props: { privacy },
+      global: { plugins: [i18n], stubs: { ConfirmDialog: true } },
+    })
+    const radius = wrapper.findAll('select').find((el) => el.find('option[value="500"]').exists())!
+    expect(radius.element.value).toBe('0')
+    await radius.setValue('500')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(localStorage.getItem('velotrace.shareRadius')).toBe('500')
+    expect(mutateAsync).toHaveBeenCalledWith(privacy)
+    localStorage.clear()
+    wrapper.unmount()
+  })
   it('offers the search opt-out and saves the choice', async () => {
     mutateAsync.mockResolvedValue(undefined)
     const wrapper = mount(PrivacySettingsCard, {

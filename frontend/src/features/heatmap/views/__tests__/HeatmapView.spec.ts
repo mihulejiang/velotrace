@@ -52,6 +52,7 @@ const jumpTo = vi.fn<(options: unknown) => void>()
 const setLayoutProperty = vi.fn<(id: string, property: string, value: string) => void>()
 const setGlobalStateProperty = vi.fn<(name: string, value: boolean) => void>()
 const setPaintProperty = vi.fn<(id: string, property: string, value: unknown) => void>()
+const setFilter = vi.fn<(id: string, filter: unknown) => void>()
 const setStyle = vi.fn<() => void>()
 const mapOptions = vi.fn<(options: unknown) => void>()
 const setZoomRate = vi.fn<(rate: number) => void>()
@@ -140,7 +141,7 @@ vi.mock('@/features/activities/utils/map3d', async (original) => ({
       addLayer = addLayer
       addSource = addSource
       off = vi.fn<() => void>()
-      setFilter = vi.fn<() => void>()
+      setFilter = setFilter
       setGlobalStateProperty = setGlobalStateProperty
       setPaintProperty = setPaintProperty
       setLayoutProperty = setLayoutProperty
@@ -314,6 +315,30 @@ describe('ride selection and playback', () => {
     await wrapper!.get('[aria-label="app.close"]').trigger('click')
     expect(wrapper!.getComponent({ name: 'HeatmapLayers' }).props('mode')).toBe('lines')
   })
+  it('holds the initial fit for a linked ride on a later page', async () => {
+    data.value = { ...rides, truncated: true }
+    await open('later')
+    expect(fitBounds).not.toHaveBeenCalled()
+    const later = {
+      ...track,
+      id: 'later',
+      points: [
+        [90, 30],
+        [90.01, 30.01],
+      ] as [number, number][],
+    }
+    data.value = { ...rides, tracks: [track, later] }
+    await nextTick()
+    expect(fitBounds).toHaveBeenCalledExactlyOnceWith(later.points, expect.anything())
+  })
+  it('keeps the timeline off partial history until the chronological order is known', async () => {
+    data.value = { ...rides, truncated: true }
+    await open('')
+    expect(wrapper!.findComponent({ name: 'HeatmapTimeline' }).exists()).toBe(false)
+    data.value = twoRides
+    await nextTick()
+    expect(wrapper!.getComponent({ name: 'HeatmapTimeline' }).props('rides')).toHaveLength(2)
+  })
   it('starts in the main riding area, follows a distant scrub and respects manual navigation', async () => {
     const remote = {
       ...track,
@@ -458,6 +483,50 @@ describe('map playback', () => {
     ])
     expect(setPaintProperty).toHaveBeenCalledWith('explorer-grid', 'line-color', '#008062')
   })
+  it.each(['lines', 'points'])(
+    'advances the %s gradient by segment when scrubbing forward and back',
+    async (mode) => {
+      data.value = {
+        ...rides,
+        tracks: [
+          {
+            ...route,
+            points: [
+              [0, 10],
+              [45, 10],
+              [90, 10],
+              [135, 10],
+            ],
+            breaks: [2],
+          },
+        ],
+      }
+      await open('', false, mode)
+      const input = wrapper!.get('input[type="range"]')
+      const filter = (name: string) =>
+        setFilter.mock.calls
+          .slice()
+          .reverse()
+          .find(([id]) => id === name)?.[1]
+      for (const [position, segment] of [
+        [0.25, 0],
+        [0.75, 1],
+        [0.25, 0],
+      ] as const) {
+        await input.setValue(String(position))
+        const gradient = setPaintProperty.mock.calls
+          .slice()
+          .reverse()
+          .find(([, key]) => key === 'line-gradient')![2] as unknown[]
+        expect(gradient[3]).toBeCloseTo(0.5)
+        expect(filter('heatmap-selected-line')).toEqual(['==', ['get', 'segment'], segment])
+        expect(filter('heatmap-replay-past')).toEqual(['<', ['get', 'segment'], segment])
+      }
+      await input.setValue('1')
+      expect(filter('heatmap-selected-line')).toBeNull()
+      expect(filter('heatmap-replay-past')).toEqual(['<', ['get', 'segment'], 0])
+    },
+  )
   it.each(['lines', 'points'])(
     'bounds a paused %s trail behind the head and clears it at the end',
     async (mode) => {

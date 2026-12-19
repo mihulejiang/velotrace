@@ -13,6 +13,10 @@
     "allTypes": "All types"
   },
   "period": {
+    "weekRecap": "Weekly recap",
+    "monthRecap": "Monthly recap",
+    "yearRecap": "Year in review",
+    "rideRecap": "Ride recap",
     "map": "Map",
     "clear": "All dates in this period",
     "rides": "{n} ride | {n} rides",
@@ -45,10 +49,10 @@
   },
   "error": {
     "title": "Couldn’t load summary",
+    "performance": "Couldn’t load ride highlights and performance charts",
     "description": "Something went wrong loading your stats. Check your connection and try again.",
     "retry": "Try again"
   },
-  "perfTruncated": "Showing the first {shown} of {total} rides in period highlights and performance charts.",
   "charts": {
     "trendTitle": "Period trend",
     "toggleKind": "Switch bar or line chart",

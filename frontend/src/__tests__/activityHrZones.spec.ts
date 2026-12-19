@@ -1,8 +1,11 @@
+import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { ActivityStream, ActivityStreamType, HrZoneBucket } from '@/features/activities/types'
 
 import { extractHrZones, hrZoneColor } from '@/features/activities/utils/hrZones'
+import ActivityHrZones from '@/features/activities/components/ActivityHrZones.vue'
+import i18n from '@/i18n'
 
 import { activityUuid } from './fixtures/activity'
 
@@ -18,6 +21,25 @@ const ZONES: HrZoneBucket[] = [
   { zone: 1, percent: 25, hrRange: '< 100', timeSeconds: 900 },
   { zone: 2, percent: 30, hrRange: '100 - 129', timeSeconds: 1200 },
 ]
+
+describe('heart rate coverage', () => {
+  it('shows a single coverage note only when a substantial part of the timer is missing', async () => {
+    const wrapper = mount(ActivityHrZones, {
+      props: { zones: ZONES, totalTimerTime: 4200 },
+      global: { plugins: [i18n] },
+    })
+    expect(wrapper.text()).toContain('35:00 (50%')
+    for (const totalTimerTime of [2300, 2100, 0, null]) {
+      await wrapper.setProps({ totalTimerTime })
+      expect(wrapper.text()).not.toContain('35:00')
+    }
+    await wrapper.setProps({
+      zones: ZONES.map((z) => ({ ...z, timeSeconds: 0 })),
+      totalTimerTime: 4200,
+    })
+    expect(wrapper.text()).not.toContain('00:00')
+  })
+})
 
 describe('extractHrZones', () => {
   it('returns the HR stream zones', () => {

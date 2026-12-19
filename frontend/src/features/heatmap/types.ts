@@ -7,6 +7,8 @@ export interface HeatmapFilters {
   endDate: string | null
   activityType: ActivityType | null
   sport: HeatmapSportFilter
+  compareDistance?: number
+  maxPoints?: number
 }
 
 export interface HeatmapTrack {
@@ -23,6 +25,8 @@ export interface HeatmapTrack {
   averagePower: number | null
   /** Ordered `[lng, lat]` WGS-84 coordinates. */
   points: [number, number][]
+  breaks?: number[]
+  hiddenFields?: string[]
 }
 
 export interface HeatmapData {
