@@ -26,7 +26,20 @@
   "basemap": "Map",
   "color": "Route colour",
   "titleLabel": "Title",
-  "dashboard": "Show data dashboard",
+  "dashboard": "Data HUD",
+  "hudStyle": {
+    "label": "HUD style",
+    "auto": "Match style",
+    "minimal": "Minimal cinema",
+    "telemetry": "Telemetry dock",
+    "off": "Off"
+  },
+  "clipInset": {
+    "label": "Clip corner map",
+    "route": "Route outline",
+    "map": "3D inset",
+    "off": "Off"
+  },
   "events": {
     "label": "Moments",
     "hint": "Detected from the ride. Untick a moment to leave it out.",
@@ -101,9 +114,9 @@
     "documentary": "Documentary",
     "beat": "Beat cut",
     "climb": "Climb story",
-    "documentaryHint": "Calm pace, long pauses on photos and the summit, every moment explained.",
-    "beatHint": "Short pauses and cards, closer camera, cuts land on the music's beats.",
-    "climbHint": "The climbs take most of the film, filmed from the side; long orbit at the summit."
+    "documentaryHint": "Steady tracking and longer photo and summit holds. Speed, distance and ascent take priority by default.",
+    "beatHint": "Tighter framing and beat-synced cuts, with power and heart rate prioritised by default.",
+    "climbHint": "Side views on climbs and a summit orbit. By default, the profile highlights grade and elevation."
   },
   "hookLabel": "Opening line",
   "copy": {

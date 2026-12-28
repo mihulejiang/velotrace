@@ -12,10 +12,17 @@ import {
   unwrapBearings,
   type FilmCamera,
 } from '../filmCamera'
-import { buildFilmSummary, buildIntroLine, downsampleProfile, filmChannels } from '../filmContent'
+import {
+  buildFilmSummary,
+  buildIntroLine,
+  downsampleMiniRoute,
+  downsampleProfile,
+  filmChannels,
+} from '../filmContent'
 import { detectClimbs, detectFilmEvents, type FilmPhoto } from '../filmEvents'
 import { rideLocalDay, rideStartMs } from '@/utils/datetime'
 import { addFilmRoute, progressGradient, routeColorStops } from '../filmLayers'
+import { buildFilmMapStyle, recommendedExaggeration } from '../filmRenderer'
 import { activeCards, buildFilmScript, distanceAt, segmentAt, timeAtDistance } from '../filmScript'
 import { indexAtDistance, prepareFilmTrack, sampleAtDistance } from '../filmTrack'
 
@@ -280,6 +287,65 @@ describe('filmScript', () => {
 })
 
 describe('filmCamera', () => {
+  it.each([30, 60])(
+    'glides through a nearby restart without moving the recorded fixes at %i fps',
+    (fps) => {
+      // An hour off the bike, then resume 110 m east at the same recorded distance.
+      const paused = SPLIT.map((p, i) =>
+        i < 51
+          ? p
+          : {
+              ...p,
+              lng: 116.0013,
+              lat: RIDE[50]!.lat + (p.distanceM - 1000) / 111_320,
+              elevationM: 100,
+              timeS: p.timeS! + 3600,
+            },
+      )
+      const script = buildFilmScript(paused, [], { durationS: 15, fps })
+      const overview: FilmCamera = { center: [116, 40.01], zoom: 11, bearing: 0, pitch: 45 }
+      const frames = buildFilmFrames(script, paused, [], { overview, portrait: fps === 60 })
+      expect(frames.some((f) => f.cutBefore || f.mapFade)).toBe(false)
+      const resume = frames.findIndex((f) => f.distanceM >= 1000)
+      const before = frames[resume - 1]!
+      const after = frames[resume]!
+      expect(sampleAtDistance(paused, before.distanceM).lng).toBe(116)
+      expect(sampleAtDistance(paused, after.distanceM).lng).toBe(116.0013)
+      expect(paused[51]!.breakBefore).toBe(true)
+      for (let i = resume - fps; i <= resume + fps; i++) {
+        const a = frames[i - 1]!.camera
+        const b = frames[i]!.camera
+        expect(Math.abs(b.center[0] - a.center[0]) * 85_000 * fps).toBeLessThan(220)
+        expect(Math.abs(bearingDelta(a.bearing, b.bearing)) * fps).toBeLessThan(60)
+      }
+    },
+  )
+
+  it('leaves the summit facing along the road without reversing the orbit', () => {
+    const events = detectFilmEvents(RIDE, [], START_MS)
+    const script = buildFilmScript(RIDE, events, { durationS: 30, fps: 30 })
+    const overview: FilmCamera = { center: [116, 40.045], zoom: 11, bearing: -15, pitch: 45 }
+    const frames = buildFilmFrames(script, RIDE, events, { overview, portrait: false })
+    const summit = script.segments.find(
+      (s) => s.kind === 'hold' && s.eventId.startsWith('summit-'),
+    )!
+    const exit = frames.filter((f) => f.t >= (summit.t0 + summit.t1) / 2 && f.t <= summit.t1 + 0.5)
+    const turns = exit
+      .slice(1)
+      .map((f, i) => bearingDelta(exit[i]!.camera.bearing, f.camera.bearing))
+    expect(Math.max(...turns)).toBeLessThanOrEqual(0)
+    expect(Math.abs(bearingDelta(0, exit.at(-1)!.camera.bearing))).toBeLessThan(5)
+  })
+
+  it('blends into the moving follow shot without a sudden change in speed', () => {
+    const script = buildFilmScript(RIDE, [], { durationS: 30, fps: 30 })
+    const overview: FilmCamera = { center: [116, 40.045], zoom: 11, bearing: -15, pitch: 45 }
+    const frames = buildFilmFrames(script, RIDE, [], { overview, portrait: false })
+    const i = Math.round(script.segments[0]!.t1 * script.fps)
+    const lat = (n: number) => frames[n]!.camera.center[1]
+    expect(Math.abs(lat(i - 1) - 2 * lat(i) + lat(i + 1)) * 111_320).toBeLessThan(3)
+  })
+
   it('cuts the follow camera between segments even on interpolated preview frames', () => {
     const script = buildFilmScript(SPLIT, [], { durationS: 15, fps: 30 })
     const overview: FilmCamera = { center: [116.02, 40], zoom: 11, bearing: 0, pitch: 45 }
@@ -291,6 +357,13 @@ describe('filmCamera', () => {
     expect(after.camera.center[0]).toBeCloseTo(116.04, 6)
     const mid = frameAtTime(frames, (before.t + after.t) / 2, script.fps)
     expect(mid.camera.center[0]).toBeCloseTo(mid.distanceM < 1000 ? 116 : 116.04, 6)
+    expect(after.cutBefore).toBe(true)
+    expect(mid.mapFade).toBe(1)
+    expect(before.camera.zoom).toBeLessThan(frames[cut - 36]!.camera.zoom)
+    expect(after.camera.zoom).toBeLessThan(frames[cut + 36]!.camera.zoom)
+    const fading = frameAtTime(frames, (cut - 3.5) / script.fps, script.fps)
+    expect(fading.mapFade).toBeGreaterThan(0)
+    expect(fading.mapFade).toBeLessThan(1)
   })
 
   it('works on the shorter arc', () => {
@@ -397,8 +470,14 @@ describe('filmLayers', () => {
       features.map((f: GeoJSON.Feature<GeoJSON.LineString>) => f.geometry.coordinates.length),
     ).toEqual([51, 51])
     paint(0.25)
-    expect(map.setPaintProperty).toHaveBeenCalledTimes(2)
-    expect(map.setPaintProperty.mock.calls[0]![2]).toEqual(progressGradient([stops[0]!], 0.5))
+    // Non-compare routes paint casing, core line (with leading tip) and glow.
+    expect(map.setPaintProperty).toHaveBeenCalledTimes(3)
+    expect(map.setPaintProperty.mock.calls.map((c) => c[0])).toEqual([
+      'route-0-casing',
+      'route-0-line',
+      'route-0-glow',
+    ])
+    expect(map.setPaintProperty.mock.calls[2]![2]).toEqual(progressGradient([stops[0]!], 0.5))
     paint(0.75)
     expect(map.setPaintProperty.mock.calls.at(-1)![2]).toEqual(
       progressGradient([{ p: 0, color: '#ff0000' }], 0.5),
@@ -485,6 +564,38 @@ describe('filmContent', () => {
     expect(rideLocalDay(null, 'Asia/Shanghai')).toBe('ride')
     expect(filmChannels(RIDE)).toEqual(['distance', 'elevation', 'grade', 'hr', 'cadence'])
     expect(downsampleProfile(RIDE, 100)!.d.length).toBeLessThanOrEqual(101)
+    const mini = downsampleMiniRoute(SPLIT, 40)!
+    expect(mini.x.every((v) => v >= 0 && v <= 1)).toBe(true)
+    expect(mini.y.every((v) => v >= 0 && v <= 1)).toBe(true)
+    expect(mini.breaks).toHaveLength(1)
+  })
+})
+
+describe('film map atmosphere and terrain', () => {
+  it('adds distant horizon sky, natural satellite shading and caps Esri Topo maxzoom', () => {
+    const style = buildFilmMapStyle('satellite', 1.8, undefined, 'cinema')
+    expect(style.sky?.['fog-ground-blend']).toBeGreaterThanOrEqual(0.85)
+    const hillshade = style.layers.find((l) => l.id === 'hillshade-layer')
+    expect(hillshade?.type === 'hillshade' && hillshade.paint?.['hillshade-method']).toBe(
+      'standard',
+    )
+    const basemap = style.layers.find((l) => l.id === 'basemap-layer')
+    expect(basemap?.type === 'raster' && basemap.paint?.['raster-fade-duration']).toBe(0)
+    expect(basemap?.type === 'raster' && basemap.paint?.['raster-saturation']).toBe(0)
+
+    const topo = buildFilmMapStyle('osm', 1.5)
+    const topoSource = topo.sources['film-osm-vector']
+    expect(topoSource?.type === 'vector' && topoSource.tiles?.[0]).toContain(
+      'vector.openstreetmap.org/shortbread_v1',
+    )
+    expect(topoSource?.type === 'vector' && topoSource.maxzoom).toBe(13)
+  })
+
+  it('scales terrain exaggeration down for big mountains and up for flat rides', () => {
+    const flat = RIDE.map((p) => ({ ...p, elevationM: 20 }))
+    const alpine = RIDE.map((p) => ({ ...p, elevationM: (p.elevationM ?? 100) * 5 }))
+    expect(recommendedExaggeration(flat)).toBeGreaterThan(recommendedExaggeration(RIDE))
+    expect(recommendedExaggeration(RIDE)).toBeGreaterThan(recommendedExaggeration(alpine))
   })
 })
 

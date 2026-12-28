@@ -1,4 +1,17 @@
 {
+  "hudStyle": {
+    "label": "儀表板樣式",
+    "auto": "隨風格",
+    "minimal": "極簡電影",
+    "telemetry": "專業碼表",
+    "off": "隱藏"
+  },
+  "clipInset": {
+    "label": "實拍角標地圖",
+    "route": "透明軌跡",
+    "map": "3D 小窗",
+    "off": "隱藏"
+  },
   "export": {
     "retryShare": "重新分享 MP4",
     "shareCancelled": "已取消分享。可以直接重新分享，無需再次匯出。",
@@ -47,5 +60,10 @@
       "http": "VeloCut 拒絕了請求：{detail}",
       "invalid": "VeloCut 回傳了無法辨識的內容。"
     }
+  },
+  "template": {
+    "documentaryHint": "鏡頭平穩跟隨，照片和坡頂停留較久。預設突出速度、距離和累計爬升。",
+    "beatHint": "鏡頭貼近騎行者，剪輯跟隨音樂節拍，優先顯示功率和心率。",
+    "climbHint": "側拍上坡，環繞坡頂。預設突出坡度、海拔和爬升剖面。"
   }
 }

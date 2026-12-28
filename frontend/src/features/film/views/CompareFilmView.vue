@@ -57,7 +57,7 @@ import {
   formatFilmSpeed,
   type FilmUnitKey,
 } from '../utils/filmHud'
-import { FILM_PIXEL_RATIO } from '../utils/filmRenderer'
+import { FILM_PIXEL_RATIO, filmBasemapAttribution } from '../utils/filmRenderer'
 
 const FPS = 30
 const route = useRoute()
@@ -326,7 +326,11 @@ const content = computed<CompareHudContent | null>(() => {
             gap: clock(Math.abs(Math.round(r[0].finishS) - Math.round(r[1].finishS))),
           })),
     fontFamily: fontFamily.value,
-    attribution: getBasemapPreset(basemap.value).attribution.replace(/&copy;/g, '©'),
+    attribution: filmBasemapAttribution(
+      basemap.value,
+      getBasemapPreset(basemap.value).attribution,
+      config.value.map.tileUrl,
+    ),
     brand: config.value.branding.appName,
   }
 })

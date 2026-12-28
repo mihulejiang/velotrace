@@ -77,15 +77,37 @@ import { useExportedFilm } from '../composables/useExportedFilm'
 import { useFilmClips } from '../composables/useFilmClips'
 import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import { useRoutePlaces } from '@/features/activities/composables/useRoutePlaces'
-import { buildFilmFrames, frameAtTime, type FilmCamera, type FilmFrame } from '../utils/filmCamera'
+import {
+  buildFilmFrames,
+  filmTopBias,
+  frameAtTime,
+  type FilmCamera,
+  type FilmFrame,
+} from '../utils/filmCamera'
 import { hookSuggestions, titleSuggestions, type CopySuggestion } from '../utils/filmCopy'
-import { clampHold, loadFilmEdits, saveFilmEdits, type FilmEdits } from '../utils/filmEdits'
+import {
+  clampHold,
+  loadFilmEdits,
+  saveFilmEdits,
+  visibleFilmChannels,
+  type FilmEdits,
+} from '../utils/filmEdits'
 import { distanceAtRideTime, type HighlightManifest } from '../utils/filmClips'
 import { buildFilmPlaces, distinctPlaces, placeAtDistance } from '../utils/filmPlaces'
-import { FILM_TEMPLATE_IDS, FILM_TEMPLATES, HOLD_RANGE_S } from '../utils/filmStyle'
+import {
+  FILM_CLIP_INSET_IDS,
+  FILM_HUD_STYLE_IDS,
+  FILM_TEMPLATE_IDS,
+  FILM_TEMPLATES,
+  HOLD_RANGE_S,
+  type FilmHudStyle,
+} from '../utils/filmStyle'
 import {
   buildFilmSummary,
   buildIntroLine,
+  dashboardChannels,
+  filmAscentAt,
+  downsampleMiniRoute,
   downsampleProfile,
   filmChannels,
 } from '../utils/filmContent'
@@ -101,17 +123,23 @@ import {
   formatFilmDistance,
   formatFilmElevation,
   formatFilmSpeed,
+  type FilmChannel,
   type FilmHudContent,
   type FilmUnitKey,
 } from '../utils/filmHud'
+import { TELEMETRY_SYMBOLS } from '../utils/filmHudDrawing'
 import { routeColorStops } from '../utils/filmLayers'
-import { FILM_PIXEL_RATIO, FilmMap } from '../utils/filmRenderer'
+import {
+  FILM_PIXEL_RATIO,
+  FilmMap,
+  filmBasemapAttribution,
+  recommendedExaggeration,
+} from '../utils/filmRenderer'
 import { activeCards, buildFilmScript, type FilmScript } from '../utils/filmScript'
-import { prepareFilmTrack, sampleAtDistance } from '../utils/filmTrack'
+import { prepareFilmTrack, projectedTrackHeading, sampleAtDistance } from '../utils/filmTrack'
 
 const DURATIONS = [15, 30, 60] as const
 const FRAME_RATES = [30, 60] as const
-const ACCENT = '#2dd4a7'
 
 const route = useRoute()
 const { t, locale } = useI18n()
@@ -215,8 +243,26 @@ watch(
 const aspect = computed(() => edits.value.aspect)
 const durationS = computed(() => edits.value.durationS)
 const fps = computed(() => edits.value.fps)
-const showDashboard = computed(() => edits.value.showDashboard)
 const style = computed(() => FILM_TEMPLATES[edits.value.template])
+const resolvedHudStyle = computed<FilmHudStyle>(() => {
+  if (edits.value.hudStyle !== null) return edits.value.hudStyle
+  return edits.value.showDashboard ? style.value.defaultHudStyle : 'off'
+})
+const showDashboard = computed(() => resolvedHudStyle.value !== 'off')
+function pickHudStyle(mode: FilmHudStyle | null): void {
+  edits.value.hudStyle = mode
+  edits.value.showDashboard = mode !== 'off'
+}
+const availableChannels = computed(() => filmChannels(track.value))
+const ascentAt = computed(() => filmAscentAt(track.value))
+const profile = computed(() => downsampleProfile(track.value))
+const miniRoute = computed(() => downsampleMiniRoute(track.value))
+function toggleChannel(channel: FilmChannel): void {
+  const hidden = edits.value.hiddenChannels
+  edits.value.hiddenChannels = hidden.includes(channel)
+    ? hidden.filter((item) => item !== channel)
+    : [...hidden, channel]
+}
 const basemap = ref<BasemapId>('satellite')
 const colorMode = ref<TrackColorMode>('grade')
 watch(
@@ -586,7 +632,7 @@ const content = computed<FilmHudContent | null>(() => {
   if (!a || !vis) return null
   const date =
     formatZonedDateTime(a.startTime, a.timezone, locale.value, { dateStyle: 'long' }) || ''
-  const fmt = hudFormatting.value
+  const fmt = { ...hudFormatting.value, unit: (key: FilmUnitKey) => TELEMETRY_SYMBOLS[key] }
   return {
     title: edits.value.title.trim() || a.name,
     hook: edits.value.hook.trim(),
@@ -597,9 +643,19 @@ const content = computed<FilmHudContent | null>(() => {
     subtitle: [date, a.city ?? a.town].filter(Boolean).join(' · '),
     introLine: buildIntroLine(a, vis, fmt),
     ...fmt,
-    channels: filmChannels(track.value),
+    channels: dashboardChannels(
+      visibleFilmChannels(availableChannels.value, edits.value),
+      edits.value.template,
+      edits.value.hudStyle,
+    ),
+    ascentAt: resolvedHudStyle.value === 'minimal' && vis.elevation ? ascentAt.value : undefined,
     hasSpeed: track.value.some((p) => p.speedKmh !== null),
-    profile: downsampleProfile(track.value),
+    profile:
+      resolvedHudStyle.value === 'telemetry' &&
+      (edits.value.hudStyle !== null || edits.value.template !== 'beat')
+        ? profile.value
+        : null,
+    miniRoute: edits.value.clipInset === 'route' ? miniRoute.value : null,
     summary: buildFilmSummary(a, vis, fmt),
     events: new Map(events.value.map((e) => [e.id, e])),
     images: images.value,
@@ -608,11 +664,20 @@ const content = computed<FilmHudContent | null>(() => {
       const f = clockFormatter.value
       return start !== null && timeS !== null && f ? f.format(start + timeS * 1000) : null
     },
-    attribution: getBasemapPreset(basemap.value).attribution.replace(/&copy;/g, '©'),
+    attribution: filmBasemapAttribution(
+      basemap.value,
+      getBasemapPreset(basemap.value).attribution,
+      config.value.map.tileUrl,
+    ),
     brand: config.value.branding.appName,
     fontFamily: fontFamily.value,
-    accent: ACCENT,
+    accent: style.value.accent,
     showDashboard: showDashboard.value,
+    hudStyle: resolvedHudStyle.value,
+    clipInset: edits.value.clipInset,
+    emphasizeProfile: style.value.emphasizeProfile,
+    maxSpeedKmh: vis.speed && a.maxSpeed !== null ? a.maxSpeed * 3.6 : null,
+    isLightBasemap: basemap.value === 'osm',
   }
 })
 
@@ -624,6 +689,7 @@ const stageScale = ref(0.5)
 const mapReady = ref(false)
 const mapError = ref(false)
 const overview = shallowRef<FilmCamera | null>(null)
+const outroOverview = shallowRef<FilmCamera | null>(null)
 let filmMap: FilmMap | null = null
 let resizeObserver: ResizeObserver | null = null
 
@@ -635,6 +701,7 @@ const frames = computed<FilmFrame[]>(() =>
   script.value && overview.value
     ? buildFilmFrames(script.value, track.value, filmEvents.value, {
         overview: overview.value,
+        outroOverview: outroOverview.value ?? undefined,
         portrait: aspect.value === 'portrait',
         style: style.value,
       })
@@ -647,12 +714,14 @@ async function setupMap(): Promise<void> {
   mapReady.value = false
   mapError.value = false
   overview.value = null
+  outroOverview.value = null
   if (!mapContainer.value || !canShowRoute.value) return
   const instance = new FilmMap(mapContainer.value, {
     ...size.value,
     basemap: basemap.value,
-    exaggeration: 1.5,
+    exaggeration: recommendedExaggeration(track.value),
     tileUrl: config.value.map.tileUrl,
+    atmosphere: style.value.atmosphere,
     colorStops: colorStops.value,
   })
   filmMap = instance
@@ -660,6 +729,11 @@ async function setupMap(): Promise<void> {
     await instance.init(track.value)
     if (filmMap !== instance) return
     overview.value = instance.overviewCamera(track.value)
+    outroOverview.value = instance.outroOverviewCamera?.(track.value) ?? overview.value
+    // Sample only painted tiles. A seek can change the camera before WebGL updates its canvas.
+    instance.map?.on('render', () => {
+      if (filmMap === instance && previewFrame && !exporting.value) drawPreviewOverlay(previewFrame)
+    })
     mapReady.value = true
     renderPreview()
   } catch {
@@ -672,6 +746,13 @@ watch(colorStops, (stops) => {
   filmMap?.setColorStops(stops)
   renderPreview()
 })
+watch(
+  () => style.value.atmosphere,
+  (atmosphere) => {
+    filmMap?.setAtmosphere?.(atmosphere)
+    renderPreview()
+  },
+)
 
 const currentT = ref(0)
 const playing = ref(false)
@@ -702,6 +783,26 @@ function clipAt(t: number): { id: string; clipT: number; alpha: number } | null 
   }
 }
 
+/** Vertical framing bias (export px) that lowers the rider slightly so more horizon opens ahead. */
+function frameTopBias(t: number): number {
+  const insetAlpha = edits.value.clipInset === 'map' ? (clipAt(t)?.alpha ?? 0) : 0
+  return filmTopBias(size.value.height, aspect.value === 'portrait', dashboardAlpha(t), insetAlpha)
+}
+
+/** Quick decaying 0–1 pulse right after a music beat (active on the beat template). */
+function beatEnergyAt(t: number): number {
+  if (!style.value.beatPulse) return 0
+  const beats = music.beats.value
+  if (beats.length === 0) return 0
+  let best = Infinity
+  for (const b of beats) {
+    const dt = t - b
+    if (dt >= 0 && dt < best) best = dt
+    else if (dt < 0) break
+  }
+  return best < 0.28 ? Math.exp(-best * 11) : 0
+}
+
 /** Draws the overlay of `frame` (already applied to the map) onto `ctx`. */
 function drawOverlay(
   frame: FilmFrame,
@@ -713,37 +814,68 @@ function drawOverlay(
   if (!s || !c || !filmMap) return
   const sample = sampleAtDistance(track.value, frame.distanceM)
   const alpha = dashboardAlpha(frame.t)
+  const cards = activeCards(s, frame.t)
+  const activePhotoIds = new Set(cards.filter((x) => x.card.kind === 'photo').map((x) => x.card.id))
   const pins = selectedEvents.value
     .filter((e) => e.kind === 'photo' && usedIds.value.has(e.id))
     .flatMap((e) => {
       const p = e.photo ? filmMap!.project(e.photo.lng, e.photo.lat) : null
-      return p ? [p] : []
+      return p ? [{ id: e.id, x: p.x, y: p.y, active: activePhotoIds.has(e.id) }] : []
     })
   const clip = clipAt(frame.t)
+  const cursor = alpha > 0 ? filmMap.project(sample.lng, sample.lat) : null
+  const cursorHeadingRad = cursor
+    ? projectedTrackHeading(track.value, frame.distanceM, (lng, lat) => filmMap!.project(lng, lat))
+    : null
+  const mapCursor =
+    cursor && size.value.width > 0 && size.value.height > 0
+      ? { x: cursor.x / size.value.width, y: cursor.y / size.value.height }
+      : null
+  const firstPt = track.value[0]
+  const lastPt = track.value[track.value.length - 1]
+  const endpointAlpha = Math.max(0, 1 - alpha)
+  const endpoints =
+    endpointAlpha > 0.01 && firstPt && lastPt
+      ? {
+          start: filmMap.project(firstPt.lng, firstPt.lat),
+          finish: filmMap.project(lastPt.lng, lastPt.lat),
+          alpha: endpointAlpha,
+        }
+      : null
   drawFilmHud(ctx, size.value.width, size.value.height, c, {
     t: frame.t,
     sample,
     totalM: s.totalM,
     dashboardAlpha: alpha,
-    cards: activeCards(s, frame.t),
-    cursor: alpha > 0 ? filmMap.project(sample.lng, sample.lat) : null,
+    mapFade: frame.mapFade,
+    cards,
+    cursor,
+    cursorHeadingRad,
+    beatEnergy: beatEnergyAt(frame.t),
     pins,
+    endpoints,
+    map: filmMap.canvas,
     clip: clip
       ? {
           frame: clipFrame?.frame ?? null,
           frameSize: clipFrame?.size ?? null,
-          map: filmMap.canvas,
+          mapCursor,
           alpha: clip.alpha,
         }
       : null,
   })
 }
 
+let previewFrame: FilmFrame | null = null
 function renderPreview(): void {
   if (!mapReady.value || !filmMap || frames.value.length === 0 || exporting.value) return
   // Between two export frames the preview blends them, so it moves at the display's own rate.
-  const frame = frameAtTime(frames.value, currentT.value, fps.value)
-  filmMap.setFrame(frame.camera, frame.distanceM)
+  previewFrame = frameAtTime(frames.value, currentT.value, fps.value)
+  filmMap.setFrame(previewFrame.camera, previewFrame.distanceM, frameTopBias(previewFrame.t))
+  filmMap.map?.triggerRepaint()
+}
+
+function drawPreviewOverlay(frame: FilmFrame): void {
   const ctx = overlay.value?.getContext('2d')
   if (!ctx) return
   ctx.clearRect(0, 0, size.value.width, size.value.height)
@@ -887,7 +1019,7 @@ async function startExport(): Promise<void> {
       onProgress: (done, total) => (exportProgress.value = done / total),
       drawFrame: async (index, ctx) => {
         const frame = frames.value[index]!
-        map.setFrame(frame.camera, frame.distanceM)
+        map.setFrame(frame.camera, frame.distanceM, frameTopBias(frame.t))
         const complete = await map.waitForTiles()
         if (map.canvas) ctx.drawImage(map.canvas, 0, 0, width, height)
         const clip = clipAt(frame.t)
@@ -1210,6 +1342,7 @@ const chip = (active: boolean) =>
               type="button"
               class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
               :class="chip(edits.template === id)"
+              :aria-pressed="edits.template === id"
               :disabled="exporting"
               @click="edits.template = id"
             >
@@ -1338,9 +1471,52 @@ const chip = (active: boolean) =>
             :disabled="exporting"
           />
           <p class="text-hint">{{ t('film.copy.hint') }}</p>
-          <Switch v-model="edits.showDashboard" :disabled="exporting">{{
-            t('film.dashboard')
-          }}</Switch>
+          <div class="flex flex-col gap-1.5 pt-1">
+            <Label>{{ t('film.hudStyle.label') }}</Label>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+                :class="chip(edits.hudStyle === null && edits.showDashboard)"
+                :aria-pressed="edits.hudStyle === null && edits.showDashboard"
+                :disabled="exporting"
+                @click="pickHudStyle(null)"
+              >
+                {{ t('film.hudStyle.auto') }}
+              </button>
+              <button
+                v-for="mode in FILM_HUD_STYLE_IDS"
+                :key="mode"
+                type="button"
+                class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+                :class="chip(edits.hudStyle === mode || (mode === 'off' && !showDashboard))"
+                :aria-pressed="edits.hudStyle === mode || (mode === 'off' && !showDashboard)"
+                :disabled="exporting"
+                @click="pickHudStyle(mode)"
+              >
+                {{ t(`film.hudStyle.${mode}`) }}
+              </button>
+            </div>
+            <div
+              v-if="edits.hudStyle === 'telemetry'"
+              class="flex flex-wrap gap-x-3 gap-y-1.5 pt-1"
+            >
+              <label
+                v-for="channel in availableChannels"
+                :key="channel"
+                class="flex items-center gap-1.5 text-xs"
+              >
+                <input
+                  type="checkbox"
+                  class="accent-primary"
+                  :checked="!edits.hiddenChannels.includes(channel)"
+                  :disabled="exporting"
+                  @change="toggleChannel(channel)"
+                />
+                {{ t(`film.hud.${channel}`) }}
+              </label>
+            </div>
+          </div>
           <Switch v-if="showLocations" v-model="edits.showPlaces" :disabled="exporting">{{
             t('film.places.toggle')
           }}</Switch>
@@ -1402,6 +1578,23 @@ const chip = (active: boolean) =>
             {{ launchingVelocut ? t('film.velocut.launching') : t('film.velocut.import') }}
           </Button>
           <template v-if="clips.sources.value.length > 0">
+            <div class="flex flex-col gap-1.5">
+              <Label>{{ t('film.clipInset.label') }}</Label>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="mode in FILM_CLIP_INSET_IDS"
+                  :key="mode"
+                  type="button"
+                  class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+                  :class="chip(edits.clipInset === mode)"
+                  :aria-pressed="edits.clipInset === mode"
+                  :disabled="exporting"
+                  @click="edits.clipInset = mode"
+                >
+                  {{ t(`film.clipInset.${mode}`) }}
+                </button>
+              </div>
+            </div>
             <label class="flex items-center gap-2 text-xs">
               {{ t('film.clips.offset') }}
               <input

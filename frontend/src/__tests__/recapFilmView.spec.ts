@@ -158,6 +158,22 @@ async function mountView(query: LocationQueryRaw, back: string | null = null) {
 }
 const period = { mode: 'range', from: '2025-01-01', to: '2025-01-07' }
 describe('RecapFilmView from statistics', () => {
+  it('credits the vector tiles when switching from satellite to the standard map', async () => {
+    vi.spyOn(RecapMap.prototype, 'init').mockResolvedValue(undefined)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      clearRect: vi.fn<CanvasRenderingContext2D['clearRect']>(),
+    } as unknown as CanvasRenderingContext2D)
+    const draw = vi.spyOn(hud, 'drawRecapHud').mockImplementation(() => {})
+    const { wrapper } = await mountView(period)
+    expect(draw.mock.calls.at(-1)![3].attribution).toContain('Esri')
+    await wrapper
+      .findAll('button')
+      .find((el) => el.text() === i18n.global.t('activities.map3d.basemap.osm'))!
+      .trigger('click')
+    await flushPromises()
+    expect(draw.mock.calls.at(-1)![3].attribution).toBe('© OpenStreetMap contributors')
+  })
+
   it.each(['query', 'thumbnail', 'legacy'])(
     'reports incomplete %s photo data on the recap itself',
     async (source) => {

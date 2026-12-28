@@ -7,6 +7,7 @@ import {
   pathDistanceAtIndex,
   unwrapBearings,
 } from '@/features/activities/utils/cameraPath'
+import { haversineMeters } from '@/features/activities/utils/map3d'
 import { trackSegments, type AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 import type { FilmEvent } from './filmEvents'
@@ -29,8 +30,10 @@ export interface FilmCamera {
 }
 
 export interface FilmCameraOptions {
-  /** Camera framing the whole route, used at the start and end of the film. */
+  /** Camera framing the whole route, used at the start of the film (and end unless overridden). */
   overview: FilmCamera
+  /** Optional outro overview camera (e.g. shifted upward to clear a split-composition summary). */
+  outroOverview?: FilmCamera
   /** Narrow (9:16) frames zoom out a little to keep the road ahead in view. */
   portrait: boolean
   /** Template camera tuning (smoothing, zoom, climb and summit angles). */
@@ -42,10 +45,14 @@ export interface FilmFrame {
   t: number
   distanceM: number
   camera: FilmCamera
-  /** Cut directly from the previous frame when the GPS recording resumes elsewhere. */
+  /** A distant restart. Never interpolate the GPS fix across it in the preview. */
   cutBefore?: boolean
+  /** Opacity of the dip covering a distant camera change, below the dashboard. */
+  mapFade?: number
 }
 
+/** Keep nearby stops in one shot, even when the recording was paused for a long time. */
+const LOCAL_RESTART_M = 150
 const FOLLOW_PITCH = 60
 const CLIMB_PITCH = 66
 /** Gaussian sigma, in seconds, of the rider's position along the route. */
@@ -64,7 +71,7 @@ function cameraPathOptions(totalM: number, script: FilmScript): CameraPathOption
   const pace = movingS > 0 ? totalM / movingS : 0
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
   return {
-    centerSigmaM: clamp(pace * 0.12, 20, 800),
+    centerSigmaM: clamp(pace * 0.16, 20, 800),
     headingWindowM: clamp(pace, 250, 4000),
     deadbandDeg: HEADING_DEADBAND_DEG,
     recenterM: Math.max(500, pace * 2.5),
@@ -75,6 +82,22 @@ function cameraPathOptions(totalM: number, script: FilmScript): CameraPathOption
 export function easeInOutCubic(x: number): number {
   const t = Math.min(1, Math.max(0, x))
   return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
+}
+
+/** Low peak speed and zero velocity at each end of a camera move. */
+function smoothstep(x: number): number {
+  const t = Math.min(1, Math.max(0, x))
+  return t * t * (3 - 2 * t)
+}
+
+/** Ease the full-frame camera back to centre as the 3D inset takes over. */
+export function filmTopBias(
+  height: number,
+  portrait: boolean,
+  dashboardAlpha: number,
+  insetAlpha: number,
+): number {
+  return height * (portrait ? 0.08 : 0.1) * dashboardAlpha * (1 - easeInOutCubic(insetAlpha))
 }
 
 /** Interpolates two cameras: centre, zoom and pitch linearly, bearing along the shorter arc. */
@@ -129,12 +152,23 @@ export function buildFilmFrames(
   const style = options.style ?? FILM_TEMPLATES.documentary
   const pathOptions = cameraPathOptions(totalM, script)
   const runAtPoint = new Uint32Array(points.length)
-  const paths = trackSegments(points.length, (i) => !!points[i]!.breakBefore).map(
-    ({ start, end }, i) => {
-      runAtPoint.fill(i, start, end)
-      return { start, path: buildCameraPath(points.slice(start, end), pathOptions) }
-    },
-  )
+  // Only the camera can span a local pause. The route, rider and telemetry keep both fixes.
+  const paths = trackSegments(points.length, (i) => {
+    const b = points[i]!
+    if (!b.breakBefore) return false
+    const a = points[i - 1]!
+    return (
+      Math.abs(b.lng - a.lng) > 180 || haversineMeters(a.lat, a.lng, b.lat, b.lng) > LOCAL_RESTART_M
+    )
+  }).map(({ start, end }, i) => {
+    runAtPoint.fill(i, start, end)
+    const shot = points.slice(start, end)
+    return {
+      start,
+      path: buildCameraPath(shot, pathOptions),
+      hasPause: shot.some((p, j) => j > 0 && p.breakBefore),
+    }
+  })
   const positions = dist.map((d) => {
     const index = fractionalIndexAtDistance(points, d)
     const run = runAtPoint[Math.floor(index)]!
@@ -142,16 +176,36 @@ export function buildFilmFrames(
     return { run, camera: cameraAtDistance(path, pathDistanceAtIndex(path, index - start)) }
   })
   const cuts = trackSegments(frameCount, (i) => positions[i]!.run !== positions[i - 1]!.run)
+  // A restart has two fixes at the same distance. Ease the camera centre in time too,
+  // so even a sideways step or a U-turn cannot move the whole scene in one frame.
+  for (const { start, end } of cuts) {
+    if (!paths[positions[start]!.run]!.hasPause) continue
+    const shot = positions.slice(start, end)
+    for (const key of ['lng', 'lat', 'groundM'] as const) {
+      if (shot[0]!.camera[key] === null) continue
+      const values = gaussianSmooth(
+        shot.map((p) => p.camera[key]!),
+        POSITION_SMOOTH_S * fps,
+      )
+      shot.forEach((p, i) => {
+        p.camera[key] = values[i]!
+      })
+    }
+  }
 
+  const intro = script.segments.find((s) => s.kind === 'intro')
+  const outro = script.segments.find((s) => s.kind === 'outro')
+  const introEnd = intro ? Math.min(frameCount - 1, Math.round(intro.t1 * fps)) : 0
+  const outroStart = outro ? Math.min(frameCount - 1, Math.round(outro.t0 * fps)) : frameCount - 1
   const rawBearing: number[] = []
   const rawZoom: number[] = []
   const rawPitch: number[] = []
   for (let i = 0; i < frameCount; i += 1) {
     const d = dist[i]!
-    const a = dist[Math.max(0, i - half)]!
-    const b = dist[Math.min(frameCount - 1, i + half)]!
-    const span = (Math.min(frameCount - 1, i + half) - Math.max(0, i - half)) / fps
-    const metresPerSecond = span > 0 ? Math.abs(b - a) / span : 0
+    // Keep the overview holds out of the pace estimate to avoid a second push-in at the finish.
+    const from = Math.max(introEnd, Math.min(i - half, outroStart - 2 * half))
+    const to = Math.min(outroStart, from + 2 * half)
+    const metresPerSecond = to > from ? (Math.abs(dist[to]! - dist[from]!) * fps) / (to - from) : 0
     let bearing = positions[i]!.camera.bearing
     let zoom =
       Math.min(15.4, Math.max(12.3, 15.4 - 0.7 * Math.log2(Math.max(1, metresPerSecond / 120)))) -
@@ -164,13 +218,14 @@ export function buildFilmFrames(
       bearing += style.climbBearingOffset
       pitch = CLIMB_PITCH
     } else if (seg.kind === 'clip') {
-      // The map is a small inset beside the video: come in close on the rider.
-      zoom += 0.8
+      // Keep the inset map close enough to track progress without overshooting crisp tile detail.
+      zoom = Math.min(14.8, zoom + 0.25)
     } else if (seg.kind === 'hold') {
       const f = (times[i]! - seg.t0) / (seg.t1 - seg.t0)
       const kind = events.find((e) => e.id === seg.eventId)?.kind
       if (kind === 'summit') {
-        bearing += style.summitOrbitDeg * easeInOutCubic(f)
+        // Finish the orbit facing down the road, without snapping the offset back to zero.
+        bearing += style.summitOrbitDeg * (1 - smoothstep(f))
         zoom -= 0.3
       } else {
         zoom += 0.3 * easeInOutCubic(f)
@@ -182,12 +237,12 @@ export function buildFilmFrames(
   }
 
   // The path heading is already steady; smooth over time as well so the turns into climbs and the
-  // summit orbit glide.
+  // summit orbit glide. Give the slower pan more lead time than the zoom and tilt.
   const sigma = style.smoothSigmaS * fps
   const smooth = (values: number[], heading = false) =>
     cuts.flatMap(({ start, end }) => {
       const part = values.slice(start, end)
-      return gaussianSmooth(heading ? unwrapBearings(part) : part, sigma)
+      return gaussianSmooth(heading ? unwrapBearings(part) : part, heading ? sigma * 1.25 : sigma)
     })
   const bearings = smooth(rawBearing, true)
   const zooms = smooth(rawZoom)
@@ -211,21 +266,29 @@ export function buildFilmFrames(
   const overview: FilmCamera = count
     ? { ...options.overview, groundM: ground / count }
     : options.overview
+  const outroBase = options.outroOverview ?? options.overview
+  const outroOverview: FilmCamera = count ? { ...outroBase, groundM: ground / count } : outroBase
 
-  const intro = script.segments.find((s) => s.kind === 'intro')
-  const outro = script.segments.find((s) => s.kind === 'outro')
-  const introEnd = intro ? Math.min(frameCount - 1, Math.round(intro.t1 * fps)) : 0
-  const outroStart = outro ? Math.min(frameCount - 1, Math.round(outro.t0 * fps)) : frameCount - 1
-  const introCam = rideCam(introEnd)
-  const outroCam = rideCam(outroStart)
+  // Blend with the moving shot so position and velocity both match at the hand-off. Pan
+  // while still high, and keep the same turn direction if the heading crosses 180 degrees.
+  function approach(wide: FilmCamera, i: number, anchor: number, progress: number): FilmCamera {
+    const f = smoothstep(progress)
+    const follow = rideCam(i)
+    const camera = lerpCamera(wide, follow, f)
+    camera.center = lerpCamera(camera, follow, f).center
+    const heading = bearings[anchor]!
+    const turn = bearingDelta(wide.bearing, heading) + (bearings[i]! - heading)
+    camera.bearing = (wide.bearing + turn * f + 360) % 360
+    return camera
+  }
 
-  return times.map((t, i) => {
+  const frames: FilmFrame[] = times.map((t, i) => {
     let camera: FilmCamera
     if (intro && t < intro.t1) {
-      camera = lerpCamera(overview, introCam, easeInOutCubic(t / intro.t1))
+      camera = approach(overview, i, introEnd, t / intro.t1)
     } else if (outro && t >= outro.t0) {
-      const f = easeInOutCubic((t - outro.t0) / ((outro.t1 - outro.t0) * 0.75))
-      camera = lerpCamera(outroCam, overview, f)
+      const f = (t - outro.t0) / ((outro.t1 - outro.t0) * 0.72)
+      camera = approach(outroOverview, i, outroStart, 1 - f)
     } else {
       camera = rideCam(i)
     }
@@ -236,6 +299,26 @@ export function buildFilmFrames(
       cutBefore: i > 0 && positions[i]!.run !== positions[i - 1]!.run,
     }
   })
+
+  // For a real relocation pull back and dip the map under the HUD. The two frames straddling
+  // the break stay on their respective sides, including when scrubbing between export frames.
+  const pullS = 1.2
+  for (const { start, end } of cuts) {
+    if (start === 0 && end === frameCount) continue
+    for (let i = start; i < end; i++) {
+      const since = start > 0 ? i - start : Infinity
+      const until = end < frameCount ? end - 1 - i : Infinity
+      const seconds = Math.min(since, until) / fps
+      if (seconds >= pullS) continue
+      const frame = frames[i]!
+      const camera = frame.camera
+      const pull = smoothstep(1 - seconds / pullS)
+      camera.zoom -= Math.min(2, Math.max(0, camera.zoom - overview.zoom)) * pull
+      camera.pitch += (overview.pitch - camera.pitch) * pull
+      frame.mapFade = smoothstep(1 - seconds / 0.3)
+    }
+  }
+  return frames
 }
 
 /**
@@ -261,5 +344,6 @@ export function frameAtTime(frames: readonly FilmFrame[], t: number, fps: number
     t: a.t + (b.t - a.t) * f,
     distanceM: a.distanceM + (b.distanceM - a.distanceM) * f,
     camera: lerpCamera(a.camera, b.camera, f),
+    mapFade: (a.mapFade ?? 0) * (1 - f) + (b.mapFade ?? 0) * f,
   }
 }

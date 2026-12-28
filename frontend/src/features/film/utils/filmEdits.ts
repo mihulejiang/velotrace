@@ -1,4 +1,13 @@
-import { FILM_TEMPLATE_IDS, HOLD_RANGE_S, type FilmTemplateId } from './filmStyle'
+import type { FilmChannel } from './filmHud'
+import {
+  FILM_CLIP_INSET_IDS,
+  FILM_HUD_STYLE_IDS,
+  FILM_TEMPLATE_IDS,
+  HOLD_RANGE_S,
+  type FilmClipInset,
+  type FilmHudStyle,
+  type FilmTemplateId,
+} from './filmStyle'
 
 /** The user's edits to one activity's film, kept in this browser between visits. */
 export interface FilmEdits {
@@ -10,6 +19,12 @@ export interface FilmEdits {
   title: string
   hook: string
   showDashboard: boolean
+  /** Explicit HUD look override, or `null` to follow the active template's look. */
+  hudStyle: FilmHudStyle | null
+  /** Channels hidden only when the rider explicitly chooses the telemetry dock. */
+  hiddenChannels: FilmChannel[]
+  /** Corner route or map overlay shown during action-camera clips. */
+  clipInset: FilmClipInset
   showPlaces: boolean
   excluded: string[]
   /** Hold length per event id, in seconds. */
@@ -37,6 +52,9 @@ export const DEFAULT_FILM_EDITS: FilmEdits = {
   title: '',
   hook: '',
   showDashboard: true,
+  hudStyle: null,
+  hiddenChannels: [],
+  clipInset: 'route',
   showPlaces: true,
   excluded: [],
   holds: {},
@@ -50,6 +68,22 @@ export const DEFAULT_FILM_EDITS: FilmEdits = {
 }
 
 const STORAGE_PREFIX = 'velotrace.film.v1.'
+const OPTIONAL_CHANNELS: readonly FilmChannel[] = [
+  'distance',
+  'elevation',
+  'grade',
+  'hr',
+  'power',
+  'cadence',
+]
+
+/** Only manual telemetry honours the user's exclusions. Automatic layouts keep their own selection. */
+export function visibleFilmChannels(channels: FilmChannel[], edits: FilmEdits): FilmChannel[] {
+  return edits.hudStyle === 'telemetry'
+    ? channels.filter((channel) => !edits.hiddenChannels.includes(channel))
+    : channels
+}
+
 /** Highlight cards may move this far from where the ride reaches them. */
 export const SHIFT_RANGE_S: readonly [number, number] = [-4, 4]
 /** How far the camera clock may be corrected, in seconds. */
@@ -78,12 +112,14 @@ export function parseFilmEdits(raw: string | null): FilmEdits {
   let data: Record<string, unknown>
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_FILM_EDITS }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return { ...DEFAULT_FILM_EDITS }
     data = parsed as Record<string, unknown>
   } catch {
     return { ...DEFAULT_FILM_EDITS }
   }
   const d = DEFAULT_FILM_EDITS
+  const hidden = Array.isArray(data.hiddenChannels) ? data.hiddenChannels : []
   const pick = <T>(value: unknown, ok: (v: unknown) => boolean, fallback: T): T =>
     ok(value) ? (value as T) : fallback
   return {
@@ -98,6 +134,18 @@ export function parseFilmEdits(raw: string | null): FilmEdits {
     title: pick(data.title, (v) => typeof v === 'string', d.title),
     hook: pick(data.hook, (v) => typeof v === 'string', d.hook),
     showDashboard: pick(data.showDashboard, (v) => typeof v === 'boolean', d.showDashboard),
+    hudStyle: pick(
+      data.hudStyle,
+      (v) => v === null || FILM_HUD_STYLE_IDS.includes(v as FilmHudStyle),
+      data.showDashboard === false ? 'off' : d.hudStyle,
+    ),
+    hiddenChannels: OPTIONAL_CHANNELS.filter((channel) => hidden.includes(channel)),
+    // Saved films from before the inset picker always had a 3D map.
+    clipInset: pick(
+      data.clipInset,
+      (v) => FILM_CLIP_INSET_IDS.includes(v as FilmClipInset),
+      data.clipInset === undefined ? 'map' : d.clipInset,
+    ),
     showPlaces: pick(data.showPlaces, (v) => typeof v === 'boolean', d.showPlaces),
     excluded: Array.isArray(data.excluded)
       ? data.excluded.filter((v) => typeof v === 'string')

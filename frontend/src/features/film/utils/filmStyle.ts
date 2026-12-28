@@ -1,5 +1,17 @@
-/** Film templates: each sets the pacing, holds, cards and camera of the generated cut. */
+/** Film templates: each sets the pacing, holds, cards, camera and visual mood of the generated cut. */
 export type FilmTemplateId = 'documentary' | 'beat' | 'climb'
+
+/** HUD visual presentation modes. */
+export type FilmHudStyle = 'minimal' | 'telemetry' | 'off'
+
+/** Corner map overlay shown during action-camera clips. */
+export type FilmClipInset = 'route' | 'map' | 'off'
+
+/** Map atmosphere and colour grading mood. */
+export type FilmAtmosphere = 'cinema' | 'vivid' | 'alpine'
+
+export const FILM_HUD_STYLE_IDS: readonly FilmHudStyle[] = ['minimal', 'telemetry', 'off']
+export const FILM_CLIP_INSET_IDS: readonly FilmClipInset[] = ['route', 'map', 'off']
 
 export interface FilmStyle {
   /** How long a photo, a video clip or the summit holds the ride, in seconds. */
@@ -24,12 +36,22 @@ export interface FilmStyle {
   summitOrbitDeg: number
   /** Cuts and card starts move to a music beat within this many seconds (0 = never). */
   beatSnapS: number
+  /** Map atmosphere and colour grading preset paired with this template. */
+  atmosphere: FilmAtmosphere
+  /** Primary HUD and marker accent colour for this template. */
+  accent: string
+  /** Default HUD presentation when the user has not chosen a specific style. */
+  defaultHudStyle: Exclude<FilmHudStyle, 'off'>
+  /** Whether the elevation profile is emphasized with gradient colouring. */
+  emphasizeProfile: boolean
+  /** Whether the rider aura responds subtly to detected music beats. */
+  beatPulse: boolean
 }
 
 export const FILM_TEMPLATE_IDS: readonly FilmTemplateId[] = ['documentary', 'beat', 'climb']
 
 export const FILM_TEMPLATES: Record<FilmTemplateId, FilmStyle> = {
-  // Calm and complete: long holds, every moment explained.
+  // Calm and complete: long holds, borderless cinema HUD, refined slate atmosphere.
   documentary: {
     holdS: { photo: 3.2, summit: 2.4, clip: 3.5 },
     cardS: 2.6,
@@ -42,8 +64,13 @@ export const FILM_TEMPLATES: Record<FilmTemplateId, FilmStyle> = {
     climbBearingOffset: 55,
     summitOrbitDeg: 80,
     beatSnapS: 0.25,
+    atmosphere: 'cinema',
+    accent: '#2dd4a7',
+    defaultHudStyle: 'minimal',
+    emphasizeProfile: false,
+    beatPulse: false,
   },
-  // Short and punchy: brief holds and cards, tighter camera, cuts land on the beat.
+  // Short and punchy: brief holds and cards, tighter camera, compact telemetry dock on the beat.
   beat: {
     holdS: { photo: 1.6, summit: 1.3, clip: 2 },
     cardS: 1.6,
@@ -56,8 +83,13 @@ export const FILM_TEMPLATES: Record<FilmTemplateId, FilmStyle> = {
     climbBearingOffset: 40,
     summitOrbitDeg: 60,
     beatSnapS: 0.45,
+    atmosphere: 'vivid',
+    accent: '#22d3ee',
+    defaultHudStyle: 'telemetry',
+    emphasizeProfile: false,
+    beatPulse: true,
   },
-  // The climbs are the story: they take most of the film, filmed from the side.
+  // The climbs are the story: alpine contrast, heightened gradient profile, warm gold accent.
   climb: {
     holdS: { photo: 2.4, summit: 3.4, clip: 3 },
     cardS: 2.8,
@@ -70,6 +102,11 @@ export const FILM_TEMPLATES: Record<FilmTemplateId, FilmStyle> = {
     climbBearingOffset: 75,
     summitOrbitDeg: 120,
     beatSnapS: 0.25,
+    atmosphere: 'alpine',
+    accent: '#f59e0b',
+    defaultHudStyle: 'telemetry',
+    emphasizeProfile: true,
+    beatPulse: false,
   },
 }
 
