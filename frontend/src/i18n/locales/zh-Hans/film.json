@@ -26,7 +26,20 @@
   "basemap": "底图",
   "color": "路线着色",
   "titleLabel": "标题",
-  "dashboard": "显示数据仪表盘",
+  "dashboard": "数据仪表盘",
+  "hudStyle": {
+    "label": "仪表盘样式",
+    "auto": "随风格",
+    "minimal": "极简电影",
+    "telemetry": "专业码表",
+    "off": "隐藏"
+  },
+  "clipInset": {
+    "label": "实拍角标地图",
+    "route": "透明轨迹",
+    "map": "3D 小窗",
+    "off": "隐藏"
+  },
   "events": {
     "label": "高光时刻",
     "hint": "根据本次骑行自动识别，取消勾选即可不放进影片。",
@@ -101,9 +114,9 @@
     "documentary": "纪录片",
     "beat": "卡点快剪",
     "climb": "爬坡专题",
-    "documentaryHint": "节奏舒缓，照片和坡顶停留较久，每个高光都有字卡说明。",
-    "beatHint": "停留和字卡更短，镜头更近，剪辑点对齐音乐节拍。",
-    "climbHint": "爬坡占大部分时长并侧拍，坡顶长时间环绕。"
+    "documentaryHint": "镜头平稳跟随，照片和坡顶停留较久。默认突出速度、距离和累计爬升。",
+    "beatHint": "镜头贴近骑行者，剪辑跟随音乐节拍，优先显示功率和心率。",
+    "climbHint": "侧拍上坡，环绕坡顶。默认突出坡度、海拔和爬升剖面。"
   },
   "hookLabel": "开场语",
   "copy": {

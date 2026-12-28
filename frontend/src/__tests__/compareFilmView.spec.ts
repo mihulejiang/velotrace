@@ -75,7 +75,6 @@ vi.mock('@/services/runtime', () => ({
   useVelocutInstalled: () => ref(false),
   useVelocutUrl: () => ref(null),
 }))
-vi.mock('@/features/film/utils/filmRenderer', () => ({ FILM_PIXEL_RATIO: 1 }))
 vi.mock('@/features/film/utils/compareRenderer', () => ({
   CompareMap: class {
     init = init
@@ -148,6 +147,15 @@ async function open(withId?: string) {
 }
 
 describe('compare film', () => {
+  it('credits the vector tiles when switching from satellite to the standard map', async () => {
+    tracks.value = [base, full]
+    const { button } = await open(full.id)
+    expect(draw.mock.calls.at(-1)![3].attribution).toContain('Esri')
+    await button(i18n.global.t('activities.map3d.basemap.osm')).trigger('click')
+    await flushPromises()
+    expect(draw.mock.calls.at(-1)![3].attribution).toBe('© OpenStreetMap contributors')
+  })
+
   it('waits for all candidates, falls back to the full base, and lets the user switch', async () => {
     tracks.value = [partial, reverse, full]
     isLoading.value = true

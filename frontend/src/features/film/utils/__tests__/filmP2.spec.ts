@@ -392,6 +392,17 @@ describe('stored edits', () => {
     expect(parseFilmEdits(JSON.stringify({ fps: 24 })).fps).toBe(30)
     expect(parseFilmEdits(JSON.stringify({})).fps).toBe(30)
   })
+
+  it('parses HUD style and clip inset while preserving legacy showDashboard=false', () => {
+    expect(parseFilmEdits(JSON.stringify({ showDashboard: false })).hudStyle).toBe('off')
+    expect(
+      parseFilmEdits(JSON.stringify({ hudStyle: 'telemetry', clipInset: 'map' })),
+    ).toMatchObject({ hudStyle: 'telemetry', clipInset: 'map' })
+    expect(parseFilmEdits(JSON.stringify({ hudStyle: 'neon', clipInset: 'globe' }))).toMatchObject({
+      hudStyle: null,
+      clipInset: 'route',
+    })
+  })
 })
 
 // Keep the type import used.

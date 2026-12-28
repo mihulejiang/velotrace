@@ -65,7 +65,10 @@ export function prepareFilmTrack(
 }
 
 /** Index of the last sample at or before `distanceM`. At a break choose the new segment. */
-export function indexAtDistance(points: readonly AlignedTrackPoint[], distanceM: number): number {
+export function indexAtDistance(
+  points: readonly Pick<AlignedTrackPoint, 'distanceM'>[],
+  distanceM: number,
+): number {
   let lo = 0
   let hi = points.length - 1
   if (hi <= 0 || distanceM < points[0]!.distanceM) return 0
@@ -76,6 +79,24 @@ export function indexAtDistance(points: readonly AlignedTrackPoint[], distanceM:
     else hi = mid
   }
   return lo
+}
+
+/** Screen tangent of the current leg, using its incoming direction at the end of a GPS segment. */
+export function projectedTrackHeading(
+  points: readonly AlignedTrackPoint[],
+  distanceM: number,
+  project: (lng: number, lat: number) => { x: number; y: number } | null,
+): number | null {
+  const i = indexAtDistance(points, distanceM)
+  const next = points[i + 1]
+  const end = next && !next.breakBefore ? i + 1 : i
+  const a = points[end - 1]
+  const b = points[end]
+  if (!a || !b || b.breakBefore) return null
+  const from = project(a.lng, a.lat)
+  const to = project(b.lng, b.lat)
+  if (!from || !to || (from.x === to.x && from.y === to.y)) return null
+  return Math.atan2(to.y - from.y, to.x - from.x)
 }
 
 function lerpNullable(a: number | null, b: number | null, f: number): number | null {

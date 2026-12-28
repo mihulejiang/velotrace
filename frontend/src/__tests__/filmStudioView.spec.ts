@@ -19,6 +19,7 @@ import { activityUuid, makeActivity } from './fixtures/activity'
 const ride = ref(makeActivity({ startTime: '2026-11-30T19:00:00Z', timezone: 'UTC+05:30' }))
 const clipName = 'VID_20261201_003005.mp4'
 const velocutInstalled = ref(false)
+const paintMap = vi.fn<() => void>()
 const studioUser = ref<{ id: string } | null>(null)
 
 vi.mock('@/features/auth/stores/auth', () => ({ useAuthStore: () => ({ isAuthenticated: false }) }))
@@ -69,11 +70,24 @@ vi.mock('@/services/runtime', async (importOriginal) => ({
 }))
 vi.mock('@/features/film/utils/filmRenderer', () => ({
   FILM_PIXEL_RATIO: 1,
+  filmBasemapAttribution: (_b: string, fallback: string) => fallback.replace(/&copy;/g, '©'),
+  recommendedExaggeration: () => 1.5,
   FilmMap: class {
+    map = {
+      on: (_event: 'render', handler: () => void) => paintMap.mockImplementation(handler),
+      triggerRepaint: () => paintMap(),
+    }
     async init() {}
     setColorStops() {}
+    setAtmosphere() {}
     overviewCamera() {
       return { center: [121, 31], zoom: 9, pitch: 0, bearing: 0 }
+    }
+    outroOverviewCamera() {
+      return { center: [121, 31], zoom: 9, pitch: 0, bearing: 0 }
+    }
+    project() {
+      return null
     }
     setFrame() {}
     destroy() {}
@@ -111,6 +125,7 @@ const previousFonts = Object.getOwnPropertyDescriptor(document, 'fonts')
 enableAutoUnmount(afterEach)
 afterEach(() => {
   vi.restoreAllMocks()
+  paintMap.mockReset()
   const { toasts, dismiss } = useToasts()
   toasts.value.forEach(({ id }) => dismiss(id))
   ride.value.privacy.hideStartTime = false
@@ -165,6 +180,14 @@ async function mountStudio(name = 'activity-film') {
   await flushPromises()
   return { view, draw }
 }
+
+it('resamples the paused preview when the map finishes painting new tiles', async () => {
+  const { draw } = await mountStudio()
+  draw.mockClear()
+  paintMap()
+  expect(draw).toHaveBeenCalledOnce()
+  expect(draw.mock.lastCall![4].t).toBe(0)
+})
 
 it('keeps the comparison entry in the ride creation menu only', async () => {
   studioUser.value = { id: ride.value.userId! }

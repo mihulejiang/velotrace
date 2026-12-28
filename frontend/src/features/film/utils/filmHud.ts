@@ -1,14 +1,38 @@
-import type { FilmEvent } from './filmEvents'
+import { easeInOutCubic } from './filmCamera'
+import {
+  drawTopBar,
+  drawMinimalDashboard,
+  drawTelemetryDock,
+  hudFootprintHeight,
+  resolveHudStyle,
+} from './filmDashboard'
+import {
+  clamp01,
+  drawPanel,
+  drawValue,
+  easeOutCubic,
+  font,
+  formatFilmDistance,
+  formatFilmElevation,
+  formatFilmSpeed,
+  measureTabular,
+  roundRect,
+  type Formatted,
+} from './filmHudDrawing'
+import type { FilmEvent, FilmEventKind } from './filmEvents'
 import type { FilmCard } from './filmScript'
+import type { FilmClipInset, FilmHudStyle } from './filmStyle'
 import type { FilmSample } from './filmTrack'
+
+export { formatFilmDistance, formatFilmElevation, formatFilmSpeed }
 
 export type FilmUnits = 'metric' | 'imperial'
 
-/** Unit symbols the HUD needs, resolved by the view in the active locale. */
+/** Units used by both the compact HUD and the localised editor. */
 export type FilmUnitKey = 'km' | 'mi' | 'm' | 'ft' | 'kmh' | 'mph' | 'bpm' | 'w' | 'rpm'
 
 /** Telemetry channels the HUD can show. */
-export type FilmChannel = 'distance' | 'elevation' | 'grade' | 'hr' | 'power' | 'cadence'
+export type FilmChannel = 'ascent' | 'distance' | 'elevation' | 'grade' | 'hr' | 'power' | 'cadence'
 
 export interface FilmSummaryItem {
   label: string
@@ -32,8 +56,11 @@ export interface FilmHudContent {
   /** Channels with data on this ride, in display order (speed is always shown when present). */
   channels: FilmChannel[]
   hasSpeed: boolean
-  /** Downsampled elevation profile, or `null` without elevation. */
-  profile: { d: number[]; e: number[]; breaks: number[] } | null
+  ascentAt?: (distanceM: number) => number
+  /** Downsampled elevation profile (with optional gradient), or `null` without elevation. */
+  profile: { d: number[]; e: number[]; g?: (number | null)[]; breaks: number[] } | null
+  /** Normalized 2D silhouette of the whole route for the vector clip inset. */
+  miniRoute?: { x: number[]; y: number[]; d: number[]; breaks: number[] } | null
   summary: FilmSummaryItem[]
   events: ReadonlyMap<string, FilmEvent>
   images: ReadonlyMap<string, CanvasImageSource & { width: number; height: number }>
@@ -44,6 +71,23 @@ export interface FilmHudContent {
   fontFamily: string
   accent: string
   showDashboard: boolean
+  /** Active HUD visual style (defaults to `'minimal'` when `showDashboard` is true). */
+  hudStyle?: FilmHudStyle
+  /** Corner overlay drawn during action-camera clips (defaults to `'route'`). */
+  clipInset?: FilmClipInset
+  /** Highlight the elevation ridge with grade colours (e.g. climb template). */
+  emphasizeProfile?: boolean
+  /** Activity max speed in km/h, used to scale the speed dial ceiling dynamically. */
+  maxSpeedKmh?: number | null
+  /** True on light basemaps (e.g. Topo) so borderless HUD scrims keep strong contrast. */
+  isLightBasemap?: boolean
+}
+
+export interface FilmPin {
+  id?: string
+  x: number
+  y: number
+  active?: boolean
 }
 
 /** What changes every frame. */
@@ -53,18 +97,38 @@ export interface FilmHudState {
   totalM: number
   /** 0 during the intro, rising to 1 as the ride starts; fades the dashboard in and out. */
   dashboardAlpha: number
+  /** Dip only the map and rider when the recording jumps to another location. */
+  mapFade?: number
   cards: { card: FilmCard; alpha: number; localT: number }[]
   /** Rider position on the frame (export pixels), or `null` when off screen or hidden. */
   cursor: { x: number; y: number } | null
+  /** Rider travel angle in export screen space (radians, 0 = right, -π/2 = up), when known. */
+  cursorHeadingRad?: number | null
+  /** Subtle 0–1 pulse triggered right after detected music beats (beat template). */
+  beatEnergy?: number
   /** Photo locations on the frame. */
-  pins: { x: number; y: number }[]
-  /** A video clip playing: its frame, the map to show as an inset, and how far it has faded in. */
+  pins: FilmPin[]
+  /** Start/finish route anchors shown during panoramic intro & outro overview frames. */
+  endpoints?: {
+    start: { x: number; y: number } | null
+    finish: { x: number; y: number } | null
+    alpha: number
+  } | null
+  /** Full-resolution map behind the dock and in the 3D inset. */
+  map: HTMLCanvasElement | null
+  /** A video clip playing, with its frame and how far it has faded in. */
   clip?: {
     frame: CanvasImageSource | null
     frameSize: { width: number; height: number } | null
-    map: CanvasImageSource | null
+    /** Projected rider point on the map canvas (normalized 0–1), if available. */
+    mapCursor?: { x: number; y: number } | null
     alpha: number
   } | null
+}
+
+function easeOutQuint(x: number): number {
+  const t = clamp01(x)
+  return 1 - (1 - t) ** 5
 }
 
 /** Draws `img` (of the given size) to cover the whole frame, cropping the overflow. */
@@ -74,8 +138,9 @@ export function drawCoverImage(
   size: { width: number; height: number },
   W: number,
   H: number,
+  extraScale = 1,
 ): void {
-  const scale = Math.max(W / size.width, H / size.height)
+  const scale = Math.max(W / size.width, H / size.height) * extraScale
   const w = size.width * scale
   const h = size.height * scale
   ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h)
@@ -88,327 +153,189 @@ export function clipInsetRect(
 ): { x: number; y: number; w: number; h: number } {
   const u = Math.min(W, H) / 1080
   const pad = 48 * u
-  const w = (H > W ? 0.44 : 0.28) * W
+  const w = (H > W ? 0.38 : 0.25) * W
   const h = (w * H) / W
-  return { x: W - pad - w, y: pad + 110 * u, w, h }
+  return { x: W - pad - w, y: pad + 96 * u, w, h }
+}
+
+function drawMiniRouteInset(
+  ctx: CanvasRenderingContext2D,
+  content: FilmHudContent,
+  state: FilmHudState,
+  W: number,
+  H: number,
+  u: number,
+): void {
+  const mini = content.miniRoute
+  if (!mini || mini.x.length < 2) return
+  const pad = 48 * u
+  const portrait = H > W
+  const boxW = (portrait ? 228 : 232) * u
+  const boxH = (portrait ? 186 : 168) * u
+  const bx = W - pad - boxW
+  const by = pad + 96 * u
+  const inset = 22 * u
+  // The route already fits a square in geographic proportions. Letterbox that square inside the inset.
+  const side = Math.min(boxW, boxH) - 2 * inset
+  drawPanel(ctx, bx, by, boxW, boxH, 20 * u, u)
+  const sx = (nx: number) => bx + boxW / 2 + (nx - 0.5) * side
+  const sy = (ny: number) => by + boxH / 2 + (ny - 0.5) * side
+
+  const segments: [number, number][] = []
+  let start = 0
+  for (const b of [...mini.breaks, mini.x.length]) {
+    if (b - start >= 2) segments.push([start, b])
+    start = b
+  }
+
+  ctx.save()
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
+  // Full route ghost silhouette
+  ctx.strokeStyle = 'rgba(255,255,255,0.26)'
+  ctx.lineWidth = 2.6 * u
+  for (const [s, e] of segments) {
+    ctx.beginPath()
+    ctx.moveTo(sx(mini.x[s]!), sy(mini.y[s]!))
+    for (let i = s + 1; i < e; i += 1) ctx.lineTo(sx(mini.x[i]!), sy(mini.y[i]!))
+    ctx.stroke()
+  }
+
+  // Ridden portion glowing path + live rider dot
+  const dist = state.sample.distanceM
+  let headX = sx(mini.x[0]!)
+  let headY = sy(mini.y[0]!)
+  ctx.shadowColor = content.accent
+  ctx.shadowBlur = 10 * u
+  ctx.strokeStyle = content.accent
+  ctx.lineWidth = 3.6 * u
+  for (const [s, e] of segments) {
+    if (mini.d[s]! > dist) break
+    ctx.beginPath()
+    ctx.moveTo(sx(mini.x[s]!), sy(mini.y[s]!))
+    headX = sx(mini.x[s]!)
+    headY = sy(mini.y[s]!)
+    for (let i = s + 1; i < e; i += 1) {
+      const dPrev = mini.d[i - 1]!
+      const dCurr = mini.d[i]!
+      if (dCurr <= dist) {
+        headX = sx(mini.x[i]!)
+        headY = sy(mini.y[i]!)
+        ctx.lineTo(headX, headY)
+      } else {
+        const span = dCurr - dPrev
+        const f = span > 0 ? clamp01((dist - dPrev) / span) : 0
+        headX = sx(mini.x[i - 1]! + (mini.x[i]! - mini.x[i - 1]!) * f)
+        headY = sy(mini.y[i - 1]! + (mini.y[i]! - mini.y[i - 1]!) * f)
+        ctx.lineTo(headX, headY)
+        break
+      }
+    }
+    ctx.stroke()
+  }
+  ctx.shadowBlur = 0
+
+  // Pulsing live dot on mini-route
+  const pulse = 0.5 + 0.5 * Math.sin(state.t * Math.PI * 2.2)
+  ctx.beginPath()
+  ctx.arc(headX, headY, (11 + 3 * pulse) * u, 0, Math.PI * 2)
+  ctx.fillStyle = `${content.accent}38`
+  ctx.fill()
+  ctx.beginPath()
+  ctx.arc(headX, headY, 5.5 * u, 0, Math.PI * 2)
+  ctx.fillStyle = '#ffffff'
+  ctx.fill()
+  ctx.lineWidth = 2.4 * u
+  ctx.strokeStyle = content.accent
+  ctx.stroke()
+  ctx.restore()
 }
 
 function drawClipLayer(
   ctx: CanvasRenderingContext2D,
   content: FilmHudContent,
+  state: FilmHudState,
   clip: NonNullable<FilmHudState['clip']>,
   W: number,
   H: number,
   u: number,
 ): void {
   if (clip.alpha <= 0) return
+  const eased = easeInOutCubic(clip.alpha)
+  // Subtle settling momentum as the action-camera cut enters full screen.
+  const entryScale = 1 + (1 - eased) * 0.045
   ctx.save()
-  ctx.globalAlpha = clip.alpha
-  if (clip.frame && clip.frameSize) drawCoverImage(ctx, clip.frame, clip.frameSize, W, H)
-  else {
-    ctx.fillStyle = '#000'
+  ctx.globalAlpha = eased
+  if (clip.frame && clip.frameSize) {
+    drawCoverImage(ctx, clip.frame, clip.frameSize, W, H, entryScale)
+  } else {
+    ctx.fillStyle = '#050811'
     ctx.fillRect(0, 0, W, H)
   }
-  if (clip.map) {
+
+  const insetMode = content.clipInset ?? 'route'
+  if (insetMode === 'route' && content.miniRoute) {
+    drawMiniRouteInset(ctx, content, state, W, H, u)
+  } else if (insetMode === 'map' && state.map) {
     const r = clipInsetRect(W, H)
-    ctx.shadowColor = 'rgba(0,0,0,0.5)'
-    ctx.shadowBlur = 24 * u
-    roundRect(ctx, r.x - 4 * u, r.y - 4 * u, r.w + 8 * u, r.h + 8 * u, 20 * u)
-    ctx.fillStyle = 'rgba(255,255,255,0.9)'
+    ctx.save()
+    ctx.shadowColor = 'rgba(0,0,0,0.52)'
+    ctx.shadowBlur = 28 * u
+    ctx.shadowOffsetY = 8 * u
+    roundRect(ctx, r.x - 3 * u, r.y - 3 * u, r.w + 6 * u, r.h + 6 * u, 20 * u)
+    ctx.fillStyle = 'rgba(10,14,24,0.82)'
     ctx.fill()
     ctx.shadowBlur = 0
+    ctx.shadowOffsetY = 0
     ctx.save()
-    roundRect(ctx, r.x, r.y, r.w, r.h, 16 * u)
+    roundRect(ctx, r.x, r.y, r.w, r.h, 17 * u)
     ctx.clip()
-    ctx.drawImage(clip.map, r.x, r.y, r.w, r.h)
+    ctx.drawImage(state.map, r.x, r.y, r.w, r.h)
     ctx.restore()
-    // The follow camera keeps the rider at the centre of the map.
+    roundRect(ctx, r.x, r.y, r.w, r.h, 17 * u)
+    ctx.lineWidth = 1.5 * u
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)'
+    ctx.stroke()
+
+    const cx = r.x + (clip.mapCursor ? clip.mapCursor.x : 0.5) * r.w
+    const cy = r.y + (clip.mapCursor ? clip.mapCursor.y : 0.5) * r.h
     ctx.beginPath()
-    ctx.arc(r.x + r.w / 2, r.y + r.h / 2, 8 * u, 0, Math.PI * 2)
+    ctx.arc(cx, cy, 12 * u, 0, Math.PI * 2)
+    ctx.fillStyle = `${content.accent}44`
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(cx, cy, 6.5 * u, 0, Math.PI * 2)
     ctx.fillStyle = content.accent
     ctx.fill()
-    ctx.lineWidth = 3 * u
+    ctx.lineWidth = 2.5 * u
     ctx.strokeStyle = '#ffffff'
     ctx.stroke()
+    ctx.restore()
   }
   ctx.restore()
 }
 
-interface Formatted {
-  value: string
-  unit: string
-}
-
-export function formatFilmDistance(
-  m: number,
-  content: Pick<FilmHudContent, 'units' | 'unit'>,
-  digits = 1,
-): Formatted {
-  return content.units === 'imperial'
-    ? { value: (m / 1609.344).toFixed(digits), unit: content.unit('mi') }
-    : { value: (m / 1000).toFixed(digits), unit: content.unit('km') }
-}
-
-export function formatFilmElevation(
-  m: number,
-  content: Pick<FilmHudContent, 'units' | 'unit'>,
-): Formatted {
-  return content.units === 'imperial'
-    ? { value: Math.round(m * 3.28084).toString(), unit: content.unit('ft') }
-    : { value: Math.round(m).toString(), unit: content.unit('m') }
-}
-
-export function formatFilmSpeed(
-  kmh: number,
-  content: Pick<FilmHudContent, 'units' | 'unit'>,
-): Formatted {
-  return content.units === 'imperial'
-    ? { value: (kmh / 1.609344).toFixed(1), unit: content.unit('mph') }
-    : { value: kmh.toFixed(1), unit: content.unit('kmh') }
-}
-
-function roundRect(
+function drawCinemaVignette(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  ctx.beginPath()
-  ctx.roundRect(x, y, w, h, r)
-}
-
-function font(content: FilmHudContent, size: number, weight = 600): string {
-  return `${weight} ${Math.round(size)}px ${content.fontFamily}`
-}
-
-/** Draws `value` large and `unit` small after it on one baseline; returns the total width. */
-function drawValue(
-  ctx: CanvasRenderingContext2D,
-  content: FilmHudContent,
-  x: number,
-  y: number,
-  v: Formatted,
-  size: number,
-  align: 'left' | 'center' = 'left',
-): number {
-  ctx.font = font(content, size, 700)
-  const vw = ctx.measureText(v.value).width
-  ctx.font = font(content, size * 0.42, 600)
-  const uw = v.unit ? ctx.measureText(v.unit).width + size * 0.14 : 0
-  const left = align === 'center' ? x - (vw + uw) / 2 : x
-  ctx.textAlign = 'left'
-  ctx.font = font(content, size, 700)
-  ctx.fillText(v.value, left, y)
-  if (v.unit) {
-    ctx.font = font(content, size * 0.42, 600)
-    ctx.globalAlpha *= 0.75
-    ctx.fillText(v.unit, left + vw + size * 0.14, y)
-    ctx.globalAlpha /= 0.75
-  }
-  return vw + uw
-}
-
-function channelValue(channel: FilmChannel, s: FilmSample, content: FilmHudContent): Formatted {
-  const dash = { value: '–', unit: '' }
-  switch (channel) {
-    case 'distance':
-      return formatFilmDistance(s.distanceM, content, 1)
-    case 'elevation':
-      return s.elevationM === null ? dash : formatFilmElevation(s.elevationM, content)
-    case 'grade':
-      return s.gradePct === null ? dash : { value: s.gradePct.toFixed(1), unit: '%' }
-    case 'hr':
-      return s.hr === null
-        ? dash
-        : { value: Math.round(s.hr).toString(), unit: content.unit('bpm') }
-    case 'power':
-      return s.power === null
-        ? dash
-        : { value: Math.round(s.power).toString(), unit: content.unit('w') }
-    case 'cadence':
-      return s.cadence === null
-        ? dash
-        : { value: Math.round(s.cadence).toString(), unit: content.unit('rpm') }
-  }
-}
-
-function drawProfile(
-  ctx: CanvasRenderingContext2D,
-  content: FilmHudContent,
-  state: FilmHudState,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  u: number,
-): void {
-  const profile = content.profile
-  if (!profile || profile.d.length < 2) return
-  const minE = Math.min(...profile.e)
-  const maxE = Math.max(...profile.e)
-  const spanE = Math.max(20, maxE - minE)
-  const total = profile.d[profile.d.length - 1]! || 1
-  const px = (d: number) => x + (d / total) * w
-  const py = (e: number) => y + h - ((e - minE) / spanE) * h * 0.92
-  const path = new Path2D()
-  let start = 0
-  for (const end of [...profile.breaks, profile.d.length]) {
-    path.moveTo(px(profile.d[start]!), y + h)
-    for (let i = start; i < end; i++) path.lineTo(px(profile.d[i]!), py(profile.e[i]!))
-    path.lineTo(px(profile.d[end - 1]!), y + h)
-    path.closePath()
-    start = end
-  }
-
-  ctx.save()
-  ctx.fillStyle = 'rgba(255,255,255,0.16)'
-  ctx.fill(path)
-  const cx = px(Math.min(total, state.sample.distanceM))
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(x, y - 2 * u, cx - x, h + 4 * u)
-  ctx.clip()
-  const grad = ctx.createLinearGradient(0, y, 0, y + h)
-  grad.addColorStop(0, content.accent)
-  grad.addColorStop(1, 'rgba(255,255,255,0.05)')
-  ctx.fillStyle = grad
-  ctx.fill(path)
-  ctx.restore()
-  if (state.sample.elevationM !== null) {
-    ctx.beginPath()
-    ctx.arc(cx, py(state.sample.elevationM), 6 * u, 0, Math.PI * 2)
-    ctx.fillStyle = '#ffffff'
-    ctx.fill()
-    ctx.lineWidth = 3 * u
-    ctx.strokeStyle = content.accent
-    ctx.stroke()
-  }
-  ctx.restore()
-}
-
-function drawTopBar(
-  ctx: CanvasRenderingContext2D,
-  content: FilmHudContent,
-  state: FilmHudState,
-  W: number,
-  u: number,
-  pad: number,
-): void {
-  ctx.save()
-  ctx.globalAlpha = state.dashboardAlpha
-  const shade = ctx.createLinearGradient(0, 0, 0, 200 * u)
-  shade.addColorStop(0, 'rgba(0,0,0,0.55)')
-  shade.addColorStop(1, 'rgba(0,0,0,0)')
-  ctx.fillStyle = shade
-  ctx.fillRect(0, 0, W, 200 * u)
-  ctx.fillStyle = '#ffffff'
-  ctx.textBaseline = 'alphabetic'
-  ctx.textAlign = 'left'
-  ctx.font = font(content, 38 * u, 700)
-  ctx.fillText(content.title, pad, pad + 34 * u, W * 0.62)
-  ctx.globalAlpha *= 0.78
-  ctx.font = font(content, 23 * u, 500)
-  const place = content.placeAt(state.sample.distanceM)
-  ctx.fillText(
-    place ? `${content.subtitle} · ${place}` : content.subtitle,
-    pad,
-    pad + 70 * u,
-    W * 0.62,
-  )
-  ctx.globalAlpha /= 0.78
-  const clock = content.clockAt(state.sample.timeS)
-  ctx.textAlign = 'right'
-  if (clock) {
-    ctx.font = font(content, 38 * u, 700)
-    ctx.fillText(clock, W - pad, pad + 34 * u)
-  }
-  const done = formatFilmDistance(state.sample.distanceM, content, 1)
-  const total = formatFilmDistance(state.totalM, content, 1)
-  ctx.globalAlpha *= 0.78
-  ctx.font = font(content, 23 * u, 500)
-  ctx.fillText(`${done.value} / ${total.value} ${total.unit}`, W - pad, pad + 70 * u)
-  ctx.restore()
-}
-
-function drawDashboard(
-  ctx: CanvasRenderingContext2D,
-  content: FilmHudContent,
-  state: FilmHudState,
   W: number,
   H: number,
-  u: number,
-  pad: number,
+  strength: number,
 ): void {
-  const portrait = H > W
-  const panelW = W - pad * 2
-  const columns = portrait ? 3 : Math.max(1, content.channels.length)
-  const chipRows = content.channels.length === 0 ? 0 : Math.ceil(content.channels.length / columns)
-  const profileH = content.profile ? 64 * u : 0
-  const speedRowH = portrait && content.hasSpeed ? 112 * u : 0
-  const chipH = 76 * u
-  const innerPad = 26 * u
-  const panelH = innerPad * 2 + speedRowH + chipRows * chipH + (profileH ? profileH + 14 * u : 0)
-  const x = pad
-  const y = H - pad - panelH - 18 * u
-
+  if (strength <= 0.01) return
   ctx.save()
-  ctx.globalAlpha = state.dashboardAlpha
-  roundRect(ctx, x, y, panelW, panelH, 26 * u)
-  ctx.fillStyle = 'rgba(9,13,22,0.62)'
-  ctx.fill()
-  ctx.lineWidth = 1.5 * u
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)'
-  ctx.stroke()
-  ctx.fillStyle = '#ffffff'
-  ctx.textBaseline = 'alphabetic'
-
-  let cy = y + innerPad
-  let chipX = x + innerPad
-  let chipW = (panelW - innerPad * 2) / columns
-  if (content.hasSpeed) {
-    const speed = formatFilmSpeed(state.sample.speedKmh ?? 0, content)
-    if (portrait) {
-      ctx.globalAlpha *= 0.7
-      ctx.font = font(content, 20 * u, 600)
-      ctx.fillText(content.label('speed'), chipX, cy + 22 * u)
-      ctx.globalAlpha /= 0.7
-      drawValue(ctx, content, chipX, cy + 98 * u, speed, 80 * u)
-      cy += speedRowH
-    } else {
-      const speedW = 300 * u
-      ctx.globalAlpha *= 0.7
-      ctx.font = font(content, 20 * u, 600)
-      ctx.fillText(content.label('speed'), chipX, cy + 20 * u)
-      ctx.globalAlpha /= 0.7
-      drawValue(ctx, content, chipX, cy + chipH - 2 * u, speed, 62 * u)
-      chipX += speedW
-      chipW = (panelW - innerPad * 2 - speedW) / columns
-    }
-  }
-  content.channels.forEach((channel, i) => {
-    const col = i % columns
-    const row = Math.floor(i / columns)
-    const cx = chipX + col * chipW
-    const top = cy + row * chipH
-    ctx.globalAlpha *= 0.7
-    ctx.font = font(content, 20 * u, 600)
-    ctx.fillText(content.label(channel), cx, top + 20 * u, chipW - 8 * u)
-    ctx.globalAlpha /= 0.7
-    drawValue(
-      ctx,
-      content,
-      cx,
-      top + chipH - 10 * u,
-      channelValue(channel, state.sample, content),
-      40 * u,
-    )
-  })
-  cy += chipRows * chipH
-  if (profileH) {
-    drawProfile(ctx, content, state, x + innerPad, cy + 14 * u, panelW - innerPad * 2, profileH, u)
-  }
+  const grad = ctx.createRadialGradient(
+    W * 0.5,
+    H * 0.46,
+    Math.min(W, H) * 0.34,
+    W * 0.5,
+    H * 0.5,
+    Math.hypot(W, H) * 0.58,
+  )
+  grad.addColorStop(0, 'rgba(0,0,0,0)')
+  grad.addColorStop(0.7, `rgba(4,8,16,${(0.1 * strength).toFixed(3)})`)
+  grad.addColorStop(1, `rgba(4,8,16,${(0.32 * strength).toFixed(3)})`)
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, W, H)
   ctx.restore()
 }
 
@@ -421,32 +348,75 @@ function drawIntroCard(
   alpha: number,
   localT: number,
 ): void {
+  const fade = easeInOutCubic(alpha)
+  if (fade <= 0) return
   ctx.save()
-  ctx.globalAlpha = alpha
-  const shade = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.6)
-  shade.addColorStop(0, 'rgba(0,0,0,0.5)')
-  shade.addColorStop(1, 'rgba(0,0,0,0.15)')
+  ctx.globalAlpha = fade
+  const shade = ctx.createRadialGradient(W / 2, H * 0.46, 0, W / 2, H * 0.46, Math.max(W, H) * 0.62)
+  shade.addColorStop(0, 'rgba(6,10,18,0.56)')
+  shade.addColorStop(0.65, 'rgba(6,10,18,0.28)')
+  shade.addColorStop(1, 'rgba(6,10,18,0.12)')
   ctx.fillStyle = shade
   ctx.fillRect(0, 0, W, H)
-  const rise = (1 - Math.min(1, localT / 0.8)) * 24 * u
-  ctx.fillStyle = '#ffffff'
+
+  const titleEase = easeOutQuint(localT / 0.85)
+  const metaEase = easeOutQuint((localT - 0.14) / 0.85)
+  const rise = (1 - titleEase) * 28 * u
+  const centerY = H * 0.45
+
   ctx.textAlign = 'center'
   ctx.textBaseline = 'alphabetic'
+  ctx.shadowColor = 'rgba(0,0,0,0.55)'
+  ctx.shadowBlur = 22 * u
+  ctx.shadowOffsetY = 4 * u
+
   if (content.hook) {
-    ctx.font = font(content, 30 * u, 700)
+    ctx.save()
+    ctx.globalAlpha = fade * easeOutQuint(localT / 0.65)
+    ctx.font = font(content, 24 * u, 700)
+    const hookW = Math.min(W * 0.78, ctx.measureText(content.hook).width + 44 * u)
+    const pillH = 44 * u
+    const pillY = centerY - 126 * u + rise * 0.7
+    ctx.shadowBlur = 0
+    roundRect(ctx, W / 2 - hookW / 2, pillY, hookW, pillH, pillH / 2)
+    ctx.fillStyle = `${content.accent}24`
+    ctx.fill()
+    ctx.lineWidth = 1.5 * u
+    ctx.strokeStyle = `${content.accent}88`
+    ctx.stroke()
     ctx.fillStyle = content.accent
-    ctx.fillText(content.hook, W / 2, H * 0.44 - 92 * u + rise, W * 0.86)
-    ctx.fillStyle = '#ffffff'
+    ctx.fillText(content.hook, W / 2, pillY + 30 * u, hookW - 28 * u)
+    ctx.restore()
   }
-  ctx.font = font(content, 76 * u, 800)
-  ctx.fillText(content.title, W / 2, H * 0.44 + rise, W * 0.86)
-  ctx.globalAlpha = alpha * 0.82
-  ctx.font = font(content, 30 * u, 500)
-  ctx.fillText(content.subtitle, W / 2, H * 0.44 + 56 * u + rise, W * 0.86)
-  ctx.globalAlpha = alpha
-  ctx.font = font(content, 38 * u, 700)
+
+  ctx.fillStyle = '#ffffff'
+  ctx.font = font(content, (H > W ? 64 : 76) * u, 800)
+  ctx.fillText(content.title, W / 2, centerY + rise, W * 0.86)
+
+  // Refined accent hairline rule expanding smoothly under the title
+  const ruleW = 96 * u * titleEase
+  if (ruleW > 2) {
+    ctx.save()
+    ctx.shadowBlur = 12 * u
+    ctx.shadowColor = content.accent
+    const ruleGrad = ctx.createLinearGradient(W / 2 - ruleW / 2, 0, W / 2 + ruleW / 2, 0)
+    ruleGrad.addColorStop(0, `${content.accent}00`)
+    ruleGrad.addColorStop(0.5, content.accent)
+    ruleGrad.addColorStop(1, `${content.accent}00`)
+    ctx.fillStyle = ruleGrad
+    ctx.fillRect(W / 2 - ruleW / 2, centerY + 22 * u + rise * 0.7, ruleW, 3.5 * u)
+    ctx.restore()
+  }
+
+  const metaRise = (1 - metaEase) * 16 * u
+  ctx.globalAlpha = fade * metaEase * 0.82
+  ctx.font = font(content, 26 * u, 500)
+  ctx.fillText(content.subtitle, W / 2, centerY + 66 * u + metaRise, W * 0.86)
+
+  ctx.globalAlpha = fade * metaEase
+  ctx.font = font(content, 34 * u, 700)
   ctx.fillStyle = content.accent
-  ctx.fillText(content.introLine, W / 2, H * 0.44 + 118 * u + rise, W * 0.86)
+  ctx.fillText(content.introLine, W / 2, centerY + 118 * u + metaRise, W * 0.86)
   ctx.restore()
 }
 
@@ -458,12 +428,10 @@ function highlightText(
     case 'climb': {
       const c = event.climb!
       const len = formatFilmDistance(c.lengthM, content, 1)
+      const gain = formatFilmElevation(c.gainM, content)
       return {
         label: content.label('climb'),
-        value: {
-          ...formatFilmElevation(c.gainM, content),
-          value: `+${formatFilmElevation(c.gainM, content).value}`,
-        },
+        value: { value: `+${gain.value}`, unit: gain.unit },
         detail: `${len.value} ${len.unit} · ${c.avgGradePct.toFixed(1)}%`,
       }
     }
@@ -497,11 +465,65 @@ function highlightText(
 }
 
 const KIND_COLORS: Record<string, string> = {
-  climb: '#f97316',
-  summit: '#a855f7',
+  climb: '#fb923c',
+  summit: '#c084fc',
   maxSpeed: '#38bdf8',
-  maxPower: '#facc15',
-  maxHr: '#ef4444',
+  maxPower: '#fbbf24',
+  maxHr: '#f43f5e',
+}
+
+/** Draws a crisp minimalist vector badge icon for highlight callouts. */
+function drawKindIcon(
+  ctx: CanvasRenderingContext2D,
+  kind: FilmEventKind,
+  cx: number,
+  cy: number,
+  s: number,
+  color: string,
+): void {
+  ctx.save()
+  ctx.strokeStyle = color
+  ctx.fillStyle = color
+  ctx.lineWidth = 2.2 * (s / 14)
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  if (kind === 'climb' || kind === 'summit') {
+    ctx.beginPath()
+    ctx.moveTo(cx - s * 0.72, cy + s * 0.45)
+    ctx.lineTo(cx - s * 0.1, cy - s * 0.55)
+    ctx.lineTo(cx + s * 0.22, cy + s * 0.02)
+    ctx.lineTo(cx + s * 0.42, cy - s * 0.26)
+    ctx.lineTo(cx + s * 0.75, cy + s * 0.45)
+    ctx.stroke()
+  } else if (kind === 'maxSpeed') {
+    ctx.beginPath()
+    ctx.arc(cx, cy + s * 0.15, s * 0.62, Math.PI * 0.9, Math.PI * 2.1)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(cx, cy + s * 0.15)
+    ctx.lineTo(cx + s * 0.42, cy - s * 0.32)
+    ctx.stroke()
+  } else if (kind === 'maxPower') {
+    ctx.beginPath()
+    ctx.moveTo(cx + s * 0.12, cy - s * 0.65)
+    ctx.lineTo(cx - s * 0.42, cy + s * 0.08)
+    ctx.lineTo(cx + s * 0.02, cy + s * 0.08)
+    ctx.lineTo(cx - s * 0.14, cy + s * 0.65)
+    ctx.lineTo(cx + s * 0.44, cy - s * 0.08)
+    ctx.lineTo(cx - s * 0.02, cy - s * 0.08)
+    ctx.closePath()
+    ctx.fill()
+  } else if (kind === 'maxHr') {
+    ctx.beginPath()
+    ctx.moveTo(cx - s * 0.7, cy + s * 0.05)
+    ctx.lineTo(cx - s * 0.3, cy + s * 0.05)
+    ctx.lineTo(cx - s * 0.1, cy - s * 0.5)
+    ctx.lineTo(cx + s * 0.15, cy + s * 0.45)
+    ctx.lineTo(cx + s * 0.36, cy + s * 0.05)
+    ctx.lineTo(cx + s * 0.7, cy + s * 0.05)
+    ctx.stroke()
+  }
+  ctx.restore()
 }
 
 function drawHighlightCard(
@@ -514,34 +536,56 @@ function drawHighlightCard(
   alpha: number,
   localT: number,
 ): void {
+  const fade = easeInOutCubic(alpha)
+  if (fade <= 0) return
   const { label, value, detail } = highlightText(event, content)
-  const scale = 0.92 + 0.08 * Math.min(1, localT / 0.35)
-  const cardW = Math.min(W * 0.8, 560 * u)
-  const cardH = detail ? 176 * u : 146 * u
+  const color = KIND_COLORS[event.kind] ?? content.accent
+  const enter = easeOutQuint(localT / 0.48)
+  const rise = (1 - enter) * 18 * u
+  const scale = 0.94 + 0.06 * enter
+
+  // Fit card tightly to content rather than spanning an oversized modal box.
+  ctx.font = font(content, 58 * u, 800)
+  const valW = measureTabular(ctx, value.value, 0.92)
+  ctx.font = font(content, 21 * u, 600)
+  const unitW = value.unit ? ctx.measureText(value.unit).width + 10 * u : 0
+  ctx.font = font(content, 22 * u, 500)
+  const detailW = detail ? ctx.measureText(detail).width : 0
+  const cardW = Math.min(W * 0.78, Math.max(300 * u, Math.max(valW + unitW, detailW) + 96 * u))
+  const cardH = detail ? 148 * u : 118 * u
   const cx = W / 2
-  const top = H > W ? H * 0.16 : H * 0.17
+  const top = (H > W ? H * 0.145 : H * 0.14) + rise
+
   ctx.save()
-  ctx.globalAlpha = alpha
+  ctx.globalAlpha = fade
   ctx.translate(cx, top + cardH / 2)
   ctx.scale(scale, scale)
   ctx.translate(-cx, -(top + cardH / 2))
-  roundRect(ctx, cx - cardW / 2, top, cardW, cardH, 24 * u)
-  ctx.fillStyle = 'rgba(9,13,22,0.72)'
-  ctx.fill()
-  ctx.fillStyle = KIND_COLORS[event.kind] ?? content.accent
-  roundRect(ctx, cx - cardW / 2, top, 10 * u, cardH, 5 * u)
-  ctx.fill()
-  ctx.textAlign = 'center'
+
+  drawPanel(ctx, cx - cardW / 2, top, cardW, cardH, 22 * u, u)
+
+  // Icon + category micro-label
+  ctx.font = font(content, 20 * u, 700)
+  const labelW = ctx.measureText(label).width
+  const iconGap = 24 * u
+  const headLeft = cx - (labelW + iconGap) / 2
+  drawKindIcon(ctx, event.kind, headLeft + 8 * u, top + 30 * u, 11 * u, color)
+  ctx.fillStyle = color
+  ctx.textAlign = 'left'
   ctx.textBaseline = 'alphabetic'
-  ctx.font = font(content, 24 * u, 700)
-  ctx.fillText(label, cx, top + 42 * u)
+  ctx.fillText(label, headLeft + iconGap, top + 36 * u)
+
+  // Hero condensed peak value
   ctx.fillStyle = '#ffffff'
-  drawValue(ctx, content, cx, top + 112 * u, value, 66 * u, 'center')
+  drawValue(ctx, content, cx, top + 96 * u, value, 58 * u, 'center', {
+    condense: 0.9,
+    weight: 800,
+  })
   if (detail) {
-    ctx.globalAlpha = alpha * 0.8
+    ctx.globalAlpha = fade * 0.78
     ctx.textAlign = 'center'
-    ctx.font = font(content, 26 * u, 500)
-    ctx.fillText(detail, cx, top + 152 * u)
+    ctx.font = font(content, 21 * u, 500)
+    ctx.fillText(detail, cx, top + 130 * u)
   }
   ctx.restore()
 }
@@ -549,6 +593,7 @@ function drawHighlightCard(
 function drawPhotoCard(
   ctx: CanvasRenderingContext2D,
   content: FilmHudContent,
+  state: FilmHudState,
   event: FilmEvent,
   W: number,
   H: number,
@@ -559,34 +604,90 @@ function drawPhotoCard(
 ): void {
   const img = event.photo ? content.images.get(event.photo.id) : undefined
   if (!img || !img.width || !img.height) return
+  const fade = easeInOutCubic(alpha)
+  if (fade <= 0) return
   const portrait = H > W
-  const maxW = W * (portrait ? 0.86 : 0.6)
-  const maxH = H * (portrait ? 0.46 : 0.62)
+  const maxW = W * (portrait ? 0.84 : 0.56)
+  const centerY = H * (portrait ? 0.41 : 0.45)
+  const bottom = H - hudFootprintHeight(content, W, H, u, 48 * u) - 64 * u
+  const maxH = Math.min(H * (portrait ? 0.44 : 0.56), 2 * (bottom - centerY))
   const ratio = img.width / img.height
   const w = Math.min(maxW, maxH * ratio)
   const h = w / ratio
-  const x = (W - w) / 2
-  const y = (portrait ? H * 0.42 : H * 0.46) - h / 2
-  const border = 10 * u
-  const pop = 0.94 + 0.06 * Math.min(1, localT / 0.4)
+  const targetX = (W - w) / 2
+  const targetY = centerY - h / 2
+  const padSide = 12 * u
+  const footerH = 44 * u
+
+  // Fly smoothly out from the photo's pin on the 3D route when visible.
+  const pin = state.pins.find((p) => p.id === event.id)
+  const fly = easeOutCubic(localT / 0.48)
+  const originX = pin ? pin.x : W / 2
+  const originY = pin ? pin.y : targetY + h / 2 + 28 * u
+  const curCenterX = originX + (W / 2 - originX) * fly
+  const curCenterY = originY + (targetY + h / 2 - originY) * fly
+  const scale = (pin ? 0.32 : 0.92) + (pin ? 0.68 : 0.08) * fly
+
   // Slow push-in across the hold (Ken Burns).
-  const zoom = 1 + 0.08 * Math.min(1, localT / Math.max(0.1, holdS))
+  const zoom = 1 + 0.07 * easeInOutCubic(localT / Math.max(0.1, holdS))
+
+  const frameW = w + padSide * 2
+  const frameH = h + padSide + footerH
+  const frameX = targetX - padSide
+  const frameY = targetY - padSide
+
   ctx.save()
-  ctx.globalAlpha = alpha
-  ctx.translate(W / 2, y + h / 2)
-  ctx.scale(pop, pop)
-  ctx.translate(-W / 2, -(y + h / 2))
-  ctx.shadowColor = 'rgba(0,0,0,0.45)'
-  ctx.shadowBlur = 40 * u
-  roundRect(ctx, x - border, y - border, w + border * 2, h + border * 2, 22 * u)
-  ctx.fillStyle = '#ffffff'
+  ctx.globalAlpha = fade
+  ctx.translate(curCenterX, curCenterY)
+  ctx.scale(scale, scale)
+  ctx.translate(-W / 2, -(targetY + h / 2))
+
+  // Elevated dark gallery frame
+  ctx.shadowColor = 'rgba(0,0,0,0.58)'
+  ctx.shadowBlur = 52 * u
+  ctx.shadowOffsetY = 18 * u
+  roundRect(ctx, frameX, frameY, frameW, frameH, 22 * u)
+  ctx.fillStyle = 'rgba(10,14,22,0.9)'
   ctx.fill()
   ctx.shadowBlur = 0
-  roundRect(ctx, x, y, w, h, 14 * u)
+  ctx.shadowOffsetY = 0
+  ctx.lineWidth = 1.5 * u
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)'
+  ctx.stroke()
+
+  // Clipped photo with subtle Ken Burns motion
+  ctx.save()
+  roundRect(ctx, targetX, targetY, w, h, 14 * u)
   ctx.clip()
   const zw = w * zoom
   const zh = h * zoom
-  ctx.drawImage(img, x - (zw - w) / 2, y - (zh - h) / 2, zw, zh)
+  ctx.drawImage(img, targetX - (zw - w) / 2, targetY - (zh - h) / 2, zw, zh)
+  ctx.restore()
+
+  // Refined metadata caption inside bottom gallery bezel
+  const parts: string[] = []
+  const clock = content.clockAt(state.sample.timeS)
+  if (clock) parts.push(clock)
+  const dist = formatFilmDistance(event.distanceM, content, 1)
+  parts.push(`${dist.value} ${dist.unit}`)
+  if (state.sample.elevationM !== null) {
+    const ele = formatFilmElevation(state.sample.elevationM, content)
+    parts.push(`${ele.value} ${ele.unit}`)
+  }
+  const place = content.placeAt(event.distanceM)
+  if (place) parts.push(place)
+
+  const footY = targetY + h + footerH * 0.65
+  ctx.beginPath()
+  ctx.arc(targetX + 6 * u, footY - 5 * u, 3.5 * u, 0, Math.PI * 2)
+  ctx.fillStyle = content.accent
+  ctx.fill()
+
+  ctx.fillStyle = 'rgba(255,255,255,0.82)'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  ctx.font = font(content, 19 * u, 500)
+  ctx.fillText(parts.join('  ·  '), targetX + 18 * u, footY, w - 22 * u)
   ctx.restore()
 }
 
@@ -600,24 +701,36 @@ function drawPlaceCard(
   alpha: number,
   localT: number,
 ): void {
+  const fade = easeInOutCubic(alpha)
+  if (fade <= 0) return
   const pad = 48 * u
-  const slide = (1 - Math.min(1, localT / 0.4)) * 30 * u
-  // Above the dashboard on the left; the dashboard is about a quarter of the frame tall.
-  const y = H > W ? H * 0.68 : H * 0.6
+  const slide = (1 - easeOutCubic(localT / 0.45)) * 28 * u
+  const hudH = hudFootprintHeight(content, W, H, u, pad)
+  const pillH = 54 * u
+  const y = H - hudH - pillH - 22 * u
+
   ctx.save()
-  ctx.globalAlpha = alpha
-  ctx.font = font(content, 34 * u, 700)
-  const w = Math.min(W - pad * 2, ctx.measureText(label).width + 56 * u)
-  roundRect(ctx, pad - slide, y, w, 64 * u, 14 * u)
-  ctx.fillStyle = 'rgba(9,13,22,0.66)'
-  ctx.fill()
+  ctx.globalAlpha = fade
+  ctx.font = font(content, 26 * u, 700)
+  const w = Math.min(W - pad * 2, ctx.measureText(label).width + 64 * u)
+  const x = pad - slide
+  drawPanel(ctx, x, y, w, pillH, 16 * u, u)
+
+  // Minimalist glowing geo-dot + place name
+  ctx.beginPath()
+  ctx.arc(x + 24 * u, y + pillH / 2, 5 * u, 0, Math.PI * 2)
   ctx.fillStyle = content.accent
-  roundRect(ctx, pad - slide, y, 8 * u, 64 * u, 4 * u)
   ctx.fill()
+  ctx.beginPath()
+  ctx.arc(x + 24 * u, y + pillH / 2, 9 * u, 0, Math.PI * 2)
+  ctx.fillStyle = `${content.accent}35`
+  ctx.fill()
+
   ctx.fillStyle = '#ffffff'
   ctx.textAlign = 'left'
   ctx.textBaseline = 'alphabetic'
-  ctx.fillText(label, pad - slide + 28 * u, y + 44 * u, w - 40 * u)
+  ctx.font = font(content, 26 * u, 700)
+  ctx.fillText(label, x + 42 * u, y + 36 * u, w - 56 * u)
   ctx.restore()
 }
 
@@ -630,49 +743,97 @@ function drawOutroCard(
   alpha: number,
   localT: number,
 ): void {
-  ctx.save()
-  ctx.globalAlpha = alpha
-  ctx.fillStyle = 'rgba(5,8,14,0.58)'
-  ctx.fillRect(0, 0, W, H)
+  const fade = easeInOutCubic(alpha)
+  if (fade <= 0) return
   const portrait = H > W
-  const cols = portrait ? 2 : 3
+  const pad = 56 * u
   const items = content.summary.slice(0, 6)
-  const rows = Math.ceil(items.length / cols)
-  const cellW = Math.min(W * 0.84, 1200 * u) / cols
-  const cellH = 132 * u
-  const gridW = cellW * cols
-  const gridTop = H / 2 - (rows * cellH) / 2 + 40 * u
-  ctx.fillStyle = '#ffffff'
-  ctx.textAlign = 'center'
+  const curtainTop = H * (portrait ? 0.48 : 0.42)
+
+  ctx.save()
+  ctx.globalAlpha = fade
+  // Split-composition curtain: upper ~56% stays clean so the entire glowing 3D route shines freely.
+  const curtain = ctx.createLinearGradient(0, curtainTop, 0, H)
+  curtain.addColorStop(0, 'rgba(5,9,16,0)')
+  curtain.addColorStop(0.26, 'rgba(5,9,16,0.72)')
+  curtain.addColorStop(0.55, 'rgba(5,9,16,0.92)')
+  curtain.addColorStop(1, 'rgba(5,9,16,0.97)')
+  ctx.fillStyle = curtain
+  ctx.fillRect(0, curtainTop, W, H - curtainTop)
+
+  const headEase = easeOutQuint(localT / 0.65)
+  const headRise = (1 - headEase) * 20 * u
+  const headerY = H * 0.66 + headRise
+
   ctx.textBaseline = 'alphabetic'
-  ctx.font = font(content, 58 * u, 800)
-  ctx.fillText(content.title, W / 2, gridTop - 70 * u, W * 0.86)
-  ctx.globalAlpha = alpha * 0.8
-  ctx.font = font(content, 26 * u, 500)
-  ctx.fillText(content.subtitle, W / 2, gridTop - 26 * u, W * 0.86)
+  ctx.fillStyle = '#ffffff'
+  ctx.textAlign = portrait ? 'center' : 'left'
+  ctx.font = font(content, (portrait ? 46 : 48) * u, 800)
+  ctx.fillText(content.title, portrait ? W / 2 : pad, headerY, W - pad * 2)
+
+  ctx.globalAlpha = fade * headEase * 0.72
+  ctx.font = font(content, 22 * u, 500)
+  ctx.fillText(content.subtitle, portrait ? W / 2 : pad, headerY + 34 * u, W - pad * 2)
+
+  // Hairline architectural divider across the summary band
+  const ruleY = headerY + 54 * u
+  ctx.globalAlpha = fade * headEase
+  const rule = ctx.createLinearGradient(pad, 0, W - pad, 0)
+  rule.addColorStop(0, content.accent)
+  rule.addColorStop(0.3, 'rgba(255,255,255,0.22)')
+  rule.addColorStop(1, 'rgba(255,255,255,0.04)')
+  ctx.fillStyle = rule
+  ctx.fillRect(pad, ruleY, (W - pad * 2) * headEase, 2 * u)
+
+  // Summary metrics: horizontal strip on landscape, balanced 3×2 grid on portrait
+  const cols = portrait ? Math.min(3, items.length) : Math.max(1, items.length)
+  const gridW = W - pad * 2
+  const cellW = gridW / cols
+  const cellH = portrait ? 116 * u : 112 * u
+  const gridTop = ruleY + (portrait ? 26 : 22) * u
+
   items.forEach((item, i) => {
-    const appear = Math.min(1, Math.max(0, (localT - 0.15 * i) / 0.4))
-    const cx = W / 2 - gridW / 2 + (i % cols) * cellW + cellW / 2
-    const top = gridTop + Math.floor(i / cols) * cellH + (1 - appear) * 16 * u
-    ctx.globalAlpha = alpha * appear * 0.7
-    ctx.font = font(content, 22 * u, 600)
-    ctx.fillText(item.label, cx, top + 34 * u, cellW - 12 * u)
-    ctx.globalAlpha = alpha * appear
+    const appear = easeOutQuint((localT - 0.08 * i) / 0.5)
+    const col = i % cols
+    const row = Math.floor(i / cols)
+    const left = pad + col * cellW
+    const cx = portrait ? left + cellW / 2 : left
+    const top = gridTop + row * cellH + (1 - appear) * 16 * u
+
+    if (!portrait && col > 0) {
+      ctx.save()
+      ctx.globalAlpha = fade * appear * 0.24
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(left - 14 * u, top + 14 * u, 1.2 * u, 72 * u)
+      ctx.restore()
+    }
+
+    ctx.globalAlpha = fade * appear * 0.78
+    ctx.fillStyle = '#ffffff'
+    ctx.textAlign = portrait ? 'center' : 'left'
+    ctx.font = font(content, 20 * u, 600)
+    ctx.fillText(item.label, cx, top + 28 * u, cellW - 18 * u)
+
+    ctx.globalAlpha = fade * appear
+    ctx.fillStyle = i === 0 ? content.accent : '#ffffff'
     drawValue(
       ctx,
       content,
       cx,
-      top + 100 * u,
-      { value: item.value, unit: item.unit },
-      54 * u,
-      'center',
+      top + 86 * u,
+      item,
+      portrait ? 44 * u : 48 * u,
+      portrait ? 'center' : 'left',
+      { condense: 0.9, weight: 800, unitAlpha: 0.82, unitRatio: 0.42 },
     )
   })
+
   if (content.brand) {
-    ctx.globalAlpha = alpha * 0.7
-    ctx.textAlign = 'center'
-    ctx.font = font(content, 24 * u, 700)
-    ctx.fillText(content.brand, W / 2, H - 60 * u)
+    ctx.globalAlpha = fade * 0.58
+    ctx.fillStyle = '#ffffff'
+    ctx.textAlign = portrait ? 'center' : 'left'
+    ctx.font = font(content, 20 * u, 700)
+    ctx.fillText(content.brand, portrait ? W / 2 : pad, H - 36 * u)
   }
   ctx.restore()
 }
@@ -684,43 +845,166 @@ function drawMarkers(
   u: number,
 ): void {
   ctx.save()
+  // Photo pins: miniature circular thumbnail bubbles anchored to the 3D route.
   for (const pin of state.pins) {
+    const r = (pin.active ? 18 : 14) * u
+    const py = pin.y - r - 6 * u
+    ctx.save()
+    ctx.shadowColor = 'rgba(0,0,0,0.52)'
+    ctx.shadowBlur = 12 * u
+    ctx.shadowOffsetY = 4 * u
+    // Pointer tail
     ctx.beginPath()
-    ctx.arc(pin.x, pin.y, 9 * u, 0, Math.PI * 2)
-    ctx.fillStyle = '#ffffff'
+    ctx.moveTo(pin.x - 5 * u, py + r * 0.72)
+    ctx.lineTo(pin.x, pin.y)
+    ctx.lineTo(pin.x + 5 * u, py + r * 0.72)
+    ctx.closePath()
+    ctx.fillStyle = pin.active ? content.accent : '#ffffff'
     ctx.fill()
-    ctx.lineWidth = 4 * u
-    ctx.strokeStyle = content.accent
-    ctx.stroke()
+
+    // Outer bubble
+    ctx.beginPath()
+    ctx.arc(pin.x, py, r + 2.5 * u, 0, Math.PI * 2)
+    ctx.fillStyle = pin.active ? content.accent : '#ffffff'
+    ctx.fill()
+    ctx.shadowBlur = 0
+    ctx.shadowOffsetY = 0
+
+    const img = pin.id ? content.images.get(pin.id.replace(/^photo-/, '')) : undefined
+    if (img && img.width && img.height) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(pin.x, py, r, 0, Math.PI * 2)
+      ctx.clip()
+      const s = Math.max((r * 2) / img.width, (r * 2) / img.height)
+      const dw = img.width * s
+      const dh = img.height * s
+      ctx.drawImage(img, pin.x - dw / 2, py - dh / 2, dw, dh)
+      ctx.restore()
+    } else {
+      ctx.beginPath()
+      ctx.arc(pin.x, py, r, 0, Math.PI * 2)
+      ctx.fillStyle = '#0f172a'
+      ctx.fill()
+      // Minimal camera lens dot
+      ctx.beginPath()
+      ctx.arc(pin.x, py, r * 0.36, 0, Math.PI * 2)
+      ctx.fillStyle = content.accent
+      ctx.fill()
+    }
+    ctx.restore()
   }
+
+  // Directional rider puck with ground contact shadow & beat-modulated aura.
   const c = state.cursor
   if (c) {
-    const pulse = 0.5 + 0.5 * Math.sin(state.t * Math.PI * 2)
+    const beatBoost = clamp01(state.beatEnergy ?? 0)
+    const haloR = (20 + 9 * beatBoost) * u
+
+    // Ground shadow ellipse (anchors the puck to the 3D terrain)
+    ctx.save()
     ctx.beginPath()
-    ctx.arc(c.x, c.y, (22 + 6 * pulse) * u, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(255,255,255,0.22)'
+    ctx.ellipse(c.x, c.y + 6 * u, 15 * u, 7 * u, 0, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(0,0,0,0.42)'
     ctx.fill()
+
+    // Soft radial aura
+    const aura = ctx.createRadialGradient(c.x, c.y, 6 * u, c.x, c.y, haloR)
+    aura.addColorStop(0, `${content.accent}44`)
+    aura.addColorStop(1, `${content.accent}00`)
     ctx.beginPath()
-    ctx.arc(c.x, c.y, 11 * u, 0, Math.PI * 2)
+    ctx.arc(c.x, c.y, haloR, 0, Math.PI * 2)
+    ctx.fillStyle = aura
+    ctx.fill()
+
+    // Directional nose cone pointing along the projected road heading
+    if (state.cursorHeadingRad !== null && state.cursorHeadingRad !== undefined) {
+      ctx.save()
+      ctx.translate(c.x, c.y)
+      ctx.rotate(state.cursorHeadingRad)
+      ctx.beginPath()
+      ctx.moveTo(26 * u, 0)
+      ctx.lineTo(10.5 * u, -8 * u)
+      ctx.lineTo(13.5 * u, 0)
+      ctx.lineTo(10.5 * u, 8 * u)
+      ctx.closePath()
+      ctx.fillStyle = '#ffffff'
+      ctx.shadowColor = content.accent
+      ctx.shadowBlur = 10 * u
+      ctx.fill()
+      ctx.shadowBlur = 0
+      ctx.lineWidth = 1.4 * u
+      ctx.strokeStyle = 'rgba(6,10,18,0.48)'
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // Core rider badge
+    ctx.beginPath()
+    ctx.arc(c.x, c.y, 11.5 * u, 0, Math.PI * 2)
     ctx.fillStyle = content.accent
     ctx.fill()
-    ctx.lineWidth = 4 * u
+    ctx.lineWidth = 3.5 * u
     ctx.strokeStyle = '#ffffff'
     ctx.stroke()
+
+    // Bright specular center dot
+    ctx.beginPath()
+    ctx.arc(c.x, c.y, 3.6 * u, 0, Math.PI * 2)
+    ctx.fillStyle = '#ffffff'
+    ctx.fill()
+    ctx.restore()
   }
   ctx.restore()
 }
 
-/**
- * Draws one frame of the film's overlay: the top bar and dashboard during the ride, and whichever
- * cards are up (intro title, photo, highlight, outro summary), on top of the map frame.
- *
- * @param ctx - Target context, sized `width` × `height` export pixels.
- * @param width - Frame width.
- * @param height - Frame height.
- * @param content - Static content.
- * @param state - This frame's state.
- */
+function drawEndpoints(
+  ctx: CanvasRenderingContext2D,
+  content: FilmHudContent,
+  endpoints: NonNullable<FilmHudState['endpoints']>,
+  u: number,
+): void {
+  const alpha = easeInOutCubic(endpoints.alpha)
+  if (alpha <= 0.01) return
+  const { start, finish } = endpoints
+  ctx.save()
+  ctx.globalAlpha = alpha
+  const isLoop = start && finish && Math.hypot(start.x - finish.x, start.y - finish.y) < 16 * u
+  const drawAnchor = (
+    pt: { x: number; y: number },
+    fill: string,
+    ring: string,
+    doubleRing: boolean,
+  ) => {
+    ctx.save()
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'
+    ctx.shadowBlur = 10 * u
+    if (doubleRing) {
+      ctx.beginPath()
+      ctx.arc(pt.x, pt.y, 14 * u, 0, Math.PI * 2)
+      ctx.strokeStyle = `${ring}88`
+      ctx.lineWidth = 2.2 * u
+      ctx.stroke()
+    }
+    ctx.beginPath()
+    ctx.arc(pt.x, pt.y, 7.5 * u, 0, Math.PI * 2)
+    ctx.fillStyle = fill
+    ctx.fill()
+    ctx.lineWidth = 3 * u
+    ctx.strokeStyle = ring
+    ctx.stroke()
+    ctx.restore()
+  }
+  if (isLoop && start) {
+    drawAnchor(start, content.accent, '#ffffff', true)
+  } else {
+    if (start) drawAnchor(start, '#ffffff', content.accent, false)
+    if (finish) drawAnchor(finish, content.accent, '#ffffff', true)
+  }
+  ctx.restore()
+}
+
+/** Composite the same map markers, dashboard and active cards for preview and export. */
 export function drawFilmHud(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -730,12 +1014,32 @@ export function drawFilmHud(
 ): void {
   const u = Math.min(width, height) / 1080
   const pad = 48 * u
-  if (state.clip) drawClipLayer(ctx, content, state.clip, width, height, u)
-  if (!state.clip || state.clip.alpha < 0.5) drawMarkers(ctx, content, state, u)
-  if (content.showDashboard && state.dashboardAlpha > 0) {
-    drawTopBar(ctx, content, state, width, u, pad)
-    drawDashboard(ctx, content, state, width, height, u, pad)
+  const clipAlpha = state.clip ? easeInOutCubic(state.clip.alpha) : 0
+
+  // Subtle cinema vignette over the 3D terrain (eases off over full-screen action-camera footage).
+  drawCinemaVignette(ctx, width, height, 1 - clipAlpha)
+  // Keep the moving markers on the map layer so they fade with it throughout a video cut.
+  if (state.endpoints) drawEndpoints(ctx, content, state.endpoints, u)
+  if (clipAlpha < 1) drawMarkers(ctx, content, state, u)
+  if (state.mapFade) {
+    ctx.save()
+    ctx.globalAlpha = state.mapFade
+    ctx.fillStyle = '#0b121c'
+    ctx.fillRect(0, 0, width, height)
+    ctx.restore()
   }
+  if (state.clip) drawClipLayer(ctx, content, state, state.clip, width, height, u)
+
+  const hudMode = resolveHudStyle(content)
+  if (hudMode !== 'off' && state.dashboardAlpha > 0) {
+    drawTopBar(ctx, content, state, width, u, pad)
+    if (hudMode === 'telemetry') {
+      drawTelemetryDock(ctx, content, state, width, height, u, pad)
+    } else {
+      drawMinimalDashboard(ctx, content, state, width, height, u, pad)
+    }
+  }
+
   for (const { card, alpha, localT } of state.cards) {
     if (alpha <= 0) continue
     if (card.kind === 'intro') drawIntroCard(ctx, content, width, height, u, alpha, localT)
@@ -747,16 +1051,35 @@ export function drawFilmHud(
       if (!event) continue
       if (event.kind === 'clip') continue
       if (event.kind === 'photo')
-        drawPhotoCard(ctx, content, event, width, height, u, alpha, localT, card.t1 - card.t0)
+        drawPhotoCard(
+          ctx,
+          content,
+          state,
+          event,
+          width,
+          height,
+          u,
+          alpha,
+          localT,
+          card.t1 - card.t0,
+        )
       else drawHighlightCard(ctx, content, event, width, height, u, alpha, localT)
     }
   }
+
+  const hasDarkBottom =
+    (hudMode === 'minimal' && state.dashboardAlpha > 0.2) ||
+    state.cards.some((c) => c.card.kind === 'outro' && c.alpha > 0.2)
+  const lightCorner = Boolean(content.isLightBasemap && !hasDarkBottom && clipAlpha < 0.3)
+
   ctx.save()
-  ctx.globalAlpha = 0.65
-  ctx.fillStyle = '#ffffff'
+  ctx.globalAlpha = lightCorner ? 0.82 : 0.56
+  ctx.fillStyle = lightCorner ? 'rgba(15,23,42,0.88)' : '#ffffff'
+  ctx.shadowColor = lightCorner ? 'rgba(255,255,255,0.85)' : 'rgba(0,0,0,0.45)'
+  ctx.shadowBlur = 3.5 * u
   ctx.textAlign = 'right'
   ctx.textBaseline = 'alphabetic'
-  ctx.font = font(content, 15 * u, 500)
+  ctx.font = font(content, 14 * u, 500)
   ctx.fillText(content.attribution, width - 18 * u, height - 14 * u)
   ctx.restore()
 }

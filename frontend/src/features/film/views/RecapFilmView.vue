@@ -55,7 +55,7 @@ import { useFilmMusic, useFilmMusicExport } from '../composables/useFilmMusic'
 import type { FilmCamera } from '../utils/filmCamera'
 import { exportFilm, FilmExportError } from '../utils/filmExport'
 import { formatFilmDistance, formatFilmElevation, type FilmUnitKey } from '../utils/filmHud'
-import { FILM_PIXEL_RATIO } from '../utils/filmRenderer'
+import { FILM_PIXEL_RATIO, filmBasemapAttribution } from '../utils/filmRenderer'
 import { drawRecapHud, type RecapHudContent } from '../utils/recapHud'
 import { recapCameraAt, RecapMap, type RecapCameraPlan } from '../utils/recapRenderer'
 import {
@@ -448,7 +448,11 @@ const content = computed<RecapHudContent>(() => {
     photos: photos.value,
     fontFamily: fontFamily.value,
     accent: ACCENT,
-    attribution: getBasemapPreset(basemap.value).attribution.replace(/&copy;/g, '©'),
+    attribution: filmBasemapAttribution(
+      basemap.value,
+      getBasemapPreset(basemap.value).attribution,
+      config.value.map.tileUrl,
+    ),
     brand: config.value.branding.appName,
   }
 })
