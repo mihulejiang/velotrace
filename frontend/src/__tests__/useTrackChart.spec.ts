@@ -60,6 +60,7 @@ afterEach(() => {
 })
 
 async function setup() {
+  const zoom = ref<[number, number] | null>(null)
   const active = ref<number | null>(null)
   const selection = ref<[number, number] | null>(null)
   const select = vi.fn<(range: [number, number]) => void>((range) => {
@@ -79,12 +80,19 @@ async function setup() {
             series: () => ({ stroke: 'currentColor' }),
             breaks: () => [],
             showXAxis,
+            label: () => 'Speed',
+            unit: () => 'km/h',
+            distanceUnit: () => 'km',
             activeIndex: () => active.value,
             selection: () => selection.value,
             onHover: (index) => {
               active.value = index
             },
             onSelect: select,
+            onClear: () => {
+              selection.value = null
+            },
+            zoomRange: () => zoom.value,
           })
           return () => h('div', { ref: el })
         },
@@ -110,10 +118,38 @@ async function setup() {
       }),
     )
   clearRect.mockClear()
-  return { active, selection, select, send, linked: linked!, over }
+  return { zoom, active, selection, select, send, linked: linked!, over }
 }
 
 describe('linked chart gestures', () => {
+  it('supports keyboard exploration, range selection, escape and linked zoom without changing indices', async () => {
+    const { active, selection, over, zoom, linked } = await setup()
+    const el = over.closest('[role=slider]')!
+    const key = async (key: string, shiftKey = false) => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }))
+      await nextTick()
+    }
+    await key('Home')
+    expect(active.value).toBe(0)
+    await key('ArrowRight')
+    await key('ArrowRight', true)
+    await key('ArrowRight', true)
+    expect(selection.value).toEqual([1, 3])
+    zoom.value = [1, 3]
+    await nextTick()
+    expect(linked.scales.x?.min).toBe(1)
+    expect(linked.scales.x?.max).toBe(3)
+    await key('Home')
+    expect(active.value).toBe(1)
+    await key('Escape')
+    expect(selection.value).toBeNull()
+    expect(active.value).toBeNull()
+    zoom.value = null
+    await nextTick()
+    expect(linked.scales.x?.min).toBe(0)
+    expect(linked.scales.x?.max).toBe(4)
+  })
+
   it.each(['touch', 'mouse', 'pen'])(
     'previews a reverse %s drag across charts, committing once',
     async (kind) => {

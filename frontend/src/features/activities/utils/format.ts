@@ -238,7 +238,25 @@ export function formatDistance(
   }
   const km = meters / 1000
   const value = units === 'imperial' ? kmToMiles(km) : km
-  return { value: formatFixed(value, 2), unit }
+  return { value: formatFixed(value, value > 0 && value < 0.01 ? 3 : 2), unit }
+}
+
+/**
+ * Formats the selected track interval consistently across analysis and creation.
+ * @param range - Actual endpoints in metres.
+ * @param units - Display unit system.
+ * @returns Locale-aware endpoints in kilometres or miles.
+ */
+export function formatTrackRange(
+  range: { fromM: number; toM: number },
+  units: Units,
+): FormattedMetric {
+  const div = units === 'imperial' ? 1609.344 : 1000
+  const digits = range.toM - range.fromM < div / 100 ? 3 : 2
+  return {
+    value: formatFixed(range.fromM / div, digits) + '–' + formatFixed(range.toM / div, digits),
+    unit: units === 'imperial' ? 'mi' : 'km',
+  }
 }
 
 /**

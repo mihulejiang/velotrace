@@ -52,6 +52,7 @@ export interface FilmPlace {
 export interface FilmScriptOptions {
   durationS: number
   fps: number
+  highlight?: boolean
   style?: FilmStyle
   /** Per-event hold length in seconds, replacing the style's. */
   holdOverrides?: Readonly<Record<string, number>>
@@ -131,6 +132,8 @@ export function snapCutsToBeats(
   for (let i = 0; i < segments.length - 1; i += 1) {
     const a = segments[i]!
     const b = segments[i + 1]!
+    // Moving a video boundary independently changes its real-time speed or crosses a cut point.
+    if (a.kind === 'clip' || b.kind === 'clip') continue
     const beat = nearestBeat(beats, a.t1, tolerance)
     if (beat === null) continue
     if (beat - a.t0 < MIN_SEGMENT_S[a.kind] || b.t1 - beat < MIN_SEGMENT_S[b.kind]) continue
@@ -307,7 +310,9 @@ export function buildFilmScript(
     cost,
   }
 
-  const cards: FilmCard[] = [{ id: 'intro', kind: 'intro', t0: 0.2, t1: introEnd + 0.6 }]
+  const cards: FilmCard[] = [
+    { id: 'intro', kind: 'intro', t0: options.highlight ? 0 : 0.2, t1: introEnd + 0.6 },
+  ]
   for (const seg of segments) {
     if (seg.kind === 'hold' || seg.kind === 'clip') {
       const e = placed.find((h) => h.id === seg.eventId)!
@@ -433,9 +438,11 @@ export function activeCards(
   return script.cards
     .filter((card) => t >= card.t0 && t <= card.t1)
     .map((card) => {
-      const fadeIn = Math.min(1, (t - card.t0) / fadeS)
+      // An immediate intro doubles as the first-frame cover of a highlight.
+      const localT = t - card.t0 + (card.kind === 'intro' && card.t0 === 0 ? 0.85 : 0)
+      const fadeIn = Math.min(1, localT / fadeS)
       // The outro card stays to the last frame.
       const fadeOut = card.kind === 'outro' ? 1 : Math.min(1, (card.t1 - t) / fadeS)
-      return { card, alpha: Math.max(0, Math.min(fadeIn, fadeOut)), localT: t - card.t0 }
+      return { card, alpha: Math.max(0, Math.min(fadeIn, fadeOut)), localT }
     })
 }

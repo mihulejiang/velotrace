@@ -11,6 +11,11 @@ import { useTrackChart } from '@/features/activities/composables/useTrackChart'
 const props = defineProps<{
   label: string
   unit: string
+  distanceUnit: string
+  showXAxis: boolean
+  recordedSpeedPeak?: boolean
+  samplePeak?: number | null
+  zoomRange?: readonly [number, number] | null
   color: string
   /** Distance column in display units, one entry per track point. */
   distance: number[]
@@ -27,6 +32,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  clear: []
   'hover-index': [index: number | null]
   'select-range': [range: [number, number]]
 }>()
@@ -68,7 +74,12 @@ useTrackChart({
   data: () => data.value,
   series: () => series.value,
   breaks: () => props.breaks,
-  showXAxis: false,
+  showXAxis: props.showXAxis,
+  label: () => props.label,
+  unit: () => props.unit,
+  distanceUnit: () => props.distanceUnit,
+  zoomRange: () => props.zoomRange ?? null,
+  onClear: () => emit('clear'),
   formatY: (v) => v.toFixed(props.digits),
   activeIndex: () => props.activeIndex,
   selection: () => props.selection,
@@ -79,7 +90,7 @@ useTrackChart({
 
 <template>
   <div class="flex flex-col gap-1">
-    <div class="flex items-baseline justify-between gap-2 text-meta">
+    <div class="flex flex-wrap items-baseline justify-between gap-x-2 text-meta">
       <span class="inline-flex items-center gap-1.5 font-medium text-foreground">
         <span class="size-2 rounded-full" :style="{ backgroundColor: color }" aria-hidden="true" />
         {{ label }}
@@ -91,12 +102,22 @@ useTrackChart({
         <template v-else-if="average !== null || maximum !== null">
           {{ $t('activities.track.avg') }}
           <span class="font-medium text-foreground">{{ average?.toFixed(digits) ?? '—' }}</span>
-          · {{ $t('activities.track.max') }}
+          · {{ $t(recordedSpeedPeak ? 'activities.track.recordedMax' : 'activities.track.max') }}
           <span class="font-medium text-foreground">{{ maximum?.toFixed(digits) ?? '—' }}</span>
           {{ unit }}
         </template>
       </span>
     </div>
-    <div ref="el" class="h-24 w-full min-w-0" />
+    <p
+      v-if="
+        recordedSpeedPeak &&
+        samplePeak != null &&
+        samplePeak.toFixed(digits) !== maximum?.toFixed(digits)
+      "
+      class="text-end text-hint tabular-nums"
+    >
+      {{ $t('activities.track.samplePeak', { value: samplePeak.toFixed(digits), unit }) }}
+    </p>
+    <div ref="el" class="w-full min-w-0" :class="showXAxis ? 'h-30' : 'h-24'" />
   </div>
 </template>

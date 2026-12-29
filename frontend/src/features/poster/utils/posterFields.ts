@@ -16,7 +16,7 @@ import {
   formatSpeed,
   type Units,
 } from '@/features/activities/utils/format'
-import { activityDuration, distinctElapsedTime } from '@/features/activities/utils/metrics'
+import { distinctElapsedTime } from '@/features/activities/utils/metrics'
 import { formatNumber } from '@/utils/formatNumber'
 import { formatZonedDateTime } from '@/utils/datetime'
 
@@ -65,7 +65,7 @@ export interface PosterFieldEntry {
 export type PosterLayout = 'grid' | 'hero' | 'strip'
 
 export interface PosterTemplate {
-  id: 'classic' | 'climb' | 'training' | 'minimal'
+  id: 'classic' | 'climb' | 'training' | 'minimal' | 'route' | 'sticker' | 'magazine'
   labelKey: string
   layout: PosterLayout
   fields: readonly PosterFieldKey[]
@@ -78,6 +78,24 @@ export const POSTER_TEMPLATES: readonly PosterTemplate[] = [
     labelKey: 'poster.template.classic',
     layout: 'grid',
     fields: ['distance', 'time', 'elevationGain', 'avgSpeed', 'avgPower', 'calories'],
+  },
+  {
+    id: 'magazine',
+    labelKey: 'poster.template.magazine',
+    layout: 'hero',
+    fields: ['distance', 'elevationGain', 'time', 'avgSpeed'],
+  },
+  {
+    id: 'route',
+    labelKey: 'poster.template.route',
+    layout: 'strip',
+    fields: ['distance', 'elevationGain', 'time'],
+  },
+  {
+    id: 'sticker',
+    labelKey: 'poster.template.sticker',
+    layout: 'hero',
+    fields: ['distance', 'time', 'elevationGain'],
   },
   {
     id: 'climb',
@@ -136,10 +154,10 @@ export function buildPosterFieldCatalog(
     const d = formatDistance(activity.distance, type, units)
     put('distance', d.value, d.unit)
   }
-  const duration = activityDuration(activity)
-  if (duration !== null) put('time', formatHmsDuration(duration))
-  const elapsed = distinctElapsedTime(activity)
-  if (elapsed !== null) put('elapsedTime', formatHmsDuration(elapsed))
+  const duration = activity.totalTimerTime
+  if (has(duration) && duration > 0) put('time', formatHmsDuration(duration))
+  const elapsed = out.time ? distinctElapsedTime(activity) : activity.totalElapsedTime
+  if (has(elapsed) && elapsed > 0) put('elapsedTime', formatHmsDuration(elapsed))
 
   if (visibility.speed) {
     for (const [key, speed] of [
@@ -218,6 +236,7 @@ export function templateEntries(
   catalog: Partial<Record<PosterFieldKey, PosterFieldValue>>,
 ): PosterFieldEntry[] {
   return template.fields
+    .map((key) => (key === 'time' && !catalog.time ? 'elapsedTime' : key))
     .filter((key) => catalog[key])
     .map((key) => ({ id: newEntryId(), key, label: '', value: '' }))
 }

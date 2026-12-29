@@ -62,3 +62,7 @@ describe('POSTER_SIZES', () => {
     expect(new Set(POSTER_SIZES.map((s) => s.id)).size).toBe(POSTER_SIZES.length)
   })
 })
+
+it('supports 3:4 at the same size as a share set', () => {
+  expect(POSTER_SIZES).toContainEqual(expect.objectContaining({ width: 1080, height: 1440 }))
+})

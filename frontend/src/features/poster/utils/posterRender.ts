@@ -1,3 +1,5 @@
+import { fitText } from './posterText'
+import { seriesRuns } from './posterSeries'
 import { coverCrop, type Rect } from './posterLayout'
 import type { PosterLayout } from './posterFields'
 import { projectRoute, type RouteSample, type RouteView } from './route3d'
@@ -19,16 +21,19 @@ export interface PosterRouteOverlay {
   /** Offset of the route's centre, as a share of the poster width / height. */
   offsetX: number
   offsetY: number
+  markers?: number[]
 }
 
 /** What the overlay draws on top of the background. */
 export interface PosterContent {
+  edition?: 'standard' | 'magazine' | 'route' | 'sticker'
   title: string
   subtitle: string
   metrics: PosterMetric[]
   layout: PosterLayout
   /** Elevation samples for the mini profile, or `null` to omit it. */
   elevations: (number | null)[] | null
+  fractions?: number[]
   /** Route to draw (photo and plain backgrounds); `null` when the map already shows it. */
   route: PosterRouteOverlay | null
   routeColor: string
@@ -100,31 +105,24 @@ export function posterBlocks(width: number, height: number, content: PosterConte
   let y = height - padding - brandGap - metricsHeight
   const metrics = { x: padding, y, width: innerWidth, height: metricsHeight }
   let profile: Rect | null = null
-  if (content.elevations && content.elevations.some((e) => e !== null)) {
+  if (
+    content.elevations &&
+    content.elevations.some((e, i, series) => Number.isFinite(e) && Number.isFinite(series[i - 1]))
+  ) {
     y -= PROFILE_BLOCK * unit
     profile = { x: padding, y, width: innerWidth, height: (PROFILE_BLOCK - 24) * unit }
   }
-  y -= TITLE_BLOCK * unit
-  const title = { x: padding, y, width: innerWidth, height: TITLE_BLOCK * unit }
+  const titleHeight = (content.title ? TITLE_BLOCK : content.subtitle ? 60 : 0) * unit
+  y -= titleHeight
+  const title = { x: padding, y, width: innerWidth, height: titleHeight }
+  const routeGap = content.edition === 'route' ? 80 * unit : padding / 2
   const route = {
     x: padding,
     y: padding,
     width: innerWidth,
-    height: Math.max(0, y - padding * 1.5),
+    height: Math.max(0, y - padding - routeGap),
   }
   return { unit, padding, route, title, profile, metrics, metricColumns: m.columns }
-}
-
-function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
-  if (ctx.measureText(text).width <= maxWidth) return text
-  let lo = 0
-  let hi = text.length
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2)
-    if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) lo = mid
-    else hi = mid - 1
-  }
-  return `${text.slice(0, lo)}…`
 }
 
 /**
@@ -185,6 +183,7 @@ function hexToRgb(hex: string): [number, number, number] {
  * @param box - Where to fit the route.
  * @param color - Route colour, `#rrggbb`.
  * @param u - Pixels per 1080-based unit.
+ * @param glow - Draw a glow for contrast on dark or photographic backgrounds.
  */
 export function drawRoute(
   ctx: CanvasRenderingContext2D,
@@ -192,6 +191,7 @@ export function drawRoute(
   box: Rect,
   color: string,
   u: number,
+  glow = true,
 ): void {
   const projected = projectRoute(overlay.samples, overlay.view, box)
   if (!projected) return
@@ -211,8 +211,8 @@ export function drawRoute(
 
   if (ground) {
     // Curtain from the footprint up to the raised line, painted far to near.
-    const ys = top.map((p) => p.y)
-    const curtain = ctx.createLinearGradient(0, Math.min(...ys), 0, box.y + box.height)
+    const minY = top.reduce((min, p) => Math.min(min, p.y), Infinity)
+    const curtain = ctx.createLinearGradient(0, minY, 0, box.y + box.height)
     curtain.addColorStop(0, `rgba(${r},${g},${b},0.55)`)
     curtain.addColorStop(1, `rgba(${r},${g},${b},0.04)`)
     ctx.fillStyle = curtain
@@ -232,7 +232,7 @@ export function drawRoute(
   }
 
   ctx.shadowColor = `rgba(${r},${g},${b},0.6)`
-  ctx.shadowBlur = 22 * u
+  ctx.shadowBlur = glow ? 22 * u : 0
   ctx.strokeStyle = color
   ctx.lineWidth = 9 * u
   line(top)
@@ -252,6 +252,19 @@ export function drawRoute(
     ctx.fillStyle = fill
     ctx.fill()
   }
+  overlay.markers?.forEach((index, i) => {
+    const p = top[index]
+    if (!p) return
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, 24 * u, 0, Math.PI * 2)
+    ctx.fillStyle = '#ffffff'
+    ctx.fill()
+    ctx.fillStyle = '#0b1220'
+    ctx.font = '700 ' + Math.round(28 * u) + 'px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(String(i + 1), p.x, p.y)
+  })
   ctx.restore()
 }
 
@@ -280,6 +293,7 @@ export function drawPosterOverlay(
   const font = (size: number, weight = 500) =>
     `${weight} ${Math.round(size * u)}px ${theme.fontFamily}`
 
+  const magazine = content.edition === 'magazine'
   if (theme.scrim > 0) {
     const top = b.title.y - 120 * u
     const gradient = ctx.createLinearGradient(0, top, 0, height)
@@ -294,43 +308,60 @@ export function drawPosterOverlay(
 
   if (content.route && b.route.height > 40 * u) {
     const box = routeOverlayBox(b.route, content.route, width, height)
-    drawRoute(ctx, content.route, box, content.routeColor, u)
+    drawRoute(
+      ctx,
+      content.route,
+      box,
+      content.routeColor,
+      u,
+      content.edition !== 'sticker' && (light || content.edition !== 'route'),
+    )
   }
 
+  ctx.save()
   ctx.textBaseline = 'alphabetic'
+  if (content.edition === 'sticker') {
+    ctx.shadowColor = light ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.5)'
+    ctx.shadowBlur = 7 * u
+    ctx.shadowOffsetY = 2 * u
+  }
+  if (magazine) {
+    ctx.fillStyle = content.routeColor
+    ctx.fillRect(b.padding, b.title.y - 24 * u, 148 * u, 9 * u)
+  } else if (content.edition === 'route') {
+    ctx.fillStyle = content.routeColor
+    ctx.fillRect(b.padding, b.title.y - 24 * u, b.title.width, 3 * u)
+  }
   ctx.fillStyle = ink
-  ctx.font = font(60, 600)
-  ctx.fillText(fitText(ctx, content.title, b.title.width), b.title.x, b.title.y + 64 * u)
+  ctx.font = font(magazine ? 76 : 60, magazine ? 800 : 600)
+  ctx.fillText(
+    fitText(ctx, content.title, b.title.width),
+    b.title.x,
+    b.title.y + (content.subtitle ? 64 : 90) * u,
+  )
   ctx.fillStyle = muted
   ctx.font = font(28, 400)
-  ctx.fillText(fitText(ctx, content.subtitle, b.title.width), b.title.x, b.title.y + 104 * u)
-
+  ctx.fillText(
+    fitText(ctx, content.subtitle, b.title.width),
+    b.title.x,
+    b.title.y + (content.title ? 104 : 38) * u,
+  )
   if (b.profile && content.elevations) {
-    const values = content.elevations
-    const present = values.filter((v): v is number => v !== null)
-    const min = Math.min(...present)
-    const span = Math.max(...present) - min || 1
-    const { x, y, width: w, height: h } = b.profile
-    ctx.save()
-    ctx.beginPath()
-    values.forEach((v, i) => {
-      if (v === null) return
-      const px = x + (i / Math.max(1, values.length - 1)) * w
-      if (values[i - 1] == null) ctx.moveTo(px, y + h)
-      ctx.lineTo(px, y + h - ((v - min) / span) * h)
-      if (values[i + 1] == null) {
-        ctx.lineTo(px, y + h)
-        ctx.closePath()
-      }
-    })
-    ctx.fillStyle = light ? 'rgba(255,255,255,0.28)' : 'rgba(17,24,39,0.18)'
-    ctx.fill()
-    ctx.strokeStyle = content.routeColor
-    ctx.lineWidth = 3 * u
-    ctx.stroke()
-    ctx.restore()
+    const bottom = b.profile.y + b.profile.height
+    for (const run of seriesRuns(content.elevations, b.profile, content.fractions)) {
+      if (run.length < 2) continue
+      ctx.beginPath()
+      run.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)))
+      ctx.strokeStyle = content.routeColor
+      ctx.lineWidth = 3 * u
+      ctx.stroke()
+      ctx.lineTo(run.at(-1)!.x, bottom)
+      ctx.lineTo(run[0]!.x, bottom)
+      ctx.closePath()
+      ctx.fillStyle = light ? 'rgba(255,255,255,0.28)' : 'rgba(17,24,39,0.18)'
+      ctx.fill()
+    }
   }
-
   /** One label + value (+ unit) cell at the given sizes. */
   const cell = (
     m: PosterMetric,
@@ -344,14 +375,21 @@ export function drawPosterOverlay(
     ctx.font = font(labelSize, 500)
     ctx.fillText(fitText(ctx, m.label, maxWidth), x, y + labelSize * 1.15 * u)
     ctx.fillStyle = ink
-    ctx.font = font(valueSize, 600)
+    const unitSize = Math.max(22, valueSize * 0.42)
+    ctx.font = font(unitSize, 500)
+    const free = maxWidth - (m.unit ? ctx.measureText(m.unit).width + 8 * u : 0)
+    const weight = magazine && valueSize > 90 ? 800 : 600
+    ctx.font = font(valueSize, weight)
+    const valueWidth = ctx.measureText(m.value).width
+    if (valueWidth > free)
+      ctx.font = font(Math.max(24, Math.floor((valueSize * free) / valueWidth)), weight)
     const baseline = y + (labelSize * 1.3 + valueSize) * u
-    const value = fitText(ctx, m.value, maxWidth)
+    const value = fitText(ctx, m.value, free)
     ctx.fillText(value, x, baseline)
     if (m.unit) {
       const vw = ctx.measureText(value).width
       ctx.fillStyle = muted
-      ctx.font = font(Math.max(22, valueSize * 0.42), 500)
+      ctx.font = font(unitSize, 500)
       ctx.fillText(m.unit, x + vw + 8 * u, baseline)
     }
   }
@@ -376,6 +414,7 @@ export function drawPosterOverlay(
     })
   }
 
+  ctx.restore()
   const footerY = height - b.padding + 8 * u
   if (content.brand) {
     ctx.fillStyle = muted

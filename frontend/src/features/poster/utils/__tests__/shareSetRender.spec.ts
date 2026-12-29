@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   downsample,
+  distanceSeries,
   sampleSeries,
   seriesRuns,
   smooth,
@@ -103,4 +104,53 @@ describe('wrapText', () => {
     expect(wrapText('abcdefghij', 50, 2, measure)).toEqual(['abcde', 'fghij'])
     expect(wrapText('abcdefghijkl', 50, 2, measure)).toEqual(['abcde', 'fghi…'])
   })
+})
+
+describe('ride distance axis', () => {
+  const box = { x: 0, y: 0, width: 100, height: 100 }
+  it('places points by travelled distance and keeps unmeasured ends empty', () => {
+    const result = distanceSeries([0, 10, 30, 85, 100], [null, 1, 2, 3, null], 100)
+    const runs = seriesRuns(result.values, box, result.fractions)
+    expect(runs[0]!.map((p) => p.x)).toEqual([10, 30, 85])
+  })
+  it('keeps sensor gaps and recording breaks after smoothing and downsampling', () => {
+    const result = distanceSeries(
+      [0, 5, 10, 11, 20, 25, 60, 60, 70, 100],
+      [0, 0, 0, null, 40, 40, 40, 90, 90, 90],
+      4,
+      [7],
+      7,
+    )
+    const runs = seriesRuns(result.values, box, result.fractions)
+    expect(runs.map((run) => run.map((p) => p.x))).toEqual([
+      [0, 10],
+      [20, 60],
+      [60, 100],
+    ])
+    expect(result.values).toEqual([0, 0, null, 40, 40, null, 90, 90])
+  })
+  it('does not draw a distance chart with zero range', () => {
+    expect(distanceSeries([0, 0], [2, 3], 4).values).toEqual([])
+  })
+})
+
+it('keeps the peak on a long sparse stretch when short dense stretches dominate sample count', () => {
+  const result = distanceSeries([0, 1, 2, 3, 50, 100], [100, 100, 100, 100, 280, 100], 3)
+  expect(result.values).toEqual([100, 280, 100])
+  expect(result.fractions).toEqual([0, 0.5, 1])
+})
+it('wraps mixed-script titles without cutting a cycling emoji in half', () => {
+  expect(wrapText('山🚴山🚴🚴', 3, 2, (s) => s.length)).toEqual(['山🚴', '山…'])
+})
+
+it('budgets each broken run by visible distance and ignores disconnected singleton outliers', () => {
+  const result = distanceSeries(
+    [0, 1, 2, 3, 4, 5, 6, 7, 7, 55, 100],
+    [1, 1, 1, 1, 1, 1, 1, 1, 2, 99, 2],
+    5,
+    [8],
+  )
+  expect(result.values).toContain(99)
+  const runs = seriesRuns([0, 3, null, 999], { x: 0, y: 0, width: 100, height: 100 })
+  expect(runs[0]![1]!.y).toBe(0)
 })

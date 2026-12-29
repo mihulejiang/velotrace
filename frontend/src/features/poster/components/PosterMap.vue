@@ -97,10 +97,16 @@ onMounted(async () => {
   })
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right')
   map.on('style.load', addRoute)
+  // Zoom levels double the number of CSS pixels per world. Match a preview resize
+  // without fitting the route again or discarding a manual pan/zoom.
+  let shortSide = Math.min(el.clientWidth, el.clientHeight)
   observer = new ResizeObserver(() => {
-    if (!map) return
+    const next = Math.min(el.clientWidth, el.clientHeight)
+    if (!map || !next) return
+    const zoom = map.getZoom()
     map.setPixelRatio(pixelRatio())
-    map.resize()
+    if (shortSide && next !== shortSide) map.setZoom(zoom + Math.log2(next / shortSide))
+    shortSide = next
   })
   observer.observe(el)
 })

@@ -85,3 +85,13 @@ describe('projectRoute', () => {
     expect(r.segmentOrder).toEqual([1, 0])
   })
 })
+
+it('projects a long full-resolution track for a share set cover', () => {
+  const samples = Array.from({ length: 80000 }, (_, i): RouteSample => [
+    116 + i * 0.00001,
+    40,
+    i % 100,
+  ])
+  const projected = projectRoute(samples, { ...FLAT, mode: '3d' }, BOX)
+  expect(projected?.top).toHaveLength(samples.length)
+})

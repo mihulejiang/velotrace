@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Target, type LucideIcon } from '@lucide/vue'
+import { ChevronDown, Target, type LucideIcon } from '@lucide/vue'
 
 import type { ActivityType } from '@/features/activities/types'
 import type { GoalActivityType, GoalMetric, GoalProgress } from '@/features/goals/types'
@@ -30,6 +30,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const expanded = ref(false)
 const { unitLabel, percent } = useUnitFormat()
 
 /** Maps a goal's sport-level activity type to a representative activity type. */
@@ -109,7 +110,20 @@ function barWidth(percentage: number): string {
 
 <template>
   <Card class="flex flex-col gap-3">
-    <h2 class="text-section-heading font-semibold">{{ t('home.goals.title') }}</h2>
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-section-heading font-semibold">{{ t('home.goals.title') }}</h2>
+      <button
+        v-if="rows.length > 1 && !isLoading"
+        type="button"
+        :aria-expanded="expanded"
+        class="-my-2 inline-flex min-h-11 items-center gap-1 text-body text-primary lg:hidden"
+        @click="expanded = !expanded"
+      >
+        {{
+          expanded ? t('home.feed.showLess') : t('home.creation.moreGoals', { n: rows.length - 1 })
+        }}<ChevronDown class="size-4" :class="expanded && 'rotate-180'" aria-hidden="true" />
+      </button>
+    </div>
 
     <!-- Loading -->
     <div v-if="isLoading" class="space-y-4" aria-busy="true">
@@ -132,7 +146,12 @@ function barWidth(percentage: number): string {
 
     <!-- Goal list -->
     <ul v-else class="space-y-4">
-      <li v-for="row in rows" :key="row.goalId" class="space-y-1.5">
+      <li
+        v-for="(row, i) in rows"
+        :key="row.goalId"
+        :class="i > 0 && !expanded && 'max-lg:hidden'"
+        class="space-y-1.5"
+      >
         <div class="flex items-center gap-2">
           <component
             :is="row.icon"

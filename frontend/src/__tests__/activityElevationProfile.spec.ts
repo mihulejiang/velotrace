@@ -62,6 +62,31 @@ it('uses a continuous elevation gradient in overview and keeps measured grades i
   expect(hooks.data()[1]).toEqual([10, 10, 25, 16])
   wrapper.unmount()
 })
+it('keeps the distance axis and short selections in the same units without rounding to zero', async () => {
+  const points = telemetry.map((p, i) => ({ ...p, distanceM: [0, 4, 6, 1609.344][i]! }))
+  const wrapper = mount(ActivityElevationProfile, {
+    props: {
+      telemetry: points,
+      units: 'imperial',
+      selection: null,
+      activeIndex: null,
+      byGrade: true,
+    },
+  })
+  const hooks = vi.mocked(useTrackChart).mock.lastCall![0]
+  const strip = mount(ActivitySegmentStrip, {
+    props: { stats: computeSegmentStats(points, 0, 1), units: 'metric' },
+    global: { plugins: [i18n] },
+  })
+  expect(strip.text()).toContain('0.004 km')
+  expect(strip.text()).not.toContain('-0 m')
+  await strip.setProps({ units: 'imperial' })
+  expect(strip.text()).toContain('0.002 mi')
+  expect(hooks.data()[0].at(-1)).toBeCloseTo(1, 8)
+  strip.unmount()
+  wrapper.unmount()
+})
+
 it('shows selection metrics together with a clear action', async () => {
   const stats = computeSegmentStats(telemetry, 0, 3)
   const wrapper = mount(ActivitySegmentStrip, {

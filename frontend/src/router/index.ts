@@ -51,7 +51,10 @@ const router = createRouter({
   scrollBehavior(to, from, savedPosition) {
     if (to.path === from.path && to.query.quickSearch !== from.query.quickSearch) return false
     // Selecting data on a chart replaces the query in place, often below the fold.
-    if (to.path === from.path && (to.name === 'summary' || to.name === 'training')) {
+    if (
+      to.path === from.path &&
+      (to.name === 'summary' || to.name === 'training' || to.name === 'activity')
+    ) {
       return savedPosition ?? false
     }
     return savedPosition ?? { top: 0 }
@@ -166,6 +169,12 @@ const router = createRouter({
       // Auth-optional: public shareable links render for anonymous viewers,
       // gated by the activity's visibility and the public-sharing setting.
       meta: { requiresAuth: false, cardless: true, heroTop: true },
+    },
+    {
+      path: '/activity/:id/create',
+      name: 'activity-create',
+      component: () => import('@/features/activities/views/ActivityCreateView.vue'),
+      meta: { requiresAuth: false, cardless: true },
     },
     {
       path: '/activity/:id/poster',

@@ -47,6 +47,17 @@ function routeTo(
   } as unknown as RouteLocationNormalized
 }
 
+it('preserves the chart scroll position on selection changes and browser back', () => {
+  const ride = { ...routeTo({}, '/activity/ride'), name: 'activity', matched: [] }
+  const selected = { ...ride, query: { fromM: '0', toM: '100' } }
+  const studio = { ...ride, name: 'activity-create', path: '/activity/ride/create' }
+  const scroll = router.options.scrollBehavior!
+  expect(scroll(selected, ride, null)).toBe(false)
+  expect(scroll(ride, selected, null)).toBe(false)
+  expect(scroll(studio, selected, null)).toEqual({ top: 0 })
+  expect(scroll(selected, studio, { left: 0, top: 580 })).toEqual({ left: 0, top: 580 })
+})
+
 describe('authGuard', () => {
   beforeEach(() => {
     setActivePinia(createPinia())

@@ -8,6 +8,7 @@ import { ClipFrames, clipSourceId, decodeClipAudio, readClipSource } from '../ut
 import {
   alignClips,
   clipInPoint,
+  clipWindow,
   defaultClipLength,
   distanceAtRideTime,
   parseHighlightManifest,
@@ -59,10 +60,11 @@ async function readManifests(files: readonly File[]): Promise<HighlightManifest[
 /**
  * The action-camera clips of one film: picked from this device (never uploaded), placed on the ride
  * by recording time, turned into film moments, and decoded for preview, export and the soundtrack.
- * Picked clips are kept in this browser per activity and come back when the film is opened again.
+ * Signed-in editors can reopen their own clips. Guest clips only live on the current page.
  */
 export function useFilmClips(options: {
-  /** The activity the film is of; clips are kept per activity. */
+  /** The editing account, which can differ from the ride owner. */
+  accountId: Ref<string | null>
   activityId: Ref<string | null>
   track: Ref<readonly AlignedTrackPoint[]>
   rideStartMs: Ref<number | null>
@@ -81,6 +83,11 @@ export function useFilmClips(options: {
   const loading = ref(false)
   /** Set when the clips could not be kept in this browser; the film works on without. */
   const storeFailed = ref(false)
+  const storageKey = computed(() => {
+    const user = options.accountId.value
+    const ride = options.activityId.value
+    return user && ride ? user + ':' + ride : null
+  })
 
   const rideDurationS = computed(() => {
     const pts = options.track.value
@@ -108,7 +115,7 @@ export function useFilmClips(options: {
   }
 
   /** How long a clip plays: the user's length, else its default. */
-  function lengthOf(id: string): number {
+  function requestedLength(id: string): number {
     const override = options.lengthOverrides.value[`clip-${id}`]
     if (override !== undefined) return override
     const source = sourcesById.value.get(id)
@@ -120,6 +127,15 @@ export function useFilmClips(options: {
     return source
       ? defaultClipLength(source, options.lengthS.value, options.budgetS.value)
       : options.lengthS.value
+  }
+
+  const windows = computed(
+    () => new Map(aligned.value.map((c) => [c.source.id, clipWindow(c, rideDurationS.value)])),
+  )
+  function lengthOf(id: string) {
+    const window = windows.value.get(id)
+    const requested = requestedLength(id)
+    return window ? Math.min(requested, window.last - window.first) : requested
   }
 
   const chosen = computed<AlignedClip[]>(() => {
@@ -140,16 +156,9 @@ export function useFilmClips(options: {
   })
   const chosenIds = computed(() => new Set(chosen.value.map((c) => c.source.id)))
 
-  /**
-   * Hold lengths of the chosen VeloCut highlights the user has not set, by film-moment id, for the
-   * script (it falls back to the style's length for every other clip).
-   */
+  /** Bound even manual hold lengths to the part of the recording inside this ride. */
   const holdDefaults = computed<Record<string, number>>(() =>
-    Object.fromEntries(
-      chosen.value
-        .filter((c) => c.source.highlight)
-        .map((c) => [`clip-${c.source.id}`, lengthOf(c.source.id)]),
-    ),
+    Object.fromEntries(chosen.value.map((c) => [`clip-${c.source.id}`, lengthOf(c.source.id)])),
   )
 
   /** Film moments for the chosen clips, at the route position of each excerpt's first frame. */
@@ -193,7 +202,9 @@ export function useFilmClips(options: {
     highlights: readonly HighlightClip[],
     keep: boolean,
   ): Promise<void> {
+    const token = mediaToken
     const manifests = await readManifests(list)
+    if (token !== mediaToken) return
     for (const c of [...manifests.flatMap((m) => m.clips), ...highlights]) {
       highlightsByName.set(c.filename, c)
     }
@@ -209,6 +220,7 @@ export function useFilmClips(options: {
       if (!isVideo(file) || files.has(id)) continue
       try {
         const source = await readClipSource(file, options.timezone.value)
+        if (token !== mediaToken) return
         const highlight = highlightsByName.get(file.name) ?? null
         next.push(highlight ? withHighlight(source, highlight) : source)
         files.set(source.id, file)
@@ -217,18 +229,19 @@ export function useFilmClips(options: {
         // Not a readable video: skipped.
       }
     }
+    if (token !== mediaToken) return
     sources.value = next
     if (keep) await keepClips(changed)
   }
 
   async function keepClips(list: readonly StoredClip[]): Promise<void> {
-    const id = options.activityId.value
+    const id = storageKey.value
     if (!id || list.length === 0 || storeFailed.value) return
     try {
       await saveClips(id, list)
     } catch {
       // Out of room, or no IndexedDB (private window): the film works on, the clips are not kept.
-      storeFailed.value = true
+      if (id === storageKey.value) storeFailed.value = true
     }
   }
 
@@ -239,22 +252,24 @@ export function useFilmClips(options: {
    * @param manifest - A VeloCut manifest describing the videos, when they came from the bridge.
    */
   async function add(list: FileList | File[], manifest: HighlightManifest | null = null) {
+    const request = mediaToken
     loading.value = true
     try {
       await addFiles(Array.from(list), manifest?.clips ?? [], true)
     } finally {
-      loading.value = false
+      if (request === mediaToken) loading.value = false
     }
   }
 
   /** Brings back the clips kept for the activity, once per activity. */
-  let restoredFor: string | null = null
+  let mediaToken = 0
+  let soundToken = 0
   async function restore(id: string): Promise<void> {
-    restoredFor = id
+    const request = mediaToken
     loading.value = true
     try {
       const kept = await loadClips(id)
-      if (options.activityId.value !== id) return
+      if (request !== mediaToken || storageKey.value !== id) return
       await addFiles(
         kept.map((k) => k.file),
         kept.flatMap((k) => (k.highlight ? [k.highlight] : [])),
@@ -263,23 +278,26 @@ export function useFilmClips(options: {
     } catch {
       // Nothing kept, or no IndexedDB: the film starts without clips.
     } finally {
-      loading.value = false
+      if (request === mediaToken) loading.value = false
     }
   }
   watch(
-    [options.activityId, () => options.rideStartMs.value !== null],
-    ([id, ready]) => {
-      if (!id || !ready || restoredFor === id) return
-      if (restoredFor !== null) dispose()
-      void restore(id)
+    [options.accountId, options.activityId, () => options.rideStartMs.value !== null],
+    ([, , ready], previous) => {
+      if (previous.length) {
+        dispose()
+        loading.value = false
+        storeFailed.value = false
+      }
+      if (storageKey.value && ready) void restore(storageKey.value)
     },
-    { immediate: true },
+    { immediate: true, flush: 'sync' },
   )
 
   /** Removes every clip from the film and from this browser. */
   async function clear(): Promise<void> {
     dispose()
-    const id = options.activityId.value
+    const id = storageKey.value
     if (!id) return
     try {
       await deleteClips(id)
@@ -290,6 +308,8 @@ export function useFilmClips(options: {
 
   /** Releases the decoders and forgets the clips in memory (kept clips stay in the browser). */
   function dispose(): void {
+    mediaToken += 1
+    soundToken += 1
     disposeFrames()
     files.clear()
     highlightsByName.clear()
@@ -334,7 +354,8 @@ export function useFilmClips(options: {
         .catch(() => undefined)
         .finally(() => {
           st.pending = false
-          if (Math.abs(st.wanted - st.at) > 1 / 30) request(d, st)
+          if (previewState.get(id) !== st) return
+          if (Math.abs(st.wanted - t) > 1 / 30) request(d, st)
           onReady()
         })
     }
@@ -374,7 +395,6 @@ export function useFilmClips(options: {
 
   // --- Sound: each used clip's excerpt, placed where the script puts it ---
   const sounds = shallowRef<ClipSound[]>([])
-  let soundToken = 0
   async function updateSounds(
     script: FilmScript | null,
     events: readonly FilmEvent[],
@@ -403,6 +423,8 @@ export function useFilmClips(options: {
   onBeforeUnmount(dispose)
 
   return {
+    fileFor: (id: string) => files.get(id),
+    windows,
     sources,
     aligned,
     chosen,

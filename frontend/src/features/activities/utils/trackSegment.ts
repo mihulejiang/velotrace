@@ -17,6 +17,58 @@ export interface SegmentStats extends TrackMetricSummary {
 }
 
 /**
+ * Pass the original metre range and disambiguate samples that share a distance.
+ * @param points - Analysis chart samples before any trimming or masking.
+ * @param lo - Inclusive start index.
+ * @param hi - Inclusive end index.
+ * @returns Query fields that segmentBounds can resolve on the same chart.
+ */
+export function chartRangeQuery(points: readonly AlignedTrackPoint[], lo: number, hi: number) {
+  const repeated = (i: number) =>
+    points[i - 1]?.distanceM === points[i]!.distanceM ||
+    points[i + 1]?.distanceM === points[i]!.distanceM
+  return {
+    fromM: String(points[lo]!.distanceM),
+    toM: String(points[hi]!.distanceM),
+    ...(repeated(lo) ? { fromIndex: String(lo) } : {}),
+    ...(repeated(hi) ? { toIndex: String(hi) } : {}),
+  }
+}
+
+/**
+ * Resolves a shared distance range on the original chart, before privacy masking.
+ *
+ * @param points - Chart samples in non-decreasing distance order.
+ * @param from - Start in cumulative metres.
+ * @param to - End in cumulative metres.
+ * @param fromIndex - Optional start sample to distinguish a pause or GPS break.
+ * @param toIndex - Optional end sample at a repeated distance.
+ * @returns Inclusive chart indices, or null for an invalid or stale range.
+ */
+export function segmentBounds(
+  points: readonly AlignedTrackPoint[],
+  from: number,
+  to: number,
+  fromIndex?: number,
+  toIndex?: number,
+): [number, number] | null {
+  const epsilon = 0.001
+  if (points.length < 2 || !(from >= 0 && to > from && to <= points.at(-1)!.distanceM + epsilon))
+    return null
+  const matches = (index: number, metres: number) => {
+    const point = points[index]
+    return Number.isInteger(index) && !!point && Math.abs(point.distanceM - metres) <= epsilon
+  }
+  if (fromIndex !== undefined && !matches(fromIndex, from)) return null
+  if (toIndex !== undefined && !matches(toIndex, to)) return null
+  const lo = fromIndex ?? points.findIndex((p) => p.distanceM >= from - epsilon)
+  let hi = toIndex ?? points.length - 1
+  while (hi > lo && points[hi]!.distanceM > to + epsilon) hi--
+  if (lo < 0 || hi <= lo || points[hi]!.distanceM <= points[lo]!.distanceM) return null
+  return [lo, hi]
+}
+
+/**
  * Computes distance, climbing and average metrics between two track indices
  * (inclusive, in either order).
  *

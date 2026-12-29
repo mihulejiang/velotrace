@@ -58,7 +58,9 @@ vi.mock('vue-router', () => ({
   RouterLink: { template: '<a href="#" @click.prevent><slot /></a>' },
   useRouter: () => ({
     push,
-    resolve: ({ params }: { params: { id: string } }) => ({ fullPath: '/activity/' + params.id }),
+    resolve: ({ name, params }: { name: string; params: { id: string } }) => ({
+      fullPath: '/activity/' + params.id + (name === 'activity-create' ? '/create' : ''),
+    }),
   }),
 }))
 
@@ -252,6 +254,25 @@ describe('HomeView ride feed and upload', () => {
       document.startViewTransition = original
       push.mockClear()
     }
+  })
+
+  it('restores the period and creator link focus on return from the studio', async () => {
+    const pinia = createPinia()
+    const id = activityUuid(1)
+    history.replaceState({ current: '/', position: 3 }, '')
+    feed.value = [makeActivitySummary({ id, userId: viewer.value })]
+    const wrapper = mountHome(pinia)
+    await wrapper.get('.period').trigger('click')
+    await wrapper.get('[data-home-create]').trigger('click', { metaKey: true })
+    expect(history.state.feedToken).toBeUndefined()
+    await wrapper.get('[data-home-create]').trigger('click')
+    wrapper.unmount()
+    history.replaceState({ ...history.state, forward: '/activity/' + id + '/create' }, '')
+    const back = mountHome(pinia)
+    expect(back.get('.period').text()).toBe('month')
+    await new Promise(requestAnimationFrame)
+    expect(document.activeElement).toBe(back.get('[data-home-create]').element)
+    back.unmount()
   })
 
   it('returns to the same card, open report and period only for the original user and history entry', async () => {
@@ -758,4 +779,32 @@ describe('HomeView ride feed and upload', () => {
       expect.objectContaining({ idempotencyKey: expect.any(String) }),
     )
   })
+})
+
+it('features ride milestones and a creation action only once, separating fresh imports from the dated feed', async () => {
+  const { pinActivities, unpinActivity } =
+    await import('@/features/upload/composables/usePinnedActivities')
+  const imported = makeActivitySummary({
+    id: activityUuid(81),
+    userId: viewer.value,
+    activityType: 'ride',
+    distance: 100000,
+    startTime: '2024-02-03T12:00:00Z',
+  })
+  feed.value = [
+    imported,
+    { ...imported, id: activityUuid(82), startTime: '2024-01-03T12:00:00Z' },
+    makeActivitySummary({ id: activityUuid(83), startTime: '2024-05-03T12:00:00Z' }),
+  ]
+  pinActivities(feed.value.slice(0, 2))
+  try {
+    const home = mountHome()
+    await flushPromises()
+    expect(home.findAll('[data-home-create]')).toHaveLength(1)
+    expect(home.get('[data-milestone]').text()).toContain(i18n.global.t('home.creation.century'))
+    expect(home.get('home-month-divider-stub').attributes('month')).toBe('2024-05')
+    expect(home.text()).toContain(i18n.global.t('home.creation.imported', { n: 2 }))
+  } finally {
+    for (const ride of feed.value) unpinActivity(ride.id)
+  }
 })

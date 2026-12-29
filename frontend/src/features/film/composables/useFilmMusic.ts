@@ -48,6 +48,7 @@ export function useFilmMusic(
   let ctx: AudioContext | null = null
   let node: AudioBufferSourceNode | null = null
   let mixToken = 0
+  let loadToken = 0
   let pendingMix: Promise<void>
 
   const trackDurationS = computed(() => source.value?.duration ?? 0)
@@ -61,24 +62,28 @@ export function useFilmMusic(
   }
 
   async function load(file: File): Promise<void> {
+    const request = ++loadToken
     stop()
     decoding.value = true
     decodeFailed.value = false
     mixFailed.value = false
     try {
       const buffer = await audioContext().decodeAudioData(await file.arrayBuffer())
+      if (request !== loadToken) return
       source.value = buffer
       grid.value = detectBeats(toMono(buffer), buffer.sampleRate)
       fileName.value = file.name
     } catch {
-      decodeFailed.value = true
+      if (request === loadToken) decodeFailed.value = true
     } finally {
-      decoding.value = false
+      if (request === loadToken) decoding.value = false
     }
   }
 
   function clear(): void {
     stop()
+    loadToken++
+    decoding.value = false
     decodeFailed.value = false
     mixFailed.value = false
     mixToken += 1
@@ -155,6 +160,7 @@ export function useFilmMusic(
   }
 
   onBeforeUnmount(() => {
+    loadToken++
     mixToken += 1
     stop()
     void ctx?.close()

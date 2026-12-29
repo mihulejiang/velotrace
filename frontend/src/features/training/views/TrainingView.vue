@@ -34,8 +34,8 @@ const windowOptions = computed(() => [
 
 <template>
   <section class="flex min-w-0 flex-col gap-4">
-    <header class="flex flex-wrap items-center justify-between gap-2">
-      <h1 class="text-page-title">{{ t('training.title') }}</h1>
+    <h1 class="text-page-title">{{ t('training.title') }}</h1>
+    <TrainingLoadCard v-model:day="selectedDay" :window-days="Number(windowDays)">
       <Segmented
         v-model="windowDays"
         :options="windowOptions"
@@ -43,8 +43,7 @@ const windowOptions = computed(() => [
         size="sm"
         class="ms-auto"
       />
-    </header>
-    <TrainingLoadCard v-model:day="selectedDay" :window-days="Number(windowDays)" />
+    </TrainingLoadCard>
     <PersonalRecordsCard :units="units" />
     <PowerCurveCard />
   </section>

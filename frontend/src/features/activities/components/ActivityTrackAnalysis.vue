@@ -11,6 +11,7 @@ import type {
 
 import ActivityMetricTrack from '@/features/activities/components/ActivityMetricTrack.vue'
 import { useUnitFormat } from '@/composables/useUnitFormat'
+import { kmToMiles } from '@/utils/units'
 import { themeColor } from '@/lib/themeColor'
 
 /**
@@ -23,10 +24,13 @@ const props = defineProps<{
   units: Units
   activityType?: ActivityType | null
   activeIndex: number | null
+  hasProfile?: boolean
+  zoomRange?: readonly [number, number] | null
   selection: readonly [number, number] | null
 }>()
 
 const emit = defineEmits<{
+  clear: []
   'hover-index': [index: number | null]
   'select-range': [range: [number, number]]
 }>()
@@ -34,12 +38,10 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const { unitLabel } = useUnitFormat()
 
-const KMH_PER_MPH = 1.609344
-
 const breaks = computed(() => props.telemetry.flatMap((p, i) => (p.breakBefore ? [i] : [])))
 const distance = computed(() => {
-  const div = props.units === 'imperial' ? 1609.34 : 1000
-  return props.telemetry.map((p) => p.distanceM / div)
+  const imperial = props.units === 'imperial'
+  return props.telemetry.map((p) => (imperial ? kmToMiles(p.distanceM / 1000) : p.distanceM / 1000))
 })
 
 interface TrackDef {
@@ -52,13 +54,14 @@ interface TrackDef {
   /** Average over the selection, computed the way the activity's own average is. */
   average: () => number | null
   maximum: () => number | null
+  samplePeak?: () => number | null
 }
 
 // Resolve summaries at render time so selecting a range preserves each full series.
 const tracks = computed<TrackDef[]>(() => {
   const pts = props.telemetry
   const imperial = props.units === 'imperial'
-  const speed = (kmh: number | null) => (kmh === null || !imperial ? kmh : kmh / KMH_PER_MPH)
+  const speed = (kmh: number | null) => (kmh === null || !imperial ? kmh : kmToMiles(kmh))
   const defs: TrackDef[] = [
     {
       key: 'speed',
@@ -69,6 +72,7 @@ const tracks = computed<TrackDef[]>(() => {
       values: pts.map((p) => speed(p.speedKmh)),
       average: () => speed(props.summary.avgSpeedKmh),
       maximum: () => speed(props.summary.maxSpeedKmh),
+      samplePeak: () => speed(props.summary.sampledSpeedPeakKmh),
     },
     {
       key: 'hr',
@@ -108,10 +112,15 @@ const tracks = computed<TrackDef[]>(() => {
 <template>
   <div v-if="tracks.length > 0" class="flex flex-col gap-3">
     <ActivityMetricTrack
-      v-for="track in tracks"
+      v-for="(track, i) in tracks"
       :key="track.key"
       :label="track.label"
       :unit="track.unit"
+      :recorded-speed-peak="track.key === 'speed' && summary.recordedSpeedPeak"
+      :show-x-axis="!hasProfile && i === 0"
+      :distance-unit="unitLabel(units === 'imperial' ? 'mi' : 'km')"
+      :zoom-range="zoomRange"
+      @clear="emit('clear')"
       :color="track.color"
       :digits="track.digits"
       :distance="distance"
@@ -119,6 +128,7 @@ const tracks = computed<TrackDef[]>(() => {
       :values="track.values"
       :average="track.average()"
       :maximum="track.maximum()"
+      :sample-peak="track.samplePeak?.()"
       :active-index="activeIndex"
       :selection="selection"
       @hover-index="emit('hover-index', $event)"

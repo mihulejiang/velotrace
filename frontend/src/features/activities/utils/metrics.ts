@@ -59,7 +59,10 @@ function has(value: number | null | undefined): value is number {
  * @param activity - The activity domain model.
  * @returns The duration in seconds, or `null` when neither time is positive.
  */
-export function activityDuration(activity: ActivitySummary): number | null {
+export function activityDuration(
+  activity: Pick<ActivitySummary, 'totalTimerTime'> &
+    Partial<Pick<ActivitySummary, 'totalElapsedTime'>>,
+): number | null {
   for (const seconds of [activity.totalTimerTime, activity.totalElapsedTime]) {
     if (has(seconds) && seconds > 0) {
       return seconds

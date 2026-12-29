@@ -1,6 +1,7 @@
 /** Output sizes offered by the poster editor, in export pixels. */
 export const POSTER_SIZES = [
   { id: 'portrait', labelKey: 'poster.size.portrait', width: 1080, height: 1350 },
+  { id: 'note', labelKey: 'poster.size.note', width: 1080, height: 1440 },
   { id: 'square', labelKey: 'poster.size.square', width: 1080, height: 1080 },
   { id: 'story', labelKey: 'poster.size.story', width: 1080, height: 1920 },
   { id: 'landscape', labelKey: 'poster.size.landscape', width: 1920, height: 1080 },

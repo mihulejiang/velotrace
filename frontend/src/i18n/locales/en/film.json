@@ -10,7 +10,7 @@
   "play": "Play",
   "pause": "Pause",
   "restart": "Back to start",
-  "timelineHint": "Grey: intro and outro. Green: the ride, paced by distance. Amber: pauses on photos and the summit — drag their right edge to lengthen. Blue: highlight cards — drag to move. Teal: places. Thin lines: music beats; cuts snap to them.",
+  "timelineHint": "Select a block to preview it. Drag a card to move it or the right edge of a pause to trim it. Zoom in for finer edits.",
   "aspect": {
     "label": "Format",
     "landscape": "16:9 landscape",
@@ -54,7 +54,8 @@
       "maxPower": "Max power",
       "maxHr": "Max heart rate",
       "clip": "Video clip"
-    }
+    },
+    "jump": "Preview moment"
   },
   "export": {
     "start": "Export MP4",
@@ -97,8 +98,11 @@
       "avgSpeed": "Avg speed",
       "maxSpeed": "Top speed",
       "avgPower": "Avg power",
-      "avgHr": "Avg heart rate"
-    }
+      "avgHr": "Avg heart rate",
+      "elapsedTime": "Elapsed time"
+    },
+    "segment": "Segment",
+    "ride": "Full ride"
   },
   "timeline": {
     "holdHint": "Pause on this moment. Drag the right edge to change its length.",
@@ -107,7 +111,12 @@
     "shift": "Move",
     "reset": "Reset",
     "resetAll": "Reset edits",
-    "close": "Close"
+    "close": "Close",
+    "previous": "Previous frame",
+    "next": "Next frame",
+    "seek": "Seek through the film",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out"
   },
   "template": {
     "label": "Style",
@@ -171,6 +180,8 @@
     "decodeFailed": "Couldn't prepare the soundtrack. Try a different audio file or change the mix."
   },
   "clips": {
+    "guestHint": "Clips are aligned by recording time and stay on this device. Guest edits and clips are discarded when you leave this page.",
+    "guestClear": "Remove all clips from this editing session?",
     "label": "Action-camera clips",
     "pick": "Add videos",
     "reading": "Reading…",
@@ -187,7 +198,9 @@
       "noTime": "No recording time",
       "undecodable": "This browser cannot decode it"
     },
-    "notKept": "These clips could not be kept in this browser (no room or private window). The film still uses them until you leave."
+    "notKept": "These clips could not be kept in this browser (no room or private window). The film still uses them until you leave.",
+    "floating": "Float data on both sides of the footage",
+    "masked": "Clips and photos stay hidden while locations, route ends or start times are private."
   },
   "velocut": {
     "import": "Import highlights from VeloCut",
@@ -297,5 +310,31 @@
     "sharedSection": "Shared section",
     "unmatched": "No reliable section in the same direction. Choose another ride.",
     "loadFailed": "Could not load matching rides."
+  },
+  "expand": "Expand preview",
+  "collapse": "Close expanded preview",
+  "guideShort": "Guides",
+  "guide": "Preview app overlays",
+  "guideHint": "Estimated feed controls and captions. Guides stay out of the export.",
+  "panels": {
+    "style": "Style",
+    "timeline": "Timeline",
+    "data": "Data",
+    "events": "Moments",
+    "clips": "Clips",
+    "music": "Music"
+  },
+  "sync": {
+    "title": "Sync camera",
+    "hint": "Pick a frame with a landmark. Tap the matching spot on the route or adjust the ride time, then loop to check.",
+    "frame": "Video frame",
+    "ride": "Time into the ride",
+    "earlier": "{field} 0.1 s earlier",
+    "later": "{field} 0.1 s later",
+    "result": "Offset of {n} s for all camera clips. VeloCut highlights retain their own time.",
+    "invalid": "The offset exceeds one hour. Check the selected ride and video.",
+    "loop": "Loop nearby frames",
+    "apply": "Apply offset",
+    "failed": "Playback failed. Check the video format or enter the offset manually."
   }
 }

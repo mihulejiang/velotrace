@@ -16,6 +16,61 @@ vi.mock('@/features/activities/composables/useTrackChart', () => ({
 }))
 
 describe('linked metric tracks', () => {
+  it('distinguishes the recorded maximum from the raw speed trace and exposes a distance axis without elevation', async () => {
+    const streams: ActivityStream[] = [
+      {
+        id: 'm',
+        streamType: 'map',
+        hrZones: null,
+        waypoints: [0, 1, 2].map((time) => ({ lat: 0, lon: 10 + time / 111195, time })),
+      },
+      {
+        id: 's',
+        streamType: 'speed',
+        hrZones: null,
+        waypoints: [6, 12, 7].map((vel, time) => ({ time, vel })),
+      },
+    ]
+    const telemetry = buildAlignedTrack(streams)
+    const recorded = {
+      maxSpeed: 10,
+      averagePower: null,
+      averageSpeed: 8,
+      averageCadence: null,
+      averageHr: null,
+    }
+    const wrapper = mount(ActivityTrackAnalysis, {
+      props: {
+        summary: summarizeTrackMetrics(telemetry, streams, null, recorded),
+        telemetry,
+        units: 'metric',
+        activeIndex: null,
+        selection: null,
+      },
+      global: { plugins: [i18n] },
+    })
+    expect(wrapper.getComponent(ActivityMetricTrack).props('showXAxis')).toBe(true)
+    expect(wrapper.text()).toContain(i18n.global.t('activities.track.recordedMax'))
+    expect(wrapper.text()).toContain('36.0')
+    expect(wrapper.text()).toContain('43.2')
+    const selection = [0, 1] as const
+    await wrapper.setProps({
+      selection,
+      summary: summarizeTrackMetrics(telemetry, streams, selection, recorded),
+    })
+    expect(wrapper.text()).not.toContain(i18n.global.t('activities.track.recordedMax'))
+    expect(wrapper.text()).not.toContain('36.0')
+    expect(wrapper.text()).toContain('43.2')
+    await wrapper.setProps({
+      units: 'imperial',
+      telemetry: telemetry.map((p, index) => ({ ...p, distanceM: index * 1609.344 })),
+    })
+    const track = wrapper.getComponent(ActivityMetricTrack)
+    expect(track.props('distance')[1]).toBeCloseTo(1, 8)
+    expect(track.props('maximum')).toBeCloseTo(43.2 / 1.609344, 8)
+    wrapper.unmount()
+  })
+
   it('renders the measured trace, whole and selected peaks, and a cursor between GPS fixes', async () => {
     const streams: ActivityStream[] = [
       {

@@ -6,6 +6,7 @@ import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemet
 import { indexAtTime } from '@/features/activities/utils/playback'
 import { parseFixedUtcOffsetMinutes } from '@/utils/datetime'
 
+import { CLIP_OFFSET_RANGE_S } from './filmEdits'
 import { HOLD_RANGE_S } from './filmStyle'
 
 /** A video file the user picked, as read from its container. */
@@ -193,6 +194,37 @@ export function alignClips(
     .sort((a, b) => a.rideStartS - b.rideStartS)
 }
 
+/**
+ * A pair of matching instants fixes the camera clock against the original recording timestamp.
+ * @returns Absolute offset in seconds, or null when it cannot be applied to this source.
+ */
+export function cameraOffset(
+  source: FilmClipSource,
+  rideStartMs: number,
+  frameS: number,
+  rideS: number,
+): number | null {
+  if (
+    source.highlight ||
+    source.startMs === null ||
+    frameS < 0 ||
+    frameS > source.durationS ||
+    rideS < 0
+  )
+    return null
+  const shift = Math.round((rideS - frameS - (source.startMs - rideStartMs) / 1000) * 1000) / 1000
+  return shift >= CLIP_OFFSET_RANGE_S[0] && shift <= CLIP_OFFSET_RANGE_S[1] ? shift : null
+}
+
+/** In-file times that actually overlap this ride or excerpt. */
+export function clipWindow(clip: AlignedClip, durationS: number) {
+  const first = Math.max(0, -clip.rideStartS)
+  return {
+    first,
+    last: Math.max(first, Math.min(clip.source.durationS, durationS - clip.rideStartS)),
+  }
+}
+
 /** Distance along the route at a ride time (seconds since the first sample). */
 export function distanceAtRideTime(points: readonly AlignedTrackPoint[], timeS: number): number {
   const idx = indexAtTime(points, timeS)
@@ -214,8 +246,7 @@ export function clipInPoint(
   requested?: number,
 ): number {
   const len = Math.min(lengthS, clip.source.durationS)
-  const fromRide = Math.max(0, -clip.rideStartS)
-  const toRide = Math.min(clip.source.durationS, rideDurationS - clip.rideStartS)
+  const { first: fromRide, last: toRide } = clipWindow(clip, rideDurationS)
   const latest = Math.max(fromRide, toRide - len)
   const wanted = requested ?? (clip.source.durationS - len) / 2
   return Math.min(latest, Math.max(fromRide, wanted))

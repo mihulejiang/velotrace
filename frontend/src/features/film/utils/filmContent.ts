@@ -1,5 +1,5 @@
 import type { Activity } from '@/features/activities/types'
-import type { MetricVisibility } from '@/features/activities/utils/metrics'
+import { activityDuration, type MetricVisibility } from '@/features/activities/utils/metrics'
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 import { formatHmsDuration } from '@/features/activities/utils/format'
 
@@ -174,17 +174,21 @@ export function buildFilmSummary(
     | 'maxSpeed'
     | 'averagePower'
     | 'averageHr'
-  >,
+  > &
+    Partial<Pick<Activity, 'totalElapsedTime'>>,
   visibility: MetricVisibility,
   fmt: Formatting,
 ): FilmSummaryItem[] {
   const items: FilmSummaryItem[] = []
   const dist = formatFilmDistance(activity.distance, fmt, 1)
   items.push({ label: fmt.label('summary.distance'), ...dist })
-  if (activity.totalTimerTime) {
+  const duration = activityDuration(activity)
+  if (duration !== null) {
     items.push({
-      label: fmt.label('summary.movingTime'),
-      value: formatHmsDuration(activity.totalTimerTime),
+      label: fmt.label(
+        duration === activity.totalTimerTime ? 'summary.movingTime' : 'summary.elapsedTime',
+      ),
+      value: formatHmsDuration(duration),
       unit: '',
     })
   }
@@ -224,7 +228,8 @@ export function buildFilmSummary(
 
 /** One line under the intro title: distance · climbing · moving time. */
 export function buildIntroLine(
-  activity: Pick<Activity, 'distance' | 'totalTimerTime' | 'elevationGain'>,
+  activity: Pick<Activity, 'distance' | 'totalTimerTime' | 'elevationGain'> &
+    Partial<Pick<Activity, 'totalElapsedTime'>>,
   visibility: MetricVisibility,
   fmt: Formatting,
 ): string {
@@ -234,6 +239,12 @@ export function buildIntroLine(
     const gain = formatFilmElevation(activity.elevationGain, fmt)
     parts.push(`↑ ${gain.value} ${gain.unit}`)
   }
-  if (activity.totalTimerTime) parts.push(formatHmsDuration(activity.totalTimerTime))
+  const duration = activityDuration(activity)
+  if (duration !== null) {
+    const elapsed = duration !== activity.totalTimerTime
+    parts.push(
+      (elapsed ? fmt.label('summary.elapsedTime') + ' ' : '') + formatHmsDuration(duration),
+    )
+  }
   return parts.join(' · ')
 }

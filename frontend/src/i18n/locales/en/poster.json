@@ -3,6 +3,8 @@
   "subtitle": "Put the ride's route and stats on a map or your own photo, then save it as an image.",
   "open": "Create ride poster",
   "back": "Back to activity",
+  "expand": "Enlarge preview",
+  "collapse": "Return to editor",
   "save": "Save image",
   "saving": "Saving…",
   "saveError": "Couldn't create the image. Try another background.",
@@ -13,7 +15,8 @@
     "portrait": "4:5",
     "square": "1:1",
     "story": "9:16",
-    "landscape": "16:9"
+    "landscape": "16:9",
+    "note": "3:4"
   },
   "background": {
     "label": "Background",
@@ -23,7 +26,9 @@
     "color": "Solid colour",
     "pickLocal": "Choose a photo",
     "localHint": "The photo stays on this device; it is not uploaded.",
-    "noPhotos": "This activity has no photos yet."
+    "noPhotos": "This activity has no photos yet.",
+    "transparent": "Transparent",
+    "restricted": "Activity photos require sign-in and a full ride with location and time visible. You can choose a local photo."
   },
   "mapStyle": {
     "label": "Map style",
@@ -63,7 +68,10 @@
     "classic": "Classic",
     "climb": "Climb",
     "training": "Training",
-    "minimal": "Minimal"
+    "minimal": "Minimal",
+    "magazine": "Outdoors",
+    "route": "Route print",
+    "sticker": "Data sticker"
   },
   "layout": {
     "label": "Layout",
@@ -116,13 +124,38 @@
       "cover": "Cover",
       "route": "Route",
       "data": "Data",
-      "charts": "Charts"
+      "charts": "Charts",
+      "story": "Ride journal",
+      "highlights": "Highlights"
     },
     "series": {
       "speed": "Speed",
       "hr": "Heart rate",
       "power": "Power"
     },
-    "average": "Avg"
-  }
+    "average": "Avg",
+    "prev": "Previous page",
+    "next": "Next page",
+    "removePage": "Remove page",
+    "removePhoto": "Remove photo",
+    "emptyStory": "Add a photo or note to save the journal",
+    "photo": "Photo for {page}",
+    "note": "Note {n}",
+    "addNote": "Add a note",
+    "removeNote": "Remove note"
+  },
+  "draftHint": "This tab keeps your edits for your account. Select photos again when you return.",
+  "draftError": "Draft unavailable. You can still edit and save images.",
+  "photoError": "Cannot open this image. Choose a different photo.",
+  "replacePhoto": "Choose a photo",
+  "stickerHint": "The checkerboard is transparent in the saved PNG.",
+  "panels": {
+    "design": "Design",
+    "background": "Scene",
+    "fields": "Data",
+    "privacy": "Privacy",
+    "pages": "Pages",
+    "story": "Photos & notes"
+  },
+  "guestHint": "Sign in to keep drafts in this tab."
 }

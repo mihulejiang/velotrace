@@ -23,6 +23,8 @@ export interface FilmEdits {
   hudStyle: FilmHudStyle | null
   /** Channels hidden only when the rider explicitly chooses the telemetry dock. */
   hiddenChannels: FilmChannel[]
+  /** Show telemetry along the sides while action-camera footage is playing. */
+  clipFloating: boolean
   /** Corner route or map overlay shown during action-camera clips. */
   clipInset: FilmClipInset
   showPlaces: boolean
@@ -54,6 +56,7 @@ export const DEFAULT_FILM_EDITS: FilmEdits = {
   showDashboard: true,
   hudStyle: null,
   hiddenChannels: [],
+  clipFloating: true,
   clipInset: 'route',
   showPlaces: true,
   excluded: [],
@@ -140,6 +143,7 @@ export function parseFilmEdits(raw: string | null): FilmEdits {
       data.showDashboard === false ? 'off' : d.hudStyle,
     ),
     hiddenChannels: OPTIONAL_CHANNELS.filter((channel) => hidden.includes(channel)),
+    clipFloating: data.clipFloating === true,
     // Saved films from before the inset picker always had a 3D map.
     clipInset: pick(
       data.clipInset,

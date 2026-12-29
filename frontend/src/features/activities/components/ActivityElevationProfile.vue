@@ -2,9 +2,11 @@
 import { computed, ref } from 'vue'
 import type uPlot from 'uplot'
 
-import type { Units } from '@/features/activities/utils/format'
+import { metersToFeet, type Units } from '@/features/activities/utils/format'
+import { kmToMiles } from '@/utils/units'
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
+import i18n from '@/i18n'
 import { useTrackChart } from '@/features/activities/composables/useTrackChart'
 import { gradeStops } from '@/features/activities/utils/trackSegment'
 import { elevationRamp } from '@/utils/rideRibbon/heatColor'
@@ -18,25 +20,25 @@ const props = defineProps<{
   telemetry: AlignedTrackPoint[]
   units: Units
   activeIndex: number | null
+  zoomRange?: readonly [number, number] | null
   selection: readonly [number, number] | null
 }>()
 
 const emit = defineEmits<{
+  clear: []
   'hover-index': [index: number | null]
   'select-range': [range: [number, number]]
 }>()
 
 const el = ref<HTMLElement | null>(null)
 
-const M_PER_MI = 1609.34
-const FT_PER_M = 3.28084
-
 const data = computed<uPlot.AlignedData>(() => {
-  const toDist = props.units === 'imperial' ? M_PER_MI : 1000
-  const toEle = props.units === 'imperial' ? FT_PER_M : 1
+  const imperial = props.units === 'imperial'
   return [
-    props.telemetry.map((p) => p.distanceM / toDist),
-    props.telemetry.map((p) => (p.elevationM === null ? null : p.elevationM * toEle)),
+    props.telemetry.map((p) => (imperial ? kmToMiles(p.distanceM / 1000) : p.distanceM / 1000)),
+    props.telemetry.map((p) =>
+      p.elevationM === null || !imperial ? p.elevationM : metersToFeet(p.elevationM),
+    ),
   ]
 })
 
@@ -74,7 +76,10 @@ function altitudeGradient(u: uPlot, fill: boolean) {
 function gradeGradient(u: uPlot) {
   if (stops.value.length === 0) return altitudeGradient(u, true)
   const { left, width } = u.bbox
-  const gradient = u.ctx.createLinearGradient(left, 0, left + width, 0)
+  // Grade stops are fractions of the whole ride, including while zoomed.
+  const x0 = props.zoomRange ? u.valToPos(0, 'x', true) : left
+  const x1 = props.zoomRange ? u.valToPos(data.value[0].at(-1)!, 'x', true) : left + width
+  const gradient = u.ctx.createLinearGradient(x0, 0, x1, 0)
   for (const stop of stops.value) {
     // Blend either side of a grade change without moving the measured samples.
     const fade = Math.min((stop.to - stop.from) * 0.45, 0.012)
@@ -97,6 +102,11 @@ useTrackChart({
   series: () => series.value,
   breaks: () => breaks.value,
   showXAxis: true,
+  label: () => i18n.global.t('activities.track.profile'),
+  unit: () => i18n.global.t(props.units === 'imperial' ? 'units.ft' : 'units.m'),
+  distanceUnit: () => i18n.global.t(props.units === 'imperial' ? 'units.mi' : 'units.km'),
+  zoomRange: () => props.zoomRange ?? null,
+  onClear: () => emit('clear'),
   formatY: (v) => `${Math.round(v)}`,
   activeIndex: () => props.activeIndex,
   selection: () => props.selection,

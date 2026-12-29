@@ -4,6 +4,8 @@ import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemet
 
 import {
   alignClips,
+  cameraOffset,
+  clipWindow,
   clipInPoint,
   defaultClipLength,
   distanceAtRideTime,
@@ -17,7 +19,7 @@ import {
 } from '../filmClips'
 import type { FilmEvent } from '../filmEvents'
 import { buildFilmScript, distanceAt, timeAtDistance } from '../filmScript'
-import { prepareFilmTrack } from '../filmTrack'
+import { prepareFilmTrack, sampleAtRideTime } from '../filmTrack'
 
 /** 10 km at a steady 10 m/s, one sample every 20 m (2 s). */
 const RIDE: AlignedTrackPoint[] = prepareFilmTrack(
@@ -49,6 +51,37 @@ function source(
 }
 
 describe('clip timing', () => {
+  it('aligns an observed video frame to the same track instant without doubling a previous offset', () => {
+    const camera = source('camera', RIDE_START + 60_000)
+    expect(cameraOffset(camera, RIDE_START, 2.5, 61)).toBe(-1.5)
+    expect(cameraOffset(camera, RIDE_START, 2, 69.6)).toBe(7.6)
+    expect(cameraOffset(camera, RIDE_START, 0, 7200)).toBeNull()
+    expect(cameraOffset(source('no time', null), RIDE_START, 0, 20)).toBeNull()
+  })
+
+  it('bounds both ends of a video excerpt by the selected segment', () => {
+    const start = alignClips([source('early', RIDE_START - 17_000)], RIDE_START, 10, 0)[0]!
+    expect(clipWindow(start, 10)).toEqual({ first: 17, last: 20 })
+    const end = alignClips([source('late', RIDE_START + 9000)], RIDE_START, 10, 0)[0]!
+    expect(clipWindow(end, 10)).toEqual({ first: 0, last: 1 })
+  })
+
+  it('shows the stopped rider’s recorded power and speed even at the same distance', () => {
+    const stopped = [
+      RIDE[0]!,
+      { ...RIDE[1]!, speedKmh: 0, power: 30 },
+      { ...RIDE[1]!, index: 2, timeS: 4, speedKmh: 0, power: 0 },
+      RIDE[3]!,
+    ]
+    expect(sampleAtRideTime(stopped, 3)).toMatchObject({
+      speedKmh: 0,
+      timeS: 3,
+      power: 15,
+      distanceM: 20,
+    })
+    expect(sampleAtRideTime(stopped, 5)).toMatchObject({ speedKmh: 18, timeS: 5, distanceM: 40 })
+  })
+
   it('reads the recording time from a camera file name in the ride time zone', () => {
     expect(startFromFileName('VID_20261128_111830_242.mp4', 'Asia/Shanghai')).toBe(
       Date.UTC(2026, 10, 28, 3, 18, 30),

@@ -82,6 +82,14 @@ function mountTraining(
 }
 
 describe('TrainingView', () => {
+  it('associates the load range with its own card and keeps it separate from the power curve', async () => {
+    const view = mountTraining(sample)
+    await flushPromises()
+    expect(
+      view.get('header [role=group]').element.closest('header')?.querySelector('h2')?.textContent,
+    ).toBe(t('training.load.title'))
+  })
+
   it('previews all four readings, pins a day for the ride list and map, and restores recent rides on Escape', async () => {
     const view = mountTraining({
       ...sample,
@@ -199,6 +207,23 @@ describe('TrainingView', () => {
     await view.get(`[aria-label="${t('training.load.reset')}"]`).trigger('click')
     expect(view.text()).toContain(t('training.load.rides'))
   })
+
+  it.each([false, true])(
+    'can reset an older pinned day with no chart (failed request %s)',
+    async (failed) => {
+      vi.setSystemTime(new Date(2026, 11, 2))
+      route.query = { day: '2025-01-01', window: '180' }
+      const view = mountTraining({ ...sample, days: [], rides: [] }, failed)
+      await flushPromises()
+      await view.get(`[aria-label="${t('training.load.reset')}"]`).trigger('click')
+      await flushPromises()
+      expect(replace).toHaveBeenLastCalledWith({ query: { window: '180' } })
+      expect(apiFetch).toHaveBeenCalledWith(
+        `/activities/summaries/training-load?start_date=${windowStart(180)}&end_date=${windowStart(1)}`,
+        expect.anything(),
+      )
+    },
+  )
 
   it('keeps a highlighted series through a range with no load data', async () => {
     const view = mountTraining()

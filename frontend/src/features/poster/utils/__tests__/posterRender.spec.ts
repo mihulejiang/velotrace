@@ -35,6 +35,12 @@ describe('posterBlocks', () => {
     expect(b.metrics.y + b.metrics.height).toBeLessThanOrEqual(1350 - b.padding)
   })
 
+  it('leaves clear space for the route edition divider below the track', () => {
+    const b = posterBlocks(1080, 1440, content({ edition: 'route' }))
+    const divider = b.title.y - 24 * b.unit
+    expect(divider - b.route.y - b.route.height).toBeGreaterThanOrEqual(48)
+  })
+
   it('wraps four metrics into two rows of three on portrait posters', () => {
     const b = posterBlocks(1080, 1350, content())
     expect(b.metricColumns).toBe(3)
@@ -84,4 +90,14 @@ describe('routeOverlayBox', () => {
     expect(box.x).toBeCloseTo(64 + 238 + 108)
     expect(box.y).toBeCloseTo(64 + 150 - 135)
   })
+})
+
+it('reclaims the title and profile area when a cleared sticker has no continuous elevations', () => {
+  const b = posterBlocks(
+    1080,
+    1440,
+    content({ edition: 'sticker', title: '', subtitle: '', elevations: [null, 100, null, 300] }),
+  )
+  expect(b.profile).toBeNull()
+  expect(b.title.height).toBe(0)
 })

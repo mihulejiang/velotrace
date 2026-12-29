@@ -2,7 +2,7 @@
 import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
-import { Globe, Lock, Users, type LucideIcon } from '@lucide/vue'
+import { Sparkles, Award, Globe, Lock, Users, type LucideIcon } from '@lucide/vue'
 
 import type {
   ActivitySummary,
@@ -27,9 +27,11 @@ import { useActivityOwnerQuery } from '@/features/activities/composables/useActi
 import { useRoutePreviewQuery } from '@/features/heatmap/composables/useHeatmapQuery'
 import { useEffortPreviewQuery } from '@/features/activities/composables/useEffortPreview'
 import { formatZonedDateTime } from '@/utils/datetime'
+import { Button } from '@/components/ui/button'
 import { useUnitFormat } from '@/composables/useUnitFormat'
 import { avgHrTile, buildActivityMetrics } from '@/features/activities/utils/metrics'
 import {
+  activityTypeIsCycling,
   activityTypeIsVirtual,
   presentActivityType,
 } from '@/features/activities/utils/activityType'
@@ -49,15 +51,29 @@ const props = defineProps<{
   currentUserId: string | null
   /** Emphasize the latest ride at the top of the feed. */
   featured?: boolean
+  monthDistance?: number
 }>()
 
 const { t, locale } = useI18n()
-const { unitLabel } = useUnitFormat()
+const { unitLabel, percent } = useUnitFormat()
 
 const { data: currentUser } = useCurrentUser()
 const ownerQuery = useActivityOwnerQuery(() => props.activity)
 
 const isOwner = computed(() => isActivityOwner(props.activity, props.currentUserId))
+
+const highlight = computed(() => {
+  const a = props.activity
+  if (!a.isHidden && activityTypeIsCycling(a.activityType)) {
+    if (a.distance >= 100_000) return t('home.creation.century')
+    if ((a.elevationGain ?? 0) >= 1000) return t('home.creation.ascent')
+  }
+  if (!a.isHidden && props.monthDistance && a.distance > 0 && props.monthDistance > a.distance) {
+    const share = Math.round((a.distance / props.monthDistance) * 100)
+    if (share > 0 && share < 100) return t('home.creation.monthShare', { share: percent(share) })
+  }
+  return t('home.creation.studioHint')
+})
 
 /** The activity owner's identity: self from cache, others from the query. */
 const owner = computed<ActivityOwner | null>(() => {
@@ -209,6 +225,7 @@ async function openRide(event: MouseEvent) {
     return
   emit('openRide', event)
   if (
+    (event.currentTarget as HTMLElement).hasAttribute('data-home-create') ||
     !hasRoutePreview.value ||
     !document.startViewTransition ||
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -291,7 +308,7 @@ const ownerRoute = computed(() =>
             :to="activityRoute"
             @click.capture="openRide"
             :title="activity.name"
-            class="line-clamp-2 wrap-anywhere transition-colors after:absolute after:inset-0 hover:text-primary focus-visible:outline-none"
+            class="line-clamp-2 text-balance wrap-anywhere transition-colors after:absolute after:inset-0 hover:text-primary focus-visible:outline-none"
             :class="featured ? 'text-page-title' : 'text-card-heading'"
             >{{ activity.name }}</RouterLink
           >
@@ -367,7 +384,7 @@ const ownerRoute = computed(() =>
           <dt class="truncate text-hint">{{ t(metrics.distance.labelKey) }}</dt>
           <dd
             class="flex flex-wrap items-baseline gap-x-1.5 font-medium leading-tight text-foreground tabular-nums"
-            :class="featured ? 'text-3xl' : 'text-2xl'"
+            :class="featured ? 'text-4xl font-semibold tracking-tight @lg:text-5xl' : 'text-2xl'"
           >
             {{ metrics.distance.value }}
             <span v-if="metrics.distance.unit" class="text-unit whitespace-nowrap">{{
@@ -398,6 +415,26 @@ const ownerRoute = computed(() =>
           </dd>
         </div>
       </dl>
+    </div>
+    <div
+      v-if="featured && isOwner"
+      class="relative z-10 mx-3 mb-3 flex items-center gap-2 rounded-input bg-linear-to-r from-primary/10 to-primary/5 py-1 pe-1 ps-3 @lg:mx-4"
+    >
+      <Award
+        v-if="highlight !== t('home.creation.studioHint')"
+        class="size-4 shrink-0 text-primary"
+        aria-hidden="true"
+      />
+      <span data-milestone class="min-w-0 flex-1 text-body font-medium">{{ highlight }}</span>
+      <Button as-child class="min-h-10">
+        <RouterLink
+          data-home-create
+          :to="{ name: 'activity-create', params: { id: activity.id } }"
+          @click.capture="openRide"
+        >
+          <Sparkles aria-hidden="true" />{{ t('home.creation.create') }}
+        </RouterLink>
+      </Button>
     </div>
     <HomeActivityNote
       v-if="activity.description?.trim()"
