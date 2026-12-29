@@ -551,11 +551,31 @@ function onDragEnd(): void {
 
 // --- Saving ---
 const saving = ref(false)
+let pendingExport: AbortController | null = null
 
 async function save(): Promise<void> {
   if (!ready.value || missingPhoto.value || saving.value) return
   const { width, height } = size.value
-  const scope = exportKey.value
+  const controller = new AbortController()
+  pendingExport = controller
+  const { signal } = controller
+  const stop = watch(
+    [
+      exportKey,
+      ready,
+      content,
+      size,
+      textTheme,
+      scrim,
+      fontFamily,
+      backgroundImage,
+      backgroundColor,
+      background,
+      mapStyle,
+    ],
+    () => controller.abort(),
+    { flush: 'sync' },
+  )
   saving.value = true
   try {
     const out = document.createElement('canvas')
@@ -565,7 +585,8 @@ async function save(): Promise<void> {
     if (!ctx) throw new Error('no 2d context')
     if (background.value === 'map') {
       if (!posterMap.value) throw new Error('map missing')
-      const mapCanvas = await posterMap.value.snapshot()
+      const mapCanvas = await posterMap.value.snapshot(signal)
+      if (signal.aborted) return
       ctx.drawImage(mapCanvas, 0, 0, width, height)
     } else {
       drawBackground(ctx, width, height)
@@ -573,18 +594,26 @@ async function save(): Promise<void> {
     drawPosterOverlay(ctx, width, height, content.value, theme())
     const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'))
     if (!blob) throw new Error('empty image')
-    if (scope !== exportKey.value || !ready.value) return
+    if (signal.aborted || !ready.value) return
     const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
-    const receipt = await downloadBlob(blob, `velotrace-${day}-${sizeId.value}.png`)
-    if (receipt) toasts.info(t(receipt.shared ? 'app.share.handedOff' : 'app.share.cancelled'))
-  } catch {
-    toasts.error(t('poster.saveError'))
+    const receipt = await downloadBlob(blob, `velotrace-${day}-${sizeId.value}.png`, signal)
+    if (receipt && !signal.aborted)
+      toasts.info(t(receipt.shared ? 'app.share.handedOff' : 'app.share.cancelled'))
+  } catch (error) {
+    if (!signal.aborted) {
+      if (error instanceof DOMException && error.name === 'AbortError')
+        toasts.info(t('poster.mapChanged'))
+      else toasts.error(t('poster.saveError'))
+    }
   } finally {
+    stop()
+    pendingExport = null
     saving.value = false
   }
 }
 
 onBeforeUnmount(() => {
+  pendingExport?.abort()
   if (localPhotoUrl.value) URL.revokeObjectURL(localPhotoUrl.value)
 })
 

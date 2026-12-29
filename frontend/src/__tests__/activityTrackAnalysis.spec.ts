@@ -118,6 +118,8 @@ describe('linked metric tracks', () => {
     expect(metric.text()).not.toContain('400')
     await power.setProps({ activeIndex: peak })
     expect(metric.text()).toContain('400 W')
+    expect(metric.text()).toContain(i18n.global.t('activities.track.max'))
+    expect(metric.text()).toContain('0 W')
     await power.setProps({ telemetry: buildAlignedTrack([streams[0]!]), activeIndex: null })
     expect(power.findComponent(ActivityMetricTrack).exists()).toBe(false)
   })

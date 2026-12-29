@@ -141,6 +141,19 @@ describe('film overlays', () => {
     expect(labels.find((l) => l.text === 'Ride')).toBeDefined()
   })
 
+  it('promotes the opening line to the main heading when the title is hidden', () => {
+    const { labels } = render(
+      1080,
+      1920,
+      { title: '', hook: 'Just the climb' },
+      {
+        cards: [{ card: { kind: 'intro', id: 'intro', t0: 0, t1: 2 }, alpha: 1, localT: 0.85 }],
+        dashboardAlpha: 0,
+      },
+    )
+    expect(labels.find((l) => l.text === 'Just the climb')?.font).toContain('64px')
+  })
+
   it('fades the map under the dashboard at a distant restart', () => {
     const normal = render(1920, 1080, {})
     const faded = render(1920, 1080, {}, { mapFade: 1 })

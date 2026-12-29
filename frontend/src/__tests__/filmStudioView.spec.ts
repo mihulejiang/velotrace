@@ -8,6 +8,7 @@ import * as filmClips from '@/features/film/composables/useFilmClips'
 import type { StoredClip } from '@/features/film/services/clipStore'
 import * as filmAudio from '@/features/film/utils/filmAudio'
 import { startFromFileName } from '@/features/film/utils/filmClips'
+import * as filmEvents from '@/features/film/utils/filmEvents'
 import * as filmExport from '@/features/film/utils/filmExport'
 import * as filmHud from '@/features/film/utils/filmHud'
 import CompareFilmView from '@/features/film/views/CompareFilmView.vue'
@@ -122,6 +123,12 @@ vi.mock('@/features/film/services/clipStore', () => ({
   loadClips: (key: string) => loadClips(key),
 }))
 vi.mock('@/features/film/utils/filmClipMedia', () => ({
+  ClipFrames: class {
+    async frameAt() {
+      return null
+    }
+    dispose() {}
+  },
   clipSourceId: (file: File) => file.name,
   readClipSource: async (file: File, timezone: string) => ({
     id: file.name,
@@ -134,7 +141,6 @@ vi.mock('@/features/film/utils/filmClipMedia', () => ({
 }))
 
 const previousFonts = Object.getOwnPropertyDescriptor(document, 'fonts')
-enableAutoUnmount(afterEach)
 afterEach(() => {
   studioUser.value = editor
   signedIn.value = true
@@ -156,8 +162,14 @@ afterEach(() => {
   if (previousFonts) Object.defineProperty(document, 'fonts', previousFonts)
   else Reflect.deleteProperty(document, 'fonts')
 })
+// Vitest runs afterEach hooks in reverse. Flush pending drafts on unmount before clearing storage.
+enableAutoUnmount(afterEach)
 
-async function mountStudio(name = 'activity-film', query: Record<string, string> = {}) {
+async function mountStudio(
+  name = 'activity-film',
+  query: Record<string, string> = {},
+  realTimeline = false,
+) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   vi.stubGlobal(
     'ResizeObserver',
@@ -196,7 +208,7 @@ async function mountStudio(name = 'activity-film', query: Record<string, string>
   const view = mount(RouterView, {
     global: {
       plugins: [router, i18n],
-      stubs: { FilmTimeline: true, VelocutImportDialog: true, VelocutSendDialog: true },
+      stubs: { FilmTimeline: !realTimeline, VelocutImportDialog: true, VelocutSendDialog: true },
     },
   })
   await flushPromises()
@@ -282,6 +294,216 @@ it('keeps the creation centre duration preset separate from the regular film dra
   await flushPromises()
   expect(view.get<HTMLInputElement>('#film-title').element.value).toBe('Regular edit')
 })
+
+it('keeps deliberate blanks in a highlight across preset changes and restores legacy suggestions on demand', async () => {
+  const key = 'velotrace.film.v1.' + editor.id + ':' + ride.value.id + ':highlight'
+  localStorage.setItem(key, JSON.stringify({ title: '', hook: '' }))
+  const { view, draw, router } = await mountStudio('activity-film', { highlight: '1' })
+  const initial = draw.mock.lastCall![3]
+  expect(initial.title).toBe(ride.value.name)
+  expect(initial.hook).toBeTruthy()
+  for (const field of ['title', 'hook'] as const) {
+    const input = view.get<HTMLInputElement>('#film-' + field)
+    expect(input.element.value).toBe(initial[field])
+    await input.setValue('')
+    expect(draw.mock.lastCall![3][field]).toBe('')
+  }
+  await router.replace({ query: {} })
+  await flushPromises()
+  expect(draw.mock.lastCall![3].title).toBe(ride.value.name)
+  await router.replace({ query: { highlight: '1' } })
+  await flushPromises()
+  for (const field of ['title', 'hook'] as const) {
+    const input = view.get<HTMLInputElement>('#film-' + field)
+    expect(input.element.value).toBe('')
+    expect(input.element.placeholder).toBe('')
+    expect(draw.mock.lastCall![3][field]).toBe('')
+    await view
+      .findAll('button')
+      .find((b) => b.text() === i18n.global.t('film.copy.restore'))!
+      .trigger('click')
+    expect(draw.mock.lastCall![3][field]).toBe(initial[field])
+  }
+})
+
+it.each([
+  [2, 5.3],
+  [0.8, 6],
+] as const)(
+  'keeps a %s s automatic clip when a beat summit grows to %s s',
+  async (clipLength, maximum) => {
+    vi.spyOn(filmEvents, 'detectFilmEvents').mockReturnValue([
+      { id: 'top', kind: 'summit', distanceM: 100, value: 180 },
+    ])
+    const { view } = await mountStudio('activity-film', {}, true)
+    await view
+      .findAll('button')
+      .find((b) => b.text() === i18n.global.t('film.template.beat'))!
+      .trigger('click')
+    const panel = view.get('.timeline')
+    const holds = () => panel.findAll('button[aria-keyshortcuts]')
+    const length = () => panel.get<HTMLInputElement>('label input[type=range]')
+    expect(holds()).toHaveLength(2)
+    await holds()[1]!.trigger('click')
+    if (clipLength !== 2) await length().setValue(String(clipLength))
+    await holds()[0]!.trigger('click')
+    expect(length().element.max).toBe(String(maximum))
+    await holds()[0]!.trigger('keydown', { key: 'End' })
+    expect(length().element.valueAsNumber).toBeCloseTo(maximum)
+    expect(holds()).toHaveLength(2)
+    await holds()[1]!.trigger('click')
+    expect(length().element.valueAsNumber).toBeCloseTo(clipLength)
+  },
+)
+
+it('counts only the camera excerpts that actually appear on the timeline', async () => {
+  loadClips.mockResolvedValueOnce(
+    [clipName, 'front-' + clipName].map((name) => ({ file: new File([], name), highlight: null })),
+  )
+  const { view } = await mountStudio('activity-film', {}, true)
+  expect(view.get('.timeline').findAll('button[aria-keyshortcuts]')).toHaveLength(1)
+  expect(view.text()).toContain(i18n.global.t('film.clips.summary', { used: 1, total: 2 }))
+  expect(view.text()).toContain(i18n.global.t('film.events.notUsed'))
+  expect(view.text()).toContain(i18n.global.t('film.clips.skipped'))
+})
+
+it('keeps a displaced highlight editable and lets the rider restore just that card', async () => {
+  loadClips.mockResolvedValueOnce([])
+  vi.spyOn(filmEvents, 'detectFilmEvents').mockReturnValue([
+    { id: 'peak', kind: 'maxPower', distanceM: ride.value.distance / 2, value: 380 },
+  ])
+  const { view } = await mountStudio('activity-film', { duration: '15' }, true)
+  const panel = view.get('.timeline')
+  const block = () => panel.find('button[title="' + i18n.global.t('film.timeline.cardHint') + '"]')
+  const slider = () => panel.find<HTMLInputElement>('label input[min="-4"]')
+  await block().trigger('click')
+  await slider().setValue('4')
+  expect(block().exists()).toBe(false)
+  expect(slider().exists()).toBe(true)
+  expect(panel.get('[role=status]').text()).toContain(i18n.global.t('film.timeline.outside'))
+  await panel
+    .get('button[aria-label="' + i18n.global.t('film.timeline.close') + '"]')
+    .trigger('click')
+  expect(slider().exists()).toBe(false)
+  await view.get('button[title="' + i18n.global.t('film.events.jump') + '"]').trigger('click')
+  expect(slider().element.valueAsNumber).toBe(4)
+  await panel
+    .findAll('button')
+    .find((b) => b.text() === i18n.global.t('film.timeline.reset'))!
+    .trigger('click')
+  expect(block().exists()).toBe(true)
+  expect(slider().element.valueAsNumber).toBe(0)
+  expect(panel.find('[role=status]').exists()).toBe(false)
+})
+
+it('closes the inspector when the selected photo no longer fits a shorter film', async () => {
+  loadClips.mockResolvedValueOnce([])
+  vi.spyOn(filmEvents, 'detectFilmEvents').mockReturnValue([
+    { id: 'top', kind: 'summit', distanceM: 100, value: 180 },
+    { id: 'pic', kind: 'photo', distanceM: 500, value: null },
+  ])
+  const { view } = await mountStudio('activity-film', {}, true)
+  const panel = view.get('.timeline')
+  const holds = () => panel.findAll('button[aria-keyshortcuts]')
+  const duration = (n: number) =>
+    view.findAll('button').find((b) => b.text() === i18n.global.t('film.seconds', { n }))!
+  expect(holds()).toHaveLength(2)
+  await holds()[1]!.trigger('click')
+  expect(panel.find('label input').exists()).toBe(true)
+  await duration(15).trigger('click')
+  expect(holds()).toHaveLength(1)
+  expect(panel.find('label input').exists()).toBe(false)
+  await duration(30).trigger('click')
+  expect(holds()).toHaveLength(2)
+  expect(panel.find('label input').exists()).toBe(false)
+})
+
+it('reveals the pause controls above the timeline and keeps the summit selected at its limit', async () => {
+  vi.spyOn(filmEvents, 'detectFilmEvents').mockReturnValue([
+    { id: 'top', kind: 'summit', distanceM: 500, value: 180 },
+  ])
+  const { view } = await mountStudio('activity-film', { highlight: '1' }, true)
+  await view
+    .findAll('button')
+    .find((b) => b.text() === i18n.global.t('film.panels.timeline'))!
+    .trigger('click')
+  const panel = view.get('.timeline')
+  panel.element.scrollTop = 100
+  const block = panel.get('button[title]')
+  await block.trigger('click')
+  const pause = () => panel.get<HTMLInputElement>('label input[type=range]')
+  expect(pause().attributes('max')).toBe('2.2')
+  expect(panel.element.scrollTop).toBe(0)
+  expect(panel.get('input').element).toBe(pause().element)
+  const reset = () =>
+    panel.findAll('button').find((b) => b.text() === i18n.global.t('film.timeline.reset'))!
+  expect(reset().attributes('disabled')).toBeDefined()
+  await pause().setValue('2.2')
+  expect(panel.get('[role=status]').text()).toContain('2.2')
+  await reset().trigger('click')
+  expect(pause().element.valueAsNumber).toBeCloseTo(1.3)
+  expect(useToasts().toasts.value.at(-1)?.message).toBe(i18n.global.t('film.timeline.restored'))
+  expect(reset().attributes('disabled')).toBeDefined()
+  expect(panel.text()).not.toContain('2.2')
+  await block.trigger('keydown', { key: 'End' })
+  expect(pause().element.valueAsNumber).toBeCloseTo(2.2)
+  await block.trigger('keydown', { key: 'ArrowLeft' })
+  expect(pause().element.valueAsNumber).toBeCloseTo(2.1)
+  await block.trigger('keydown', { key: 'Home' })
+  expect(pause().element.valueAsNumber).toBeCloseTo(0.8)
+  await block.trigger('keydown', { key: 'ArrowRight' })
+  expect(pause().element.valueAsNumber).toBeCloseTo(0.9)
+  const handle = block.get('span.cursor-ew-resize').element as HTMLElement
+  handle.setPointerCapture = vi.fn<(id: number) => void>()
+  Object.defineProperty(panel.get('.select-none').element, 'clientWidth', { value: 300 })
+  for (const [type, x] of [
+    ['pointerdown', 20],
+    ['pointermove', 210],
+    ['pointerup', 210],
+  ] as const) {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x })
+    Object.defineProperty(event, 'pointerId', { value: 1 })
+    handle.dispatchEvent(event)
+  }
+  await flushPromises()
+  expect(block.attributes('aria-pressed')).toBe('true')
+  expect(pause().element.valueAsNumber).toBeCloseTo(2.2)
+  expect(panel.get('[role=status]').text()).toContain(
+    i18n.global.t('film.timeline.atLimit', { n: '2.2' }),
+  )
+  await vi.advanceTimersByTimeAsync(350)
+  const draft = localStorage.getItem(
+    'velotrace.film.v1.' + editor.id + ':' + ride.value.id + ':highlight',
+  )!
+  expect(JSON.parse(draft)).toMatchObject({ holds: { top: 2.2 } })
+})
+
+it.each(['activity-film', 'activity-compare'])(
+  'replaces direct %s links with the originating creation centre',
+  async (name) => {
+    const { view, router } = await mountStudio(name, { studio: '1' })
+    const replace = vi.spyOn(router, 'replace')
+    const link = view.get('a[href$="/create"]')
+    await link.trigger('click')
+    await flushPromises()
+    expect(replace).toHaveBeenCalledOnce()
+    expect(router.currentRoute.value.name).toBe('activity-create')
+  },
+)
+
+it.each(['activity-film', 'activity-compare'])(
+  'pops a matching history entry from %s without replacing it',
+  async (name) => {
+    const { view, router } = await mountStudio(name, { studio: '1' })
+    const replace = vi.spyOn(router, 'replace')
+    const back = vi.spyOn(router, 'back')
+    const link = view.get('a[href$="/create"]')
+    vi.spyOn(window.history, 'state', 'get').mockReturnValue({ back: link.attributes('href') })
+    await link.trigger('click')
+    expect(back).toHaveBeenCalledOnce()
+    expect(replace).not.toHaveBeenCalled()
+  },
+)
 
 it('starts a 15-second portrait highlight with a visible first frame and an editor-only guide', async () => {
   const { view, draw } = await mountStudio('activity-film', { highlight: '1' })

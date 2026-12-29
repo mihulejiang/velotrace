@@ -7,6 +7,7 @@ import { useI18n } from 'vue-i18n'
 import type { FilmEvent } from '../utils/filmEvents'
 import type { FilmCard, FilmScript } from '../utils/filmScript'
 import { clampHold, clampShift } from '../utils/filmEdits'
+import { HOLD_RANGE_S } from '../utils/filmStyle'
 
 /**
  * The film's timeline: segments on the upper track (holds can be stretched from their right edge),
@@ -175,6 +176,30 @@ function onMove(event: PointerEvent): void {
   else emit('shiftCard', drag.id, round(clampShift(drag.base + dt)))
 }
 
+function resizeWithKey(event: KeyboardEvent, id: string, duration: number): void {
+  if (props.disabled || event.altKey || event.ctrlKey || event.metaKey) return
+  let seconds: number
+  switch (event.key) {
+    case 'ArrowLeft':
+      seconds = (Math.round(duration * 10) - 1) / 10
+      break
+    case 'ArrowRight':
+      seconds = (Math.round(duration * 10) + 1) / 10
+      break
+    case 'Home':
+      seconds = HOLD_RANGE_S[0]
+      break
+    case 'End':
+      seconds = HOLD_RANGE_S[1]
+      break
+    default:
+      return
+  }
+  event.preventDefault()
+  emit('select', id)
+  emit('resizeHold', id, clampHold(seconds))
+}
+
 function onUp(event: PointerEvent): void {
   if (!drag || event.pointerId !== drag.pointerId) return
   dragged = event.type === 'pointerup' && drag.moved
@@ -305,6 +330,9 @@ function selectBlock(event: MouseEvent, id: string, t0: number, t1: number): voi
           ]"
           :style="{ left: pct(seg.t0), width: pct(seg.t1 - seg.t0) }"
           :title="t('film.timeline.holdHint')"
+          aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+          :aria-pressed="selectedId === seg.eventId"
+          @keydown="resizeWithKey($event, seg.eventId, seg.t1 - seg.t0)"
           @click.stop="selectBlock($event, seg.eventId, seg.t0, seg.t1)"
         >
           <span class="truncate">{{ label(seg.eventId) }}</span>

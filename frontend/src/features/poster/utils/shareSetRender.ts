@@ -61,7 +61,7 @@ export interface ShareSetContent {
 const BG_TOP = '#0b1220'
 const BG_BOTTOM = '#162033'
 const TEXT = '#f8fafc'
-const MUTED = 'rgba(226,232,240,0.62)'
+const MUTED = 'rgba(226,232,240,0.78)'
 const PAD = 72
 
 function font(c: ShareSetContent, size: number, weight = 400): string {
@@ -82,7 +82,7 @@ function footer(
   page: number,
   total: number,
 ): void {
-  ctx.font = font(c, 26, 500)
+  ctx.font = font(c, 30, 500)
   ctx.fillStyle = MUTED
   ctx.textBaseline = 'alphabetic'
   ctx.textAlign = 'left'
@@ -99,7 +99,7 @@ function heading(ctx: CanvasRenderingContext2D, c: ShareSetContent, text: string
   ctx.fillStyle = TEXT
   ctx.textBaseline = 'top'
   ctx.fillText(fitText(ctx, text, SHARE_SET_WIDTH - PAD * 2 - 30), PAD + 30, PAD)
-  ctx.font = font(c, 28, 400)
+  ctx.font = font(c, 30, 400)
   ctx.fillStyle = MUTED
   ctx.fillText(
     fitText(ctx, [c.title, c.subtitle].filter(Boolean).join(' · '), SHARE_SET_WIDTH - PAD * 2),
@@ -120,11 +120,12 @@ function metricValue(
 ): void {
   // Shrink the number (and its unit with it) until both fit the column.
   let fitted = size
+  const unitFont = (px: number) => font(c, Math.max(26, Math.round(px * 0.42)), 500)
   const widthAt = (px: number): number => {
     ctx.font = font(c, px, 700)
     const valueWidth = ctx.measureText(m.value).width
     if (!m.unit) return valueWidth
-    ctx.font = font(c, Math.round(px * 0.42), 500)
+    ctx.font = unitFont(px)
     return valueWidth + 10 + ctx.measureText(m.unit).width
   }
   while (fitted > 24 && widthAt(fitted) > maxWidth) fitted -= 2
@@ -134,7 +135,7 @@ function metricValue(
   ctx.fillText(m.value, x, y)
   if (m.unit) {
     const w = ctx.measureText(m.value).width
-    ctx.font = font(c, Math.round(fitted * 0.42), 500)
+    ctx.font = unitFont(fitted)
     ctx.fillStyle = MUTED
     ctx.fillText(m.unit, x + w + 10, y)
   }
@@ -203,7 +204,7 @@ function drawShareSetCover(ctx: CanvasRenderingContext2D, c: ShareSetContent): v
   const columnWidth = (SHARE_SET_WIDTH - PAD * 2) / Math.max(1, c.hero.length)
   c.hero.forEach((m, i) => {
     const x = PAD + i * columnWidth
-    ctx.font = font(c, 28, 500)
+    ctx.font = font(c, 30, 500)
     ctx.fillStyle = MUTED
     ctx.fillText(fitText(ctx, m.label, columnWidth - 16), x, 1150)
     metricValue(ctx, c, m, x, 1232, 72, columnWidth - 24)
@@ -277,7 +278,7 @@ function drawShareSetRoute(ctx: CanvasRenderingContext2D, c: ShareSetContent): v
       ctx.lineWidth = 4
       ctx.stroke()
     }
-    ctx.font = font(c, 24, 500)
+    ctx.font = font(c, 28, 500)
     ctx.fillStyle = MUTED
     ctx.textBaseline = 'top'
     ctx.fillText('0', PAD, profileBox.y + profileBox.height + 8)
@@ -285,12 +286,12 @@ function drawShareSetRoute(ctx: CanvasRenderingContext2D, c: ShareSetContent): v
     ctx.fillText(c.distanceLabel, SHARE_SET_WIDTH - PAD, profileBox.y + profileBox.height + 8)
     ctx.textAlign = 'left'
   }
-  const factsY = (hasProfile ? profileBox.y + profileBox.height : mapBox.y + mapBox.height) + 70
+  const factsY = hasProfile ? profileBox.y + profileBox.height + 88 : mapBox.y + mapBox.height + 70
   const columnWidth = (SHARE_SET_WIDTH - PAD * 2) / Math.max(1, c.routeFacts.length)
   c.routeFacts.forEach((m, i) => {
     const x = PAD + i * columnWidth
     ctx.textBaseline = 'alphabetic'
-    ctx.font = font(c, 24, 500)
+    ctx.font = font(c, 28, 500)
     ctx.fillStyle = MUTED
     ctx.fillText(fitText(ctx, m.label, columnWidth - 16), x, factsY)
     metricValue(ctx, c, m, x, factsY + 54, 44, columnWidth - 16)
@@ -313,7 +314,7 @@ function drawShareSetData(ctx: CanvasRenderingContext2D, c: ShareSetContent): vo
     ctx.roundRect(x, y, columnWidth, rowHeight - 20, 22)
     ctx.fill()
     ctx.textBaseline = 'alphabetic'
-    ctx.font = font(c, 26, 500)
+    ctx.font = font(c, 30, 500)
     ctx.fillStyle = MUTED
     ctx.fillText(fitText(ctx, m.label, columnWidth - 56), x + 28, y + 42)
     metricValue(
@@ -343,7 +344,7 @@ function drawShareSetCharts(ctx: CanvasRenderingContext2D, c: ShareSetContent): 
     ctx.fillStyle = s.color
     ctx.fillText(s.label, PAD, y + 30)
     ctx.textAlign = 'right'
-    ctx.font = font(c, 28, 500)
+    ctx.font = font(c, 30, 500)
     ctx.fillStyle = TEXT
     ctx.fillText(s.average || s.unit, SHARE_SET_WIDTH - PAD, y + 30)
     ctx.textAlign = 'left'
@@ -363,7 +364,7 @@ function drawShareSetCharts(ctx: CanvasRenderingContext2D, c: ShareSetContent): 
       ctx.stroke()
     }
   })
-  ctx.font = font(c, 24, 500)
+  ctx.font = font(c, 28, 500)
   ctx.fillStyle = MUTED
   ctx.textBaseline = 'alphabetic'
   ctx.fillText('0', PAD, SHARE_SET_HEIGHT - PAD - 52)

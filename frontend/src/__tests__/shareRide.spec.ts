@@ -13,6 +13,7 @@ vi.mock('@/features/auth/composables/useCurrentUser', () => ({
   useCurrentUser: () => ({ data: user }),
 }))
 beforeEach(() => {
+  localStorage.removeItem(SHARE_RADIUS_KEY)
   sessionStorage.clear()
   user.value = { id: 'owner' }
 })
@@ -52,7 +53,6 @@ function create(query: LocationQuery = {}, hidden = false) {
   return { ...data, ride }
 }
 describe('shared activity snapshot', () => {
-  beforeEach(() => localStorage.removeItem(SHARE_RADIUS_KEY))
   it('keeps the original scope and redacts without changing source data', () => {
     const { privacy, track, activity, ride, scopeKey } = create()
     expect(scopeKey.value).toBe(ride.value.id)
@@ -144,6 +144,8 @@ describe('shared activity snapshot', () => {
     expect(activity.value?.city).toBeNull()
     expect(activity.value?.maxPower).toBeNull()
     expect(track.value[0]!.lat).toBeGreaterThan(31.001)
+    expect(track.value[0]).toMatchObject({ index: 0, originalIndex: 2 })
+    expect(track.value.at(-1)?.originalIndex).toBe(7)
     expect(track.value.every((p) => p.power === null)).toBe(true)
     localStorage.removeItem(SHARE_RADIUS_KEY)
   })

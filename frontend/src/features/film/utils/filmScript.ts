@@ -1,7 +1,7 @@
 import { trackSegments, type AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 import type { FilmEvent, FilmEventKind } from './filmEvents'
-import { FILM_TEMPLATES, type FilmStyle } from './filmStyle'
+import { FILM_TEMPLATES, FILM_TIME_EPSILON_S, HOLD_RANGE_S, type FilmStyle } from './filmStyle'
 import { routeLength } from './filmTrack'
 
 /**
@@ -38,6 +38,8 @@ export interface FilmScript {
   cards: FilmCard[]
   /** Ids of the requested events that made it into the film (the rest did not fit). */
   usedEventIds: string[]
+  /** Longest editable duration per pause, reserving time for the other selected moments. */
+  holdLimits: Record<string, number>
   /** Track distances and the cumulative pacing cost at each, for remapping time to distance. */
   distances: Float64Array
   cost: Float64Array
@@ -95,6 +97,17 @@ function introOutro(durationS: number): { intro: number; outro: number } {
   return durationS <= 15 ? { intro: 2, outro: 2.5 } : { intro: 2.6, outro: 3.6 }
 }
 
+/** Time available for all pauses and footage after reserving the opening, ride and ending. */
+export function filmHoldBudget(durationS: number, style: FilmStyle): number {
+  const { intro, outro } = introOutro(durationS)
+  return Math.max(0, durationS * (1 - style.minRideShare) - intro - outro)
+}
+
+/** Round down to the editor's tenth-second step, tolerating floating-point sums. */
+export function holdLimit(seconds: number): number {
+  return Math.min(HOLD_RANGE_S[1], Math.floor((seconds + FILM_TIME_EPSILON_S) * 10) / 10)
+}
+
 function holdLength(
   e: FilmEvent,
   style: FilmStyle,
@@ -122,21 +135,48 @@ export function nearestBeat(
 /**
  * Moves each cut between segments onto the nearest beat within `tolerance`, lengthening one
  * neighbour and shortening the other, so the film's length is unchanged. A cut stays put when
- * moving it would make either neighbour shorter than its minimum.
+ * moving it would make either neighbour too short or exhaust the extra ride time.
  */
 export function snapCutsToBeats(
   segments: FilmSegment[],
   beats: readonly number[] | undefined,
   tolerance: number,
+  limits: {
+    overrides?: Readonly<Record<string, number>>
+    holdLimits?: Readonly<Record<string, number>>
+    spareRideS?: number
+  } = {},
 ): void {
+  const { overrides, holdLimits } = limits
+  let spareRideS = limits.spareRideS ?? Infinity
   for (let i = 0; i < segments.length - 1; i += 1) {
     const a = segments[i]!
     const b = segments[i + 1]!
     // Moving a video boundary independently changes its real-time speed or crosses a cut point.
     if (a.kind === 'clip' || b.kind === 'clip') continue
+    // A manual pause has an exact length, even when the rest of the film follows the beat.
+    if (
+      (a.kind === 'hold' && overrides?.[a.eventId] !== undefined) ||
+      (b.kind === 'hold' && overrides?.[b.eventId] !== undefined)
+    )
+      continue
     const beat = nearestBeat(beats, a.t1, tolerance)
     if (beat === null) continue
     if (beat - a.t0 < MIN_SEGMENT_S[a.kind] || b.t1 - beat < MIN_SEGMENT_S[b.kind]) continue
+    // A shorter intro must not let either edge push a pause past its editable maximum.
+    if (
+      a.kind === 'hold' &&
+      beat - a.t0 > (holdLimits?.[a.eventId] ?? Infinity) + FILM_TIME_EPSILON_S
+    )
+      continue
+    if (
+      b.kind === 'hold' &&
+      b.t1 - beat > (holdLimits?.[b.eventId] ?? Infinity) + FILM_TIME_EPSILON_S
+    )
+      continue
+    const rideDelta = (beat - a.t1) * (Number(a.kind === 'ride') - Number(b.kind === 'ride'))
+    if (spareRideS + rideDelta < -FILM_TIME_EPSILON_S) continue
+    spareRideS += rideDelta
     a.t1 = beat
     b.t0 = beat
   }
@@ -213,7 +253,7 @@ function interp(xs: Float64Array, ys: Float64Array, x: number): number {
 /**
  * Builds the film's script from the route and the moments to feature.
  *
- * Holds are kept in priority order (summit, then photos along the route) while the ride keeps at
+ * Holds are kept in priority order (summit, footage, then photos) while the ride keeps at
  * least the style's minimum share of the film. With music, the cuts between segments move onto
  * nearby beats. Highlight cards start where the ride reaches their moment (shifted by the user,
  * and onto a beat) and stay clear of each other and of the holds, finishing before a hold when they
@@ -237,7 +277,7 @@ export function buildFilmScript(
   const distances = Float64Array.from(points.map((p) => p.distanceM))
 
   // Holds, by priority, within the budget the ride leaves.
-  const holdBudget = durationS * (1 - style.minRideShare) - intro - outro
+  const holdBudget = filmHoldBudget(durationS, style)
   const holdCandidates = events
     .filter((e) => holdLength(e, style, holdOverrides) !== null)
     .sort((a, b) =>
@@ -245,56 +285,97 @@ export function buildFilmScript(
         ? a.distanceM - b.distanceM
         : (HOLD_PRIORITY[a.kind] ?? 9) - (HOLD_PRIORITY[b.kind] ?? 9),
     )
-  const holds: FilmEvent[] = []
+  const holds: { event: FilmEvent; len: number; d1: number }[] = []
   let holdTotal = 0
   for (const e of holdCandidates) {
-    const len = holdLength(e, style, holdOverrides)!
-    if (holdTotal + len > holdBudget) continue
-    holds.push(e)
+    let len = holdLength(e, style, holdOverrides)!
+    // An edit made before shortening a film must not make the selected pause disappear.
+    if (e.kind !== 'clip' && holdOverrides?.[e.id] !== undefined) {
+      const limit = holdLimit(holdBudget - holdTotal)
+      if (limit < HOLD_RANGE_S[0]) continue
+      len = Math.min(limit, Math.max(HOLD_RANGE_S[0], len))
+    }
+    if (holdTotal + len > holdBudget + FILM_TIME_EPSILON_S) continue
+    const d1 =
+      e.kind === 'clip' && e.clip && rideDistanceAt
+        ? Math.max(e.distanceM, Math.min(totalM, rideDistanceAt(e.clip.rideTimeS + len)))
+        : e.distanceM
+    // Reject conflicts before charging the budget. A clip cannot cross an earlier choice,
+    // nor can we replay the same seconds from a second camera during a stop.
+    if (
+      holds.some(({ event, len: otherLength, d1: end }) => {
+        if (
+          event.clip &&
+          e.clip &&
+          e.clip.rideTimeS < event.clip.rideTimeS + otherLength - FILM_TIME_EPSILON_S &&
+          event.clip.rideTimeS < e.clip.rideTimeS + len - FILM_TIME_EPSILON_S
+        )
+          return true
+        if (event.distanceM <= e.distanceM) return e.distanceM < end - 1e-6
+        return event.distanceM < d1 - 1e-6
+      })
+    )
+      continue
+    holds.push({ event: e, len, d1 })
     holdTotal += len
   }
-  holds.sort((a, b) => a.distanceM - b.distanceM)
+  holds.sort((a, b) => a.event.distanceM - b.event.distanceM)
 
-  const cost = pacingCost(points, events, style)
+  // A rejected camera excerpt must not slow the route around its unused cut.
+  const kept = new Set(holds.map(({ event }) => event))
+  const cost = pacingCost(
+    points,
+    events.filter((e) => e.kind !== 'clip' || kept.has(e)),
+    style,
+  )
   const totalCost = cost[cost.length - 1]!
+  // Real-time footage already advances the route from c0 to c1. Only the gaps
+  // between accepted excerpts share the remapped riding time.
+  let coveredUntil = 0
+  let movingCost = 0
+  const placed = holds.map(({ event, len, d1 }) => {
+    const c0 = Math.max(coveredUntil, interp(distances, cost, event.distanceM))
+    const c1 = d1 === event.distanceM ? c0 : Math.max(c0, interp(distances, cost, d1))
+    movingCost += c0 - coveredUntil
+    coveredUntil = c1
+    return { event, len, d1, c0, c1 }
+  })
+  movingCost += totalCost - coveredUntil
   const rideS = durationS - intro - outro - holdTotal
-  const secondsPerCost = totalCost > 0 ? rideS / totalCost : 0
+  const secondsPerCost = movingCost > 0 ? rideS / movingCost : 0
 
   const segments: FilmSegment[] = [{ kind: 'intro', t0: 0, t1: intro }]
   let t = intro
   let c = 0
-  let reachedM = 0
-  const placed: FilmEvent[] = []
-  for (const h of holds) {
-    // A moment the ride has already passed (inside the previous clip) cannot be shown in order.
-    if (h.distanceM < reachedM - 1e-6) continue
-    const len = holdLength(h, style, holdOverrides)!
-    const d1 =
-      h.kind === 'clip' && h.clip && rideDistanceAt
-        ? Math.max(h.distanceM, rideDistanceAt(h.clip.rideTimeS + len))
-        : h.distanceM
-    const ch = interp(distances, cost, h.distanceM)
-    if (ch > c) {
-      const t1 = t + (ch - c) * secondsPerCost
-      segments.push({ kind: 'ride', t0: t, t1, c0: c, c1: ch })
+  for (const { event: h, len, d1, c0, c1 } of placed) {
+    if (c0 > c) {
+      const t1 = t + (c0 - c) * secondsPerCost
+      segments.push({ kind: 'ride', t0: t, t1, c0: c, c1: c0 })
       t = t1
-      c = ch
     }
     if (h.kind === 'clip') {
       segments.push({ kind: 'clip', t0: t, t1: t + len, d0: h.distanceM, d1, eventId: h.id })
-      c = Math.max(c, interp(distances, cost, d1))
     } else {
       segments.push({ kind: 'hold', t0: t, t1: t + len, distanceM: h.distanceM, eventId: h.id })
     }
     t += len
-    reachedM = d1
-    placed.push(h)
+    c = c1
   }
-  if (totalCost > c) {
+  // If footage covers every metre, keep the finish in view instead of slowing the video.
+  if (totalCost > c || movingCost === 0) {
     segments.push({ kind: 'ride', t0: t, t1: durationS - outro, c0: c, c1: totalCost })
+    t = durationS - outro
   }
-  segments.push({ kind: 'outro', t0: durationS - outro, t1: durationS })
-  snapCutsToBeats(segments, beats, style.beatSnapS)
+  segments.push({ kind: 'outro', t0: t, t1: durationS })
+  const spareRideS = holdBudget - holdTotal
+  const holdLimits = Object.fromEntries(
+    holds.map(({ event, len }) => [event.id, holdLimit(spareRideS + len)]),
+  )
+  snapCutsToBeats(segments, beats, style.beatSnapS, {
+    overrides: holdOverrides,
+    holdLimits,
+    spareRideS,
+  })
   const introEnd = segments[0]!.t1
   const outroStart = segments[segments.length - 1]!.t0
 
@@ -305,7 +386,8 @@ export function buildFilmScript(
     totalM,
     segments,
     cards: [],
-    usedEventIds: placed.map((h) => h.id),
+    usedEventIds: placed.map(({ event }) => event.id),
+    holdLimits,
     distances,
     cost,
   }
@@ -315,7 +397,7 @@ export function buildFilmScript(
   ]
   for (const seg of segments) {
     if (seg.kind === 'hold' || seg.kind === 'clip') {
-      const e = placed.find((h) => h.id === seg.eventId)!
+      const e = placed.find(({ event }) => event.id === seg.eventId)!.event
       cards.push({ id: e.id, kind: e.kind, t0: seg.t0, t1: seg.t1 })
     }
   }

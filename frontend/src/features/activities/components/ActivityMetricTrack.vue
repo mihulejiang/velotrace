@@ -62,7 +62,7 @@ const series = computed<uPlot.Series>(() => ({
   fill: `${props.color}22`,
 }))
 
-/** The hovered or marked value, shown in place of the summary while pointing at the track. */
+/** The hovered or marked value stays separate from a selected segment's totals. */
 const current = computed(() => {
   const i = props.activeIndex
   const v = i === null ? null : props.values[i]
@@ -89,23 +89,32 @@ useTrackChart({
 </script>
 
 <template>
-  <div class="flex flex-col gap-1">
-    <div class="flex flex-wrap items-baseline justify-between gap-x-2 text-meta">
+  <div class="@container flex flex-col gap-1">
+    <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-meta tabular-nums">
       <span class="inline-flex items-center gap-1.5 font-medium text-foreground">
         <span class="size-2 rounded-full" :style="{ backgroundColor: color }" aria-hidden="true" />
         {{ label }}
       </span>
-      <span class="tabular-nums text-muted-foreground">
-        <template v-if="current !== null">
-          <span class="font-medium text-foreground">{{ current.toFixed(digits) }}</span> {{ unit }}
-        </template>
-        <template v-else-if="average !== null || maximum !== null">
+      <span
+        v-if="current !== null"
+        class="rounded-badge bg-primary/10 px-2 font-medium whitespace-nowrap text-primary"
+        :class="!selection && 'ms-auto'"
+        >{{ current.toFixed(digits) }} {{ unit }}</span
+      >
+      <span
+        v-if="(current === null || selection) && (average !== null || maximum !== null)"
+        class="ms-auto flex flex-wrap items-baseline justify-end gap-x-1 text-muted-foreground"
+        :class="selection && '@max-[22rem]:basis-full'"
+      >
+        <span class="whitespace-nowrap">
           {{ $t('activities.track.avg') }}
           <span class="font-medium text-foreground">{{ average?.toFixed(digits) ?? '—' }}</span>
+        </span>
+        <span class="whitespace-nowrap">
           · {{ $t(recordedSpeedPeak ? 'activities.track.recordedMax' : 'activities.track.max') }}
           <span class="font-medium text-foreground">{{ maximum?.toFixed(digits) ?? '—' }}</span>
           {{ unit }}
-        </template>
+        </span>
       </span>
     </div>
     <p

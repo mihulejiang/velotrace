@@ -7,7 +7,7 @@ import { indexAtTime } from '@/features/activities/utils/playback'
 import { parseFixedUtcOffsetMinutes } from '@/utils/datetime'
 
 import { CLIP_OFFSET_RANGE_S } from './filmEdits'
-import { HOLD_RANGE_S } from './filmStyle'
+import { FILM_TIME_EPSILON_S, HOLD_RANGE_S } from './filmStyle'
 
 /** A video file the user picked, as read from its container. */
 export interface FilmClipSource {
@@ -271,7 +271,7 @@ export function defaultClipLength(
   const longest = Math.min(HIGHLIGHT_MAX_S, Math.max(styleLengthS, budgetS))
   const length = Math.min(source.durationS, longest)
   // Down to a tenth, so a length that fills the budget still fits it.
-  return Math.max(HOLD_RANGE_S[0], Math.floor(length * 10 + 1e-6) / 10)
+  return Math.max(HOLD_RANGE_S[0], Math.floor((length + FILM_TIME_EPSILON_S) * 10) / 10)
 }
 
 /** `count` clips spread evenly over `list`, first and last included. */
@@ -289,10 +289,15 @@ function spreadWithin(
   list: readonly AlignedClip[],
   seconds: number,
   lengthOf: (clip: AlignedClip) => number,
+  count = list.length,
 ): AlignedClip[] {
-  for (let k = list.length; k > 0; k -= 1) {
-    const picked = spread(list, k)
-    if (picked.reduce((sum, c) => sum + lengthOf(c), 0) <= seconds) return picked
+  const available = seconds + FILM_TIME_EPSILON_S
+  const eligible = list.filter((clip) => lengthOf(clip) <= available)
+  const shortest = eligible.reduce((min, clip) => Math.min(min, lengthOf(clip)), Infinity)
+  const max = Math.min(count, eligible.length, Math.floor(available / shortest))
+  for (let k = max; k > 0; k -= 1) {
+    const picked = spread(eligible, k)
+    if (picked.reduce((sum, c) => sum + lengthOf(c), 0) <= available) return picked
   }
   return []
 }
@@ -303,7 +308,7 @@ function spreadWithin(
  *
  * VeloCut highlights were chosen by hand, so when there are any and `budget` is given they come
  * first: all of them when their lengths fit the budget, else the most that fit, spread evenly.
- * Other clips fill what is left of the budget the same way.
+ * Other clips fill what is left of the budget, retaining hand-edited excerpts first.
  *
  * @param clips - Clips placed on the ride.
  * @param count - How many ordinary clips fit the film.
@@ -313,17 +318,29 @@ function spreadWithin(
 export function pickClips(
   clips: readonly AlignedClip[],
   count: number,
-  budget?: { seconds: number; lengthOf: (clip: AlignedClip) => number },
+  budget?: {
+    seconds: number
+    lengthOf: (clip: AlignedClip) => number
+    edited?: (clip: AlignedClip) => boolean
+  },
 ): AlignedClip[] {
   const usable = clips.filter((c) => c.status === 'ok')
+  if (!budget) return spread(usable, count)
   const highlights = usable.filter((c) => c.source.highlight)
-  if (!budget || highlights.length === 0) return spread(usable, count)
   const kept = spreadWithin(highlights, budget.seconds, budget.lengthOf)
+  const ordinary = usable.filter((c) => !c.source.highlight)
   const left = budget.seconds - kept.reduce((sum, c) => sum + budget.lengthOf(c), 0)
-  const others = spreadWithin(
-    usable.filter((c) => !c.source.highlight),
-    left,
-    budget.lengthOf,
-  )
+  let others = spreadWithin(ordinary, left, budget.lengthOf, count)
+  const edited = budget.edited ? ordinary.filter(budget.edited) : []
+  // Preserve the usual spacing when it already includes the edited clips.
+  if (edited.some((clip) => !others.includes(clip))) {
+    const preferred = spreadWithin(edited, left, budget.lengthOf, count)
+    const remaining = left - preferred.reduce((sum, c) => sum + budget.lengthOf(c), 0)
+    const unedited = ordinary.filter((c) => !budget.edited!(c))
+    others = [
+      ...preferred,
+      ...spreadWithin(unedited, remaining, budget.lengthOf, count - preferred.length),
+    ]
+  }
   return [...kept, ...others].sort((a, b) => a.rideStartS - b.rideStartS)
 }

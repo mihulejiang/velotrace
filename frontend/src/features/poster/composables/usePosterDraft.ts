@@ -25,7 +25,9 @@ function validSettings(kind: 'set' | 'poster', settings: Record<string, unknown>
           typeof note?.text === 'string' &&
           note.text.length <= 44 &&
           Number.isFinite(note.metres) &&
-          note.metres >= 0,
+          note.metres >= 0 &&
+          (note.originalIndex == null ||
+            (Number.isSafeInteger(note.originalIndex) && note.originalIndex >= 0)),
       )
     )
   }

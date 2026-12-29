@@ -9,6 +9,8 @@ export type TrackColorMode = 'solid' | 'elevation' | 'grade' | 'speed' | 'hr' | 
 /** One aligned telemetry sample along a GPS activity track. */
 export interface AlignedTrackPoint {
   index: number
+  /** Identity within the selected track before an endpoint mask reindexes its samples. */
+  originalIndex?: number
   lat: number
   lng: number
   /** Cumulative distance in metres. */

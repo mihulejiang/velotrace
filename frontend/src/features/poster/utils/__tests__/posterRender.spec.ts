@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  drawPosterOverlay,
   posterBlocks,
   routeOverlayBox,
   type PosterContent,
@@ -100,4 +101,25 @@ it('reclaims the title and profile area when a cleared sticker has no continuous
   )
   expect(b.profile).toBeNull()
   expect(b.title.height).toBe(0)
+})
+
+it('keeps labels and units legible on 3:4 strip posters', () => {
+  const fonts = new Map<string, string>()
+  const ctx = {
+    font: '',
+    save() {},
+    restore() {},
+    measureText: (text: string) => ({ width: text.length * 12 }),
+    fillText(text: string) {
+      fonts.set(text, this.font)
+    },
+  }
+  drawPosterOverlay(
+    ctx as unknown as CanvasRenderingContext2D,
+    1080,
+    1440,
+    content({ layout: 'strip', elevations: null }),
+    { text: 'light', scrim: 0, fontFamily: 'sans-serif' },
+  )
+  for (const text of ['Distance', 'km']) expect(fonts.get(text)).toContain('28px')
 })

@@ -76,6 +76,7 @@ async function stageExport(
   plugin: NativeLocalStoragePlugin,
   blob: Blob,
   path: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (typeof plugin.writeFileChunk !== 'function') {
     const bytes = new Uint8Array(await readBlobBuffer(blob))
@@ -87,6 +88,7 @@ async function stageExport(
     return
   }
   for (let offset = 0; offset < blob.size; offset += NATIVE_FILE_CHUNK_BYTES) {
+    if (signal?.aborted) return
     const part = blob.slice(offset, offset + NATIVE_FILE_CHUNK_BYTES)
     const bytes = new Uint8Array(await readBlobBuffer(part))
     await plugin.writeFileChunk({ path, dataBase64: uint8ToBase64(bytes), append: offset > 0 })
@@ -103,16 +105,32 @@ function exportFilename(filename: string): string {
   )
 }
 
+// Browsers may drop simultaneous downloads. Editing a set ends the wait immediately.
+function betweenImages(signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    function finish() {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, 400)
+    signal?.addEventListener('abort', finish)
+  })
+}
+
 /**
  * Offers a PNG set in one native chooser, or sequential browser downloads.
  *
  * @param images - The previewed images in page order.
+ * @param signal - Stop pending downloads or staging before the native chooser opens.
  * @returns One receipt for the whole set on native platforms.
  * @throws If any image cannot be staged or handed off.
  */
 export async function downloadImages(
   images: { blob: Blob; filename: string }[],
+  signal?: AbortSignal,
 ): Promise<{ shared: boolean } | void> {
+  if (signal?.aborted) return
   const plugin = getNativeLocalStoragePlugin()
   if (typeof plugin?.shareFile === 'function') {
     const paths: string[] = []
@@ -120,7 +138,8 @@ export async function downloadImages(
       for (const { blob, filename } of images) {
         const path = normalizeSandboxPath(`exports/${exportFilename(filename)}`)
         paths.push(path)
-        await stageExport(plugin, blob, path)
+        await stageExport(plugin, blob, path, signal)
+        if (signal?.aborted) return
       }
       return await plugin.shareFile({ paths, mimeType: 'image/png' })
     } finally {
@@ -129,9 +148,9 @@ export async function downloadImages(
     }
   }
   for (const [i, { blob, filename }] of images.entries()) {
-    // Browsers can drop simultaneous downloads.
-    if (i) await new Promise((resolve) => setTimeout(resolve, 400))
-    await downloadBlob(blob, filename)
+    if (signal?.aborted) return
+    if (i) await betweenImages(signal)
+    await downloadBlob(blob, filename, signal)
   }
 }
 
@@ -140,6 +159,7 @@ export async function downloadImages(
  *
  * @param blob - Export contents or a handle created by createNativeFileBlob.
  * @param filename - Suggested download name.
+ * @param signal - Cancel before a file is handed off to the browser or native chooser.
  * @returns The native chooser receipt, or nothing for a browser download.
  * A native handoff does not guarantee the recipient saved the file.
  * @throws If reading, staging or sharing the export fails.
@@ -147,18 +167,28 @@ export async function downloadImages(
 export async function downloadBlob(
   blob: Blob,
   filename: string,
+  signal?: AbortSignal,
 ): Promise<{ shared: boolean } | void> {
+  if (signal?.aborted) return
   const plugin = getNativeLocalStoragePlugin()
   if (plugin && typeof plugin.shareFile === 'function') {
     const safeFilename = exportFilename(filename)
     const existingPath = nativeBlobPaths.get(blob)
     const path = existingPath ?? normalizeSandboxPath(`exports/${safeFilename}`)
-    if (!existingPath) await stageExport(plugin, blob, path)
+    if (!existingPath) {
+      try {
+        await stageExport(plugin, blob, path, signal)
+      } finally {
+        if (signal?.aborted) await deleteNativeExport(path)
+      }
+      if (signal?.aborted) return
+    }
     // Android recipients open the FileProvider URI asynchronously. Reuse the path on the next export.
     return plugin.shareFile({ path, filename: safeFilename, mimeType: blob.type || undefined })
   }
 
   const resolvedBlob = await materializeBlob(blob)
+  if (signal?.aborted) return
   const url = URL.createObjectURL(resolvedBlob)
   const anchor = document.createElement('a')
   anchor.href = url

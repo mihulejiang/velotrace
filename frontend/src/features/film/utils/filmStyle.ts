@@ -112,3 +112,6 @@ export const FILM_TEMPLATES: Record<FilmTemplateId, FilmStyle> = {
 
 /** Hold lengths the timeline lets the user set, in seconds. */
 export const HOLD_RANGE_S: readonly [number, number] = [0.8, 6]
+
+/** Seconds of rounding tolerance shared by clip picking, script cuts and pause controls. */
+export const FILM_TIME_EPSILON_S = 1e-6

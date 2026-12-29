@@ -2,7 +2,7 @@
 import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRouter } from 'vue-router'
-import { Sparkles, Award, Globe, Lock, Users, type LucideIcon } from '@lucide/vue'
+import { Sparkles, Award, Mountain, Globe, Lock, Users, type LucideIcon } from '@lucide/vue'
 
 import type {
   ActivitySummary,
@@ -65,14 +65,15 @@ const isOwner = computed(() => isActivityOwner(props.activity, props.currentUser
 const highlight = computed(() => {
   const a = props.activity
   if (!a.isHidden && activityTypeIsCycling(a.activityType)) {
-    if (a.distance >= 100_000) return t('home.creation.century')
-    if ((a.elevationGain ?? 0) >= 1000) return t('home.creation.ascent')
+    if (a.distance >= 100_000) return { label: t('home.creation.century'), icon: Award }
+    if ((a.elevationGain ?? 0) >= 1000) return { label: t('home.creation.ascent'), icon: Mountain }
   }
   if (!a.isHidden && props.monthDistance && a.distance > 0 && props.monthDistance > a.distance) {
     const share = Math.round((a.distance / props.monthDistance) * 100)
-    if (share > 0 && share < 100) return t('home.creation.monthShare', { share: percent(share) })
+    if (share > 0 && share < 100)
+      return { label: t('home.creation.monthShare', { share: percent(share) }), share }
   }
-  return t('home.creation.studioHint')
+  return null
 })
 
 /** The activity owner's identity: self from cache, others from the query. */
@@ -418,15 +419,39 @@ const ownerRoute = computed(() =>
     </div>
     <div
       v-if="featured && isOwner"
-      class="relative z-10 mx-3 mb-3 flex items-center gap-2 rounded-input bg-linear-to-r from-primary/10 to-primary/5 py-1 pe-1 ps-3 @lg:mx-4"
+      class="relative z-10 mx-3 mb-3 flex items-center gap-2 rounded-input p-1 @lg:mx-4"
+      :class="highlight?.icon ? 'bg-goal/10' : 'bg-primary/5'"
     >
-      <Award
-        v-if="highlight !== t('home.creation.studioHint')"
-        class="size-4 shrink-0 text-primary"
+      <span
+        v-if="highlight?.icon"
+        class="ms-1 grid size-8 shrink-0 place-items-center rounded-full bg-goal/15 ring-1 ring-goal/40 ring-inset"
         aria-hidden="true"
-      />
-      <span data-milestone class="min-w-0 flex-1 text-body font-medium">{{ highlight }}</span>
-      <Button as-child class="min-h-10">
+      >
+        <component :is="highlight.icon" class="size-5 text-foreground" />
+      </span>
+      <svg
+        v-else-if="highlight?.share"
+        viewBox="0 0 32 32"
+        aria-hidden="true"
+        class="ms-1 size-7 shrink-0 -rotate-90 fill-none stroke-current text-info"
+        stroke-width="4"
+      >
+        <circle cx="16" cy="16" r="12" opacity="0.2" />
+        <circle
+          cx="16"
+          cy="16"
+          r="12"
+          pathLength="100"
+          :stroke-dasharray="highlight.share + ' 100'"
+        />
+      </svg>
+      <span
+        data-milestone
+        class="min-w-0 flex-1 text-sm font-medium text-balance tabular-nums"
+        :class="highlight ? 'text-foreground' : 'ps-2 text-muted-foreground'"
+        >{{ highlight?.label ?? t('home.creation.studioHint') }}</span
+      >
+      <Button as-child class="min-h-11">
         <RouterLink
           data-home-create
           :to="{ name: 'activity-create', params: { id: activity.id } }"

@@ -152,6 +152,6 @@ export function maskSharedPoints(track: AlignedTrackPoint[], radius: number, ful
     const p = track[i]!
     const breakBefore = gaps.has(index)
     if (index && !breakBefore) distanceM += Math.max(0, p.distanceM - track[i - 1]!.distanceM)
-    return { ...p, index, distanceM, breakBefore }
+    return { ...p, index, originalIndex: p.originalIndex ?? i, distanceM, breakBefore }
   })
 }

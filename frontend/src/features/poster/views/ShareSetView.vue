@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchPostEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Plus, X } from '@lucide/vue'
@@ -97,7 +97,13 @@ const catalog = computed(() =>
 )
 
 const order = ref<Page[]>([])
-const notes = ref<{ text: string; metres: number }[]>([])
+interface Note {
+  text: string
+  metres: number
+  /** A point in the selected range, before masking. Undefined for older drafts. */
+  originalIndex?: number | null
+}
+const notes = ref<Note[]>([])
 const photos = ref<Partial<Record<'cover' | 'story', HTMLImageElement>>>({})
 const readingPhoto = ref(false)
 const active = ref<Page>('cover')
@@ -294,38 +300,73 @@ const pages = computed<Page[]>(() => {
   return items.length ? items : ['cover']
 })
 const index = computed(() => Math.max(0, pages.value.indexOf(active.value)))
-// Match the slider, labels and numbered markers to one recorded fix. The visible
-// axis may shrink after masking and two sides of a break can share a distance.
+// Use visible metres only for manual input and the one-time migration of old drafts.
+// Equal distances across a break retain the recorded fix selected by the rider.
+function closestSample(metres: number) {
+  const points = track.value
+  let lo = 0
+  let hi = points.length - 1
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (points[mid]!.distanceM < metres) lo = mid + 1
+    else hi = mid
+  }
+  if (lo > 0 && metres - points[lo - 1]!.distanceM <= points[lo]!.distanceM - metres) lo--
+  return lo
+}
+function placeNote(note: Note, sample: number) {
+  const point = track.value[sample]
+  if (!point) return
+  note.originalIndex = point.originalIndex ?? point.index
+  note.metres = point.distanceM
+}
+watch(
+  [notes, track, ready],
+  () => {
+    if (!ready.value || !track.value.length) return
+    for (const note of notes.value) {
+      if (note.originalIndex === undefined) placeNote(note, closestSample(note.metres))
+    }
+  },
+  { immediate: true },
+)
+
 const positions = computed(() =>
   notes.value.map((note) => {
-    const points = track.value
-    let lo = 0
-    let hi = points.length - 1
-    while (lo < hi) {
-      const mid = Math.floor((lo + hi) / 2)
-      if (points[mid]!.distanceM < note.metres) lo = mid + 1
-      else hi = mid
-    }
-    if (lo > 0 && note.metres - points[lo - 1]!.distanceM <= points[lo]!.distanceM - note.metres)
-      lo--
+    const sample =
+      note.originalIndex == null
+        ? -1
+        : track.value.findIndex((p) => (p.originalIndex ?? p.index) === note.originalIndex)
+    const point = track.value[sample]
     return {
       text: note.text.trim(),
-      sample: lo,
-      distance: lengthM.value ? distanceLabel(points[lo]!.distanceM) : '',
+      sample,
+      hidden: !point && note.originalIndex != null,
+      distance: point && lengthM.value ? distanceLabel(point.distanceM) : '',
     }
   }),
 )
-const moments = computed(() => positions.value.filter((moment) => moment.text))
+const moments = computed(() => positions.value.filter((moment) => moment.text && !moment.hidden))
+function placeFirst(note: Note) {
+  active.value = 'story'
+  placeNote(note, 0)
+}
 function pickMoment(i: number, event: Event) {
   active.value = 'story'
-  notes.value[i]!.metres = (event.target as HTMLInputElement).valueAsNumber
+  const slider = event.target as HTMLInputElement
+  const sample = closestSample(slider.valueAsNumber)
+  placeNote(notes.value[i]!, sample)
+  slider.valueAsNumber = track.value[sample]!.distanceM
 }
 function stepMoment(i: number, step: number) {
   active.value = 'story'
   let next = positions.value[i]!.sample
-  const metres = track.value[next]!.distanceM
-  while (track.value[next]?.distanceM === metres) next += step
-  notes.value[i]!.metres = track.value[next]?.distanceM ?? metres
+  if (next < 0) next = step > 0 ? 0 : track.value.length - 1
+  else {
+    const metres = track.value[next]!.distanceM
+    while (track.value[next]?.distanceM === metres) next += step
+  }
+  placeNote(notes.value[i]!, next)
 }
 const content = computed<ShareSetContent>(() => {
   return {
@@ -356,9 +397,46 @@ const content = computed<ShareSetContent>(() => {
 })
 
 const emptyStory = computed(() => !photos.value.story && !moments.value.length)
-const blocked = computed(
-  () => !ready.value || readingPhoto.value || (pages.value.includes('story') && emptyStory.value),
+const hiddenNote = computed(() => positions.value.findIndex((m) => m.text && m.hidden))
+const hiddenNoteHint = computed(() =>
+  t(lengthM.value > 0 ? 'poster.shareSet.hiddenNote' : 'poster.shareSet.noVisiblePoint'),
 )
+const storyIssue = computed(() => {
+  if (!ready.value || !pages.value.includes('story')) return ''
+  if (hiddenNote.value >= 0) return hiddenNoteHint.value
+  return emptyStory.value ? t('poster.shareSet.emptyStory') : ''
+})
+const blocked = computed(() => !ready.value || readingPhoto.value || !!storyIssue.value)
+// The tab mounts its slot asynchronously. Wait for the requested row itself,
+// including when the editor was collapsed or the tab is already active.
+const noteRows = ref<HTMLElement[]>([])
+const focusNote = ref<number | null>(null)
+function editStory() {
+  panel.value = 'story'
+  active.value = 'story'
+  if (!notes.value.length) addMoment()
+  focusNote.value = Math.max(0, hiddenNote.value)
+}
+watchPostEffect(() => {
+  const i = focusNote.value
+  if (i === null) return
+  if (panel.value !== 'story') {
+    focusNote.value = null
+    return
+  }
+  const row = noteRows.value.find((item) => item.dataset.note === String(i))
+  if (!row) return
+  const selector = positions.value[i]?.hidden
+    ? lengthM.value
+      ? '[data-place-first]'
+      : '[data-remove-note]'
+    : 'input'
+  const target = row.querySelector<HTMLElement>(selector)
+  if (!target) return
+  focusNote.value = null
+  target.focus({ preventScroll: true })
+  target.scrollIntoView?.({ block: 'center', inline: 'nearest' })
+})
 
 function add(page: Page) {
   if (!pages.value.includes(page)) order.value = [...pages.value, page]
@@ -367,7 +445,10 @@ function add(page: Page) {
 }
 function addMoment() {
   active.value = 'story'
-  notes.value.push({ text: '', metres: Math.round((lengthM.value * (notes.value.length + 1)) / 4) })
+  const metres = (lengthM.value * (notes.value.length + 1)) / 4
+  const note: Note = { text: '', metres, originalIndex: null }
+  if (lengthM.value) placeNote(note, closestSample(metres))
+  notes.value.push(note)
 }
 function move(i: number, delta: number) {
   const changed = [...pages.value]
@@ -438,6 +519,8 @@ onMounted(async () => {
 })
 
 const saving = ref(false)
+let pendingExport: AbortController | null = null
+onBeforeUnmount(() => pendingExport?.abort())
 async function image(index: number) {
   const canvas = canvases[index]
   if (!canvas || !drawPage(index)) throw new Error('missing canvas')
@@ -452,21 +535,26 @@ async function download(index?: number): Promise<void> {
     saving.value ||
     !ready.value ||
     readingPhoto.value ||
-    (index === undefined ? blocked.value : pages.value[index] === 'story' && emptyStory.value)
+    (index === undefined ? blocked.value : pages.value[index] === 'story' && !!storyIssue.value)
   )
     return
-  const scope = exportKey.value
+  const controller = new AbortController()
+  pendingExport = controller
+  const { signal } = controller
+  const stop = watch([exportKey, ready, content, pages], () => controller.abort(), {
+    flush: 'sync',
+  })
   saving.value = true
   try {
     const images = await Promise.all(
       (index === undefined ? pages.value.map((_, i) => i) : [index]).map(image),
     )
-    if (scope !== exportKey.value || !ready.value) return
+    if (signal.aborted) return
     const receipt =
       images.length === 1
-        ? await downloadBlob(images[0]!.blob, images[0]!.filename)
-        : await downloadImages(images)
-    if (!receipt) return
+        ? await downloadBlob(images[0]!.blob, images[0]!.filename, signal)
+        : await downloadImages(images, signal)
+    if (!receipt || signal.aborted) return
     if (!receipt.shared) toasts.info(t('app.share.cancelled'))
     else
       toasts.info(
@@ -475,8 +563,10 @@ async function download(index?: number): Promise<void> {
           : t('app.share.imagesHandedOff', { n: images.length }),
       )
   } catch {
-    toasts.error(t('poster.saveError'))
+    if (!signal.aborted) toasts.error(t('poster.saveError'))
   } finally {
+    stop()
+    pendingExport = null
     saving.value = false
   }
 }
@@ -486,6 +576,9 @@ async function download(index?: number): Promise<void> {
   <PosterWorkspace
     :activity-id="activityId"
     :title="t('poster.shareSet.title')"
+    :short-title="t('poster.shareSet.shortTitle')"
+    :notice="storyIssue"
+    @resolve="editStory"
     :action="pages.length > 1 ? t('poster.shareSet.downloadAll') : t('poster.save')"
     :disabled="blocked"
     :busy="isLoading || streamsLoading"
@@ -547,7 +640,7 @@ async function download(index?: number): Promise<void> {
             size="sm"
             variant="outline"
             class="max-lg:min-h-10"
-            :disabled="saving || !ready || readingPhoto || (pages[i] === 'story' && emptyStory)"
+            :disabled="saving || !ready || readingPhoto || (pages[i] === 'story' && !!storyIssue)"
             @click="download(i)"
           >
             <Download aria-hidden="true" />{{ t('poster.shareSet.download') }}
@@ -623,13 +716,6 @@ async function download(index?: number): Promise<void> {
             <Plus aria-hidden="true" />{{ t(`poster.shareSet.heading.${key}`) }}
           </Button>
         </div>
-        <Button
-          v-if="pages.includes('story') && emptyStory"
-          variant="secondary"
-          class="h-auto min-h-10 whitespace-normal"
-          @click="panel = 'story'"
-          >{{ t('poster.shareSet.emptyStory') }}</Button
-        >
         <p class="text-hint">{{ t(viewerId ? 'poster.draftHint' : 'poster.guestHint') }}</p>
       </TabsContent>
       <TabsContent
@@ -661,7 +747,7 @@ async function download(index?: number): Promise<void> {
         </div>
         <p class="text-hint">{{ t('poster.background.localHint') }}</p>
         <template v-if="pages.includes('story')">
-          <div v-for="(note, i) in notes" :key="i" class="space-y-1">
+          <div v-for="(note, i) in notes" :key="i" ref="noteRows" :data-note="i" class="space-y-1">
             <Label :for="'set-note-' + i">{{ t('poster.shareSet.note', { n: i + 1 }) }}</Label>
             <div class="flex items-center gap-1">
               <Input
@@ -673,16 +759,30 @@ async function download(index?: number): Promise<void> {
               <Button
                 variant="ghostDestructive"
                 size="icon-lg"
+                data-remove-note
                 :aria-label="t('poster.shareSet.removeNote')"
                 @click="notes.splice(i, 1)"
                 ><X
               /></Button>
             </div>
+            <div v-if="positions[i]!.hidden" class="flex flex-wrap items-center gap-x-2 text-hint">
+              <span>{{ hiddenNoteHint }}</span>
+              <Button
+                v-if="lengthM"
+                data-place-first
+                size="sm"
+                class="max-lg:min-h-11"
+                variant="link"
+                @click="placeFirst(note)"
+              >
+                {{ t('poster.shareSet.firstVisible') }}
+              </Button>
+            </div>
             <label v-if="lengthM > 0" class="flex items-center gap-3 text-hint tabular-nums">
               <input
-                :value="track[positions[i]!.sample]!.distanceM"
+                :value="track[positions[i]!.sample]?.distanceM ?? 0"
                 :aria-label="t('poster.shareSet.note', { n: i + 1 })"
-                :aria-valuetext="positions[i]!.distance"
+                :aria-valuetext="positions[i]!.distance || t('poster.shareSet.unplaced')"
                 class="min-h-10 min-w-0 flex-1 accent-primary"
                 type="range"
                 min="0"
@@ -692,15 +792,12 @@ async function download(index?: number): Promise<void> {
                 @keydown.left.down.prevent="stepMoment(i, -1)"
                 @keydown.right.up.prevent="stepMoment(i, 1)"
               />
-              {{ positions[i]!.distance }}
+              {{ positions[i]!.distance || t('poster.shareSet.unplaced') }}
             </label>
           </div>
           <Button v-if="notes.length < 3" variant="outline" @click="addMoment"
             ><Plus />{{ t('poster.shareSet.addNote') }}</Button
           >
-          <p v-if="emptyStory" role="status" class="text-hint">
-            {{ t('poster.shareSet.emptyStory') }}
-          </p>
         </template>
         <Button v-else variant="outline" @click="add('story')"
           ><Plus />{{ t('poster.shareSet.heading.story') }}</Button

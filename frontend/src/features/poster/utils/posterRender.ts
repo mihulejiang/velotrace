@@ -289,7 +289,7 @@ export function drawPosterOverlay(
   const u = b.unit
   const light = theme.text === 'light'
   const ink = light ? '#ffffff' : '#111827'
-  const muted = light ? 'rgba(255,255,255,0.78)' : 'rgba(17,24,39,0.72)'
+  const muted = light ? 'rgba(255,255,255,0.86)' : 'rgba(17,24,39,0.8)'
   const font = (size: number, weight = 500) =>
     `${weight} ${Math.round(size * u)}px ${theme.fontFamily}`
 
@@ -340,7 +340,7 @@ export function drawPosterOverlay(
     b.title.y + (content.subtitle ? 64 : 90) * u,
   )
   ctx.fillStyle = muted
-  ctx.font = font(28, 400)
+  ctx.font = font(30, 400)
   ctx.fillText(
     fitText(ctx, content.subtitle, b.title.width),
     b.title.x,
@@ -375,7 +375,7 @@ export function drawPosterOverlay(
     ctx.font = font(labelSize, 500)
     ctx.fillText(fitText(ctx, m.label, maxWidth), x, y + labelSize * 1.15 * u)
     ctx.fillStyle = ink
-    const unitSize = Math.max(22, valueSize * 0.42)
+    const unitSize = Math.max(28, valueSize * 0.42)
     ctx.font = font(unitSize, 500)
     const free = maxWidth - (m.unit ? ctx.measureText(m.unit).width + 8 * u : 0)
     const weight = magazine && valueSize > 90 ? 800 : 600
@@ -399,18 +399,18 @@ export function drawPosterOverlay(
   if (content.layout === 'hero' && metrics.length > 0) {
     cell(metrics[0]!, b.metrics.x, b.metrics.y, b.metrics.width, 30, 132)
     metrics.slice(1, 1 + b.metricColumns).forEach((m, i) => {
-      cell(m, b.metrics.x + i * colWidth, b.metrics.y + HERO_ROW * u, colWidth - 16 * u, 24, 52)
+      cell(m, b.metrics.x + i * colWidth, b.metrics.y + HERO_ROW * u, colWidth - 16 * u, 28, 52)
     })
   } else if (content.layout === 'strip') {
     metrics.slice(0, b.metricColumns).forEach((m, i) => {
-      cell(m, b.metrics.x + i * colWidth, b.metrics.y, colWidth - 16 * u, 22, 44)
+      cell(m, b.metrics.x + i * colWidth, b.metrics.y, colWidth - 16 * u, 28, 44)
     })
   } else {
     metrics.forEach((m, i) => {
       const col = i % b.metricColumns
       const row = Math.floor(i / b.metricColumns)
       const y = b.metrics.y + row * METRIC_ROW * u
-      cell(m, b.metrics.x + col * colWidth, y, colWidth - 16 * u, 26, 58)
+      cell(m, b.metrics.x + col * colWidth, y, colWidth - 16 * u, 30, 58)
     })
   }
 
@@ -418,7 +418,7 @@ export function drawPosterOverlay(
   const footerY = height - b.padding + 8 * u
   if (content.brand) {
     ctx.fillStyle = muted
-    ctx.font = font(24, 500)
+    ctx.font = font(26, 500)
     ctx.textAlign = 'right'
     ctx.fillText(content.brand, width - b.padding, footerY)
     ctx.textAlign = 'left'

@@ -146,6 +146,22 @@ it('switches profile and segment units in place without changing the measurement
   }
 })
 
+it('pairs every cursor value with a label without horizontal scrolling on phones', () => {
+  const cursor = { ...telemetry[0]!, distanceM: 125000, elevationM: 1270, gradePct: -3.5 }
+  const strip = mount(ActivitySegmentStrip, {
+    props: { stats: null, cursor, units: 'metric' },
+    global: { plugins: [i18n] },
+  })
+  expect(strip.findAll('dt').map((n) => n.text())).toEqual([
+    i18n.global.t('activities.metrics.distance'),
+    i18n.global.t('activities.streams.elevation'),
+    i18n.global.t('activities.map3d.color.grade'),
+  ])
+  expect(strip.findAll('dd').map((n) => n.text())).toEqual(['125.00 km', '1,270 m', '-3.5%'])
+  expect(strip.get('dl').classes()).toContain('flex-wrap')
+  strip.unmount()
+})
+
 it('does not label a nearly flat segment as negative zero', async () => {
   const stats = { ...computeSegmentStats(telemetry, 0, 3)!, avgGradePct: -0.028 }
   const wrapper = mount(ActivitySegmentStrip, {

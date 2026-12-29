@@ -9,6 +9,7 @@ import { Card } from '@/components/ui/card'
 import { ErrorState } from '@/components/ui/error-state'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useCreationBack } from '@/composables/useCreationBack'
 import { useToasts } from '@/composables/useToasts'
 import {
   useActivityQuery,
@@ -61,6 +62,8 @@ import { FILM_PIXEL_RATIO, filmBasemapAttribution } from '../utils/filmRenderer'
 
 const FPS = 30
 const route = useRoute()
+const goBack = useCreationBack()
+const fromStudio = computed(() => route.query.studio === '1')
 const router = useRouter()
 const { t, locale } = useI18n()
 const toasts = useToasts()
@@ -658,9 +661,13 @@ const percent = (x: number) => `${Math.round(x * 100)}%`
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-col gap-1">
         <Button v-if="aId" as-child variant="ghost" size="sm" class="self-start">
-          <RouterLink :to="{ name: 'activity', params: { id: aId } }">
+          <RouterLink
+            :to="{ name: fromStudio ? 'activity-create' : 'activity', params: { id: aId } }"
+            replace
+            @click.capture="goBack"
+          >
             <ArrowLeft class="size-4" />
-            {{ t('film.back') }}
+            {{ t(fromStudio ? 'home.creation.title' : 'film.back') }}
           </RouterLink>
         </Button>
         <h1 class="text-page-title">{{ t('film.compare.title') }}</h1>

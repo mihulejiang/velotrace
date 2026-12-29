@@ -12,6 +12,7 @@ import i18n from '@/i18n'
 import { downloadBlob, downloadImages } from '@/lib/download'
 import { makeActivity } from './fixtures/activity'
 
+const mapSnapshot = vi.fn<(signal?: AbortSignal) => Promise<HTMLCanvasElement>>()
 const query: Record<string, string> = {}
 const streams = ref<ActivityStream[]>([])
 const displayUnits = ref('metric')
@@ -19,6 +20,7 @@ const viewer = ref<{ id: string } | undefined>({ id: makeActivity().userId! })
 let mediaQueryId: Ref<string | null>
 const album = [{ id: 'photo-1', activityId: makeActivity().id, url: '/whole-ride.jpg' }]
 vi.mock('vue-router', () => ({
+  useRouter: () => ({}),
   useRoute: () => ({ query, params: { id: makeActivity().id } }),
   RouterLink: { template: '<a><slot /></a>' },
 }))
@@ -42,7 +44,9 @@ vi.mock('@/features/activities/composables/useActivityDetail', () => ({
   },
   useDisplayUnits: () => displayUnits,
 }))
-vi.mock('@/features/poster/components/PosterMap.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/features/poster/components/PosterMap.vue', () => ({
+  default: { template: '<div />', setup: () => ({ snapshot: mapSnapshot }) },
+}))
 vi.mock('@/features/poster/utils/posterRender', () => ({
   drawPosterOverlay: vi.fn<() => void>(),
   drawCover: vi.fn<typeof drawCover>(),
@@ -134,6 +138,7 @@ describe('poster downloads', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       clearRect: vi.fn<() => void>(),
       fillRect: vi.fn<() => void>(),
+      drawImage: vi.fn<() => void>(),
     } as unknown as CanvasRenderingContext2D)
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(png))
     vi.mocked(downloadBlob).mockResolvedValue(undefined)
@@ -197,7 +202,7 @@ describe('poster downloads', () => {
     wrapper.unmount()
   })
 
-  it('uses the same visible fix for the note slider, preview marker and export after masking', async () => {
+  function routeWithBreak() {
     streams.value = [
       {
         id: 'g',
@@ -210,17 +215,14 @@ describe('poster downloads', () => {
         })),
       },
     ]
+  }
+
+  it('keeps a recorded fix across masking in the note slider, preview and export', async () => {
+    routeWithBreak()
     const wrapper = mount(ShareSetView, { global: { plugins: [i18n] } })
-    const panel = async (name: 'story' | 'privacy') => {
-      await wrapper
-        .findAll('[role="tab"]')
-        .find((b) => b.text() === i18n.global.t('poster.panels.' + name))!
-        .trigger('mousedown', { button: 0 })
-      await flushPromises()
-    }
     await flushPromises()
     await wrapper.get('[data-add-page="story"]').trigger('click')
-    await panel('story')
+    await selectPanel(wrapper, 'story')
     await wrapper.get('#set-note-0').setValue('Summit')
     await flushPromises()
     function checkFix(expected: number) {
@@ -237,17 +239,219 @@ describe('poster downloads', () => {
     checkFix(4)
     await wrapper.get('input[type=range]').trigger('keydown', { key: 'ArrowUp' })
     checkFix(6)
-    await wrapper.get('input[type=range]').setValue('10000')
-    await panel('privacy')
+    const original = vi.mocked(drawShareSetPage).mock.lastCall![1].samples[6]
+    await selectPanel(wrapper, 'privacy')
     await wrapper.get('select').setValue('200')
-    await panel('story')
-    checkFix(8)
+    await selectPanel(wrapper, 'story')
+    checkFix(4)
+    expect(vi.mocked(drawShareSetPage).mock.lastCall![1].samples[4]).toEqual(original)
     await wrapper.get('header button[data-save]').trigger('click')
     await flushPromises()
-    checkFix(8)
+    checkFix(4)
     expect(downloadImages).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
+
+  it('restores a legacy note, hides it at a private point and lets the rider recover or move it', async () => {
+    routeWithBreak()
+    const editor = () =>
+      mount(ShareSetView, { attachTo: document.body, global: { plugins: [i18n] } })
+    const first = editor()
+    await flushPromises()
+    await first.get('[data-add-page="story"]').trigger('click')
+    await selectPanel(first, 'story')
+    await first.get('#set-note-0').setValue('Finish')
+    await first.get('input[type=range]').setValue('10000')
+    await flushPromises()
+    first.unmount()
+    const key = Object.keys(sessionStorage).find((k) => k.startsWith('velotrace.set.'))!
+    const draft = JSON.parse(sessionStorage.getItem(key)!)
+    delete draft.settings.notes[0].originalIndex
+    sessionStorage.setItem(key, JSON.stringify(draft))
+    const wrapper = editor()
+    const mask = async (radius: string) => {
+      await selectPanel(wrapper, 'privacy')
+      await wrapper.get('select').setValue(radius)
+      await flushPromises()
+    }
+    const notes = () => vi.mocked(drawShareSetPage).mock.lastCall![1].moments
+    const save = wrapper.get('header button[data-save]')
+    await flushPromises()
+    expect(notes()[0]).toMatchObject({ text: 'Finish', sample: 12 })
+    await mask('200')
+    expect(notes()).toEqual([])
+    expect(save.attributes()).toHaveProperty('disabled')
+    expect(wrapper.get('[data-story-issue]').text()).toBe(
+      i18n.global.t('poster.shareSet.hiddenNote'),
+    )
+    await mask('0')
+    expect(notes()[0]?.sample).toBe(12)
+    await mask('200')
+    await wrapper.get('[data-story-issue]').trigger('click')
+    await flushPromises()
+    const reselect = wrapper
+      .findAll('[data-note] button')
+      .find((button) => button.text() === i18n.global.t('poster.shareSet.firstVisible'))!
+    expect(document.activeElement).toBe(reselect.element)
+    await wrapper
+      .get('input[type=range]')
+      .setValue(String(vi.mocked(drawShareSetPage).mock.lastCall![1].distances[1]!))
+    expect(notes()[0]).toMatchObject({ text: 'Finish', sample: 1 })
+    expect(save.attributes()).not.toHaveProperty('disabled')
+    await mask('0')
+    expect(notes()[0]?.sample).toBe(3)
+    wrapper.unmount()
+  })
+
+  it('offers removal instead of a new point when the entire route is masked', async () => {
+    routeWithBreak()
+    const wrapper = mount(ShareSetView, { attachTo: document.body, global: { plugins: [i18n] } })
+    await flushPromises()
+    await wrapper.get('[data-add-page="story"]').trigger('click')
+    await selectPanel(wrapper, 'story')
+    await wrapper.get('#set-note-0').setValue('Lakeside')
+    await selectPanel(wrapper, 'privacy')
+    await wrapper.get('select').setValue('1000')
+    await flushPromises()
+    expect(vi.mocked(drawShareSetPage).mock.lastCall![1].samples).toHaveLength(0)
+    const notice = wrapper.get('[data-story-issue]')
+    await notice.trigger('click')
+    await flushPromises()
+    const row = wrapper.get('[data-note]')
+    expect(document.activeElement).toBe(row.get('[data-remove-note]').element)
+    expect(row.find('[data-place-first]').exists()).toBe(false)
+    expect(row.find('input[type=range]').exists()).toBe(false)
+    const hint = i18n.global.t('poster.shareSet.noVisiblePoint')
+    expect(notice.text()).toBe(hint)
+    expect(row.text()).toContain(hint)
+    await selectPanel(wrapper, 'privacy')
+    await wrapper.get('select').setValue('0')
+    await flushPromises()
+    expect(wrapper.find('[data-story-issue]').exists()).toBe(false)
+    expect(vi.mocked(drawShareSetPage).mock.lastCall![1].moments[0]?.text).toBe('Lakeside')
+    wrapper.unmount()
+  })
+
+  it('allows zoom and saving another card while an empty story has a shortcut to its editor', async () => {
+    const wrapper = mount(ShareSetView, { attachTo: document.body, global: { plugins: [i18n] } })
+    await flushPromises()
+    await wrapper.get('[data-add-page="story"]').trigger('click')
+    await wrapper
+      .findAll('figure')
+      .at(-1)!
+      .get('[aria-label="' + i18n.global.t('poster.shareSet.prev') + '"]')
+      .trigger('click')
+    await wrapper.findAll('figure')[1]!.findAll('button').at(-1)!.trigger('click')
+    await flushPromises()
+    expect(downloadBlob).toHaveBeenCalledOnce()
+    const zoom = wrapper.get('header button[aria-pressed]')
+    await zoom.trigger('click')
+    expect(zoom.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('header [data-save]').attributes()).toHaveProperty('disabled')
+    await wrapper.get('[data-story-issue]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#set-note-0').isVisible()).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get('#set-note-0').element)
+    expect(wrapper.findAll('figure').at(-1)!.isVisible()).toBe(true)
+    await wrapper.get('#set-note-0').setValue('Fog')
+    expect(wrapper.find('[data-story-issue]').exists()).toBe(false)
+    expect(wrapper.get('header [data-save]').attributes()).not.toHaveProperty('disabled')
+    wrapper.unmount()
+  })
+
+  it('supports keyboard and pointer resizing, reset and panel collapse', async () => {
+    const wrapper = mount(PosterView, { attachTo: document.body, global: { plugins: [i18n] } })
+    await flushPromises()
+    const handle = wrapper.get('[role=separator]')
+    const ratio = () => Number(handle.attributes('aria-valuenow'))
+    expect(ratio()).toBe(50)
+    await handle.trigger('keydown', { key: 'ArrowUp' })
+    expect(ratio()).toBeLessThan(50)
+    await handle.trigger('keydown', { key: 'End' })
+    expect(ratio()).toBe(Number(handle.attributes('aria-valuemax')))
+    await handle.trigger('keydown', { key: 'Home' })
+    expect(ratio()).toBe(Number(handle.attributes('aria-valuemin')))
+    await wrapper.get('[data-reset-split]').trigger('click')
+    expect(ratio()).toBe(50)
+    Object.defineProperty(handle.element, 'setPointerCapture', { value: vi.fn<() => void>() })
+    Object.defineProperty(wrapper.get('.workarea').element, 'clientHeight', { value: 500 })
+    await handle.trigger('pointerdown', { pointerId: 1, button: 0, clientY: 250 })
+    await handle.trigger('pointermove', { pointerId: 1, clientY: 300 })
+    await handle.trigger('pointerup', { pointerId: 1 })
+    expect(ratio()).toBe(60)
+    await wrapper.get('[data-hide-panel]').trigger('click')
+    expect(wrapper.get('#poster-title').isVisible()).toBe(false)
+    await wrapper.get('header [aria-pressed]').trigger('click')
+    expect(wrapper.get('#poster-title').isVisible()).toBe(true)
+    expect(ratio()).toBe(60)
+    wrapper.unmount()
+  })
+
+  it('reserves room for the editor on short screens and restores the requested split when space returns', async () => {
+    let resize!: () => void
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(fn: () => void) {
+          resize = fn
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const wrapper = mount(ShareSetView, { global: { plugins: [i18n] } })
+    await flushPromises()
+    const handle = wrapper.get('[role=separator]')
+    let height = 600
+    Object.defineProperty(wrapper.get('.workarea').element, 'clientHeight', { get: () => height })
+    Object.defineProperty(wrapper.get('.divider').element, 'offsetHeight', { value: 40 })
+    await handle.trigger('keydown', { key: 'End' })
+    expect(handle.attributes('aria-valuenow')).toBe('68')
+    height = 400
+    resize()
+    await flushPromises()
+    expect(handle.attributes('aria-valuenow')).toBe('60')
+    expect(handle.attributes('aria-valuemax')).toBe('60')
+    height = 600
+    resize()
+    await flushPromises()
+    expect(handle.attributes('aria-valuenow')).toBe('68')
+    wrapper.unmount()
+  })
+
+  it.each(['background', 'title', 'unmount'])(
+    'cancels an in-flight map export on %s',
+    async (change) => {
+      routeWithBreak()
+      let finish!: (canvas: HTMLCanvasElement) => void
+      mapSnapshot.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+      )
+      const wrapper = mount(PosterView, { global: { plugins: [i18n] } })
+      await flushPromises()
+      const save = wrapper.get('header [data-save]')
+      await save.trigger('click')
+      expect(mapSnapshot).toHaveBeenCalledOnce()
+      if (change === 'background') {
+        await selectPanel(wrapper, 'background')
+        await wrapper
+          .findAll('button')
+          .find((b) => b.text() === i18n.global.t('poster.background.color'))!
+          .trigger('click')
+      } else if (change === 'title') await wrapper.get('#poster-title').setValue('Changed')
+      else wrapper.unmount()
+      finish(document.createElement('canvas'))
+      await flushPromises()
+      expect(downloadBlob).not.toHaveBeenCalled()
+      expect(mapSnapshot.mock.lastCall![0]?.aborted).toBe(true)
+      const saveDisabled = change === 'unmount' ? undefined : save.attributes('disabled')
+      expect(saveDisabled).toBeUndefined()
+      if (change !== 'unmount') wrapper.unmount()
+    },
+  )
 
   it('keeps real sensor series in display units when an average is unavailable', async () => {
     displayUnits.value = 'imperial'
@@ -372,6 +576,7 @@ describe('poster downloads', () => {
       expect(drawCover).toHaveBeenCalled()
       await selectPanel(wrapper, 'privacy')
       vi.mocked(drawCover).mockClear()
+      mapSnapshot.mockReset()
       if (field === 'radius') await wrapper.get('select').setValue('200')
       else await wrapper.get('[data-hide="' + field + '"] input').setValue(true)
       await flushPromises()
@@ -393,10 +598,12 @@ describe('poster downloads', () => {
     await local.trigger('change')
     await selectPanel(wrapper, 'privacy')
     vi.mocked(drawCover).mockClear()
+    mapSnapshot.mockReset()
     await wrapper.get('[data-hide="hideLocation"] input').setValue(true)
     await flushPromises()
     expect(drawCover).toHaveBeenCalled()
     vi.mocked(drawCover).mockClear()
+    mapSnapshot.mockReset()
     viewer.value = undefined
     await flushPromises()
     await wrapper.get('header button[data-save]').trigger('click')
@@ -406,7 +613,8 @@ describe('poster downloads', () => {
   })
 
   it('leaves an unscoped guest draft untouched and never imports its title', async () => {
-    const editor = () => mount(ShareSetView, { global: { plugins: [i18n] } })
+    const editor = () =>
+      mount(ShareSetView, { attachTo: document.body, global: { plugins: [i18n] } })
     const first = editor()
     await flushPromises()
     await first.get('#share-set-title').setValue('Private title')
@@ -484,7 +692,11 @@ describe('poster downloads', () => {
     await wrapper.get('header button[data-save]').trigger('click')
     await flushPromises()
     expect(overlay.getContext('2d')!.fillRect).not.toHaveBeenCalled()
-    expect(downloadBlob).toHaveBeenCalledWith(png, 'velotrace-2024-05-01-note.png')
+    expect(downloadBlob).toHaveBeenCalledWith(
+      png,
+      'velotrace-2024-05-01-note.png',
+      expect.any(AbortSignal),
+    )
     wrapper.unmount()
   })
 
@@ -525,6 +737,7 @@ describe('poster downloads', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.mocked(drawCover).mockClear()
+    mapSnapshot.mockReset()
     viewer.value = { id: makeActivity().userId! }
     displayUnits.value = 'metric'
     streams.value = []
@@ -602,13 +815,80 @@ describe('poster downloads', () => {
     const save = wrapper.findAll('button').find((b) => b.text() === i18n.global.t('poster.save'))!
     await save.trigger('click')
     await flushPromises()
-    expect(downloadBlob).toHaveBeenCalledWith(png, 'velotrace-2024-05-01-portrait.png')
+    expect(downloadBlob).toHaveBeenCalledWith(
+      png,
+      'velotrace-2024-05-01-portrait.png',
+      expect.any(AbortSignal),
+    )
     expect(save.element.disabled).toBe(true)
     finish()
     await flushPromises()
     expect(save.element.disabled).toBe(false)
     wrapper.unmount()
   })
+
+  it.each(['poster', 'set'])(
+    'cancels an outstanding single %s native handoff on navigation',
+    async (kind) => {
+      const real = await vi.importActual<typeof import('@/lib/download')>('@/lib/download')
+      vi.mocked(downloadBlob).mockImplementationOnce(real.downloadBlob)
+      const shareFile = vi
+        .fn<() => Promise<{ shared: boolean }>>()
+        .mockResolvedValue({ shared: true })
+      const deleteFile = vi.fn<() => void>()
+      let finish!: () => void
+      const staged = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      const writeFile = vi.fn<() => Promise<void>>().mockReturnValue(staged)
+      vi.stubGlobal('Capacitor', {
+        Plugins: { LocalStorage: { writeFile, shareFile, deleteFile } },
+      })
+      const wrapper = mount(kind === 'poster' ? PosterView : ShareSetView, {
+        global: { plugins: [i18n] },
+      })
+      await flushPromises()
+      const save =
+        kind === 'poster'
+          ? wrapper.get('header [data-save]')
+          : wrapper.findAll('figcaption button').at(2)!
+      await save.trigger('click')
+      await vi.waitFor(() => expect(writeFile).toHaveBeenCalledOnce())
+      wrapper.unmount()
+      finish()
+      await flushPromises()
+      expect(shareFile).not.toHaveBeenCalled()
+      expect(deleteFile).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(['title', 'unmount'])(
+    'stops the real queued browser downloads after %s',
+    async (change) => {
+      const real = await vi.importActual<typeof import('@/lib/download')>('@/lib/download')
+      vi.mocked(downloadImages).mockImplementationOnce(real.downloadImages)
+      routeWithBreak()
+      const wrapper = mount(ShareSetView, { global: { plugins: [i18n] } })
+      await flushPromises()
+      await wrapper.get('[data-add-page="story"]').trigger('click')
+      await selectPanel(wrapper, 'story')
+      await wrapper.get('#set-note-0').setValue('Fog')
+      await selectPanel(wrapper, 'pages')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      vi.stubGlobal('Capacitor', { Plugins: { LocalStorage: {} } })
+      vi.stubGlobal('URL', { createObjectURL: () => 'blob:page', revokeObjectURL: () => {} })
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+      await wrapper.get('header [data-save]').trigger('click')
+      await flushPromises()
+      expect(vi.mocked(downloadImages).mock.lastCall![0]).toHaveLength(4)
+      expect(click).toHaveBeenCalledOnce()
+      if (change === 'title') await wrapper.get('#share-set-title').setValue('Afternoon')
+      else wrapper.unmount()
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(click).toHaveBeenCalledOnce()
+      if (change !== 'unmount') wrapper.unmount()
+    },
+  )
 
   it('downloads one card or waits for the whole set and reports the number handed off', async () => {
     const wrapper = mount(ShareSetView, { global: { plugins: [i18n] } })
@@ -622,7 +902,11 @@ describe('poster downloads', () => {
       .find((button) => button.text() === i18n.global.t('poster.shareSet.download'))!
       .trigger('click')
     await flushPromises()
-    expect(downloadBlob).toHaveBeenCalledWith(png, 'velotrace-2024-05-01-share-2.png')
+    expect(downloadBlob).toHaveBeenCalledWith(
+      png,
+      'velotrace-2024-05-01-share-2.png',
+      expect.any(AbortSignal),
+    )
 
     let finish!: () => void
     vi.mocked(downloadImages).mockReturnValueOnce(
@@ -637,6 +921,7 @@ describe('poster downloads', () => {
     await flushPromises()
     expect(downloadImages).toHaveBeenCalledExactlyOnceWith(
       [1, 2].map((index) => ({ blob: png, filename: `velotrace-2024-05-01-share-${index}.png` })),
+      expect.any(AbortSignal),
     )
     expect(saveAll.element.disabled).toBe(true)
     finish()

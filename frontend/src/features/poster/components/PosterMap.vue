@@ -142,24 +142,67 @@ watch(
   },
 )
 
+const lifetime = new AbortController()
+
 /**
- * Returns the map canvas once every visible tile has rendered.
+ * Wait for a fresh frame without crossing a camera change or leaving listeners
+ * behind if a background is replaced while the map is still loading.
  *
+ * @param signal - Cancel when the export settings change.
  * @returns The WebGL canvas, sized at the export resolution.
  */
-async function snapshot(): Promise<HTMLCanvasElement> {
+async function snapshot(signal?: AbortSignal): Promise<HTMLCanvasElement> {
   if (!map) throw new Error('map not ready')
-  if (!map.loaded() || !map.areTilesLoaded()) {
-    await new Promise<void>((resolve) => map!.once('idle', () => resolve()))
-  }
-  map.triggerRepaint()
-  await new Promise<void>((resolve) => map!.once('render', () => resolve()))
-  return map.getCanvas()
+  const current = map
+  return new Promise<HTMLCanvasElement>((resolve, reject) => {
+    const timer = setTimeout(() => fail(new Error('map render timed out')), 12000)
+    function cleanup() {
+      clearTimeout(timer)
+      current.off('idle', repaint)
+      current.off('render', rendered)
+      current.off('movestart', cancel)
+      current.off('resize', cancel)
+      lifetime.signal.removeEventListener('abort', cancel)
+      signal?.removeEventListener('abort', cancel)
+    }
+    function fail(error: unknown) {
+      cleanup()
+      reject(error)
+    }
+    function cancel() {
+      fail(new DOMException('Map snapshot cancelled', 'AbortError'))
+    }
+    function ready() {
+      return current.loaded() && current.areTilesLoaded() && !current.isMoving()
+    }
+    function rendered() {
+      if (!ready()) return
+      cleanup()
+      resolve(current.getCanvas())
+    }
+    function repaint() {
+      current.off('idle', repaint)
+      current.on('render', rendered)
+      try {
+        current.triggerRepaint()
+      } catch (error) {
+        fail(error)
+      }
+    }
+    if (signal?.aborted || lifetime.signal.aborted) return cancel()
+    signal?.addEventListener('abort', cancel)
+    lifetime.signal.addEventListener('abort', cancel)
+    current.on('movestart', cancel)
+    current.on('resize', cancel)
+    if (ready()) repaint()
+    else current.on('idle', repaint)
+  })
 }
 
 defineExpose({ snapshot, fitRoute })
 
 onBeforeUnmount(() => {
+  lifetime.abort()
   observer?.disconnect()
   map?.remove()
   map = null

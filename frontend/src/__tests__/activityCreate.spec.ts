@@ -28,8 +28,10 @@ const elevation: ActivityStream = {
     ele: [100, 90, 100, 130, 175, 190, 210, 226, 220, 185, 183][i],
   })),
 }
+const back = vi.fn<() => void>()
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: source.value.id }, query }),
+  useRouter: () => ({ back, resolve: (to: string) => ({ href: '#' + to }) }),
   RouterLink: RouterLinkStub,
 }))
 vi.mock('@/features/auth/composables/useCurrentUser', () => ({
@@ -114,4 +116,51 @@ it('can start a climb immediately after a pause at the same mileage', () => {
   } finally {
     gps.waypoints[1]!.lat = old
   }
+})
+
+it('returns from a home shortcut without adding an activity detour', () => {
+  const state = history.state
+  try {
+    delete query.fromM
+    delete query.toM
+    history.replaceState({ back: '/' }, '')
+    const wrapper = view()
+    const link = wrapper.findComponent(RouterLinkStub)
+    expect(link.props('to')).toEqual({ name: 'home' })
+    expect(link.attributes('replace')).toBeDefined()
+  } finally {
+    history.replaceState(state, '')
+  }
+})
+
+it('pops the matching activity history entry and respects new-tab clicks', async () => {
+  const state = history.state
+  const path = '/activity/' + source.value.id + '?fromM=0&toM=500'
+  try {
+    history.replaceState({ back: path }, '')
+    const wrapper = view()
+    const link = wrapper.get('header a')
+    link.element.setAttribute('href', '#' + path)
+    await link.trigger('click', { metaKey: true })
+    expect(back).not.toHaveBeenCalled()
+    await link.trigger('click')
+    expect(back).toHaveBeenCalledOnce()
+    history.replaceState({ back: '/' }, '')
+    await link.trigger('click')
+    expect(back).toHaveBeenCalledOnce()
+  } finally {
+    history.replaceState(state, '')
+  }
+})
+
+it('previews the selected ride in the template picker and removes sensitive visuals when masked', async () => {
+  const wrapper = view()
+  expect(wrapper.get('[data-creation=magazine] [data-design]').text()).toContain('0.50')
+  expect(wrapper.get('[data-creation=route] [data-design] path').attributes('d')).toContain('M')
+  expect(wrapper.get('[data-creation=climb] [data-design]').text()).toContain('100')
+  expect(wrapper.get('[data-creation=film] [data-design]').text()).toContain('15')
+  await wrapper.get('[data-hide=hideElevation] input').setValue(true)
+  expect(wrapper.find('[data-creation=climb]').exists()).toBe(false)
+  expect(wrapper.find('[data-creation=summit]').exists()).toBe(false)
+  sessionStorage.clear()
 })

@@ -154,6 +154,89 @@ describe('snapping cuts to beats', () => {
 })
 
 describe('templates and edits', () => {
+  it.each([
+    ['beat', 2.2],
+    ['documentary', 3.7],
+    ['climb', 3.7],
+  ] as const)(
+    'keeps an oversized summit in a 15s %s draft without taking ride time',
+    (template, limit) => {
+      const summit = EVENTS.find((e) => e.kind === 'summit')!
+      const style = FILM_TEMPLATES[template]
+      for (const requested of [0.8, limit, limit + 0.1, 6]) {
+        const script = buildFilmScript(RIDE, EVENTS, {
+          durationS: 15,
+          fps: 30,
+          style,
+          holdOverrides: { [summit.id]: requested },
+        })
+        expect(script.usedEventIds).toContain(summit.id)
+        expect(holdLengths(script.segments)).toContain(Math.min(limit, requested))
+        const rideTime = script.segments.reduce(
+          (sum, seg) => sum + (seg.kind === 'ride' ? seg.t1 - seg.t0 : 0),
+          0,
+        )
+        expect(rideTime).toBeGreaterThanOrEqual(15 * style.minRideShare)
+      }
+    },
+  )
+
+  it('preserves a manually chosen pause with the music grid on', () => {
+    const summit = EVENTS.find((e) => e.kind === 'summit')!
+    const script = buildFilmScript(RIDE, [summit], {
+      durationS: 15,
+      fps: 30,
+      style: FILM_TEMPLATES.beat,
+      holdOverrides: { [summit.id]: 2.2 },
+      beats: Array.from({ length: 61 }, (_, i) => i * 0.25),
+    })
+    expect(holdLengths(script.segments)).toEqual([2.2])
+  })
+
+  it('keeps both snapped summit edges inside the inspector limit even if the opening shrinks', () => {
+    const level = RIDE.map((p) => ({ ...p, gradePct: 0 }))
+    const summit: FilmEvent = { id: 'top', kind: 'summit', distanceM: 5000, value: 100 }
+    const script = buildFilmScript(level, [summit], {
+      durationS: 15,
+      fps: 30,
+      style: FILM_TEMPLATES.climb,
+      beats: [1.8, 5.35, 9.15],
+    })
+    expect(script.holdLimits.top).toBe(3.7)
+    expect(holdLengths(script.segments)[0]).toBeLessThanOrEqual(script.holdLimits.top!)
+    expect(script.segments[0]!.t1).toBe(1.8)
+  })
+
+  it('reserves the other accepted pause before offering the maximum length', () => {
+    const summit = EVENTS.find((e) => e.kind === 'summit')!
+    const options = { durationS: 30, fps: 30, style: FILM_TEMPLATES.beat }
+    const first = buildFilmScript(RIDE, EVENTS, options)
+    expect(first.holdLimits[summit.id]).toBe(5.7)
+    const resized = buildFilmScript(RIDE, EVENTS, {
+      ...options,
+      holdOverrides: { [summit.id]: 5.7 },
+    })
+    expect(holdLengths(resized.segments)).toEqual([1.6, 5.7])
+    expect(resized.holdLimits['photo-a']).toBe(1.6)
+  })
+
+  it('cannot borrow ride time for the intro or outro when the summit fills the budget', () => {
+    const summit = EVENTS.find((e) => e.kind === 'summit')!
+    const style = FILM_TEMPLATES.beat
+    const { segments } = buildFilmScript(RIDE, [summit], {
+      durationS: 15,
+      fps: 30,
+      style,
+      holdOverrides: { [summit.id]: 2.2 },
+      beats: [2.25, 12.25],
+    })
+    const moving = segments.reduce(
+      (sum, seg) => sum + (seg.kind === 'ride' ? seg.t1 - seg.t0 : 0),
+      0,
+    )
+    expect(moving).toBeGreaterThanOrEqual(15 * style.minRideShare)
+  })
+
   it('uses the template hold lengths, and the user override over them', () => {
     const doc = buildFilmScript(RIDE, EVENTS, { durationS: 30, fps: 30 })
     const beat = buildFilmScript(RIDE, EVENTS, {

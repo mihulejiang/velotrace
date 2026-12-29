@@ -128,9 +128,9 @@ const cursorItems = computed(() => {
 <template>
   <div
     ref="strip"
-    class="min-h-6 text-meta max-lg:scroll-mb-[calc(env(safe-area-inset-bottom)+5.5rem)]"
+    class="@container min-h-6 text-meta max-lg:scroll-mb-[calc(env(safe-area-inset-bottom)+5.5rem)]"
   >
-    <div v-if="stats" class="@container space-y-1.5 border-t pt-1 tabular-nums">
+    <div v-if="stats" class="space-y-1.5 border-t pt-1 tabular-nums">
       <div class="flex items-center gap-2">
         <span class="font-medium text-foreground">{{ t('activities.track.selection') }}</span>
         <span class="font-semibold text-primary">{{ items[0]?.value }}</span>
@@ -153,15 +153,19 @@ const cursorItems = computed(() => {
         </div>
       </dl>
     </div>
-    <div
+    <dl
       v-else-if="cursorItems.length > 0"
-      class="flex min-w-0 flex-1 gap-3 overflow-x-auto whitespace-nowrap tabular-nums"
+      class="flex flex-wrap justify-between gap-x-3 gap-y-1 tabular-nums @min-[22rem]:justify-start"
     >
-      <span v-for="item in cursorItems" :key="item.label">
-        <span class="text-muted-foreground">{{ item.label }}</span>
-        <span class="ms-1 font-medium text-foreground">{{ item.value }}</span>
-      </span>
-    </div>
+      <div
+        v-for="item in cursorItems"
+        :key="item.label"
+        class="flex flex-col gap-x-1 whitespace-nowrap @min-[22rem]:flex-row @min-[22rem]:items-baseline"
+      >
+        <dt class="text-muted-foreground">{{ item.label }}</dt>
+        <dd class="font-medium text-foreground">{{ item.value }}</dd>
+      </div>
+    </dl>
     <span v-else class="text-muted-foreground">{{ t('activities.track.selectHint') }}</span>
   </div>
 </template>

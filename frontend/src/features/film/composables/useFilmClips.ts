@@ -114,16 +114,24 @@ export function useFilmClips(options: {
     return source && nameCounts.value.get(source.name) === 1 ? source.name : null
   }
 
-  /** How long a clip plays: the user's length, else its default. */
-  function requestedLength(id: string): number {
+  function editedLength(id: string): number | undefined {
     const override = options.lengthOverrides.value[`clip-${id}`]
     if (override !== undefined) return override
-    const source = sourcesById.value.get(id)
+    const legacy = legacyKeyFor(sourcesById.value.get(id))
+    return legacy !== null ? options.lengthOverrides.value[`clip-${legacy}`] : undefined
+  }
+  function savedInPoint(source: FilmClipSource): number | undefined {
     const legacy = legacyKeyFor(source)
-    if (legacy !== null) {
-      const legacyOverride = options.lengthOverrides.value[`clip-${legacy}`]
-      if (legacyOverride !== undefined) return legacyOverride
-    }
+    return (
+      options.edits.value.inPoints[source.id] ??
+      (legacy !== null ? options.edits.value.inPoints[legacy] : undefined)
+    )
+  }
+  /** How long a clip plays: the user's length, else its default. */
+  function requestedLength(id: string): number {
+    const override = editedLength(id)
+    if (override !== undefined) return override
+    const source = sourcesById.value.get(id)
     return source
       ? defaultClipLength(source, options.lengthS.value, options.budgetS.value)
       : options.lengthS.value
@@ -141,10 +149,12 @@ export function useFilmClips(options: {
   const chosen = computed<AlignedClip[]>(() => {
     const picks = options.edits.value.picks
     if (picks === null) {
-      const count = Math.max(0, Math.floor(options.budgetS.value / options.lengthS.value))
-      return pickClips(aligned.value, count, {
+      // The available window or a manual trim can be shorter than the template excerpt.
+      return pickClips(aligned.value, aligned.value.length, {
         seconds: options.budgetS.value,
         lengthOf: (c) => lengthOf(c.source.id),
+        edited: (c) =>
+          editedLength(c.source.id) !== undefined || savedInPoint(c.source) !== undefined,
       })
     }
     return aligned.value.filter((c) => {
@@ -165,10 +175,7 @@ export function useFilmClips(options: {
   const events = computed<FilmEvent[]>(() =>
     chosen.value.map((clip) => {
       // A highlight is already cut to its shot: it plays from the start unless the user moves it.
-      const legacy = legacyKeyFor(clip.source)
-      const savedIn =
-        options.edits.value.inPoints[clip.source.id] ??
-        (legacy !== null ? options.edits.value.inPoints[legacy] : undefined)
+      const savedIn = savedInPoint(clip.source)
       const inS = clipInPoint(
         clip,
         lengthOf(clip.source.id),

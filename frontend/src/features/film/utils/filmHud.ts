@@ -375,8 +375,9 @@ function drawIntroCard(
   const centerY = H * 0.45
   const cx = W * (H > W ? 0.45 : 0.5)
   const lineWidth = W * (H > W ? 0.76 : 0.86)
-  const lead = content.highlight && content.hook ? content.hook : content.title
-  const eyebrow = content.highlight && content.hook ? content.title : content.hook
+  const hookFirst = (content.highlight || !content.title) && !!content.hook
+  const lead = hookFirst ? content.hook : content.title
+  const eyebrow = hookFirst ? content.title : content.hook
 
   ctx.textAlign = 'center'
   ctx.textBaseline = 'alphabetic'
@@ -409,7 +410,7 @@ function drawIntroCard(
 
   // Refined accent hairline rule expanding smoothly under the title
   const ruleW = 96 * u * titleEase
-  if (ruleW > 2) {
+  if (lead && ruleW > 2) {
     ctx.save()
     ctx.shadowBlur = 12 * u
     ctx.shadowColor = content.accent

@@ -2,26 +2,13 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  BookImage,
-  ChevronRight,
-  Clapperboard,
-  Copy,
-  Film,
-  GalleryHorizontalEnd,
-  GitCompare,
-  Mountain,
-  Route,
-  Sticker,
-  TrendingUp,
-} from '@lucide/vue'
+import { ArrowLeft, ArrowUpRight, ChevronRight, Copy, Mountain } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import SharePrivacyControls from '@/components/SharePrivacyControls.vue'
+import { useCreationBack } from '@/composables/useCreationBack'
 import { useShareRide } from '@/composables/useShareRide'
 import { useToasts } from '@/composables/useToasts'
 import { useUnitFormat } from '@/composables/useUnitFormat'
@@ -35,11 +22,14 @@ import {
   useActivityStreamsQuery,
   useDisplayUnits,
 } from '../composables/useActivityDetail'
+import CreationPreview from '../components/CreationPreview.vue'
+import { distanceSeries, seriesRuns } from '@/features/poster/utils/posterSeries'
 import { chartRangeQuery } from '../utils/trackSegment'
 import { buildActivityMetrics } from '../utils/metrics'
 import { buildMetricVisibility, isActivityOwner } from '../utils/privacy'
 
 const route = useRoute()
+const goBack = useCreationBack()
 const { t } = useI18n()
 const { formatMetric, unitLabel } = useUnitFormat()
 const units = useDisplayUnits()
@@ -72,6 +62,7 @@ const selection = computed(() =>
       }
     : {},
 )
+const fromHome = computed(() => !isSegment.value && window.history.state?.back === '/')
 const scope = computed(() => t(isSegment.value ? 'home.creation.segment' : 'home.creation.full'))
 const metrics = computed(() => {
   const ride = activity.value
@@ -125,6 +116,27 @@ const hasClimb = computed(
     track.value.some((p) => p.elevationM !== null) &&
     (activity.value?.elevationGain ?? 0) > 0,
 )
+const headline = computed(() => (metrics.value[0] ? formatMetric(metrics.value[0]) : ''))
+const ascent = computed(() => {
+  const gain = activity.value?.elevationGain
+  return gain == null ? '' : formatMetric(formatElevation(gain, units.value))
+})
+const profile = computed(() => {
+  if (!hasClimb.value) return ''
+  const points = track.value
+  const series = distanceSeries(
+    points.map((p) => p.distanceM),
+    points.map((p) => p.elevationM),
+    72,
+    points.flatMap((p, i) => (p.breakBefore ? [i] : [])),
+  )
+  const runs = seriesRuns(series.values, { x: 2, y: 4, width: 116, height: 40 }, series.fractions)
+  return runs
+    .map((run) =>
+      run.map(({ x, y }, i) => (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1)).join(''),
+    )
+    .join('')
+})
 // Masking changes the distance origin. A new segment must never bypass a local privacy choice.
 const climbPick = computed(() => {
   const ride = activity.value
@@ -149,6 +161,7 @@ const canCompare = computed(
     !source.value.isHidden &&
     isActivityOwner(source.value, user.value?.id ?? null),
 )
+const filmLengths = { film: '15', tour: '30' }
 const choices = computed(() => {
   const params = { id: id.value! }
   const editor = (name: string, options: Record<string, string> = {}) => ({
@@ -160,38 +173,33 @@ const choices = computed(() => {
   return [
     {
       key: 'set',
-      icon: GalleryHorizontalEnd,
       to: editor('activity-share-set'),
       show: true,
       hero: true,
     },
     {
       key: 'film',
-      icon: Clapperboard,
-      to: editor('activity-film', { highlight: '1', duration: '15' }),
+      to: editor('activity-film', { highlight: '1', duration: filmLengths.film }),
       show: !!outline.value,
       hero: true,
     },
-    { key: 'magazine', icon: BookImage, to: poster('magazine'), show: true },
-    { key: 'route', icon: Route, to: poster('route'), show: !!outline.value },
-    { key: 'sticker', icon: Sticker, to: poster('sticker'), show: true },
-    { key: 'climb', icon: Mountain, to: poster('climb'), show: hasClimb.value },
+    { key: 'magazine', to: poster('magazine'), show: true },
+    { key: 'route', to: poster('route'), show: !!outline.value },
+    { key: 'sticker', to: poster('sticker'), show: true },
+    { key: 'climb', to: poster('climb'), show: hasClimb.value },
     {
       key: 'tour',
-      icon: Film,
-      to: editor('activity-film', { duration: '30' }),
+      to: editor('activity-film', { duration: filmLengths.tour }),
       show: !!outline.value,
     },
     {
       key: 'summit',
-      icon: TrendingUp,
       to: editor('activity-film', { template: 'climb' }),
       show: hasClimb.value,
     },
     {
       key: 'compare',
-      icon: GitCompare,
-      to: { name: 'activity-compare', params },
+      to: { name: 'activity-compare', params, query: { studio: '1' } },
       show: canCompare.value,
     },
   ].filter((item) => item.show)
@@ -202,9 +210,16 @@ const choices = computed(() => {
     <header class="flex items-center justify-between gap-2">
       <h1 class="text-page-title">{{ t('home.creation.title') }}</h1>
       <Button v-if="id" as-child variant="ghost" size="lg">
-        <RouterLink :to="{ name: 'activity', params: { id }, query: invalidRange ? {} : selection }"
+        <RouterLink
+          replace
+          @click.capture="goBack"
+          :to="
+            fromHome
+              ? { name: 'home' }
+              : { name: 'activity', params: { id }, query: invalidRange ? {} : selection }
+          "
           ><ArrowLeft aria-hidden="true" class="rtl:rotate-180" />{{
-            t('home.creation.back')
+            t(fromHome ? 'home.creation.backHome' : 'home.creation.back')
           }}</RouterLink
         >
       </Button>
@@ -333,8 +348,9 @@ const choices = computed(() => {
             :key="item.key"
             :data-creation="item.key"
             :to="item.to"
-            class="group/choice relative flex min-w-0 flex-col items-start gap-2 rounded-card border p-3 transition-colors hover:border-primary focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-3 sm:p-4"
+            class="group/choice relative flex min-w-0 gap-2 rounded-card border p-2.5 transition-colors hover:border-primary focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-3 sm:p-3"
             :class="[
+              item.key === 'compare' ? 'items-center' : 'max-sm:flex-col max-sm:items-start',
               item.key === 'compare' || (item.hero && !outline)
                 ? 'col-span-full'
                 : item.hero
@@ -347,19 +363,17 @@ const choices = computed(() => {
                   : 'border-border bg-card',
             ]"
           >
-            <span
-              class="grid size-10 shrink-0 place-items-center rounded-input max-sm:size-8"
-              :class="
-                item.key === 'film'
-                  ? 'bg-card text-effort'
-                  : item.hero
-                    ? 'bg-card text-primary'
-                    : 'bg-primary/10 text-primary'
+            <CreationPreview
+              :kind="item.key"
+              :route="outline?.d"
+              :profile="profile"
+              :headline="headline"
+              :ascent="ascent"
+              :duration="
+                item.key === 'film' || item.key === 'tour' ? filmLengths[item.key] : undefined
               "
-            >
-              <component :is="item.icon" class="size-5" aria-hidden="true" />
-            </span>
-            <span class="min-w-0 grow wrap-anywhere">
+            />
+            <span class="min-w-0 grow wrap-anywhere max-sm:ps-0.5">
               <span class="block text-item-title">{{ t(`home.creation.${item.key}`) }}</span>
               <span class="mt-0.5 block text-pretty text-hint">{{
                 item.key === 'set' && !outline
@@ -369,7 +383,8 @@ const choices = computed(() => {
             </span>
             <component
               :is="item.hero ? ArrowUpRight : ChevronRight"
-              class="size-4 shrink-0 text-muted-foreground group-hover/choice:text-primary max-sm:absolute max-sm:end-3 max-sm:top-4 rtl:-scale-x-100"
+              class="size-4 shrink-0 text-muted-foreground group-hover/choice:text-primary rtl:-scale-x-100"
+              :class="item.key !== 'compare' && 'max-sm:hidden'"
               aria-hidden="true"
             />
           </RouterLink>

@@ -39,6 +39,7 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { vPhotoSource, setPhotoSource } from '@/features/heatmap/utils/photoSource'
+import { useCreationBack } from '@/composables/useCreationBack'
 import { useToasts } from '@/composables/useToasts'
 import { useAuthStore } from '@/features/auth/stores/auth'
 import { useCurrentUser } from '@/features/auth/composables/useCurrentUser'
@@ -143,7 +144,14 @@ import {
   filmBasemapAttribution,
   recommendedExaggeration,
 } from '../utils/filmRenderer'
-import { activeCards, buildFilmScript, timeAtDistance, type FilmScript } from '../utils/filmScript'
+import {
+  activeCards,
+  buildFilmScript,
+  filmHoldBudget,
+  holdLimit,
+  timeAtDistance,
+  type FilmScript,
+} from '../utils/filmScript'
 import {
   prepareFilmTrack,
   projectedTrackHeading,
@@ -155,6 +163,7 @@ const DURATIONS = [15, 30, 60] as const
 const FRAME_RATES = [30, 60] as const
 
 const route = useRoute()
+const goBack = useCreationBack()
 const { t, locale } = useI18n()
 const toasts = useToasts()
 const auth = useAuthStore()
@@ -316,8 +325,6 @@ watch(
       next.aspect = 'portrait'
     }
     if (route.query.template === 'climb') next.template = 'climb'
-    if (!next.title || next.title === sourceActivity.value?.name)
-      next.title = activity.value?.name ?? ''
     edits.value = next
   },
   { immediate: true, flush: 'sync' },
@@ -358,15 +365,6 @@ function toggleChannel(channel: FilmChannel): void {
 }
 const basemap = ref<BasemapId>('satellite')
 const colorMode = ref<TrackColorMode>('grade')
-watch(
-  activity,
-  (a) => {
-    if (a && (!edits.value.title || edits.value.title === sourceActivity.value?.name)) {
-      edits.value.title = a.name
-    }
-  },
-  { immediate: true },
-)
 const size = computed(() =>
   aspect.value === 'landscape' ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 },
 )
@@ -420,12 +418,13 @@ const clipEdits = computed(() => ({
   inPoints: edits.value.clipIn,
   audio: edits.value.clipAudio,
 }))
-/** Seconds the clips have by default: the hold budget left after the summit. */
+/** Leave room for the actual summit duration, including a saved edit from a longer film. */
 const clipBudgetS = computed(() => {
   const st = style.value
-  const introOutro = durationS.value <= 15 ? 4.5 : 6.2
-  const summit = selectedEvents.value.some((e) => e.kind === 'summit') ? st.holdS.summit : 0
-  return Math.max(0, durationS.value * (1 - st.minRideShare) - introOutro - summit)
+  const budget = filmHoldBudget(durationS.value, st)
+  const summit = selectedEvents.value.find((e) => e.kind === 'summit')
+  if (!summit) return budget
+  return budget - Math.min(holdLimit(budget), edits.value.holds[summit.id] ?? st.holdS.summit)
 })
 const syncId = ref<string | null>(null)
 const clips = useFilmClips({
@@ -591,6 +590,16 @@ watch([script, () => edits.value.clipAudio], () => {
 
 // --- Timeline selection and edits ---
 const selectedId = ref<string | null>(null)
+const inspector = ref<HTMLElement | null>(null)
+function revealInspector() {
+  const viewport = inspector.value?.parentElement
+  if (viewport) viewport.scrollTop = 0
+}
+watch([selectedId, panel], revealInspector, { flush: 'post' })
+function selectTimeline(id: string | null) {
+  if (id === selectedId.value) revealInspector()
+  selectedId.value = id
+}
 const selectedEvent = computed(() =>
   selectedId.value ? (eventsById.value.get(selectedId.value) ?? null) : null,
 )
@@ -599,26 +608,52 @@ const selectedHold = computed(() => {
   const seg = script.value?.segments.find(
     (x) => (x.kind === 'hold' || x.kind === 'clip') && x.eventId === id,
   )
-  return seg ? seg.t1 - seg.t0 : null
+  return seg ? Number((seg.t1 - seg.t0).toFixed(6)) : null
 })
 const selectedPlace = computed(
   () => script.value?.cards.find((c) => c.kind === 'place' && c.id === selectedId.value) ?? null,
 )
 function setHold(id: string, seconds: number): void {
-  edits.value.holds = { ...edits.value.holds, [id]: clampHold(seconds) }
+  if (id !== selectedId.value || selectedHold.value === null || exporting.value) return
+  const length = Math.min(selectedHoldLimit.value, clampHold(seconds))
+  if (length === selectedHold.value) return
+  edits.value.holds = { ...edits.value.holds, [id]: length }
+  previewSelection(id)
 }
 function setShift(id: string, seconds: number): void {
   edits.value.shifts = { ...edits.value.shifts, [id]: seconds }
 }
+function previewSelection(id: string) {
+  const card = script.value?.cards.find((item) => item.id === id)
+  if (card) scrub(card.t0 + Math.min(1, (card.t1 - card.t0) / 2))
+}
+const canResetSelection = computed(() => {
+  const id = selectedId.value
+  const clip = selectedEvent.value?.clip
+  return (
+    !!id &&
+    (edits.value.holds[id] !== undefined ||
+      edits.value.shifts[id] !== undefined ||
+      (!!clip && edits.value.clipIn[clip.clipId] !== undefined))
+  )
+})
 function resetSelected(): void {
   const id = selectedId.value
-  if (!id) return
+  if (!id || !canResetSelection.value || exporting.value) return
+  const clip = selectedEvent.value?.clip
+  if (clip) {
+    const clipIn = { ...edits.value.clipIn }
+    delete clipIn[clip.clipId]
+    edits.value.clipIn = clipIn
+  }
   const holds = { ...edits.value.holds }
   const shifts = { ...edits.value.shifts }
   delete holds[id]
   delete shifts[id]
   edits.value.holds = holds
   edits.value.shifts = shifts
+  previewSelection(id)
+  toasts.success(t('film.timeline.restored'))
 }
 function resetEdits(): void {
   confirmResetOpen.value = false
@@ -627,6 +662,8 @@ function resetEdits(): void {
   edits.value.excluded = []
   edits.value.clipPicks = null
   edits.value.clipIn = {}
+  selectedId.value = null
+  toasts.success(t('film.timeline.restored'))
 }
 /** In-point range of the selected clip, and its current in-point. */
 const selectedClip = computed(() => {
@@ -640,8 +677,16 @@ const selectedClip = computed(() => {
     inS: e.clip.inS,
     minIn: window.first,
     maxIn: Math.max(window.first, window.last - selectedHold.value),
-    maxHold: Math.min(window.last - window.first, HOLD_RANGE_S[1]),
+    maxHold: window.last - window.first,
   }
+})
+const selectedHoldLimit = computed(() => {
+  const budget = script.value?.holdLimits[selectedId.value ?? ''] ?? HOLD_RANGE_S[1]
+  const available = selectedClip.value?.maxHold
+  if (available === undefined) return budget
+  // A source shorter than one step should never be stretched beyond its end.
+  if (available < HOLD_RANGE_S[0]) return available
+  return Math.min(budget, holdLimit(available))
 })
 function setClipIn(id: string, seconds: number): void {
   edits.value.clipIn = { ...edits.value.clipIn, [id]: Math.round(seconds * 10) / 10 }
@@ -651,14 +696,22 @@ function seekTo(t: number): void {
   if (playing.value) music.playFrom(currentT.value)
   renderPreview()
 }
+// A moved highlight can fall outside the cut. Keep its own slider and reset action
+// reachable from Events, without showing a shift control for omitted pauses.
+function canRecoverShift(id: string) {
+  if (edits.value.shifts[id] === undefined || excluded.value.has(id)) return false
+  const event = eventsById.value.get(id)
+  return !!event && event.kind !== 'photo' && event.kind !== 'summit' && event.kind !== 'clip'
+}
 function visitEvent(id: string) {
   const event = eventsById.value.get(id),
     movie = script.value
   if (!event || !movie) return
   pause()
   const card = movie.cards.find((c) => c.id === id)
-  selectedId.value = card ? id : null
-  if (card && window.matchMedia?.('(max-width: 63.99rem)').matches) panel.value = 'timeline'
+  selectedId.value = card || canRecoverShift(id) ? id : null
+  if (selectedId.value && window.matchMedia?.('(max-width: 63.99rem)').matches)
+    panel.value = 'timeline'
   seekTo(card ? (card.t0 + card.t1) / 2 : timeAtDistance(movie, event.distanceM))
 }
 function scrub(t: number) {
@@ -666,6 +719,9 @@ function scrub(t: number) {
   seekTo(t)
 }
 const usedIds = computed(() => new Set(script.value?.usedEventIds ?? []))
+const usedClipCount = computed(
+  () => clips.events.value.filter((e) => usedIds.value.has(e.id)).length,
+)
 
 const EVENT_ICONS: Record<FilmEventKind, unknown> = {
   photo: Camera,
@@ -738,6 +794,37 @@ function nextOption(options: string[], current: string): string {
   const i = options.indexOf(current)
   return options[(i + 1) % options.length]!
 }
+const automaticTitle = computed(() => activity.value?.name ?? '')
+const automaticHook = computed(() =>
+  highlight.value ? (hookOptions.value[0] ?? titleOptions.value[0] ?? '') : '',
+)
+const filmTitle = computed({
+  get: () => {
+    if (edits.value.omitTitle) return ''
+    // Legacy drafts stored the automatic title. Resolve it after the privacy-safe ride loads.
+    const title = edits.value.title
+    return !title || title === sourceActivity.value?.name ? automaticTitle.value : title
+  },
+  set: (text: string) => {
+    edits.value.omitTitle = !text.trim()
+    edits.value.title = edits.value.omitTitle ? '' : text
+  },
+})
+const filmHook = computed({
+  get: () => (edits.value.omitHook ? '' : edits.value.hook || automaticHook.value),
+  set: (text: string) => {
+    edits.value.omitHook = !text.trim()
+    edits.value.hook = edits.value.omitHook ? '' : text
+  },
+})
+function suggestTitle() {
+  if (edits.value.omitTitle && automaticTitle.value) edits.value.omitTitle = false
+  else filmTitle.value = nextOption(titleOptions.value, filmTitle.value)
+}
+function suggestHook() {
+  if (edits.value.omitHook && automaticHook.value) edits.value.omitHook = false
+  else filmHook.value = nextOption(hookOptions.value, filmHook.value)
+}
 
 // --- HUD content ---
 const hudFormatting = computed(() => ({
@@ -791,10 +878,8 @@ const content = computed<FilmHudContent | null>(() => {
     formatZonedDateTime(a.startTime, a.timezone, locale.value, { dateStyle: 'long' }) || ''
   const fmt = { ...hudFormatting.value, unit: (key: FilmUnitKey) => TELEMETRY_SYMBOLS[key] }
   return {
-    title: edits.value.title.trim() || a.name,
-    hook:
-      edits.value.hook.trim() ||
-      (highlight.value ? (hookOptions.value[0] ?? titleOptions.value[0] ?? '') : ''),
+    title: filmTitle.value.trim(),
+    hook: filmHook.value.trim(),
     highlight: highlight.value,
     segment: isSegment.value,
     clipFloating: edits.value.clipFloating,
@@ -1134,9 +1219,13 @@ function restart(): void {
   renderPreview()
 }
 
-// A different script restarts the preview from the top.
-watch(script, () => {
-  if (currentT.value > (script.value?.durationS ?? 0)) currentT.value = 0
+// Clear unavailable selections, except for a shifted highlight the rider can still move back.
+watch(script, (movie) => {
+  if (currentT.value > (movie?.durationS ?? 0)) currentT.value = 0
+  const id = selectedId.value
+  if (id && (!movie || (!movie.cards.some((card) => card.id === id) && !canRecoverShift(id)))) {
+    selectedId.value = null
+  }
 })
 
 // --- Export ---
@@ -1326,7 +1415,7 @@ const chip = (active: boolean) =>
         class="max-lg:size-12"
         :aria-label="backLabel"
       >
-        <RouterLink :to="backLink">
+        <RouterLink :to="backLink" replace @click.capture="goBack">
           <ArrowLeft class="size-4" />
           <span class="hidden lg:inline">{{ backLabel }}</span>
         </RouterLink>
@@ -1586,48 +1675,62 @@ const chip = (active: boolean) =>
         class="timeline min-h-0 min-w-0 overflow-auto max-lg:py-1"
         :class="{ 'max-lg:hidden': panel !== 'timeline' }"
       >
-        <FilmTimeline
-          v-if="script"
-          :script="script"
-          :current-t="currentT"
-          :selected-id="selectedId"
-          :events="eventsById"
-          :shifts="edits.shifts"
-          :beats="music.beats.value"
-          :disabled="!mapReady || exporting"
-          @seek="scrub"
-          @select="selectedId = $event"
-          @resize-hold="setHold"
-          @shift-card="setShift"
-        />
-        <!-- Inspector for the selected block -->
+        <!-- Keep adjustments before the scrollable tracks on short touch screens. -->
         <div
           v-if="selectedEvent || selectedPlace"
-          class="flex flex-wrap items-center gap-3 rounded-input border border-border px-3 py-2 text-xs"
+          ref="inspector"
+          class="mb-1 flex flex-wrap items-center gap-x-2 rounded-input border border-border px-2 text-xs lg:flex-nowrap"
         >
-          <span class="font-medium">{{
+          <span class="min-w-0 truncate font-medium max-lg:flex-1">{{
             selectedPlace ? selectedPlace.label : t(`film.events.kind.${selectedEvent!.kind}`)
           }}</span>
+          <Button
+            v-if="selectedEvent"
+            variant="ghost"
+            size="sm"
+            class="max-lg:h-11 lg:order-last"
+            :disabled="exporting || !canResetSelection"
+            @click="resetSelected"
+            >{{ t('film.timeline.reset') }}</Button
+          >
+          <Button
+            variant="ghost"
+            size="icon"
+            class="max-lg:size-11 lg:order-last"
+            :aria-label="t('film.timeline.close')"
+            @click="selectedId = null"
+          >
+            <X class="size-4" />
+          </Button>
           <template v-if="selectedEvent && selectedHold !== null">
-            <label class="flex w-full min-w-0 items-center gap-2">
+            <label class="flex w-full min-w-0 items-center gap-2 lg:flex-1">
               {{ t('film.timeline.holdLength') }}
               <input
                 type="range"
                 class="min-w-0 flex-1 accent-primary max-lg:h-12"
-                :min="Math.min(selectedClip?.maxHold ?? HOLD_RANGE_S[0], HOLD_RANGE_S[0])"
-                :max="selectedClip?.maxHold ?? HOLD_RANGE_S[1]"
+                :min="Math.min(selectedHoldLimit, HOLD_RANGE_S[0])"
+                :max="selectedHoldLimit"
                 step="0.1"
                 :value="selectedHold"
-                :disabled="exporting"
+                :disabled="exporting || selectedHoldLimit <= HOLD_RANGE_S[0]"
                 @input="
                   setHold(selectedEvent.id, Number(($event.target as HTMLInputElement).value))
                 "
               />
-              <span class="w-10 tabular-nums">{{ selectedHold.toFixed(1) }} s</span>
+              <span
+                role="status"
+                class="tabular-nums"
+                :class="{ 'text-primary': selectedHold >= selectedHoldLimit }"
+                >{{
+                  selectedHold >= selectedHoldLimit
+                    ? t('film.timeline.atLimit', { n: selectedHoldLimit.toFixed(1) })
+                    : t('film.seconds', { n: selectedHold.toFixed(1) })
+                }}</span
+              >
             </label>
           </template>
           <template v-if="selectedClip">
-            <label class="flex w-full min-w-0 items-center gap-2">
+            <label class="flex w-full min-w-0 items-center gap-2 lg:flex-1">
               {{ t('film.clips.inPoint') }}
               <input
                 type="range"
@@ -1645,7 +1748,13 @@ const chip = (active: boolean) =>
             </label>
           </template>
           <template v-else-if="selectedEvent && selectedHold === null">
-            <label class="flex w-full min-w-0 items-center gap-2">
+            <span
+              v-if="!usedIds.has(selectedEvent.id)"
+              class="max-lg:w-full text-muted-foreground"
+              role="status"
+              >{{ t('film.timeline.outside') }}</span
+            >
+            <label class="flex w-full min-w-0 items-center gap-2 lg:flex-1">
               {{ t('film.timeline.shift') }}
               <input
                 type="range"
@@ -1664,23 +1773,21 @@ const chip = (active: boolean) =>
               >
             </label>
           </template>
-          <Button
-            v-if="selectedEvent"
-            variant="ghost"
-            size="sm"
-            :disabled="exporting"
-            @click="resetSelected"
-            >{{ t('film.timeline.reset') }}</Button
-          >
-          <Button
-            variant="ghost"
-            size="icon"
-            :aria-label="t('film.timeline.close')"
-            @click="selectedId = null"
-          >
-            <X class="size-4" />
-          </Button>
         </div>
+        <FilmTimeline
+          v-if="script"
+          :script="script"
+          :current-t="currentT"
+          :selected-id="selectedId"
+          :events="eventsById"
+          :shifts="edits.shifts"
+          :beats="music.beats.value"
+          :disabled="!mapReady || exporting"
+          @seek="scrub"
+          @select="selectTimeline"
+          @resize-hold="setHold"
+          @shift-card="setShift"
+        />
         <p class="text-hint">{{ t('film.timelineHint') }}</p>
       </Card>
       <Card
@@ -1807,32 +1914,31 @@ const chip = (active: boolean) =>
                 <Button
                   variant="ghost"
                   size="sm"
-                  :disabled="exporting || titleOptions.length === 0"
-                  @click="edits.title = nextOption(titleOptions, edits.title)"
+                  :disabled="
+                    exporting || (titleOptions.length === 0 && !(edits.omitTitle && automaticTitle))
+                  "
+                  @click="suggestTitle"
                 >
                   <Shuffle class="size-3.5" />
-                  {{ t('film.copy.next') }}
+                  {{ t(edits.omitTitle ? 'film.copy.restore' : 'film.copy.next') }}
                 </Button>
               </div>
-              <Input id="film-title" v-model="edits.title" :disabled="exporting" />
+              <Input id="film-title" v-model="filmTitle" :disabled="exporting" />
               <div class="flex items-center justify-between">
                 <Label for="film-hook">{{ t('film.hookLabel') }}</Label>
                 <Button
                   variant="ghost"
                   size="sm"
-                  :disabled="exporting || hookOptions.length === 0"
-                  @click="edits.hook = nextOption(hookOptions, edits.hook)"
+                  :disabled="
+                    exporting || (hookOptions.length === 0 && !(edits.omitHook && automaticHook))
+                  "
+                  @click="suggestHook"
                 >
                   <Shuffle class="size-3.5" />
-                  {{ t('film.copy.next') }}
+                  {{ t(edits.omitHook ? 'film.copy.restore' : 'film.copy.next') }}
                 </Button>
               </div>
-              <Input
-                id="film-hook"
-                v-model="edits.hook"
-                :placeholder="hookOptions[0] ?? ''"
-                :disabled="exporting"
-              />
+              <Input id="film-hook" v-model="filmHook" :disabled="exporting" />
               <p class="text-hint">{{ t('film.copy.hint') }}</p>
             </div>
           </div>
@@ -1917,7 +2023,7 @@ const chip = (active: boolean) =>
                 >
                   {{
                     t('film.clips.summary', {
-                      used: clips.chosen.value.length,
+                      used: usedClipCount,
                       total: clips.sources.value.length,
                     })
                   }}
@@ -1946,6 +2052,9 @@ const chip = (active: boolean) =>
                 {{ launchingVelocut ? t('film.velocut.launching') : t('film.velocut.import') }}
               </Button>
               <template v-if="clips.sources.value.length > 0">
+                <p v-if="script && usedClipCount < clips.chosen.value.length" class="text-hint">
+                  {{ t('film.clips.skipped') }}
+                </p>
                 <Switch
                   v-model="edits.clipFloating"
                   class="min-h-12"
