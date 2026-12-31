@@ -5,6 +5,7 @@ import {
   computeSegmentStats,
   gradeStops,
   nearestProjectedIndex,
+  segmentBounds,
   withVisibleMetrics,
 } from '@/features/activities/utils/trackSegment'
 import { gradeColor } from '@/features/activities/utils/trackTelemetry'
@@ -26,6 +27,38 @@ function pt(index: number, overrides: Partial<AlignedTrackPoint> = {}): AlignedT
     ...overrides,
   }
 }
+
+describe('segmentBounds', () => {
+  const points = [
+    pt(0),
+    pt(1, { timeS: 10 }),
+    pt(2, { distanceM: 100, timeS: 300, breakBefore: true }),
+    pt(3, { distanceM: 200, timeS: 310 }),
+  ]
+
+  it('uses the chosen side of a stop and accepts sub-millimetre rounding', () => {
+    expect(segmentBounds(points, 100, 200, 2)).toEqual([2, 3])
+    expect(segmentBounds(points, 0, 99.9999, undefined, 1)).toEqual([0, 1])
+    expect(segmentBounds(points, 0, 200.0001)).toEqual([0, 3])
+  })
+
+  it('rejects invalid metres, mismatched indices and ranges without a moving leg', () => {
+    for (const [from, to] of [
+      [-1, 200],
+      [0, 201],
+      [100, 100],
+      [100, 0],
+      [1, 199],
+      [0, NaN],
+    ] as const) {
+      expect(segmentBounds(points, from, to)).toBeNull()
+    }
+    expect(segmentBounds(points, 100, 200, 0)).toBeNull()
+    expect(segmentBounds(points, 100, 200, 1.5)).toBeNull()
+    expect(segmentBounds(points, 100, 200, 1, 4)).toBeNull()
+    expect(segmentBounds([pt(0)], 0, 0.0001)).toBeNull()
+  })
+})
 
 describe('computeSegmentStats', () => {
   const track = [

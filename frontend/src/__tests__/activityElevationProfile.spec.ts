@@ -62,6 +62,31 @@ it('uses a continuous elevation gradient in overview and keeps measured grades i
   expect(hooks.data()[1]).toEqual([10, 10, 25, 16])
   wrapper.unmount()
 })
+it('keeps the distance axis and short selections in the same units without rounding to zero', async () => {
+  const points = telemetry.map((p, i) => ({ ...p, distanceM: [0, 4, 6, 1609.344][i]! }))
+  const wrapper = mount(ActivityElevationProfile, {
+    props: {
+      telemetry: points,
+      units: 'imperial',
+      selection: null,
+      activeIndex: null,
+      byGrade: true,
+    },
+  })
+  const hooks = vi.mocked(useTrackChart).mock.lastCall![0]
+  const strip = mount(ActivitySegmentStrip, {
+    props: { stats: computeSegmentStats(points, 0, 1), units: 'metric' },
+    global: { plugins: [i18n] },
+  })
+  expect(strip.text()).toContain('0.004 km')
+  expect(strip.text()).not.toContain('-0 m')
+  await strip.setProps({ units: 'imperial' })
+  expect(strip.text()).toContain('0.002 mi')
+  expect(hooks.data()[0].at(-1)).toBeCloseTo(1, 8)
+  strip.unmount()
+  wrapper.unmount()
+})
+
 it('shows selection metrics together with a clear action', async () => {
   const stats = computeSegmentStats(telemetry, 0, 3)
   const wrapper = mount(ActivitySegmentStrip, {
@@ -119,6 +144,22 @@ it('switches profile and segment units in place without changing the measurement
     strip.unmount()
     profile.unmount()
   }
+})
+
+it('pairs every cursor value with a label without horizontal scrolling on phones', () => {
+  const cursor = { ...telemetry[0]!, distanceM: 125000, elevationM: 1270, gradePct: -3.5 }
+  const strip = mount(ActivitySegmentStrip, {
+    props: { stats: null, cursor, units: 'metric' },
+    global: { plugins: [i18n] },
+  })
+  expect(strip.findAll('dt').map((n) => n.text())).toEqual([
+    i18n.global.t('activities.metrics.distance'),
+    i18n.global.t('activities.streams.elevation'),
+    i18n.global.t('activities.map3d.color.grade'),
+  ])
+  expect(strip.findAll('dd').map((n) => n.text())).toEqual(['125.00 km', '1,270 m', '-3.5%'])
+  expect(strip.get('dl').classes()).toContain('flex-wrap')
+  strip.unmount()
 })
 
 it('does not label a nearly flat segment as negative zero', async () => {

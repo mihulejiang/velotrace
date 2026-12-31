@@ -11,6 +11,11 @@ import { useTrackChart } from '@/features/activities/composables/useTrackChart'
 const props = defineProps<{
   label: string
   unit: string
+  distanceUnit: string
+  showXAxis: boolean
+  recordedSpeedPeak?: boolean
+  samplePeak?: number | null
+  zoomRange?: readonly [number, number] | null
   color: string
   /** Distance column in display units, one entry per track point. */
   distance: number[]
@@ -27,6 +32,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  clear: []
   'hover-index': [index: number | null]
   'select-range': [range: [number, number]]
 }>()
@@ -56,7 +62,7 @@ const series = computed<uPlot.Series>(() => ({
   fill: `${props.color}22`,
 }))
 
-/** The hovered or marked value, shown in place of the summary while pointing at the track. */
+/** The hovered or marked value stays separate from a selected segment's totals. */
 const current = computed(() => {
   const i = props.activeIndex
   const v = i === null ? null : props.values[i]
@@ -68,7 +74,12 @@ useTrackChart({
   data: () => data.value,
   series: () => series.value,
   breaks: () => props.breaks,
-  showXAxis: false,
+  showXAxis: props.showXAxis,
+  label: () => props.label,
+  unit: () => props.unit,
+  distanceUnit: () => props.distanceUnit,
+  zoomRange: () => props.zoomRange ?? null,
+  onClear: () => emit('clear'),
   formatY: (v) => v.toFixed(props.digits),
   activeIndex: () => props.activeIndex,
   selection: () => props.selection,
@@ -78,25 +89,44 @@ useTrackChart({
 </script>
 
 <template>
-  <div class="flex flex-col gap-1">
-    <div class="flex items-baseline justify-between gap-2 text-meta">
+  <div class="@container flex flex-col gap-1">
+    <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-meta tabular-nums">
       <span class="inline-flex items-center gap-1.5 font-medium text-foreground">
         <span class="size-2 rounded-full" :style="{ backgroundColor: color }" aria-hidden="true" />
         {{ label }}
       </span>
-      <span class="tabular-nums text-muted-foreground">
-        <template v-if="current !== null">
-          <span class="font-medium text-foreground">{{ current.toFixed(digits) }}</span> {{ unit }}
-        </template>
-        <template v-else-if="average !== null || maximum !== null">
+      <span
+        v-if="current !== null"
+        class="rounded-badge bg-primary/10 px-2 font-medium whitespace-nowrap text-primary"
+        :class="!selection && 'ms-auto'"
+        >{{ current.toFixed(digits) }} {{ unit }}</span
+      >
+      <span
+        v-if="(current === null || selection) && (average !== null || maximum !== null)"
+        class="ms-auto flex flex-wrap items-baseline justify-end gap-x-1 text-muted-foreground"
+        :class="selection && '@max-[22rem]:basis-full'"
+      >
+        <span class="whitespace-nowrap">
           {{ $t('activities.track.avg') }}
           <span class="font-medium text-foreground">{{ average?.toFixed(digits) ?? '—' }}</span>
-          · {{ $t('activities.track.max') }}
+        </span>
+        <span class="whitespace-nowrap">
+          · {{ $t(recordedSpeedPeak ? 'activities.track.recordedMax' : 'activities.track.max') }}
           <span class="font-medium text-foreground">{{ maximum?.toFixed(digits) ?? '—' }}</span>
           {{ unit }}
-        </template>
+        </span>
       </span>
     </div>
-    <div ref="el" class="h-24 w-full min-w-0" />
+    <p
+      v-if="
+        recordedSpeedPeak &&
+        samplePeak != null &&
+        samplePeak.toFixed(digits) !== maximum?.toFixed(digits)
+      "
+      class="text-end text-hint tabular-nums"
+    >
+      {{ $t('activities.track.samplePeak', { value: samplePeak.toFixed(digits), unit }) }}
+    </p>
+    <div ref="el" class="w-full min-w-0" :class="showXAxis ? 'h-30' : 'h-24'" />
   </div>
 </template>

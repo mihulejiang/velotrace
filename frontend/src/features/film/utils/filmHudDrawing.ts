@@ -1,5 +1,8 @@
 import type { FilmHudContent, FilmUnitKey } from './filmHud'
 
+// Conservative estimates of the mobile feed controls. These margins also drive the preview guides.
+export const PORTRAIT_INSETS = { top: 0.085, right: 0.16, bottom: 0.2 } as const
+
 /** Crisp international sport-telemetry symbols kept compact on the live video HUD. */
 export const TELEMETRY_SYMBOLS: Record<FilmUnitKey, string> = {
   km: 'km',
@@ -44,9 +47,15 @@ export function formatFilmDistance(
   content: Pick<FilmHudContent, 'units' | 'unit'>,
   digits = 1,
 ): Formatted {
-  return content.units === 'imperial'
-    ? { value: (m / 1609.344).toFixed(digits), unit: content.unit('mi') }
-    : { value: (m / 1000).toFixed(digits), unit: content.unit('km') }
+  const imperial = content.units === 'imperial'
+  const distance = m / (imperial ? 1609.344 : 1000)
+  const unit = content.unit(imperial ? 'mi' : 'km')
+  if (distance > 0 && distance < 0.001) return { value: '<0.001', unit }
+  const precision =
+    distance > 0 && distance < 1
+      ? Math.max(digits, distance < 0.01 ? 3 : distance < 0.1 ? 2 : 1)
+      : digits
+  return { value: distance.toFixed(precision), unit }
 }
 
 export function formatFilmElevation(

@@ -86,6 +86,7 @@ describe('useFilmClips', () => {
     const view = mount({
       setup() {
         clips = useFilmClips({
+          accountId: ref(null),
           activityId: ref(null),
           track: ref([]),
           rideStartMs: ref(null),

@@ -60,6 +60,7 @@ afterEach(() => {
 })
 
 async function setup() {
+  const zoom = ref<[number, number] | null>(null)
   const active = ref<number | null>(null)
   const selection = ref<[number, number] | null>(null)
   const select = vi.fn<(range: [number, number]) => void>((range) => {
@@ -79,12 +80,19 @@ async function setup() {
             series: () => ({ stroke: 'currentColor' }),
             breaks: () => [],
             showXAxis,
+            label: () => 'Speed',
+            unit: () => 'km/h',
+            distanceUnit: () => 'km',
             activeIndex: () => active.value,
             selection: () => selection.value,
             onHover: (index) => {
               active.value = index
             },
             onSelect: select,
+            onClear: () => {
+              selection.value = null
+            },
+            zoomRange: () => zoom.value,
           })
           return () => h('div', { ref: el })
         },
@@ -97,6 +105,7 @@ async function setup() {
   await vi.waitFor(() => expect(plots.plots.filter((u) => u.status)).toHaveLength(2))
   const [chart, linked] = plots.plots
   const over = chart!.over
+  for (const plot of plots.plots) plot.over.scrollIntoView = vi.fn<HTMLElement['scrollIntoView']>()
   over.setPointerCapture = vi.fn<(id: number) => void>()
   const send = (type: string, x: number, y = 30, pointerType = 'touch', pointerId = 1) =>
     over.dispatchEvent(
@@ -110,10 +119,73 @@ async function setup() {
       }),
     )
   clearRect.mockClear()
-  return { active, selection, select, send, linked: linked!, over }
+  return { zoom, active, selection, select, send, linked: linked!, over }
 }
 
 describe('linked chart gestures', () => {
+  it('supports keyboard exploration, range selection, escape and linked zoom without changing indices', async () => {
+    const { active, selection, over, zoom, linked } = await setup()
+    const el = over.closest('[role=slider]')!
+    const key = async (key: string, shiftKey = false) => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }))
+      await nextTick()
+    }
+    await key('Home')
+    expect(active.value).toBe(0)
+    await key('ArrowRight')
+    await key('ArrowRight', true)
+    await key('ArrowRight', true)
+    expect(selection.value).toEqual([1, 3])
+    zoom.value = [1, 3]
+    await nextTick()
+    expect(linked.scales.x?.min).toBe(1)
+    expect(linked.scales.x?.max).toBe(3)
+    await key('Home')
+    expect(active.value).toBe(1)
+    await key('Escape')
+    expect(selection.value).toBeNull()
+    expect(active.value).toBeNull()
+    zoom.value = null
+    await nextTick()
+    expect(linked.scales.x?.min).toBe(0)
+    expect(linked.scales.x?.max).toBe(4)
+  })
+
+  it('releases keyboard readings on blur without losing the range or a new touch pin', async () => {
+    const { active, selection, over, linked, send } = await setup()
+    over.focus()
+    over.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true }))
+    await nextTick()
+    expect(active.value).toBe(1)
+    linked.over.focus()
+    await nextTick()
+    expect(selection.value).toEqual([0, 1])
+    expect(active.value).toBeNull()
+    expect(linked.select.width).toBeCloseTo(100)
+
+    over.focus()
+    over.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+    send('pointerdown', 100)
+    send('pointerup', 100)
+    over.blur()
+    expect(active.value).toBe(1)
+  })
+
+  it('keeps the focused graph in view when a keyboard selection adds the pinned actions', async () => {
+    const { over, linked } = await setup()
+    const reveal = over.scrollIntoView
+    over.focus()
+    await nextTick()
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ block: 'nearest' }))
+    over.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true }))
+    await nextTick()
+    expect(reveal).toHaveBeenCalledTimes(2)
+    over.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true }))
+    await nextTick()
+    expect(reveal).toHaveBeenCalledTimes(2)
+    expect(linked.over.scrollIntoView).not.toHaveBeenCalled()
+  })
+
   it.each(['touch', 'mouse', 'pen'])(
     'previews a reverse %s drag across charts, committing once',
     async (kind) => {

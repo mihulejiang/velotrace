@@ -4,6 +4,8 @@ import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemet
 
 import {
   alignClips,
+  cameraOffset,
+  clipWindow,
   clipInPoint,
   defaultClipLength,
   distanceAtRideTime,
@@ -16,8 +18,15 @@ import {
   type FilmClipSource,
 } from '../filmClips'
 import type { FilmEvent } from '../filmEvents'
-import { buildFilmScript, distanceAt, timeAtDistance } from '../filmScript'
-import { prepareFilmTrack } from '../filmTrack'
+import {
+  buildFilmScript,
+  distanceAt,
+  segmentAt,
+  timeAtDistance,
+  type FilmScript,
+} from '../filmScript'
+import { FILM_TEMPLATES } from '../filmStyle'
+import { prepareFilmTrack, sampleAtRideTime } from '../filmTrack'
 
 /** 10 km at a steady 10 m/s, one sample every 20 m (2 s). */
 const RIDE: AlignedTrackPoint[] = prepareFilmTrack(
@@ -49,6 +58,37 @@ function source(
 }
 
 describe('clip timing', () => {
+  it('aligns an observed video frame to the same track instant without doubling a previous offset', () => {
+    const camera = source('camera', RIDE_START + 60_000)
+    expect(cameraOffset(camera, RIDE_START, 2.5, 61)).toBe(-1.5)
+    expect(cameraOffset(camera, RIDE_START, 2, 69.6)).toBe(7.6)
+    expect(cameraOffset(camera, RIDE_START, 0, 7200)).toBeNull()
+    expect(cameraOffset(source('no time', null), RIDE_START, 0, 20)).toBeNull()
+  })
+
+  it('bounds both ends of a video excerpt by the selected segment', () => {
+    const start = alignClips([source('early', RIDE_START - 17_000)], RIDE_START, 10, 0)[0]!
+    expect(clipWindow(start, 10)).toEqual({ first: 17, last: 20 })
+    const end = alignClips([source('late', RIDE_START + 9000)], RIDE_START, 10, 0)[0]!
+    expect(clipWindow(end, 10)).toEqual({ first: 0, last: 1 })
+  })
+
+  it('shows the stopped rider’s recorded power and speed even at the same distance', () => {
+    const stopped = [
+      RIDE[0]!,
+      { ...RIDE[1]!, speedKmh: 0, power: 30 },
+      { ...RIDE[1]!, index: 2, timeS: 4, speedKmh: 0, power: 0 },
+      RIDE[3]!,
+    ]
+    expect(sampleAtRideTime(stopped, 3)).toMatchObject({
+      speedKmh: 0,
+      timeS: 3,
+      power: 15,
+      distanceM: 20,
+    })
+    expect(sampleAtRideTime(stopped, 5)).toMatchObject({ speedKmh: 18, timeS: 5, distanceM: 40 })
+  })
+
   it('reads the recording time from a camera file name in the ride time zone', () => {
     expect(startFromFileName('VID_20261128_111830_242.mp4', 'Asia/Shanghai')).toBe(
       Date.UTC(2026, 10, 28, 3, 18, 30),
@@ -120,6 +160,40 @@ describe('clip timing', () => {
     expect(pickClips(clips, 3).map((c) => c.source.id)).toEqual(['c0', 'c5', 'c9'])
     expect(pickClips(clips, 20)).toHaveLength(10)
     expect(pickClips(clips, 0)).toEqual([])
+  })
+
+  it('fits the actual ordinary lengths up to the count cap with the same rounding as the script', () => {
+    const clips = alignClips(
+      [source('a', RIDE_START), source('b', RIDE_START + 60_000)],
+      RIDE_START,
+      1000,
+      0,
+    )
+    const lengthOf = (c: AlignedClip) => (c.source.id === 'a' ? 2 : 0.8)
+    const ids = (seconds: number, count = 2) =>
+      pickClips(clips, count, { seconds, lengthOf }).map((c) => c.source.id)
+    expect(ids(2.8 - 1e-12)).toEqual(['a', 'b'])
+    expect(ids(2.79)).toEqual(['a'])
+    expect(ids(1.3)).toEqual(['b'])
+    expect(ids(5, 1)).toEqual(['a'])
+    expect(ids(5, 0)).toEqual([])
+  })
+
+  it('keeps an edited automatic excerpt without reshuffling the rest when the original picks still fit', () => {
+    const clips = alignClips(
+      Array.from({ length: 10 }, (_, i) => source(`c${i}`, RIDE_START + i * 60_000)),
+      RIDE_START,
+      1000,
+      0,
+    )
+    const ids = (editedId: string) =>
+      pickClips(clips, 3, {
+        seconds: 5,
+        lengthOf: (c) => (c.source.id === editedId ? 1 : 2),
+        edited: (c) => c.source.id === editedId,
+      }).map((c) => c.source.id)
+    expect(ids('c0')).toEqual(['c0', 'c5', 'c9'])
+    expect(ids('c4')).toEqual(['c0', 'c4', 'c9'])
   })
 })
 
@@ -223,6 +297,106 @@ describe('clips in the script', () => {
     clip: { clipId: id, inS: 0, rideTimeS },
   })
   const rideDistanceAt = (t: number) => distanceAtRideTime(RIDE, t)
+
+  const flat = (seconds: number) =>
+    [0, seconds / 2, seconds].map((timeS, index) => ({
+      ...RIDE[index]!,
+      index,
+      distanceM: timeS * 10,
+      timeS,
+    }))
+  function expectContinuous(script: FilmScript) {
+    let end = 0
+    for (const segment of script.segments) {
+      expect(segment.t0).toBe(end)
+      expect(segment.t1).toBeGreaterThan(segment.t0)
+      expect(distanceAt(script, segment.t0)).toBeCloseTo(distanceAt(script, segment.t0 - 1e-7), 4)
+      end = segment.t1
+    }
+    expect(end).toBe(script.durationS)
+  }
+  const edgeOptions = {
+    durationS: 15,
+    fps: 30,
+    style: FILM_TEMPLATES.beat,
+    rideDistanceAt,
+    holdOverrides: { 'clip-first': 1, 'clip-middle': 1, 'clip-last': 1 },
+  }
+
+  it('uses the full moving time for the uncovered route between two edge clips', () => {
+    const script = buildFilmScript(
+      flat(10),
+      [clipEvent('first', 0), clipEvent('last', 9)],
+      edgeOptions,
+    )
+    expectContinuous(script)
+    expect(script.segments.map((s) => s.kind)).toEqual(['intro', 'clip', 'ride', 'clip', 'outro'])
+    expect(script.segments[2]).toMatchObject({ t0: 3, t1: 11.5 })
+    expect(segmentAt(script, 12)).toMatchObject({ kind: 'clip', eventId: 'clip-last' })
+    expect(distanceAt(script, 12)).toBeCloseTo(95)
+    expect(timeAtDistance(script, 95)).toBeCloseTo(12)
+  })
+
+  it('does not spend the budget of a later clip on an overlapping excerpt', () => {
+    const script = buildFilmScript(
+      flat(10),
+      [clipEvent('first', 0), clipEvent('middle', 0.5), clipEvent('last', 9)],
+      edgeOptions,
+    )
+    expect(script.usedEventIds).toEqual(['clip-first', 'clip-last'])
+    expect(Object.keys(script.holdLimits)).toEqual(['clip-first', 'clip-last'])
+    expectContinuous(script)
+  })
+
+  it('keeps the pacing cost unchanged when the second camera repeats the same footage', () => {
+    const first = clipEvent('first', 300)
+    const other = clipEvent('middle', 300.9)
+    const one = buildFilmScript(RIDE, [first], edgeOptions)
+    const both = buildFilmScript(RIDE, [first, other], edgeOptions)
+    expect(both.usedEventIds).toEqual(one.usedEventIds)
+    expect(both.cost.at(-1)).toBeCloseTo(one.cost.at(-1)!, 8)
+  })
+
+  it('keeps the original riding window and endpoints without any footage', () => {
+    const script = buildFilmScript(flat(10), [], edgeOptions)
+    expectContinuous(script)
+    expect(script.segments.map((s) => s.kind)).toEqual(['intro', 'ride', 'outro'])
+    expect(script.segments[1]).toMatchObject({ t0: 2, t1: 12.5 })
+    expect(distanceAt(script, 7.25)).toBeCloseTo(50)
+  })
+
+  it('splits moving time in proportion to the uncovered route before and after real-time clips', () => {
+    const script = buildFilmScript(
+      flat(10),
+      [clipEvent('a', 2), clipEvent('b', 3), clipEvent('c', 8)],
+      {
+        durationS: 30,
+        fps: 30,
+        style: FILM_TEMPLATES.beat,
+        rideDistanceAt,
+      },
+    )
+    expect(script.usedEventIds).toEqual(['clip-a', 'clip-c'])
+    const rides = script.segments.filter((s) => s.kind === 'ride')
+    expect(rides).toHaveLength(2)
+    expect(rides[0]!.t1 - rides[0]!.t0).toBeCloseTo(6.6)
+    expect(rides[1]!.t1 - rides[1]!.t0).toBeCloseTo(13.2)
+    expectContinuous(script)
+  })
+
+  it('waits at the finish when adjacent footage covers the full route, without slowing it', () => {
+    const script = buildFilmScript(
+      flat(2),
+      [clipEvent('first', 0), clipEvent('last', 1)],
+      edgeOptions,
+    )
+    expectContinuous(script)
+    expect(script.segments.filter((s) => s.kind === 'clip').map((s) => s.t1 - s.t0)).toEqual([1, 1])
+    expect(distanceAt(script, 3.5)).toBeCloseTo(15)
+    expect(distanceAt(script, 8)).toBeCloseTo(20)
+    expect(segmentAt(script, 8).kind).toBe('ride')
+    expect(segmentAt(script, 12.5).kind).toBe('outro')
+  })
 
   it('moves the ride on in real time while a clip plays, then resumes from there', () => {
     const s = buildFilmScript(RIDE, [clipEvent('a', 300)], {

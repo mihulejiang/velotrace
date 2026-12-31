@@ -49,6 +49,20 @@ const METERS_PER_DEG_LON_EQUATOR = 111_320
 /** Elevation range at 1× exaggeration, as a share of the route's horizontal extent. */
 const AUTO_RELIEF = 0.14
 
+function bounds(points: readonly Point[]) {
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity
+  for (const { x, y } of points) {
+    minX = Math.min(minX, x)
+    maxX = Math.max(maxX, x)
+    minY = Math.min(minY, y)
+    maxY = Math.max(maxY, y)
+  }
+  return { minX, maxX, minY, maxY }
+}
+
 /**
  * Projects a route into `box`, keeping its shape and centring it. In 3D the
  * ground plane is tilted by `pitch` and each point is raised by its (scaled)
@@ -81,14 +95,17 @@ export function projectRoute(
 
   const is3d = view.mode === '3d'
   const elevations = samples.map(([, , e]) => e)
-  const known = elevations.filter((e): e is number => e !== null && Number.isFinite(e))
-  const minEle = known.length ? Math.min(...known) : 0
-  const eleRange = known.length ? Math.max(...known) - minEle : 0
-  const extent = Math.max(
-    Math.max(...flat.map((p) => p.x)) - Math.min(...flat.map((p) => p.x)),
-    Math.max(...flat.map((p) => p.y)) - Math.min(...flat.map((p) => p.y)),
-    1,
-  )
+  let minEle = Infinity,
+    maxEle = -Infinity
+  for (const e of elevations) {
+    if (e !== null && Number.isFinite(e)) {
+      minEle = Math.min(minEle, e)
+      maxEle = Math.max(maxEle, e)
+    }
+  }
+  const eleRange = maxEle - minEle
+  const flatBounds = bounds(flat)
+  const extent = Math.max(flatBounds.maxX - flatBounds.minX, flatBounds.maxY - flatBounds.minY, 1)
   const relief = eleRange > 0 ? (AUTO_RELIEF * extent * view.exaggeration) / eleRange : 0
   const phi = ((is3d ? view.pitch : 0) * Math.PI) / 180
 
@@ -102,11 +119,7 @@ export function projectRoute(
       })
     : ground
 
-  const all = is3d ? [...ground, ...top] : top
-  const minX = Math.min(...all.map((p) => p.x))
-  const maxX = Math.max(...all.map((p) => p.x))
-  const minY = Math.min(...all.map((p) => p.y))
-  const maxY = Math.max(...all.map((p) => p.y))
+  const { minX, maxX, minY, maxY } = bounds(is3d ? [...ground, ...top] : top)
   const spanX = maxX - minX || 1e-9
   const spanY = maxY - minY || 1e-9
   const scale = Math.min(box.width / spanX, box.height / spanY)
@@ -118,12 +131,14 @@ export function projectRoute(
   })
 
   // Farther segments (larger north after rotation) are painted first.
-  const segmentOrder = flat
-    .slice(0, -1)
-    .map((p, i) => ({ i, depth: (p.y + flat[i + 1]!.y) / 2 }))
-    .filter(({ i }) => !samples[i + 1]![3])
-    .sort((a, c) => c.depth - a.depth)
-    .map((s) => s.i)
+  const segmentOrder = !is3d
+    ? []
+    : flat
+        .slice(0, -1)
+        .map((p, i) => ({ i, depth: (p.y + flat[i + 1]!.y) / 2 }))
+        .filter(({ i }) => !samples[i + 1]![3])
+        .sort((a, c) => c.depth - a.depth)
+        .map((s) => s.i)
 
   return {
     top: top.map(toBox),

@@ -1,3 +1,4 @@
+import { indexAtTime } from '@/features/activities/utils/playback'
 import { trackSegments, type AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 
 /** Telemetry read at an arbitrary distance along the route, interpolated between samples. */
@@ -100,8 +101,9 @@ export function projectedTrackHeading(
 }
 
 function lerpNullable(a: number | null, b: number | null, f: number): number | null {
-  if (a === null) return b === null ? null : b
-  if (b === null) return a
+  if (f === 0) return a
+  if (f === 1) return b
+  if (a === null || b === null) return null
   return a + (b - a) * f
 }
 
@@ -122,10 +124,31 @@ export function sampleAtDistance(
   const b = !next || next.breakBefore ? a : next
   const span = b.distanceM - a.distanceM
   const f = span > 0 ? Math.min(1, Math.max(0, (distanceM - a.distanceM) / span)) : 0
+  return interpolateSample(a, b, f)
+}
+
+/** Real-time camera footage uses unsmoothed source timestamps, including stationary samples. */
+export function sampleAtRideTime(
+  points: readonly AlignedTrackPoint[],
+  timeS: number,
+): FilmSample | null {
+  const index = indexAtTime(points, timeS)
+  if (index === null) return null
+  // Capture timestamps have millisecond precision. Use the actual fix when
+  // converting a fractional second back from ISO would introduce a tiny offset.
+  const nearest = points[Math.round(index)]!
+  if (nearest.timeS !== null && Math.abs(nearest.timeS - timeS) < 0.0005)
+    return interpolateSample(nearest, nearest, 0)
+  const left = Math.floor(index)
+  const a = points[left]!
+  return interpolateSample(a, index === left ? a : points[left + 1]!, index - left)
+}
+
+function interpolateSample(a: AlignedTrackPoint, b: AlignedTrackPoint, f: number): FilmSample {
   return {
     lng: a.lng + (b.lng - a.lng) * f,
     lat: a.lat + (b.lat - a.lat) * f,
-    distanceM: a.distanceM + span * f,
+    distanceM: a.distanceM + (b.distanceM - a.distanceM) * f,
     elevationM: lerpNullable(a.elevationM, b.elevationM, f),
     gradePct: lerpNullable(a.gradePct, b.gradePct, f),
     speedKmh: lerpNullable(a.speedKmh, b.speedKmh, f),

@@ -92,6 +92,68 @@ function render(
 }
 
 describe('film overlays', () => {
+  it.each([true, false])('identifies the scope of a speed record, segment = %s', (segment) => {
+    const event = { kind: 'maxSpeed', id: 'peak', distanceM: 20, value: 42 } as const
+    const { labels } = render(
+      1080,
+      1920,
+      { segment, events: new Map([['peak', event]]) },
+      {
+        cards: [{ card: { id: 'peak', kind: 'maxSpeed', t0: 2, t1: 4 }, localT: 1, alpha: 1 }],
+      },
+    )
+    expect(labels.map((l) => l.text)).toContain(segment ? 'segment · maxSpeed' : 'ride · maxSpeed')
+  })
+
+  it('keeps portrait telemetry within the right and bottom posting margins', () => {
+    const { roundRect } = render(1080, 1920, {})
+    const [x, y, w, h] = roundRect.mock.calls.find((args) => args[3] > 100)!
+    expect(x + w).toBeLessThanOrEqual(1080 * 0.84)
+    expect(y + h).toBeLessThanOrEqual(1920 * 0.8)
+  })
+
+  it('separates the floating clip readouts to leave the centre clear', () => {
+    const { roundRect } = render(
+      1080,
+      1920,
+      { clipFloating: true },
+      {
+        clip: { frame: null, frameSize: null, alpha: 1 },
+      },
+    )
+    const panels = roundRect.mock.calls.filter((args) => args[3] > 80)
+    expect(panels.some(([x, , w]) => x + w < 540)).toBe(true)
+    expect(panels.some(([x]) => x > 540)).toBe(true)
+  })
+
+  it('leads a highlight with the opening line while keeping the original title visible', () => {
+    const { labels } = render(
+      1080,
+      1920,
+      { highlight: true, hook: 'What changed?' },
+      {
+        cards: [{ card: { kind: 'intro', id: 'intro', t0: 0, t1: 2 }, alpha: 1, localT: 0.85 }],
+        dashboardAlpha: 0,
+      },
+    )
+    const lead = labels.find((l) => l.text === 'What changed?')
+    expect(lead?.font).toContain('64px')
+    expect(labels.find((l) => l.text === 'Ride')).toBeDefined()
+  })
+
+  it('promotes the opening line to the main heading when the title is hidden', () => {
+    const { labels } = render(
+      1080,
+      1920,
+      { title: '', hook: 'Just the climb' },
+      {
+        cards: [{ card: { kind: 'intro', id: 'intro', t0: 0, t1: 2 }, alpha: 1, localT: 0.85 }],
+        dashboardAlpha: 0,
+      },
+    )
+    expect(labels.find((l) => l.text === 'Just the climb')?.font).toContain('64px')
+  })
+
   it('fades the map under the dashboard at a distant restart', () => {
     const normal = render(1920, 1080, {})
     const faded = render(1920, 1080, {}, { mapFade: 1 })

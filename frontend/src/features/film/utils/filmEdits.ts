@@ -18,11 +18,16 @@ export interface FilmEdits {
   fps: 30 | 60
   title: string
   hook: string
+  /** Old drafts use an empty string to request the automatic copy. */
+  omitTitle: boolean
+  omitHook: boolean
   showDashboard: boolean
   /** Explicit HUD look override, or `null` to follow the active template's look. */
   hudStyle: FilmHudStyle | null
   /** Channels hidden only when the rider explicitly chooses the telemetry dock. */
   hiddenChannels: FilmChannel[]
+  /** Show telemetry along the sides while action-camera footage is playing. */
+  clipFloating: boolean
   /** Corner route or map overlay shown during action-camera clips. */
   clipInset: FilmClipInset
   showPlaces: boolean
@@ -51,9 +56,12 @@ export const DEFAULT_FILM_EDITS: FilmEdits = {
   fps: 30,
   title: '',
   hook: '',
+  omitTitle: false,
+  omitHook: false,
   showDashboard: true,
   hudStyle: null,
   hiddenChannels: [],
+  clipFloating: true,
   clipInset: 'route',
   showPlaces: true,
   excluded: [],
@@ -133,6 +141,8 @@ export function parseFilmEdits(raw: string | null): FilmEdits {
     fps: pick(data.fps, (v) => v === 30 || v === 60, d.fps),
     title: pick(data.title, (v) => typeof v === 'string', d.title),
     hook: pick(data.hook, (v) => typeof v === 'string', d.hook),
+    omitTitle: data.omitTitle === true && data.title === '',
+    omitHook: data.omitHook === true && data.hook === '',
     showDashboard: pick(data.showDashboard, (v) => typeof v === 'boolean', d.showDashboard),
     hudStyle: pick(
       data.hudStyle,
@@ -140,6 +150,7 @@ export function parseFilmEdits(raw: string | null): FilmEdits {
       data.showDashboard === false ? 'off' : d.hudStyle,
     ),
     hiddenChannels: OPTIONAL_CHANNELS.filter((channel) => hidden.includes(channel)),
+    clipFloating: data.clipFloating === true,
     // Saved films from before the inset picker always had a 3D map.
     clipInset: pick(
       data.clipInset,

@@ -3,6 +3,15 @@
   "subtitle": "把这次骑行的路线和数据放到地图或你自己的照片上，保存成图片。",
   "open": "生成骑行海报",
   "back": "返回活动",
+  "shortTitle": "海报",
+  "split": {
+    "label": "预览高度",
+    "reset": "恢复默认高度",
+    "hide": "收起编辑面板"
+  },
+  "mapChanged": "地图已移动，请重新保存。",
+  "expand": "放大预览",
+  "collapse": "收起预览",
   "save": "保存图片",
   "saving": "正在生成…",
   "saveError": "图片生成失败，请换一个背景再试。",
@@ -13,7 +22,8 @@
     "portrait": "4:5",
     "square": "1:1",
     "story": "9:16",
-    "landscape": "16:9"
+    "landscape": "16:9",
+    "note": "3:4"
   },
   "background": {
     "label": "背景",
@@ -23,7 +33,9 @@
     "color": "纯色",
     "pickLocal": "选择照片",
     "localHint": "照片只在本机使用，不会上传。",
-    "noPhotos": "这条活动还没有照片。"
+    "noPhotos": "这条活动还没有照片。",
+    "transparent": "透明",
+    "restricted": "活动照片仅用于已登录且公开地点和时间的整程分享。你也可以选本地照片。"
   },
   "mapStyle": {
     "label": "地图风格",
@@ -63,7 +75,10 @@
     "classic": "经典",
     "climb": "爬坡",
     "training": "训练",
-    "minimal": "极简"
+    "minimal": "极简",
+    "magazine": "户外杂志",
+    "route": "极简路线",
+    "sticker": "数据贴纸"
   },
   "layout": {
     "label": "排版",
@@ -116,13 +131,43 @@
       "cover": "封面",
       "route": "路线",
       "data": "数据",
-      "charts": "图表"
+      "charts": "图表",
+      "story": "途中故事",
+      "highlights": "骑行高光"
     },
     "series": {
       "speed": "速度",
       "hr": "心率",
       "power": "功率"
     },
-    "average": "平均"
-  }
+    "average": "平均",
+    "prev": "上一张",
+    "next": "下一张",
+    "removePage": "移除页面",
+    "removePhoto": "移除照片",
+    "shortTitle": "组图",
+    "hiddenNote": "标注位置已隐藏，请重新选点或移除",
+    "noVisiblePoint": "无可选点，请移除标注或减小遮蔽范围",
+    "firstVisible": "标到可见起点",
+    "unplaced": "未定位",
+    "emptyStory": "添加照片或标注后再保存故事页",
+    "photo": "{page}照片",
+    "note": "标注 {n}",
+    "addNote": "添加途中标注",
+    "removeNote": "移除标注"
+  },
+  "draftHint": "草稿仅供当前账号在此标签页使用，重新进入需重选照片。",
+  "draftError": "无法使用草稿，仍可编辑和保存图片。",
+  "photoError": "无法读取这张照片，请重新选择。",
+  "replacePhoto": "选择背景照片",
+  "stickerHint": "棋盘格只在预览显示，导出的 PNG 背景透明。",
+  "panels": {
+    "design": "设计",
+    "background": "背景",
+    "fields": "数据",
+    "privacy": "隐私",
+    "pages": "页面",
+    "story": "照片与标注"
+  },
+  "guestHint": "登录后可在此标签页暂存草稿。"
 }

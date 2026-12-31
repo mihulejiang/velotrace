@@ -27,7 +27,7 @@ const model = defineModel<boolean>({ required: true })
   <label
     :class="
       cn(
-        'inline-flex items-center gap-3 py-1',
+        'relative inline-flex items-center gap-3 py-1',
         disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
         props.class,
       )

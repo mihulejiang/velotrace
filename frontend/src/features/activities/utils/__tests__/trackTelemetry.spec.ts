@@ -211,6 +211,31 @@ describe('computePowerZones by time', () => {
     expect(result.zones.find((z) => z.zone === 6)!.seconds).toBe(10)
   })
 
+  it('labels whole watts by their actual bins, including fractional thresholds', () => {
+    const bins = (ftp: number) =>
+      computePowerZones(
+        [
+          {
+            id: 'p',
+            streamType: 'power',
+            hrZones: null,
+            waypoints: Array.from({ length: 10 }, (_, i) => ({
+              power: i < 5 ? 299 : 300,
+              time: iso(i),
+            })),
+          },
+        ],
+        undefined,
+        ftp,
+      )!.zones
+    expect(bins(200).slice(5)).toMatchObject([
+      { rangeWatts: '240–299 W', sampleCount: 5 },
+      { rangeWatts: '≥300 W', sampleCount: 5 },
+    ])
+    expect(bins(201)[1]!.rangeWatts).toBe('111–150 W')
+    expect(bins(200)[0]!.rangeWatts).toBe('0–109 W')
+  })
+
   it('falls back to an estimate without an FTP', () => {
     const waypoints = Array.from({ length: 20 }, (_, i) => ({ power: 200, time: iso(i) }))
     const result = computePowerZones([{ id: 'p', streamType: 'power', waypoints, hrZones: null }], {
@@ -384,6 +409,29 @@ describe('ride detail averages', () => {
     ).toEqual(interval.map((p) => [p.lng, p.lat]))
   })
 
+  it('limits both the curve and sensor statistics to a single GPS run including its endpoints', () => {
+    const streams = [
+      gps([10, 11, 12], [0, 10, 20]),
+      stream('power', [
+        { time: 9, power: 900 },
+        { time: 11, power: 150 },
+        { time: 12, power: 100 },
+        { time: 13, power: 800 },
+      ]),
+    ]
+    const chart = buildChartTrack(buildAlignedTrack(streams), streams)
+    const device = { averagePower: 543, averageSpeed: null, averageHr: null, averageCadence: null }
+    expect(summarizeTrackMetrics(chart.points, streams, null, device)).toMatchObject({
+      avgPower: 125,
+      maxPower: 150,
+    })
+    expect(summarizeTrackMetrics(chart.points, streams, [0, 2])).toMatchObject({
+      avgPower: 125,
+      maxPower: 150,
+    })
+    expect(chart.points.map((p) => p.power)).toEqual([150, 150, 100])
+  })
+
   it('excludes unplottable readings in a break from peaks, weights, and adjacent track points', () => {
     const map = gps([0, 1, 50, 51], [0, 10, 1010, 1020])
     const sensor = stream(
@@ -516,6 +564,41 @@ describe('ride detail averages', () => {
       maxHr: 120,
       maxCadence: 60,
     })
+  })
+
+  it('identifies a recorded maximum only for visible whole-ride speed', () => {
+    const streams = [
+      gps([0, 1, 2], [0, 10, 20]),
+      stream('speed', [
+        { time: 0, vel: 8 },
+        { time: 1, vel: 12 },
+        { time: 2, vel: 6 },
+      ]),
+    ]
+    const points = buildAlignedTrack(streams)
+    const recorded = {
+      averagePower: null,
+      averageHr: null,
+      averageCadence: null,
+      averageSpeed: 8,
+      maxSpeed: 10,
+    }
+    expect(summarizeTrackMetrics(points, streams, null, recorded)).toMatchObject({
+      maxSpeedKmh: 36,
+      recordedSpeedPeak: true,
+    })
+    expect(summarizeTrackMetrics(points, streams, [0, 1], recorded).maxSpeedKmh).toBeCloseTo(43.2)
+    expect(
+      summarizeTrackMetrics(points, streams, null, { ...recorded, maxSpeed: 0 }).maxSpeedKmh,
+    ).toBeCloseTo(43.2)
+    expect(
+      summarizeTrackMetrics(
+        points.map((p) => ({ ...p, speedKmh: null })),
+        streams,
+        null,
+        recorded,
+      ).maxSpeedKmh,
+    ).toBeNull()
   })
 
   it('excludes a GPS jump before scaling to the recorded distance', () => {

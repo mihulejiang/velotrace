@@ -1,7 +1,7 @@
 import type { AlignedTrackPoint } from '@/features/activities/utils/trackTelemetry'
 import { haversineMeters } from '@/features/activities/utils/map3d'
 
-import { routeLength } from './filmTrack'
+import { routeLength, sampleAtRideTime } from './filmTrack'
 
 /** A geotagged photo that can appear in the film. */
 export interface FilmPhoto {
@@ -164,13 +164,14 @@ export function photoDistance(
   const takenMs = photo.takenAt ? Date.parse(photo.takenAt) : NaN
   if (rideStartMs !== null && Number.isFinite(takenMs) && points[0]?.timeS !== null) {
     const t = (takenMs - rideStartMs) / 1000
-    let best: AlignedTrackPoint | null = null
-    for (const p of points) {
-      if (p.timeS === null) continue
-      if (!best || Math.abs(p.timeS - t) < Math.abs(best.timeS! - t)) best = p
-    }
-    if (best && haversineMeters(best.lat, best.lng, photo.lat, photo.lng) <= PHOTO_TIME_MATCH_M) {
-      return best.distanceM
+    const sample = sampleAtRideTime(points, t)
+    if (
+      sample &&
+      sample.timeS !== null &&
+      Math.abs(sample.timeS - t) <= 0.001 &&
+      haversineMeters(sample.lat, sample.lng, photo.lat, photo.lng) <= PHOTO_TIME_MATCH_M
+    ) {
+      return sample.distanceM
     }
   }
   let nearest = points[0]!
@@ -237,27 +238,31 @@ export function detectFilmEvents(
     })
   }
 
-  const elevations = points.map((p) => p.elevationM).filter((e): e is number => e !== null)
-  if (
-    elevations.length > 0 &&
-    Math.max(...elevations) - Math.min(...elevations) >= MIN_SUMMIT_RELIEF_M
-  ) {
-    const top = argMax(points, (p) => p.elevationM, 0, points.length - 1)
-    if (top !== null) {
-      events.push({
-        id: `summit-${top}`,
-        kind: 'summit',
-        distanceM: points[top]!.distanceM,
-        value: points[top]!.elevationM,
-      })
+  let lowest = Infinity
+  let highest = -Infinity
+  let top = 0
+  for (const [i, point] of points.entries()) {
+    if (point.elevationM === null) continue
+    lowest = Math.min(lowest, point.elevationM)
+    if (point.elevationM > highest) {
+      highest = point.elevationM
+      top = i
     }
+  }
+  if (highest - lowest >= MIN_SUMMIT_RELIEF_M) {
+    events.push({
+      id: `summit-${top}`,
+      kind: 'summit',
+      distanceM: points[top]!.distanceM,
+      value: highest,
+    })
   }
 
   const edge = total * 0.02
   let from = 0
   while (from < points.length - 1 && points[from]!.distanceM < edge) from += 1
   let to = points.length - 1
-  while (to > from && points[to]!.distanceM > total - edge) to -= 1
+  while (to >= from && points[to]!.distanceM > total - edge) to -= 1
   const peaks: Array<[FilmEventKind, (p: AlignedTrackPoint) => number | null]> = [
     [
       'maxSpeed',
@@ -269,14 +274,17 @@ export function detectFilmEvents(
   for (const [kind, pick] of peaks) {
     const idx = argMax(points, pick, from, to)
     if (idx === null) continue
+    // A peak in the discarded margin has no valid interior location.
+    const sampled = pick(points[idx]!)!
+    if (points.some((p, i) => (i < from || i > to) && (pick(p) ?? 0) > sampled)) continue
     const recorded =
       kind === 'maxSpeed'
         ? maxima.maxSpeedKmh
         : kind === 'maxPower'
           ? maxima.maxPower
           : maxima.maxHr
-    const value = recorded ?? pick(points[idx]!)
-    if (value === null || value <= 0) continue
+    const value = recorded ?? sampled
+    if (value <= 0 || (kind === 'maxSpeed' && value > MAX_PLAUSIBLE_SPEED_KMH)) continue
     events.push({ id: `${kind}-${idx}`, kind, distanceM: points[idx]!.distanceM, value })
   }
 

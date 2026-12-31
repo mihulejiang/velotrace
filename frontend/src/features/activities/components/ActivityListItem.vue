@@ -26,6 +26,7 @@ import {
   formatPace,
   formatSpeed,
 } from '@/features/activities/utils/format'
+import { activityDuration } from '@/features/activities/utils/metrics'
 import { formatNumber } from '@/utils/formatNumber'
 import ActivityRoutePreview from '@/features/activities/components/ActivityRoutePreview.vue'
 
@@ -74,7 +75,7 @@ const locationLabel = computed(() => {
 const distanceMetric = computed(() =>
   formatDistance(props.activity.distance, props.activity.activityType, props.units),
 )
-const durationLabel = computed(() => formatHmsDuration(props.activity.totalTimerTime))
+const durationLabel = computed(() => formatHmsDuration(activityDuration(props.activity)))
 const tempoMetric = computed(() =>
   usesPace.value
     ? formatPace(props.activity.pace, props.activity.activityType, props.units)
@@ -140,7 +141,7 @@ const mobileSummary = computed(() => {
 
 <template>
   <div
-    class="flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-muted/50 sm:flex-row sm:items-center sm:gap-3"
+    class="group relative flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-muted/50 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring sm:flex-row sm:items-center sm:gap-3"
   >
     <!-- Identity: type icon, linked name, date · location, mobile metric summary. -->
     <div class="flex min-w-0 items-center gap-3 sm:flex-1">
@@ -155,7 +156,7 @@ const mobileSummary = computed(() => {
         <div class="flex items-center gap-2">
           <RouterLink
             :to="{ name: 'activity', params: { id: activity.id } }"
-            class="truncate font-medium text-foreground hover:underline"
+            class="truncate font-medium text-foreground after:absolute after:inset-0 group-hover:underline focus-visible:outline-none"
           >
             {{ activity.name }}
           </RouterLink>

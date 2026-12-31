@@ -3,6 +3,7 @@ import type { FilmChannel, FilmHudContent, FilmHudState } from './filmHud'
 import type { FilmSample } from './filmTrack'
 import type { FilmHudStyle } from './filmStyle'
 import {
+  PORTRAIT_INSETS,
   clamp01,
   drawTabularText,
   drawValue,
@@ -179,6 +180,8 @@ export function drawTopBar(
   W: number,
   u: number,
   pad: number,
+  top: number,
+  frameWidth: number,
 ): void {
   const alpha = easeOutCubic(state.dashboardAlpha)
   if (alpha <= 0) return
@@ -186,12 +189,12 @@ export function drawTopBar(
   ctx.globalAlpha = alpha
   // Backlit video and light maps need contrast all the way down to the subtitle baseline.
   const bright = content.isLightBasemap ? 1 : easeInOutCubic(state.clip?.alpha ?? 0)
-  const shade = ctx.createLinearGradient(0, 0, 0, 204 * u)
+  const shade = ctx.createLinearGradient(0, 0, 0, top + 156 * u)
   shade.addColorStop(0, `rgba(4,10,18,${0.6 + 0.19 * bright})`)
   shade.addColorStop(0.54, `rgba(4,10,18,${0.32 + 0.22 * bright})`)
   shade.addColorStop(1, 'rgba(4,10,18,0)')
   ctx.fillStyle = shade
-  ctx.fillRect(0, 0, W, 204 * u)
+  ctx.fillRect(0, 0, frameWidth, top + 156 * u)
 
   ctx.shadowColor = 'rgba(0,0,0,0.45)'
   ctx.shadowBlur = 12 * u
@@ -200,34 +203,29 @@ export function drawTopBar(
   ctx.textBaseline = 'alphabetic'
   ctx.textAlign = 'left'
   ctx.font = font(content, 32 * u, 700)
-  ctx.fillText(content.title, pad, pad + 30 * u, W * 0.58)
+  ctx.fillText(content.title, pad, top + 30 * u, W * 0.58)
 
   ctx.globalAlpha = alpha * 0.93
   ctx.font = font(content, 23 * u, 500)
   const place = content.placeAt(state.sample.distanceM)
-  ctx.fillText(
-    place ? `${content.subtitle} · ${place}` : content.subtitle,
-    pad,
-    pad + 60 * u,
-    W * 0.58,
-  )
+  ctx.fillText([content.subtitle, place].filter(Boolean).join(' · '), pad, top + 60 * u, W * 0.58)
 
   // Right: live clock + sleek route progress pill (no duplicate distance readout)
   ctx.globalAlpha = alpha
   const clock = content.clockAt(state.sample.timeS)
   if (clock) {
     ctx.font = font(content, 32 * u, 700)
-    drawTabularText(ctx, clock, W - pad, pad + 30 * u, 'right', 0.94)
+    drawTabularText(ctx, clock, W - pad, top + 30 * u, 'right', 0.94)
   }
   const share = state.totalM > 0 ? clamp01(state.sample.distanceM / state.totalM) : 0
   const pctText = `${Math.round(share * 100)}%`
   const barW = 104 * u
   const barH = 4.5 * u
-  const barY = pad + 51 * u
+  const barY = top + 51 * u
   ctx.font = font(content, 21 * u, 600)
   ctx.globalAlpha = alpha * 0.93
   const pctW = measureTabular(ctx, pctText, 0.95)
-  drawTabularText(ctx, pctText, W - pad, pad + 58 * u, 'right', 0.95)
+  drawTabularText(ctx, pctText, W - pad, top + 58 * u, 'right', 0.95)
   ctx.shadowBlur = 0
   ctx.shadowOffsetY = 0
   const barX = W - pad - pctW - 12 * u - barW
@@ -261,9 +259,10 @@ function layout(content: FilmHudContent, W: number, H: number, u: number, pad: n
   const profileH = content.profile ? (content.emphasizeProfile ? 66 : 46) * u : 0
   const dockH = dataH + (profileH ? profileH + 12 * u : 0) + 48 * u
   const footprint =
-    mode === 'off' || (!dataH && !profileH)
+    (portrait ? H * PORTRAIT_INSETS.bottom : 0) +
+    (mode === 'off' || (!dataH && !profileH)
       ? pad
-      : pad + (mode === 'minimal' ? 118 * u : dockH + 8 * u)
+      : pad + (mode === 'minimal' ? 118 * u : dockH + 8 * u))
   return { portrait, cols, rows, radius, dialW, rowH, dataH, profileH, dockH, footprint }
 }
 
@@ -399,7 +398,8 @@ export function drawMinimalDashboard(
   if (!hasSpeed && !channels.length) return
   ctx.save()
   ctx.globalAlpha = easeOutCubic(state.dashboardAlpha)
-  const top = H - pad - 235 * u
+  const base = H > W ? H * (1 - PORTRAIT_INSETS.bottom) : H
+  const top = base - pad - 235 * u
   const shade = ctx.createLinearGradient(0, top, 0, H)
   shade.addColorStop(0, 'rgba(5,9,16,0)')
   shade.addColorStop(0.53, 'rgba(5,9,16,0.68)')
@@ -408,7 +408,7 @@ export function drawMinimalDashboard(
   ctx.fillRect(0, top, W, H - top)
   ctx.textBaseline = 'alphabetic'
   const speedW = hasSpeed ? 346 * u : 0
-  const y = H - pad - 52 * u
+  const y = base - pad - 52 * u
   if (hasSpeed) {
     ctx.fillStyle = '#ffffff'
     const speed = state.sample.speedKmh
@@ -423,7 +423,8 @@ export function drawMinimalDashboard(
       { weight: 800, unitRatio: 0.34, maxWidth: speedW - 30 * u },
     )
   }
-  const step = Math.min(310 * u, (W - 2 * pad - speedW) / Math.max(1, channels.length))
+  const usableW = W * (H > W ? 1 - PORTRAIT_INSETS.right : 1)
+  const step = Math.min(310 * u, (usableW - 2 * pad - speedW) / Math.max(1, channels.length))
   channels.forEach((ch, i) => {
     const x = pad + speedW + i * step
     if (hasSpeed || i > 0) {
@@ -521,11 +522,12 @@ export function drawTelemetryDock(
   )
   if (!dataH && !profileH) return
   const gutter = 24 * u
+  const usableW = portrait ? W * (1 - PORTRAIT_INSETS.right) : W
   const width = Math.min(
-    W - pad * 2,
+    usableW - pad * 2,
     Math.max(profileH ? (portrait ? 900 : 1260) * u : 0, dialW + cols * 316 * u + gutter * 2),
   )
-  const x = (W - width) / 2
+  const x = (usableW - width) / 2
   const y = H - footprint
   const cy = y + 24 * u + dataH / 2
   ctx.save()
@@ -581,5 +583,57 @@ export function drawTelemetryDock(
       profileH,
       u,
     )
+  ctx.restore()
+}
+
+/** Readouts hug the two edges so the sightline in action-camera footage stays clear. */
+export function drawFloatingClipData(
+  ctx: CanvasRenderingContext2D,
+  content: FilmHudContent,
+  state: FilmHudState,
+  W: number,
+  H: number,
+  u: number,
+  pad: number,
+): void {
+  const portrait = H > W
+  const width = (portrait ? 260 : 292) * u
+  const row = 102 * u
+  const channels: ('speed' | FilmChannel)[] = [...content.channels]
+  if (content.hasSpeed) channels.unshift('speed')
+  const split = Math.ceil(channels.length / 2)
+  const bottom = H * (portrait ? 1 - PORTRAIT_INSETS.bottom : 1) - pad
+  ctx.save()
+  ctx.globalAlpha = state.dashboardAlpha
+  ctx.textBaseline = 'alphabetic'
+  for (const [side, group] of [channels.slice(0, split), channels.slice(split)].entries()) {
+    if (!group.length) continue
+    const x = side ? W * (portrait ? 1 - PORTRAIT_INSETS.right : 1) - pad - width : pad
+    const height = group.length * row + 20 * u
+    const y = bottom - height
+    drawDockGlass(ctx, state, true, x, y, width, height, u)
+    group.forEach((ch, i) => {
+      const cy = y + 10 * u + (i + 0.5) * row
+      const cx = x + width / 2
+      if (ch === 'speed') {
+        ctx.textAlign = 'center'
+        ctx.font = font(content, 22 * u, 600)
+        ctx.fillStyle = content.accent
+        ctx.fillText(content.label('speed'), cx, cy - 19 * u, width - 16 * u)
+        ctx.fillStyle = 'white'
+        const speed = state.sample.speedKmh
+        drawValue(
+          ctx,
+          content,
+          cx,
+          cy + 37 * u,
+          speed === null ? { value: '–', unit: '' } : formatFilmSpeed(speed, content),
+          56 * u,
+          'center',
+          { maxWidth: width - 20 * u, unitRatio: 0.4 },
+        )
+      } else drawMetric(ctx, content, state.sample, ch, cx, cy, width - 8 * u, 43 * u, u)
+    })
+  }
   ctx.restore()
 }

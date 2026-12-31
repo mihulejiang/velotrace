@@ -295,5 +295,45 @@
     "inlineSkating": "直排輪",
     "hiit": "HIIT",
     "jumpRope": "跳繩"
+  },
+  "rideView": {
+    "overview": "概覽",
+    "replay": "回放",
+    "exit": "退出回放",
+    "create": "創作",
+    "heatmap": "返回熱力圖"
+  },
+  "map3d": {
+    "color": {
+      "grade": "坡度"
+    }
+  },
+  "track": {
+    "avg": "平均",
+    "max": "最高",
+    "gain": "爬升",
+    "loss": "下降",
+    "selection": "已選區段",
+    "clearSelection": "清除選取",
+    "selectHint": "點按查看讀數，橫向拖曳選取區段。",
+    "profile": "海拔剖面",
+    "tabAnalysis": "分析",
+    "tabSplits": "分段",
+    "tabGear": "裝備",
+    "avgGrade": "淨坡度",
+    "recordedMax": "紀錄最高",
+    "segmentStats": "區段數據",
+    "wholeRide": "全程數據",
+    "loadError": "軌跡與感測器資料載入失敗。",
+    "noMetrics": "沒有可顯示的速度、心率、功率或踏頻數據。",
+    "zoom": "放大區段曲線",
+    "restore": "顯示全程曲線",
+    "keyboardHint": "方向鍵查看讀數，Shift + 方向鍵選段，Esc 清除。",
+    "studio": "創作中心",
+    "more": "更多創作方式",
+    "createWhole": "用全程創作",
+    "highlight": "15 秒精華",
+    "selectionUnavailable": "此區段沒有可分享的路線，創作將使用全程。",
+    "samplePeak": "原始取樣峰值 {value} {unit}"
   }
 }

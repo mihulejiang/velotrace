@@ -98,6 +98,8 @@ describe('speedToDisplay', () => {
 
 describe('formatDistance', () => {
   it('formats non-swimming distance in km/mi', () => {
+    expect(formatDistance(4, RUN, 'metric')).toEqual({ value: '0.004', unit: 'km' })
+    expect(formatDistance(4, RUN, 'imperial')).toEqual({ value: '0.002', unit: 'mi' })
     expect(formatDistance(5000, RUN, 'metric')).toEqual({ value: '5.00', unit: 'km' })
     expect(formatDistance(5000, RUN, 'imperial')).toEqual({ value: '3.11', unit: 'mi' })
   })

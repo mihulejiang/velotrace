@@ -42,6 +42,22 @@ describe('ActivityListItem', () => {
     expect(wrapper.text()).toContain(label)
   })
 
+  it.each([null, 0])(
+    'opens from the entire row and shows elapsed time when timer is %s',
+    async (timer) => {
+      const wrapper = mountItem()
+      await wrapper.setProps({
+        activity: makeActivitySummary({ totalTimerTime: timer, totalElapsedTime: 3600 }),
+      })
+      const link = wrapper.getComponent(RouterLinkStub)
+      expect(link.text()).toBe(makeActivitySummary().name)
+      expect(link.classes()).toContain('after:inset-0')
+      expect(wrapper.classes()).toContain('relative')
+      expect(wrapper.get('p.sm\\:hidden').text()).toContain('1:00:00')
+      expect(wrapper.findAll('p.text-metric').map((p) => p.text())).toContain('1:00:00')
+    },
+  )
+
   it('shows a thumbnail-sized route preview for the activity', () => {
     const wrapper = mountItem()
     const preview = wrapper.findComponent(RoutePreviewStub)

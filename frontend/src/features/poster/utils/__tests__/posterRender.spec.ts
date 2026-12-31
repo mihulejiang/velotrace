@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  drawPosterOverlay,
   posterBlocks,
   routeOverlayBox,
   type PosterContent,
@@ -33,6 +34,12 @@ describe('posterBlocks', () => {
     expect(b.title.y + b.title.height).toBeLessThanOrEqual(b.profile!.y)
     expect(b.profile!.y + b.profile!.height).toBeLessThanOrEqual(b.metrics.y)
     expect(b.metrics.y + b.metrics.height).toBeLessThanOrEqual(1350 - b.padding)
+  })
+
+  it('leaves clear space for the route edition divider below the track', () => {
+    const b = posterBlocks(1080, 1440, content({ edition: 'route' }))
+    const divider = b.title.y - 24 * b.unit
+    expect(divider - b.route.y - b.route.height).toBeGreaterThanOrEqual(48)
   })
 
   it('wraps four metrics into two rows of three on portrait posters', () => {
@@ -84,4 +91,35 @@ describe('routeOverlayBox', () => {
     expect(box.x).toBeCloseTo(64 + 238 + 108)
     expect(box.y).toBeCloseTo(64 + 150 - 135)
   })
+})
+
+it('reclaims the title and profile area when a cleared sticker has no continuous elevations', () => {
+  const b = posterBlocks(
+    1080,
+    1440,
+    content({ edition: 'sticker', title: '', subtitle: '', elevations: [null, 100, null, 300] }),
+  )
+  expect(b.profile).toBeNull()
+  expect(b.title.height).toBe(0)
+})
+
+it('keeps labels and units legible on 3:4 strip posters', () => {
+  const fonts = new Map<string, string>()
+  const ctx = {
+    font: '',
+    save() {},
+    restore() {},
+    measureText: (text: string) => ({ width: text.length * 12 }),
+    fillText(text: string) {
+      fonts.set(text, this.font)
+    },
+  }
+  drawPosterOverlay(
+    ctx as unknown as CanvasRenderingContext2D,
+    1080,
+    1440,
+    content({ layout: 'strip', elevations: null }),
+    { text: 'light', scrim: 0, fontFamily: 'sans-serif' },
+  )
+  for (const text of ['Distance', 'km']) expect(fonts.get(text)).toContain('28px')
 })

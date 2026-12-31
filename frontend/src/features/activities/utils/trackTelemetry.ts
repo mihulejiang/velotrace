@@ -9,6 +9,8 @@ export type TrackColorMode = 'solid' | 'elevation' | 'grade' | 'speed' | 'hr' | 
 /** One aligned telemetry sample along a GPS activity track. */
 export interface AlignedTrackPoint {
   index: number
+  /** Identity within the selected track before an endpoint mask reindexes its samples. */
+  originalIndex?: number
   lat: number
   lng: number
   /** Cumulative distance in metres. */
@@ -70,16 +72,15 @@ const POWER_ZONE_SPEC: ReadonlyArray<{
   zone: number
   nameKey: string
   minPct: number
-  maxPct: number | null
   color: string
 }> = [
-  { zone: 1, nameKey: 'activities.powerZones.z1', minPct: 0, maxPct: 0.55, color: '#94a3b8' },
-  { zone: 2, nameKey: 'activities.powerZones.z2', minPct: 0.55, maxPct: 0.75, color: '#3b82f6' },
-  { zone: 3, nameKey: 'activities.powerZones.z3', minPct: 0.75, maxPct: 0.9, color: '#22c55e' },
-  { zone: 4, nameKey: 'activities.powerZones.z4', minPct: 0.9, maxPct: 1.05, color: '#eab308' },
-  { zone: 5, nameKey: 'activities.powerZones.z5', minPct: 1.05, maxPct: 1.2, color: '#f97316' },
-  { zone: 6, nameKey: 'activities.powerZones.z6', minPct: 1.2, maxPct: 1.5, color: '#ef4444' },
-  { zone: 7, nameKey: 'activities.powerZones.z7', minPct: 1.5, maxPct: null, color: '#a855f7' },
+  { zone: 1, nameKey: 'activities.powerZones.z1', minPct: 0, color: '#94a3b8' },
+  { zone: 2, nameKey: 'activities.powerZones.z2', minPct: 55, color: '#3b82f6' },
+  { zone: 3, nameKey: 'activities.powerZones.z3', minPct: 75, color: '#22c55e' },
+  { zone: 4, nameKey: 'activities.powerZones.z4', minPct: 90, color: '#eab308' },
+  { zone: 5, nameKey: 'activities.powerZones.z5', minPct: 105, color: '#f97316' },
+  { zone: 6, nameKey: 'activities.powerZones.z6', minPct: 120, color: '#ef4444' },
+  { zone: 7, nameKey: 'activities.powerZones.z7', minPct: 150, color: '#a855f7' },
 ]
 
 function validNumber(val: number | null | undefined): number | null {
@@ -103,7 +104,7 @@ function extractSeries(
 export const MAX_SAMPLE_GAP_S = 10
 
 /** Parses a stream timestamp (UTC text, usually without a zone suffix, or epoch seconds/ms) to epoch ms. */
-function parseStreamTime(value: string | number | null | undefined): number | null {
+export function parseStreamTime(value: string | number | null | undefined): number | null {
   if (typeof value === 'number')
     return Number.isFinite(value) ? (value < 1e12 ? value * 1000 : value) : null
   if (!value) return null
@@ -209,6 +210,7 @@ function segmentSeries(series: TimedSeries | null, start: number, end: number): 
   if (!series) return null
   const a = timeIndex(series.times, start, false)
   const b = timeIndex(series.times, end, true)
+  if (a === 0 && b === series.times.length) return series
   return { times: series.times.slice(a, b), values: series.values.slice(a, b) }
 }
 
@@ -342,7 +344,7 @@ export function buildAlignedTrack(
   const points: AlignedTrackPoint[] = rawCoords.map((coord, i) => {
     if (breaks[i]) segmentIndex++
     const { start, end } = segments[segmentIndex]!
-    if (timed && segments.length > 1 && i === start) {
+    if (timed && i === start) {
       timedSeries = { ...sources }
       for (const key of Object.keys(sources) as (keyof typeof sources)[]) {
         timedSeries[key] = segmentSeries(sources[key], coord.time!, rawCoords[end - 1]!.time!)
@@ -458,7 +460,11 @@ export function buildChartTrack(gps: AlignedTrackPoint[], streams: readonly Acti
     const prev = gps[i - 1]
     if (curr.breakBefore && i > 0) segmentIndex++
     const segment = segments[segmentIndex]!
-    if (segments.length > 1 && i === segment.start) {
+    if (
+      i === segment.start &&
+      curr.timestampMs != null &&
+      gps[segment.end - 1]!.timestampMs != null
+    ) {
       const from = curr.timestampMs!
       const to = gps[segment.end - 1]!.timestampMs!
       localSpeed = segmentSeries(speed, from, to)
@@ -612,6 +618,10 @@ export interface TrackMetricSummary {
   avgPower: number | null
   avgCadence: number | null
   maxSpeedKmh: number | null
+  /** True only for the visible speed maximum reported for the whole activity. */
+  recordedSpeedPeak: boolean
+  /** Raw peak, for explaining a difference from the session summary. */
+  sampledSpeedPeakKmh: number | null
   maxHr: number | null
   maxPower: number | null
   maxCadence: number | null
@@ -622,17 +632,17 @@ export interface TrackMetricSummary {
  * @param points - Privacy-filtered aligned GPS points.
  * @param streams - Recorded sensor streams.
  * @param range - Inclusive indices or null for the entire recording.
- * @param recorded - Whole-session averages reported by the importer or device.
+ * @param recorded - Whole-session averages and speed peak reported by the importer or device.
  * @returns Averages and peaks for speed, heart rate, power and cadence in metric units.
  */
 export function summarizeTrackMetrics(
   points: readonly AlignedTrackPoint[],
   streams: readonly ActivityStream[],
   range: readonly [number, number] | null,
-  recorded?: Pick<
-    Activity,
-    'averageSpeed' | 'averageHr' | 'averagePower' | 'averageCadence'
-  > | null,
+  recorded?:
+    | (Pick<Activity, 'averageSpeed' | 'averageHr' | 'averagePower' | 'averageCadence'> &
+        Partial<Pick<Activity, 'maxSpeed'>>)
+    | null,
 ): TrackMetricSummary {
   const session = range ? null : recorded
   const selected = range ? points.slice(range[0], range[1] + 1) : points
@@ -671,7 +681,7 @@ export function summarizeTrackMetrics(
         if (range && (end <= range[0] || start > range[1])) continue
         const from = points[start]!.timestampMs
         const to = points[end - 1]!.timestampMs
-        const split = segments.length > 1 && from != null && to != null
+        const split = timedTrack && from != null && to != null
         if (split && bounds && (to < bounds[0] || from > bounds[1])) continue
         const local = split ? segmentSeries(source, from, to)! : source
         // A timestamp shared by two touching endpoints belongs to the next run if both are selected.
@@ -713,6 +723,10 @@ export function summarizeTrackMetrics(
   const power = metric('power')
   const cadence = metric('cadence')
   const speed = metric('velocity')
+  // A recorded peak may differ from the raw samples. Never re-introduce a hidden
+  // stream or carry a ride-level peak onto a selected stretch.
+  const peak = validNumber(session?.maxSpeed)
+  const recordedSpeedPeak = speed.max !== null && peak !== null && peak > 0
   let avgSpeedKmh = speed.avg
   if (points.some((p) => p.speedKmh !== null) && start != null && end != null) {
     avgSpeedKmh = movingSpeedKmh(points, range)
@@ -734,7 +748,9 @@ export function summarizeTrackMetrics(
     avgPower: average(power, session?.averagePower),
     avgHr: average(hr, session?.averageHr && session.averageHr > 0 ? session.averageHr : null),
     avgCadence: average(cadence, session?.averageCadence),
-    maxSpeedKmh: speed.max,
+    maxSpeedKmh: recordedSpeedPeak ? peak * 3.6 : speed.max,
+    recordedSpeedPeak,
+    sampledSpeedPeakKmh: speed.max,
     maxPower: power.max,
     maxHr: hr.max,
     maxCadence: cadence.max,
@@ -841,6 +857,7 @@ export function computePowerZones(
       ? ftp
       : Math.max(100, Math.round(activity?.normalizedPower ?? activity?.averagePower ?? p90 * 0.92))
 
+  const thresholds = POWER_ZONE_SPEC.map((zone) => (zone.minPct * referenceFtp) / 100)
   const seconds = POWER_ZONE_SPEC.map(() => 0)
   const counts = POWER_ZONE_SPEC.map(() => 0)
   samples.forEach((sample, i) => {
@@ -849,21 +866,18 @@ export function computePowerZones(
       sample.t !== null && next?.t != null
         ? Math.min(MAX_SAMPLE_GAP_S, Math.max(0, (next.t - sample.t) / 1000))
         : 1
-    const ratio = sample.w / referenceFtp
-    const idx = POWER_ZONE_SPEC.findIndex(
-      (z) => ratio >= z.minPct && (z.maxPct === null || ratio < z.maxPct),
-    )
-    if (idx >= 0) {
-      seconds[idx] = (seconds[idx] ?? 0) + dt
-      counts[idx] = (counts[idx] ?? 0) + 1
-    }
+    let idx = 0
+    while (idx + 1 < thresholds.length && sample.w >= thresholds[idx + 1]!) idx++
+    seconds[idx] = (seconds[idx] ?? 0) + dt
+    counts[idx] = (counts[idx] ?? 0) + 1
   })
 
   const total = seconds.reduce((a, b) => a + b, 0) || 1
   const zones: PowerZoneBucket[] = POWER_ZONE_SPEC.map((spec, idx) => {
-    const minW = Math.round(spec.minPct * referenceFtp)
-    const maxW = spec.maxPct !== null ? Math.round(spec.maxPct * referenceFtp) : null
-    const rangeWatts = maxW !== null ? `${minW}–${maxW} W` : `>${minW} W`
+    // Show the whole watts belonging to this half-open interval.
+    const minW = Math.ceil(thresholds[idx]!)
+    const next = thresholds[idx + 1]
+    const rangeWatts = next !== undefined ? `${minW}–${Math.ceil(next) - 1} W` : `≥${minW} W`
     const zoneSeconds = seconds[idx] ?? 0
     return {
       zone: spec.zone,
@@ -879,15 +893,21 @@ export function computePowerZones(
   return { referenceFtp, ftpSource: ftp && ftp > 0 ? 'user' : 'estimated', zones }
 }
 
+/** Upper boundaries of the grade colours shared by the profile and the map. */
+export const GRADE_BANDS = [
+  { to: -4, color: '#0ea5e9' },
+  { to: 1.5, color: '#22c55e' },
+  { to: 4, color: '#84cc16' },
+  { to: 6.5, color: '#eab308' },
+  { to: 9.5, color: '#f97316' },
+  { to: 13, color: '#ef4444' },
+  { to: null, color: '#a855f7' },
+] as const
+
 /** Maps a cycling grade percentage to a classic climb-profile colour. */
 export function gradeColor(gradePct: number): string {
-  if (gradePct <= -4) return '#0ea5e9'
-  if (gradePct < 1.5) return '#22c55e'
-  if (gradePct < 4) return '#84cc16'
-  if (gradePct < 6.5) return '#eab308'
-  if (gradePct < 9.5) return '#f97316'
-  if (gradePct < 13) return '#ef4444'
-  return '#a855f7'
+  if (gradePct <= GRADE_BANDS[0].to) return GRADE_BANDS[0].color
+  return GRADE_BANDS.find((band) => band.to === null || gradePct < band.to)!.color
 }
 
 /** Interpolates a 0–1 ratio across a perceptual teal → yellow → orange → red ramp. */

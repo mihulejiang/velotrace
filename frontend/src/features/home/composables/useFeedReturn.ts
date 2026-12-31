@@ -20,6 +20,7 @@ interface FeedVisit {
   path: string
   userId: string
   rideId: string
+  destination: 'activity' | 'activity-create'
   top: number
   pages: number
   period: Period
@@ -52,7 +53,8 @@ export function useFeedReturn(
     entry.token === state.feedToken &&
     entry.path === state.current &&
     entry.userId === userId.value &&
-    state.forward === router.resolve({ name: 'activity', params: { id: entry.rideId } }).fullPath
+    state.forward ===
+      router.resolve({ name: entry.destination, params: { id: entry.rideId } }).fullPath
       ? entry
       : null
   const period = ref<Period>(saved?.period ?? 'week')
@@ -68,7 +70,8 @@ export function useFeedReturn(
   })
 
   function rememberRide(event: MouseEvent) {
-    const card = (event.currentTarget as HTMLElement).closest<HTMLElement>('[data-ride-id]')
+    const link = event.currentTarget as HTMLElement
+    const card = link.closest<HTMLElement>('[data-ride-id]')
     const current = window.history.state
     if (!card?.dataset.rideId || !current || !userId.value) return
     const token = ++visits.nextToken
@@ -80,6 +83,7 @@ export function useFeedReturn(
       path: current.current,
       userId: userId.value,
       rideId: card.dataset.rideId,
+      destination: link.hasAttribute('data-home-create') ? 'activity-create' : 'activity',
       top: card.getBoundingClientRect().top,
       pages: feed.data.value?.pages.length ?? 0,
       period: period.value,
@@ -106,7 +110,11 @@ export function useFeedReturn(
         if (!card.isConnected || document.activeElement !== document.body) return
         const delta = card.getBoundingClientRect().top - saved.top
         if (Math.abs(delta) >= 1) window.scrollBy(0, delta)
-        card.querySelector<HTMLElement>('[data-ride-link]')?.focus({ preventScroll: true })
+        card
+          .querySelector<HTMLElement>(
+            saved.destination === 'activity-create' ? '[data-home-create]' : '[data-ride-link]',
+          )
+          ?.focus({ preventScroll: true })
       })
       cleanup(() => cancelAnimationFrame(frame))
     })

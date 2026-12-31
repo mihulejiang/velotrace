@@ -137,9 +137,39 @@ describe('filmTrack', () => {
     expect(sampleAtDistance(RIDE, -5).distanceM).toBe(0)
     expect(sampleAtDistance(RIDE, 1e9).distanceM).toBe(10_000)
   })
+
+  it('keeps missing sensor values blank instead of borrowing the next reading', () => {
+    const track = [{ ...RIDE[0]!, speedKmh: null, hr: null }, RIDE[1]!]
+    expect(sampleAtDistance(track, 0)).toMatchObject({ speedKmh: null, hr: null })
+    expect(sampleAtDistance(track, 10)).toMatchObject({ speedKmh: null, hr: null })
+    expect(sampleAtDistance(track, 20)).toMatchObject({ speedKmh: 25, hr: 120 })
+  })
 })
 
 describe('filmEvents', () => {
+  it('keeps peak cards off endpoints on a two-point selection', () => {
+    expect(detectFilmEvents(RIDE.slice(0, 2), [], START_MS)).toEqual([])
+  })
+
+  it('never relocates a recorded edge spike to an unrelated interior point', () => {
+    const points = RIDE.map((p, i) => (i === 0 ? { ...p, speedKmh: 90 } : p))
+    const events = detectFilmEvents(points, [], START_MS, { maxSpeedKmh: 90 })
+    expect(events.some((e) => e.kind === 'maxSpeed')).toBe(false)
+  })
+
+  it('places a photo at the capture instant between GPS fixes', () => {
+    const points = [RIDE[0]!, { ...RIDE[10]!, timeS: 10 }]
+    const photo = { ...photoAt('a', 80), takenAt: new Date(START_MS + 4000).toISOString() }
+    expect(
+      detectFilmEvents(points, [photo], START_MS).find((e) => e.kind === 'photo')?.distanceM,
+    ).toBeCloseTo(80)
+  })
+
+  it('detects a summit even with more samples than a function argument list can hold', () => {
+    const points = [...Array<AlignedTrackPoint>(160000).fill(RIDE[0]!), ...RIDE]
+    expect(detectFilmEvents(points, [], START_MS).find((e) => e.kind === 'summit')?.value).toBe(400)
+  })
+
   it('finds the climb from its foot to its top', () => {
     const climbs = detectClimbs(RIDE)
     expect(climbs).toHaveLength(1)
@@ -535,6 +565,37 @@ describe('filmContent', () => {
     averageHr: 142,
   }
   const all = { pace: true, speed: true, hr: true, power: true, cadence: true, elevation: true }
+
+  it('preserves short segment distances in the title and outro in both unit systems', () => {
+    const short = { ...activity, distance: 20 }
+    for (const [units, value, unit] of [
+      ['metric', '0.02', 'km'],
+      ['imperial', '0.01', 'mi'],
+    ] as const) {
+      const format = { ...fmt, units }
+      expect(buildFilmSummary(short, all, format)[0]).toMatchObject({ value, unit })
+      expect(buildIntroLine(short, all, format)).toContain(value + ' ' + unit)
+    }
+    expect(buildFilmSummary({ ...short, distance: 3 }, all, fmt)[0]?.value).toBe('0.003')
+  })
+
+  it.each([0, -1, Number.NaN])('uses elapsed time when the timer is %s', (totalTimerTime) => {
+    const stopped = { ...activity, totalTimerTime, totalElapsedTime: 3690 }
+    expect(buildFilmSummary(stopped, all, fmt)[1]).toMatchObject({
+      label: 'summary.elapsedTime',
+      value: '1:01:30',
+    })
+    expect(buildIntroLine(stopped, all, fmt)).toContain('summary.elapsedTime 1:01:30')
+  })
+
+  it('labels elapsed time separately on segments with no moving time', () => {
+    const segment = { ...activity, totalTimerTime: null, totalElapsedTime: 3690 }
+    expect(buildFilmSummary(segment, all, fmt)[1]).toMatchObject({
+      label: 'summary.elapsedTime',
+      value: '1:01:30',
+    })
+    expect(buildIntroLine(segment, all, fmt)).toContain('summary.elapsedTime 1:01:30')
+  })
 
   it('lists the summary the viewer may see', () => {
     expect(buildFilmSummary(activity, all, fmt).map((i) => i.label)).toEqual([

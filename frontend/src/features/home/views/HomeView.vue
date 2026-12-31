@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { Activity as ActivityIcon, ListFilter, RefreshCw, Upload } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 
+import { isPinnedActivity } from '@/features/upload/composables/usePinnedActivities'
 import HomeMonthDivider from '@/features/home/components/HomeMonthDivider.vue'
 import HomePeriodCard from '@/features/home/components/HomePeriodCard.vue'
 import UserGoalResults from '@/features/home/components/UserGoalResults.vue'
@@ -149,10 +150,12 @@ function onRefresh(): void {
 }
 
 /** Feed index → month (`YYYY-MM`) for each ride that opens a new month, so the feed reads by month. */
+const importsOnTop = computed(() => activities.value.filter((a) => isPinnedActivity(a.id)).length)
 const monthStarts = computed(() => {
   const out = new Map<number, string>()
   let last = ''
   activities.value.forEach((activity, index) => {
+    if (isPinnedActivity(activity.id)) return
     const day = rideLocalDay(activity.startTime, activity.timezone)
     const month = /^\d{4}-\d{2}/.test(day) ? day.slice(0, 7) : ''
     if (month && month !== last) out.set(index, month)
@@ -173,6 +176,7 @@ const headerMonthQuery = useActivitySummaryQuery(
   () => monthStarts.value.has(0),
 )
 const headerSummary = computed(() => {
+  if (importsOnTop.value) return t('home.creation.imported', { n: importsOnTop.value })
   const tot = headerMonthQuery.data.value?.totals
   if (!tot || !monthStarts.value.has(0)) return ''
   const imperial = units.value === 'imperial'
@@ -334,6 +338,9 @@ const headerSummary = computed(() => {
             :units="units"
             :current-user-id="currentUserId"
             featured
+            :month-distance="
+              monthStarts.has(0) ? headerMonthQuery.data.value?.totals.totalDistance : undefined
+            "
             @open-ride="rememberRide"
           />
         </template>

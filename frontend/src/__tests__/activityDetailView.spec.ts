@@ -29,7 +29,7 @@ const { route, router, currentUser } = vi.hoisted(() => ({
 vi.mock('vue-router', () => ({
   useRoute: () => route,
   useRouter: () => router,
-  RouterLink: { template: '<a><slot /></a>' },
+  RouterLink: { name: 'RouterLink', props: ['to'], template: '<a><slot /></a>' },
 }))
 vi.mock('@/utils/rideMapView', () => ({ inheritedRideView: vi.fn<typeof inheritedRideView>() }))
 vi.mock('@/lib/nativeBack', () => ({ registerBackHandler: vi.fn<typeof registerBackHandler>() }))
@@ -97,6 +97,7 @@ async function mountView(stubs: Record<string, boolean | { template: string }> =
 describe('ActivityDetailView', () => {
   beforeEach(() => {
     route.query = {}
+    route.hash = ''
     vi.clearAllMocks()
     vi.mocked(inheritedRideView).mockReturnValue(null)
     vi.mocked(registerBackHandler).mockReturnValue(() => {})
@@ -127,7 +128,13 @@ describe('ActivityDetailView', () => {
 
   async function mountRideWithRoute(
     track: 'ready' | 'empty' | 'failed' | Promise<void> = 'ready',
-    options: { hideMap?: boolean; excluded?: boolean; other?: boolean } = {},
+    options: {
+      hideMap?: boolean
+      excluded?: boolean
+      other?: boolean
+      profile?: boolean
+      stopped?: boolean
+    } = {},
   ) {
     const id = activityUuid(22)
     route.params = { id }
@@ -142,7 +149,7 @@ describe('ActivityDetailView', () => {
             is_hidden: options.excluded ?? false,
             name: 'Hill climb',
             activity_type: 'ride',
-            distance: 20000,
+            distance: 20000.375,
             version: 1,
             visibility: 'public',
           },
@@ -161,10 +168,22 @@ describe('ActivityDetailView', () => {
               stream_type: 'map',
               stream_waypoints: [
                 { lat: 31.23, lon: 121.47 },
+                ...(options.stopped ? [{ lat: 31.23, lon: 121.47 }] : []),
                 { lat: 31.24, lon: 121.48 },
+                ...(options.profile ? [{ lat: 31.25, lon: 121.49 }] : []),
               ],
               zone_percentages: null,
             },
+            ...(options.profile
+              ? [
+                  {
+                    id: activityUuid(62),
+                    stream_type: 'elevation',
+                    stream_waypoints: [{ ele: 80 }, { ele: 130 }, { ele: 90 }],
+                    zone_percentages: null,
+                  },
+                ]
+              : []),
           ],
           next: null,
         }
@@ -178,6 +197,138 @@ describe('ActivityDetailView', () => {
     const wrapper = await mountRideWithRoute()
     expect(wrapper.text()).toContain(i18n.global.t('film.compare.open'))
     expect(wrapper.text()).toContain(i18n.global.t('film.open'))
+    wrapper.unmount()
+  })
+
+  it('retries just the failed track and keeps the activity summary', async () => {
+    const wrapper = await mountRideWithRoute('failed')
+    expect(wrapper.find('.metrics').exists()).toBe(true)
+    vi.mocked(apiFetch).mockResolvedValueOnce({ items: [], next: null })
+    await wrapper.get('[role=alert] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
+    expect(vi.mocked(apiFetch).mock.calls.filter(([url]) => url.includes('/streams'))).toHaveLength(
+      2,
+    )
+    expect(vi.mocked(apiFetch).mock.calls.filter(([url]) => url.includes('/detail'))).toHaveLength(
+      1,
+    )
+    wrapper.unmount()
+  })
+
+  it('takes a brushed range to creation, leaves comparison on the full ride and clears zoom', async () => {
+    route.query = { source: 'card' }
+    route.hash = '#ride'
+    const wrapper = await mountRideWithRoute()
+    const links = () =>
+      wrapper.findAllComponents({ name: 'RouterLink' }).map((link) => link.props('to'))
+    const analysis = wrapper
+      .findAll('[role=tab]')
+      .find((b) => b.text() === i18n.global.t('activities.track.tabAnalysis'))!
+    await analysis.trigger('mousedown', { button: 0 })
+    await flushPromises()
+    const tracks = wrapper.getComponent(DETAIL_STUBS.ActivityTrackAnalysis)
+    tracks.vm.$emit('select-range', [0, 1])
+    await flushPromises()
+    for (const name of [
+      'activity-poster',
+      'activity-share-set',
+      'activity-create',
+      'activity-film',
+    ]) {
+      const dest = links().find((link) => link.name === name && !!link.query?.toM)
+      expect(dest?.query?.fromM).toBe('0')
+      expect(Number(dest?.query?.toM)).toBeCloseTo(20000.375, 6)
+    }
+    expect(
+      links().some((link) => link.name === 'activity-film' && link.query?.highlight === '1'),
+    ).toBe(true)
+    expect(links().find((link) => link.name === 'activity-compare')?.query).toBeUndefined()
+    expect(links().some((link) => link.name === 'activity-create' && !link.query?.toM)).toBe(true)
+    const selected = links().find((link) => link.name === 'activity-create' && link.query?.toM)
+    expect(router.replace).toHaveBeenCalledWith({
+      query: { source: 'card', ...selected.query },
+      hash: '#ride',
+    })
+    expect(router.push).not.toHaveBeenCalled()
+    route.query = { source: 'card', ...selected.query }
+    await wrapper.get('[data-track-clear]').trigger('click')
+    expect(router.replace).toHaveBeenLastCalledWith({ query: { source: 'card' }, hash: '#ride' })
+    expect(links().some((link) => link.query?.toM)).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('preserves the exact side of a stop through creation and restores after the GPS stream loads', async () => {
+    const wrapper = await mountRideWithRoute('ready', { stopped: true })
+    await wrapper.findAll('[role=tab]')[1]!.trigger('mousedown', { button: 0 })
+    await flushPromises()
+    wrapper.getComponent(DETAIL_STUBS.ActivityTrackAnalysis).vm.$emit('select-range', [1, 2])
+    await flushPromises()
+    const dest = wrapper
+      .findAllComponents({ name: 'RouterLink' })
+      .map((link) => link.props('to'))
+      .find((link) => link.name === 'activity-create' && link.query?.toM)
+    expect(dest.query.fromIndex).toBe('1')
+    expect(dest.query.toIndex).toBeUndefined()
+    wrapper.unmount()
+
+    route.query = dest.query
+    let finish!: () => void
+    const track = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const back = await mountRideWithRoute(track, { stopped: true })
+    expect(back.find('[data-track-clear]').exists()).toBe(false)
+    finish()
+    await flushPromises()
+    expect(back.getComponent(DETAIL_STUBS.ActivityTrackAnalysis).attributes('selection')).toBe(
+      '1,2',
+    )
+    await back.get('[data-track-clear]').trigger('click')
+    expect(router.replace).toHaveBeenLastCalledWith({ query: {}, hash: '' })
+    back.unmount()
+  })
+
+  it('removes the shared range from history when Escape clears a metric chart', async () => {
+    route.query = { fromM: '0', toM: '20000.375', fromIndex: '1', source: 'card' }
+    route.hash = '#ride'
+    const view = await mountRideWithRoute('ready', { stopped: true })
+    expect(view.find('[data-track-clear]').exists()).toBe(true)
+    view.getComponent(DETAIL_STUBS.ActivityTrackAnalysis).vm.$emit('clear')
+    await flushPromises()
+    expect(view.find('[data-track-clear]').exists()).toBe(false)
+    expect(router.replace).toHaveBeenLastCalledWith({ query: { source: 'card' }, hash: '#ride' })
+    view.unmount()
+  })
+
+  it('ignores invalid ranges and does not restore a hidden route', async () => {
+    route.query = { fromM: '0', toM: '20000.375', toIndex: '0' }
+    const invalid = await mountRideWithRoute()
+    expect(invalid.find('[data-track-clear]').exists()).toBe(false)
+    invalid.unmount()
+    route.query = { fromM: '0', toM: '20000.375' }
+    const hidden = await mountRideWithRoute('ready', { hideMap: true })
+    expect(hidden.find('[data-track-clear]').exists()).toBe(false)
+    hidden.unmount()
+  })
+
+  it('links the grade scale to the analysis view and explains unavailable segment exports', async () => {
+    const wrapper = await mountRideWithRoute('ready', { profile: true, hideMap: true })
+    const profile = wrapper.getComponent(DETAIL_STUBS.ActivityElevationProfile)
+    expect(wrapper.text()).not.toContain('9.5')
+    await wrapper.findAll('[role=tab]')[1]!.trigger('mousedown', { button: 0 })
+    await flushPromises()
+    expect(wrapper.text()).toContain('9.5')
+    profile.vm.$emit('select-range', [0, 1])
+    await flushPromises()
+    expect(wrapper.text()).toContain(i18n.global.t('activities.track.selectionUnavailable'))
+    expect(router.replace).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain(i18n.global.t('activities.track.highlight'))
+    const zoom = wrapper.get('button[aria-label="' + i18n.global.t('activities.track.zoom') + '"]')
+    await zoom.trigger('click')
+    expect(zoom.attributes('aria-pressed')).toBe('true')
+    await wrapper.get('[data-track-clear]').trigger('click')
+    expect(wrapper.text()).not.toContain(i18n.global.t('activities.track.selectionUnavailable'))
     wrapper.unmount()
   })
 

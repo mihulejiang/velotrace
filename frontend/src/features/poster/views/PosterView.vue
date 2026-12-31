@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RouterLink, useRoute } from 'vue-router'
-import { ArrowDown, ArrowLeft, ArrowUp, Download, ImagePlus, Move, X } from '@lucide/vue'
+import { useRoute } from 'vue-router'
+import { ArrowDown, ArrowUp, ImagePlus, Move, X } from '@lucide/vue'
 
 import type { ActivityMedia } from '@/features/activities/types'
 
@@ -25,9 +25,13 @@ import {
   useDisplayUnits,
 } from '@/features/activities/composables/useActivityDetail'
 import { buildMetricVisibility, canViewField } from '@/features/activities/utils/privacy'
-import { shareTrack, shareActivity } from '@/features/activities/utils/sharePrivacy'
+import { useShareRide } from '@/composables/useShareRide'
+import SharePrivacyControls from '@/components/SharePrivacyControls.vue'
+import PosterWorkspace from '../components/PosterWorkspace.vue'
+import { usePosterDraft } from '../composables/usePosterDraft'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { downloadBlob } from '@/lib/download'
-import { formatZonedDateTime } from '@/utils/datetime'
+import { formatZonedDateTime, rideLocalDay } from '@/utils/datetime'
 import { isUuid } from '@/utils/validation'
 import PosterMap from '../components/PosterMap.vue'
 import { POSTER_MAP_STYLES, posterAttribution } from '../utils/posterMapStyles'
@@ -50,9 +54,9 @@ import {
   type PosterTemplate,
 } from '../utils/posterFields'
 import { routeSamples } from '../utils/route3d'
-import { sampleSeries } from '../utils/shareSetRender'
+import { distanceSeries } from '../utils/posterSeries'
 
-type BackgroundKind = 'map' | 'photo' | 'local' | 'color'
+type BackgroundKind = 'map' | 'photo' | 'local' | 'color' | 'transparent'
 
 const route = useRoute()
 const { t, locale } = useI18n()
@@ -66,13 +70,26 @@ const activityId = computed(() => {
   return typeof raw === 'string' && isUuid(raw) ? raw.toLowerCase() : null
 })
 const { data: sourceActivity, isLoading, isError, refetch } = useActivityQuery(activityId)
-const activity = computed(() => sourceActivity.value && shareActivity(sourceActivity.value))
-const activityLoaded = computed(() => !!activity.value)
-const { data: streams } = useActivityStreamsQuery(activityId, activityLoaded)
-const { data: media } = useActivityMediaQuery(activityId)
-
-const track = computed(() =>
-  activity.value ? shareTrack(activity.value, streams.value ?? []) : [],
+const activityLoaded = computed(() => !!sourceActivity.value)
+const {
+  data: streams,
+  isLoading: streamsLoading,
+  isError: streamError,
+  refetch: reloadStreams,
+} = useActivityStreamsQuery(activityId, activityLoaded)
+const { activity, track, privacy, invalidRange, isSegment, scopeKey, rangePending } = useShareRide(
+  sourceActivity,
+  streams,
+  activityId,
+)
+const ready = computed(
+  () =>
+    !!activity.value &&
+    !isError.value &&
+    !streamError.value &&
+    !streamsLoading.value &&
+    !invalidRange.value &&
+    !rangePending.value,
 )
 const canShowRoute = computed(
   () => !!activity.value && canViewField(activity.value, 'hideMap', null) && track.value.length > 1,
@@ -105,7 +122,7 @@ const mapStyle = computed(
   () => POSTER_MAP_STYLES.find((s) => s.id === mapStyleId.value) ?? POSTER_MAP_STYLES[0]!,
 )
 const routeColor = ref(mapStyle.value.routeColor)
-watch(mapStyle, (style) => (routeColor.value = style.routeColor))
+
 const ROUTE_COLORS = ['#f97316', '#e11d48', '#facc15', '#22d3ee', '#22c55e', '#ffffff', '#111827']
 const BACKGROUND_COLORS = ['#0f172a', '#1a1a18', '#14532d', '#7c2d12', '#f1efe8']
 const backgroundColor = ref(BACKGROUND_COLORS[0]!)
@@ -114,7 +131,7 @@ const textTheme = ref<'light' | 'dark'>('light')
 const scrim = ref(0.7)
 const showProfile = ref(true)
 const showBrand = ref(true)
-const title = ref('')
+const edition = ref<'magazine' | 'route' | 'sticker' | 'standard'>('standard')
 
 // --- Data fields: template, placed fields, layout ---
 const templateId = ref<PosterTemplate['id'] | null>(null)
@@ -123,6 +140,31 @@ const entries = ref<PosterFieldEntry[]>([])
 
 function applyTemplate(template: PosterTemplate): void {
   templateId.value = template.id
+  const id = template.id
+  const preset = id === 'sticker' || id === 'magazine' || id === 'route'
+  edition.value = preset ? id : 'standard'
+  const photo = background.value === 'photo' || background.value === 'local'
+  if (preset) {
+    sizeId.value = 'note'
+    resetRouteOverlay()
+    if (id === 'magazine') routeScale.value = 0.7
+    background.value = id === 'sticker' ? 'transparent' : photo ? background.value : 'color'
+    routeColor.value =
+      id === 'route' && !photo ? '#0f6e56' : id === 'sticker' ? '#ffffff' : '#facc15'
+    textTheme.value = id === 'route' && !photo ? 'dark' : 'light'
+    backgroundColor.value = id === 'route' ? '#f1efe8' : '#0f172a'
+    showProfile.value = false
+    showBrand.value = id !== 'sticker'
+    scrim.value = photo || id === 'magazine' ? 0.85 : 0
+  } else if (background.value === 'transparent' || !photo) {
+    background.value = canShowRoute.value ? 'map' : 'color'
+    textTheme.value = 'light'
+    backgroundColor.value = BACKGROUND_COLORS[0]!
+    routeColor.value = mapStyle.value.routeColor
+    showProfile.value = true
+    showBrand.value = true
+    scrim.value = 0.7
+  }
   layout.value = template.layout
   entries.value = templateEntries(template, catalog.value)
 }
@@ -173,7 +215,7 @@ const layoutCapacity = computed(() => {
   const landscape = size.value.width > size.value.height
   if (layout.value === 'strip') return landscape ? 6 : 4
   if (layout.value === 'hero') return 1 + (landscape ? 5 : 4)
-  return Infinity
+  return landscape ? 20 : Math.floor((size.value.height - 500) / 118) * 3
 })
 
 // --- Route overlay on photo / plain backgrounds ---
@@ -186,27 +228,60 @@ const routeExaggeration = ref(1.5)
 const routeOffset = ref({ x: 0, y: 0 })
 const overlaySamples = computed(() => (canShowRoute.value ? routeSamples(track.value) : []))
 
-watch(
+const { title, viewerId, editorContext, exportKey } = usePosterDraft(
+  'poster',
+  scopeKey,
+  sourceActivity,
   activity,
-  (a) => {
-    if (!a) return
-    title.value = a.name
+  ready,
+  {
+    sizeId,
+    background,
+    mapStyleId,
+    routeColor,
+    backgroundColor,
+    textTheme,
+    scrim,
+    showProfile,
+    showBrand,
+    edition,
+    layout,
+    templateId,
+    entries,
+    routeMode,
+    routeOpacity,
+    routeScale,
+    routeBearing,
+    routePitch,
+    routeExaggeration,
+    routeOffset,
   },
-  { immediate: true },
+  () => {
+    applyTemplate(
+      POSTER_TEMPLATES.find((t) => t.id === route.query?.template) ?? POSTER_TEMPLATES[0]!,
+    )
+  },
 )
 watch(
-  catalog,
-  (fields) => {
-    if (entries.value.length === 0 && Object.keys(fields).length > 0) {
-      applyTemplate(POSTER_TEMPLATES[0]!)
-    }
+  [scopeKey, ready],
+  () => {
+    if (!ready.value) return
+    if (!canShowRoute.value && background.value === 'map') background.value = 'color'
+    entries.value = entries.value
+      .filter((e) => e.key === 'custom' || catalog.value[e.key])
+      .map((e) => ({ ...e, id: newEntryId() }))
   },
   { immediate: true },
 )
-watch(canShowRoute, (can) => {
-  if (!can && background.value === 'map') background.value = 'color'
+const profile = computed(() => {
+  const points = track.value
+  return distanceSeries(
+    points.map((p) => p.distanceM),
+    points.map((p) => p.elevationM),
+    360,
+    points.flatMap((p, i) => (p.breakBefore ? [i] : [])),
+  )
 })
-
 const subtitle = computed(() => {
   const a = activity.value
   if (!a) return ''
@@ -217,12 +292,11 @@ const subtitle = computed(() => {
 })
 
 const content = computed<PosterContent>(() => {
-  const elevations = track.value.map((p) => p.elevationM)
-  const breaks = track.value.flatMap((p, i) => (p.breakBefore ? [i] : []))
   return {
+    edition: edition.value,
     title: title.value,
-    subtitle: subtitle.value,
-    metrics: entries.value.flatMap((entry): PosterMetric[] => {
+    subtitle: edition.value === 'sticker' ? '' : subtitle.value,
+    metrics: entries.value.slice(0, layoutCapacity.value).flatMap((entry): PosterMetric[] => {
       const label = entry.label.trim() || defaultLabel(entry)
       if (entry.key === 'custom') {
         return entry.value.trim() ? [{ label, value: entry.value.trim(), unit: '' }] : []
@@ -233,7 +307,8 @@ const content = computed<PosterContent>(() => {
         : []
     }),
     layout: layout.value,
-    elevations: showProfile.value ? sampleSeries(elevations, 240, breaks) : null,
+    elevations: showProfile.value ? profile.value.values : null,
+    fractions: profile.value.fractions,
     // On the map the route is a map layer; elsewhere the overlay draws its shape.
     route:
       background.value === 'map' || !canShowRoute.value
@@ -259,14 +334,77 @@ const content = computed<PosterContent>(() => {
 })
 
 // --- Backgrounds ---
-const photos = computed<ActivityMedia[]>(() => media.value ?? [])
-const selectedPhotoId = ref<string | null>(null)
-watch(photos, (list) => {
-  if (!selectedPhotoId.value && list[0]) selectedPhotoId.value = list[0].id
+// Activity media has no capture time or coordinates to verify that a photo
+// belongs to a selection or was taken outside the masked area.
+const albumAllowed = computed(() => {
+  const ride = activity.value
+  return (
+    !!viewerId.value &&
+    !!ride &&
+    ride.id === activityId.value &&
+    !isSegment.value &&
+    !ride.privacy.hideMap &&
+    !ride.privacy.hideLocation &&
+    !ride.privacy.hideStartTime &&
+    !privacy.radius
+  )
 })
+const albumId = computed(() =>
+  albumAllowed.value && background.value === 'photo' ? activityId.value : null,
+)
+const { data: media } = useActivityMediaQuery(albumId)
+const photos = computed<ActivityMedia[]>(() =>
+  albumId.value ? (media.value ?? []).filter((photo) => photo.activityId === albumId.value) : [],
+)
+const selectedPhotoId = ref<string | null>(null)
+watch(
+  [albumAllowed, background],
+  ([allowed, kind]) => {
+    if (!allowed && kind === 'photo') background.value = 'color'
+  },
+  { immediate: true, flush: 'sync' },
+)
+watch(
+  photos,
+  (list) => {
+    if (!list.some((photo) => photo.id === selectedPhotoId.value)) selectedPhotoId.value = null
+  },
+  { flush: 'sync' },
+)
 const localPhotoUrl = ref<string | null>(null)
 const localInput = ref<HTMLInputElement | null>(null)
 const backgroundImage = ref<HTMLImageElement | null>(null)
+const panel = ref('design')
+watch(
+  editorContext,
+  () => {
+    if (localPhotoUrl.value) URL.revokeObjectURL(localPhotoUrl.value)
+    localPhotoUrl.value = null
+    selectedPhotoId.value = null
+    backgroundImage.value = null
+  },
+  { flush: 'sync' },
+)
+const missingPhoto = computed(
+  () => (background.value === 'local' || background.value === 'photo') && !backgroundImage.value,
+)
+const transparent = computed(() => background.value === 'transparent')
+function selectMap(style: (typeof POSTER_MAP_STYLES)[number]) {
+  mapStyleId.value = style.id
+  routeColor.value = style.routeColor
+}
+function chooseBackground(kind: BackgroundKind) {
+  if (kind === 'local' && !localPhotoUrl.value) {
+    localInput.value?.click()
+    return
+  }
+  background.value = kind
+  if (kind === 'map') routeColor.value = mapStyle.value.routeColor
+  if (kind === 'photo' || kind === 'local' || kind === 'map') {
+    textTheme.value = 'light'
+    scrim.value = Math.max(scrim.value, 0.75)
+  }
+}
 
 function resetRouteOverlay(): void {
   routeOffset.value = { x: 0, y: 0 }
@@ -284,7 +422,7 @@ function onLocalPhoto(event: Event): void {
   if (!file) return
   if (localPhotoUrl.value) URL.revokeObjectURL(localPhotoUrl.value)
   localPhotoUrl.value = URL.createObjectURL(file)
-  background.value = 'local'
+  chooseBackground('local')
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -308,17 +446,21 @@ const backgroundSrc = computed(() => {
 })
 watch(
   backgroundSrc,
-  async (src) => {
+  async (src, _old, onCleanup) => {
+    let current = true
+    onCleanup(() => {
+      current = false
+    })
     backgroundImage.value = null
     if (!src) return
     try {
       const img = await loadImage(src)
-      if (backgroundSrc.value === src) backgroundImage.value = img
+      if (current) backgroundImage.value = img
     } catch {
-      toasts.error(t('poster.saveError'))
+      if (current) toasts.error(t('poster.photoError'))
     }
   },
-  { immediate: true },
+  { immediate: true, flush: 'sync' },
 )
 
 // --- Rendering ---
@@ -328,6 +470,10 @@ const posterMap = ref<InstanceType<typeof PosterMap> | null>(null)
 const fontFamily = ref('sans-serif')
 
 function drawBackground(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+  if (transparent.value) {
+    ctx.clearRect(0, 0, width, height)
+    return
+  }
   if ((background.value === 'photo' || background.value === 'local') && backgroundImage.value) {
     drawCover(ctx, backgroundImage.value, width, height)
   } else {
@@ -337,7 +483,11 @@ function drawBackground(ctx: CanvasRenderingContext2D, width: number, height: nu
 }
 
 function theme() {
-  return { text: textTheme.value, scrim: scrim.value, fontFamily: fontFamily.value }
+  return {
+    text: textTheme.value,
+    scrim: transparent.value ? 0 : scrim.value,
+    fontFamily: fontFamily.value,
+  }
 }
 
 function redraw(): void {
@@ -401,9 +551,31 @@ function onDragEnd(): void {
 
 // --- Saving ---
 const saving = ref(false)
+let pendingExport: AbortController | null = null
 
 async function save(): Promise<void> {
+  if (!ready.value || missingPhoto.value || saving.value) return
   const { width, height } = size.value
+  const controller = new AbortController()
+  pendingExport = controller
+  const { signal } = controller
+  const stop = watch(
+    [
+      exportKey,
+      ready,
+      content,
+      size,
+      textTheme,
+      scrim,
+      fontFamily,
+      backgroundImage,
+      backgroundColor,
+      background,
+      mapStyle,
+    ],
+    () => controller.abort(),
+    { flush: 'sync' },
+  )
   saving.value = true
   try {
     const out = document.createElement('canvas')
@@ -411,8 +583,10 @@ async function save(): Promise<void> {
     out.height = height
     const ctx = out.getContext('2d')
     if (!ctx) throw new Error('no 2d context')
-    if (background.value === 'map' && posterMap.value) {
-      const mapCanvas = await posterMap.value.snapshot()
+    if (background.value === 'map') {
+      if (!posterMap.value) throw new Error('map missing')
+      const mapCanvas = await posterMap.value.snapshot(signal)
+      if (signal.aborted) return
       ctx.drawImage(mapCanvas, 0, 0, width, height)
     } else {
       drawBackground(ctx, width, height)
@@ -420,20 +594,36 @@ async function save(): Promise<void> {
     drawPosterOverlay(ctx, width, height, content.value, theme())
     const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'))
     if (!blob) throw new Error('empty image')
-    const day = activity.value?.startTime?.slice(0, 10) ?? 'ride'
-    const receipt = await downloadBlob(blob, `velotrace-${day}-${sizeId.value}.png`)
-    if (receipt) toasts.info(t(receipt.shared ? 'app.share.handedOff' : 'app.share.cancelled'))
-  } catch {
-    toasts.error(t('poster.saveError'))
+    if (signal.aborted || !ready.value) return
+    const day = rideLocalDay(activity.value?.startTime ?? null, activity.value?.timezone ?? null)
+    const receipt = await downloadBlob(blob, `velotrace-${day}-${sizeId.value}.png`, signal)
+    if (receipt && !signal.aborted)
+      toasts.info(t(receipt.shared ? 'app.share.handedOff' : 'app.share.cancelled'))
+  } catch (error) {
+    if (!signal.aborted) {
+      if (error instanceof DOMException && error.name === 'AbortError')
+        toasts.info(t('poster.mapChanged'))
+      else toasts.error(t('poster.saveError'))
+    }
   } finally {
+    stop()
+    pendingExport = null
     saving.value = false
   }
 }
 
 onBeforeUnmount(() => {
+  pendingExport?.abort()
   if (localPhotoUrl.value) URL.revokeObjectURL(localPhotoUrl.value)
 })
 
+watch(
+  invalidRange,
+  (invalid) => {
+    if (invalid) panel.value = 'privacy'
+  },
+  { immediate: true },
+)
 const chip = (active: boolean) =>
   active
     ? 'border-transparent bg-primary text-primary-foreground'
@@ -441,92 +631,130 @@ const chip = (active: boolean) =>
 </script>
 
 <template>
-  <section class="flex flex-col gap-3">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex flex-col gap-1">
-        <Button v-if="activityId" as-child variant="ghost" size="sm" class="self-start">
-          <RouterLink :to="{ name: 'activity', params: { id: activityId } }">
-            <ArrowLeft class="size-4" />
-            {{ t('poster.back') }}
-          </RouterLink>
-        </Button>
-        <h1 class="text-page-title">{{ t('poster.title') }}</h1>
-        <p class="text-body">{{ t('poster.subtitle') }}</p>
-      </div>
-      <Button :disabled="!activity || saving" @click="save">
-        <Download class="size-4" />
-        {{ saving ? t('poster.saving') : t('poster.save') }}
-      </Button>
-    </div>
-
-    <Skeleton v-if="isLoading" class="h-[60dvh] w-full rounded-card" />
-    <ErrorState
-      v-else-if="isError"
-      :title="t('activities.error.title')"
-      :description="t('activities.error.description')"
-      @retry="refetch"
-    >
-      <template #action="{ retry }">
-        <Button variant="outline" size="sm" @click="retry">{{
-          t('activities.error.retry')
-        }}</Button>
-      </template>
-    </ErrorState>
-    <Card v-else-if="!activity" class="py-12 text-center text-body">{{
-      t('poster.notFound')
-    }}</Card>
-
-    <div
-      v-else
-      class="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start"
-    >
-      <!-- Preview: canvases at export resolution, scaled down by CSS. -->
-      <div class="flex justify-center lg:sticky lg:top-[4.25rem]">
-        <div
-          ref="previewBox"
-          class="relative overflow-hidden rounded-card border border-border bg-muted"
-          :style="{
-            aspectRatio: `${size.width} / ${size.height}`,
-            width: `min(100%, calc(75dvh * ${size.width} / ${size.height}))`,
-          }"
+  <PosterWorkspace
+    :activity-id="activityId"
+    :title="t('poster.title')"
+    :action="t('poster.save')"
+    :disabled="!ready || missingPhoto"
+    :saving="saving"
+    :busy="isLoading || streamsLoading"
+    @save="save"
+  >
+    <template #status>
+      <Skeleton v-if="isLoading || streamsLoading" class="w-full flex-1 rounded-card" />
+      <ErrorState
+        v-else-if="isError || streamError"
+        :title="t('activities.error.title')"
+        :description="t('activities.error.description')"
+        @retry="isError ? refetch() : reloadStreams()"
+      >
+        <template #action="{ retry }"
+          ><Button variant="outline" size="sm" @click="retry">{{
+            t('activities.error.retry')
+          }}</Button></template
         >
-          <PosterMap
-            v-if="background === 'map' && canShowRoute"
-            ref="posterMap"
-            class="absolute inset-0"
-            :map-style="mapStyle"
-            :route="routeCoords"
-            :route-color="routeColor"
-            :export-width="size.width"
-          />
-          <canvas
-            v-else
-            ref="backgroundCanvas"
-            :width="size.width"
-            :height="size.height"
-            class="absolute inset-0 size-full"
-          />
-          <canvas
-            ref="overlayCanvas"
-            :width="size.width"
-            :height="size.height"
-            class="pointer-events-none absolute inset-0 size-full"
-          />
-          <!-- Drag the route overlay into place on photo / plain backgrounds. -->
-          <div
-            v-if="background !== 'map' && canShowRoute"
-            class="absolute inset-0 cursor-move touch-none"
-            :title="t('poster.route.dragHint')"
-            @pointerdown="onDragStart"
-            @pointermove="onDragMove"
-            @pointerup="onDragEnd"
-            @pointercancel="onDragEnd"
+      </ErrorState>
+      <Card v-else-if="!activity" class="py-12 text-center text-body">{{
+        t('poster.notFound')
+      }}</Card>
+    </template>
+    <template v-if="activity && !isError && !streamsLoading && !streamError" #preview>
+      <div
+        ref="previewBox"
+        class="relative overflow-hidden rounded-input border border-border bg-muted"
+        :class="transparent && 'transparency'"
+        :style="{
+          aspectRatio: `${size.width} / ${size.height}`,
+          width: `min(100cqw, calc(100cqh * ${size.width} / ${size.height}))`,
+        }"
+      >
+        <PosterMap
+          v-if="background === 'map' && canShowRoute"
+          ref="posterMap"
+          class="absolute inset-0"
+          :key="scopeKey"
+          :map-style="mapStyle"
+          :route="routeCoords"
+          :route-color="routeColor"
+          :export-width="size.width"
+        />
+        <canvas
+          v-else
+          ref="backgroundCanvas"
+          :width="size.width"
+          :height="size.height"
+          class="absolute inset-0 size-full"
+        />
+        <canvas
+          ref="overlayCanvas"
+          role="img"
+          :aria-label="t('poster.title')"
+          :width="size.width"
+          :height="size.height"
+          class="pointer-events-none absolute inset-0 size-full"
+        />
+        <!-- Drag the route overlay into place on photo / plain backgrounds. -->
+        <div
+          v-if="background !== 'map' && canShowRoute"
+          class="absolute inset-0 cursor-move touch-none"
+          :title="t('poster.route.dragHint')"
+          role="group"
+          tabindex="0"
+          :aria-label="t('poster.route.dragHint')"
+          @keydown.left.prevent="routeOffset.x -= 0.01"
+          @keydown.right.prevent="routeOffset.x += 0.01"
+          @keydown.up.prevent="routeOffset.y -= 0.01"
+          @keydown.down.prevent="routeOffset.y += 0.01"
+          @pointerdown="onDragStart"
+          @pointermove="onDragMove"
+          @pointerup="onDragEnd"
+          @pointercancel="onDragEnd"
+        />
+      </div>
+      <Button
+        v-if="missingPhoto && !backgroundSrc"
+        class="absolute"
+        @click="panel = 'background'"
+        >{{ t('poster.replacePhoto') }}</Button
+      >
+    </template>
+    <Tabs v-model="panel" class="flex min-h-0 flex-1 flex-col gap-3">
+      <TabsList class="grid shrink-0 grid-cols-4">
+        <TabsTrigger
+          v-for="tab in ['design', 'background', 'fields', 'privacy']"
+          :key="tab"
+          :value="tab"
+          class="min-w-0 px-1 text-meta max-lg:min-h-11"
+        >
+          {{ t(`poster.panels.${tab}`) }}
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent
+        value="design"
+        class="mt-0 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1"
+      >
+        <div class="flex flex-col gap-2">
+          <Label>{{ t('poster.template.label') }}</Label>
+          <div class="grid grid-cols-3 gap-1.5">
+            <Button
+              v-for="tpl in POSTER_TEMPLATES"
+              :key="tpl.id"
+              :variant="templateId === tpl.id ? 'secondary' : 'outline'"
+              :aria-pressed="templateId === tpl.id"
+              class="h-auto min-h-10 px-1 text-meta whitespace-normal"
+              @click="applyTemplate(tpl)"
+            >
+              {{ t(tpl.labelKey) }}
+            </Button>
+          </div>
+        </div>
+        <div class="flex flex-col gap-2">
+          <Label for="poster-title">{{ t('poster.text.title') }}</Label><Input
+            id="poster-title"
+            v-model="title"
+            maxlength="80"
           />
         </div>
-      </div>
-
-      <!-- Controls -->
-      <Card class="flex flex-col gap-4">
         <div class="flex flex-col gap-2">
           <Label>{{ t('poster.size.label') }}</Label>
           <div class="flex flex-wrap gap-1.5">
@@ -534,7 +762,7 @@ const chip = (active: boolean) =>
               v-for="s in POSTER_SIZES"
               :key="s.id"
               type="button"
-              class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+              class="min-h-9 rounded-full border px-3 py-1 text-xs font-medium transition-colors"
               :class="chip(sizeId === s.id)"
               @click="sizeId = s.id"
             >
@@ -544,23 +772,65 @@ const chip = (active: boolean) =>
         </div>
 
         <div class="flex flex-col gap-2">
+          <div class="flex gap-1.5">
+            <button
+              v-for="tone in ['light', 'dark'] as const"
+              :key="tone"
+              type="button"
+              class="min-h-9 rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+              :class="chip(textTheme === tone)"
+              @click="textTheme = tone"
+            >
+              {{ t(`poster.text.${tone}`) }}
+            </button>
+          </div>
+          <label
+            v-if="!transparent"
+            class="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-hint"
+          >
+            {{ t('poster.text.scrim') }}
+            <input
+              v-model.number="scrim"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              class="min-h-8 min-w-0 accent-primary"
+            />
+            <span class="text-end tabular-nums">{{ Math.round(scrim * 100) }}%</span>
+          </label>
+          <Switch v-model="showProfile">{{ t('poster.text.profile') }}</Switch>
+          <Switch v-model="showBrand">{{ t('poster.text.brand') }}</Switch>
+        </div>
+
+        <p class="text-hint">{{ t(viewerId ? 'poster.draftHint' : 'poster.guestHint') }}</p>
+      </TabsContent>
+      <TabsContent
+        value="background"
+        class="mt-0 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1"
+      >
+        <div class="flex flex-col gap-2">
           <Label>{{ t('poster.background.label') }}</Label>
           <div class="flex flex-wrap gap-1.5">
             <button
-              v-for="kind in ['map', 'photo', 'local', 'color'] as const"
+              v-for="kind in ['map', 'photo', 'local', 'color', 'transparent'] as const"
               :key="kind"
               type="button"
-              class="rounded-full border px-3 py-1 text-xs font-medium transition-colors disabled:opacity-40"
+              class="min-h-9 rounded-full border px-3 py-1 text-xs font-medium transition-colors disabled:opacity-40"
               :class="chip(background === kind)"
-              :disabled="kind === 'map' && !canShowRoute"
-              @click="
-                kind === 'local' && !localPhotoUrl ? localInput?.click() : (background = kind)
+              :disabled="(kind === 'map' && !canShowRoute) || (kind === 'photo' && !albumAllowed)"
+              :aria-describedby="
+                kind === 'photo' && !albumAllowed ? 'album-restriction' : undefined
               "
+              @click="chooseBackground(kind)"
             >
               {{ t(`poster.background.${kind}`) }}
             </button>
           </div>
 
+          <p v-if="!albumAllowed" id="album-restriction" class="text-hint">
+            {{ t('poster.background.restricted') }}
+          </p>
           <template v-if="background === 'map'">
             <div class="grid grid-cols-4 gap-1.5">
               <button
@@ -569,7 +839,7 @@ const chip = (active: boolean) =>
                 type="button"
                 class="rounded-input border px-1 py-1.5 text-xs font-medium transition-colors"
                 :class="chip(mapStyleId === style.id)"
-                @click="mapStyleId = style.id"
+                @click="selectMap(style)"
               >
                 {{ t(style.labelKey) }}
               </button>
@@ -585,6 +855,8 @@ const chip = (active: boolean) =>
                 type="button"
                 class="aspect-square overflow-hidden rounded-input border-2"
                 :class="selectedPhotoId === photo.id ? 'border-primary' : 'border-transparent'"
+                :aria-label="t('poster.background.photo')"
+                :aria-pressed="selectedPhotoId === photo.id"
                 @click="selectedPhotoId = photo.id"
               >
                 <img :src="resolveImageSource(photo.url)" alt="" class="size-full object-cover" />
@@ -601,12 +873,13 @@ const chip = (active: boolean) =>
             <p class="text-hint">{{ t('poster.background.localHint') }}</p>
           </template>
 
+          <p v-else-if="transparent" class="text-hint">{{ t('poster.stickerHint') }}</p>
           <div v-else class="flex gap-1.5">
             <button
               v-for="color in BACKGROUND_COLORS"
               :key="color"
               type="button"
-              class="size-7 rounded-full border-2"
+              class="size-8 rounded-full border-2"
               :class="backgroundColor === color ? 'border-primary' : 'border-border'"
               :style="{ backgroundColor: color }"
               :aria-label="color"
@@ -631,7 +904,7 @@ const chip = (active: boolean) =>
                   v-for="mode in ['2d', '3d'] as const"
                   :key="mode"
                   type="button"
-                  class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+                  class="min-h-9 rounded-full border px-3 py-1 text-xs font-medium transition-colors"
                   :class="chip(routeMode === mode)"
                   @click="routeMode = mode"
                 >
@@ -647,7 +920,7 @@ const chip = (active: boolean) =>
                 min="0.1"
                 max="1"
                 step="0.05"
-                class="accent-primary"
+                class="min-h-8 min-w-0 accent-primary"
               />
               <span class="text-end tabular-nums">{{ Math.round(routeOpacity * 100) }}%</span>
             </label>
@@ -659,7 +932,7 @@ const chip = (active: boolean) =>
                 min="0.3"
                 max="1.6"
                 step="0.05"
-                class="accent-primary"
+                class="min-h-8 min-w-0 accent-primary"
               />
               <span class="text-end tabular-nums">{{ Math.round(routeScale * 100) }}%</span>
             </label>
@@ -671,7 +944,7 @@ const chip = (active: boolean) =>
                 min="-180"
                 max="180"
                 step="5"
-                class="accent-primary"
+                class="min-h-8 min-w-0 accent-primary"
               />
               <span class="text-end tabular-nums">{{ routeBearing }}°</span>
             </label>
@@ -684,7 +957,7 @@ const chip = (active: boolean) =>
                   min="20"
                   max="75"
                   step="1"
-                  class="accent-primary"
+                  class="min-h-8 min-w-0 accent-primary"
                 />
                 <span class="text-end tabular-nums">{{ routePitch }}°</span>
               </label>
@@ -696,7 +969,7 @@ const chip = (active: boolean) =>
                   min="0"
                   max="4"
                   step="0.1"
-                  class="accent-primary"
+                  class="min-h-8 min-w-0 accent-primary"
                 />
                 <span class="text-end tabular-nums">{{ routeExaggeration.toFixed(1) }}×</span>
               </label>
@@ -717,7 +990,7 @@ const chip = (active: boolean) =>
               v-for="color in ROUTE_COLORS"
               :key="color"
               type="button"
-              class="size-7 rounded-full border-2"
+              class="size-8 rounded-full border-2"
               :class="routeColor === color ? 'border-primary' : 'border-border'"
               :style="{ backgroundColor: color }"
               :aria-label="color"
@@ -725,60 +998,20 @@ const chip = (active: boolean) =>
             />
           </div>
         </div>
-
-        <div class="flex flex-col gap-2">
-          <Label for="poster-title">{{ t('poster.text.title') }}</Label>
-          <Input id="poster-title" v-model="title" />
-          <div class="flex gap-1.5">
-            <button
-              v-for="tone in ['light', 'dark'] as const"
-              :key="tone"
-              type="button"
-              class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
-              :class="chip(textTheme === tone)"
-              @click="textTheme = tone"
-            >
-              {{ t(`poster.text.${tone}`) }}
-            </button>
-          </div>
-          <label class="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-hint">
-            {{ t('poster.text.scrim') }}
-            <input
-              v-model.number="scrim"
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              class="accent-primary"
-            />
-            <span class="text-end tabular-nums">{{ Math.round(scrim * 100) }}%</span>
-          </label>
-          <Switch v-model="showProfile">{{ t('poster.text.profile') }}</Switch>
-          <Switch v-model="showBrand">{{ t('poster.text.brand') }}</Switch>
-        </div>
-
-        <div class="flex flex-col gap-2">
-          <Label>{{ t('poster.template.label') }}</Label>
-          <div class="flex flex-wrap gap-1.5">
-            <button
-              v-for="tpl in POSTER_TEMPLATES"
-              :key="tpl.id"
-              type="button"
-              class="rounded-full border px-3 py-1 text-xs font-medium transition-colors"
-              :class="chip(templateId === tpl.id)"
-              @click="applyTemplate(tpl)"
-            >
-              {{ t(tpl.labelKey) }}
-            </button>
-          </div>
-          <div class="flex items-center gap-2">
+      </TabsContent>
+      <TabsContent
+        value="fields"
+        class="mt-0 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1"
+      >
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
             <span class="text-hint">{{ t('poster.layout.label') }}</span>
-            <div class="flex gap-1.5">
+            <div class="flex flex-wrap gap-1.5">
               <button
                 v-for="value in ['grid', 'hero', 'strip'] as const"
                 :key="value"
                 type="button"
-                class="rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors"
+                class="min-h-9 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors"
                 :class="chip(layout === value)"
                 @click="layout = value"
               >
@@ -820,7 +1053,7 @@ const chip = (active: boolean) =>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  class="size-6"
+                  class="size-8 max-lg:size-10"
                   :disabled="index === 0"
                   :aria-label="t('poster.fields.moveUp')"
                   @click="moveEntry(index, -1)"
@@ -830,7 +1063,7 @@ const chip = (active: boolean) =>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  class="size-6"
+                  class="size-8 max-lg:size-10"
                   :disabled="index === entries.length - 1"
                   :aria-label="t('poster.fields.moveDown')"
                   @click="moveEntry(index, 1)"
@@ -841,7 +1074,7 @@ const chip = (active: boolean) =>
               <Button
                 variant="ghostDestructive"
                 size="icon-sm"
-                class="size-7 shrink-0"
+                class="size-10 shrink-0"
                 :aria-label="t('poster.fields.remove')"
                 @click="removeEntry(entry.id)"
               >
@@ -860,7 +1093,22 @@ const chip = (active: boolean) =>
             <option value="custom">{{ t('poster.fields.custom') }}</option>
           </Select>
         </div>
-      </Card>
-    </div>
-  </section>
+      </TabsContent>
+      <TabsContent value="privacy" class="mt-0 min-h-0 overflow-y-auto overscroll-contain p-1">
+        <SharePrivacyControls
+          :disabled="saving"
+          :privacy="privacy"
+          :is-segment="isSegment"
+          :invalid-range="invalidRange"
+        />
+      </TabsContent>
+    </Tabs>
+  </PosterWorkspace>
 </template>
+<style scoped>
+.transparency {
+  background-color: var(--color-ink);
+  background-image: repeating-conic-gradient(rgb(255 255 255 / 0.1) 0% 25%, transparent 0% 50%);
+  background-size: 1.5rem 1.5rem;
+}
+</style>

@@ -1,6 +1,7 @@
 import { easeInOutCubic } from './filmCamera'
 import {
   drawTopBar,
+  drawFloatingClipData,
   drawMinimalDashboard,
   drawTelemetryDock,
   hudFootprintHeight,
@@ -8,6 +9,7 @@ import {
 } from './filmDashboard'
 import {
   clamp01,
+  PORTRAIT_INSETS,
   drawPanel,
   drawValue,
   easeOutCubic,
@@ -75,6 +77,9 @@ export interface FilmHudContent {
   hudStyle?: FilmHudStyle
   /** Corner overlay drawn during action-camera clips (defaults to `'route'`). */
   clipInset?: FilmClipInset
+  clipFloating?: boolean
+  segment?: boolean
+  highlight?: boolean
   /** Highlight the elevation ridge with grade colours (e.g. climb template). */
   emphasizeProfile?: boolean
   /** Activity max speed in km/h, used to scale the speed dial ceiling dynamically. */
@@ -153,9 +158,14 @@ export function clipInsetRect(
 ): { x: number; y: number; w: number; h: number } {
   const u = Math.min(W, H) / 1080
   const pad = 48 * u
-  const w = (H > W ? 0.38 : 0.25) * W
+  const w = (H > W ? 0.28 : 0.25) * W
   const h = (w * H) / W
-  return { x: W - pad - w, y: pad + 96 * u, w, h }
+  return {
+    x: W * (H > W ? 1 - PORTRAIT_INSETS.right : 1) - pad - w,
+    y: (H > W ? H * PORTRAIT_INSETS.top : 0) + pad + 96 * u,
+    w,
+    h,
+  }
 }
 
 function drawMiniRouteInset(
@@ -172,8 +182,8 @@ function drawMiniRouteInset(
   const portrait = H > W
   const boxW = (portrait ? 228 : 232) * u
   const boxH = (portrait ? 186 : 168) * u
-  const bx = W - pad - boxW
-  const by = pad + 96 * u
+  const bx = W * (portrait ? 1 - PORTRAIT_INSETS.right : 1) - pad - boxW
+  const by = (portrait ? H * PORTRAIT_INSETS.top : 0) + pad + 96 * u
   const inset = 22 * u
   // The route already fits a square in geographic proportions. Letterbox that square inside the inset.
   const side = Math.min(boxW, boxH) - 2 * inset
@@ -363,6 +373,11 @@ function drawIntroCard(
   const metaEase = easeOutQuint((localT - 0.14) / 0.85)
   const rise = (1 - titleEase) * 28 * u
   const centerY = H * 0.45
+  const cx = W * (H > W ? 0.45 : 0.5)
+  const lineWidth = W * (H > W ? 0.76 : 0.86)
+  const hookFirst = (content.highlight || !content.title) && !!content.hook
+  const lead = hookFirst ? content.hook : content.title
+  const eyebrow = hookFirst ? content.title : content.hook
 
   ctx.textAlign = 'center'
   ctx.textBaseline = 'alphabetic'
@@ -370,53 +385,53 @@ function drawIntroCard(
   ctx.shadowBlur = 22 * u
   ctx.shadowOffsetY = 4 * u
 
-  if (content.hook) {
+  if (eyebrow) {
     ctx.save()
     ctx.globalAlpha = fade * easeOutQuint(localT / 0.65)
-    ctx.font = font(content, 24 * u, 700)
-    const hookW = Math.min(W * 0.78, ctx.measureText(content.hook).width + 44 * u)
-    const pillH = 44 * u
+    ctx.font = font(content, 28 * u, 700)
+    const hookW = Math.min(lineWidth, ctx.measureText(eyebrow).width + 44 * u)
+    const pillH = 52 * u
     const pillY = centerY - 126 * u + rise * 0.7
     ctx.shadowBlur = 0
-    roundRect(ctx, W / 2 - hookW / 2, pillY, hookW, pillH, pillH / 2)
+    roundRect(ctx, cx - hookW / 2, pillY, hookW, pillH, pillH / 2)
     ctx.fillStyle = `${content.accent}24`
     ctx.fill()
     ctx.lineWidth = 1.5 * u
     ctx.strokeStyle = `${content.accent}88`
     ctx.stroke()
     ctx.fillStyle = content.accent
-    ctx.fillText(content.hook, W / 2, pillY + 30 * u, hookW - 28 * u)
+    ctx.fillText(eyebrow, cx, pillY + 36 * u, hookW - 28 * u)
     ctx.restore()
   }
 
   ctx.fillStyle = '#ffffff'
   ctx.font = font(content, (H > W ? 64 : 76) * u, 800)
-  ctx.fillText(content.title, W / 2, centerY + rise, W * 0.86)
+  ctx.fillText(lead, cx, centerY + rise, lineWidth)
 
   // Refined accent hairline rule expanding smoothly under the title
   const ruleW = 96 * u * titleEase
-  if (ruleW > 2) {
+  if (lead && ruleW > 2) {
     ctx.save()
     ctx.shadowBlur = 12 * u
     ctx.shadowColor = content.accent
-    const ruleGrad = ctx.createLinearGradient(W / 2 - ruleW / 2, 0, W / 2 + ruleW / 2, 0)
+    const ruleGrad = ctx.createLinearGradient(cx - ruleW / 2, 0, cx + ruleW / 2, 0)
     ruleGrad.addColorStop(0, `${content.accent}00`)
     ruleGrad.addColorStop(0.5, content.accent)
     ruleGrad.addColorStop(1, `${content.accent}00`)
     ctx.fillStyle = ruleGrad
-    ctx.fillRect(W / 2 - ruleW / 2, centerY + 22 * u + rise * 0.7, ruleW, 3.5 * u)
+    ctx.fillRect(cx - ruleW / 2, centerY + 22 * u + rise * 0.7, ruleW, 3.5 * u)
     ctx.restore()
   }
 
   const metaRise = (1 - metaEase) * 16 * u
   ctx.globalAlpha = fade * metaEase * 0.82
   ctx.font = font(content, 26 * u, 500)
-  ctx.fillText(content.subtitle, W / 2, centerY + 66 * u + metaRise, W * 0.86)
+  ctx.fillText(content.subtitle, cx, centerY + 66 * u + metaRise, lineWidth)
 
   ctx.globalAlpha = fade * metaEase
   ctx.font = font(content, 34 * u, 700)
   ctx.fillStyle = content.accent
-  ctx.fillText(content.introLine, W / 2, centerY + 118 * u + metaRise, W * 0.86)
+  ctx.fillText(content.introLine, cx, centerY + 118 * u + metaRise, lineWidth)
   ctx.restore()
 }
 
@@ -538,7 +553,11 @@ function drawHighlightCard(
 ): void {
   const fade = easeInOutCubic(alpha)
   if (fade <= 0) return
-  const { label, value, detail } = highlightText(event, content)
+  const { label: kind, value, detail } = highlightText(event, content)
+  const label =
+    event.kind === 'climb'
+      ? kind
+      : `${content.label(content.segment ? 'segment' : 'ride')} · ${kind}`
   const color = KIND_COLORS[event.kind] ?? content.accent
   const enter = easeOutQuint(localT / 0.48)
   const rise = (1 - enter) * 18 * u
@@ -551,10 +570,15 @@ function drawHighlightCard(
   const unitW = value.unit ? ctx.measureText(value.unit).width + 10 * u : 0
   ctx.font = font(content, 22 * u, 500)
   const detailW = detail ? ctx.measureText(detail).width : 0
-  const cardW = Math.min(W * 0.78, Math.max(300 * u, Math.max(valW + unitW, detailW) + 96 * u))
+  ctx.font = font(content, 26 * u, 700)
+  const labelW = Math.min(W * 0.66, ctx.measureText(label).width)
+  const cardW = Math.min(
+    W * 0.78,
+    Math.max(300 * u, Math.max(valW + unitW, detailW, labelW) + 96 * u),
+  )
   const cardH = detail ? 148 * u : 118 * u
-  const cx = W / 2
-  const top = (H > W ? H * 0.145 : H * 0.14) + rise
+  const cx = W * (H > W ? 0.45 : 0.5)
+  const top = (H > W ? H * 0.17 : H * 0.14) + rise
 
   ctx.save()
   ctx.globalAlpha = fade
@@ -565,15 +589,14 @@ function drawHighlightCard(
   drawPanel(ctx, cx - cardW / 2, top, cardW, cardH, 22 * u, u)
 
   // Icon + category micro-label
-  ctx.font = font(content, 20 * u, 700)
-  const labelW = ctx.measureText(label).width
+  ctx.font = font(content, 26 * u, 700)
   const iconGap = 24 * u
   const headLeft = cx - (labelW + iconGap) / 2
   drawKindIcon(ctx, event.kind, headLeft + 8 * u, top + 30 * u, 11 * u, color)
   ctx.fillStyle = color
   ctx.textAlign = 'left'
   ctx.textBaseline = 'alphabetic'
-  ctx.fillText(label, headLeft + iconGap, top + 36 * u)
+  ctx.fillText(label, headLeft + iconGap, top + 38 * u, labelW)
 
   // Hero condensed peak value
   ctx.fillStyle = '#ffffff'
@@ -607,7 +630,7 @@ function drawPhotoCard(
   const fade = easeInOutCubic(alpha)
   if (fade <= 0) return
   const portrait = H > W
-  const maxW = W * (portrait ? 0.84 : 0.56)
+  const maxW = W * (portrait ? 0.73 : 0.56)
   const centerY = H * (portrait ? 0.41 : 0.45)
   const bottom = H - hudFootprintHeight(content, W, H, u, 48 * u) - 64 * u
   const maxH = Math.min(H * (portrait ? 0.44 : 0.56), 2 * (bottom - centerY))
@@ -624,7 +647,7 @@ function drawPhotoCard(
   const fly = easeOutCubic(localT / 0.48)
   const originX = pin ? pin.x : W / 2
   const originY = pin ? pin.y : targetY + h / 2 + 28 * u
-  const curCenterX = originX + (W / 2 - originX) * fly
+  const curCenterX = originX + (W * (portrait ? 0.45 : 0.5) - originX) * fly
   const curCenterY = originY + (targetY + h / 2 - originY) * fly
   const scale = (pin ? 0.32 : 0.92) + (pin ? 0.68 : 0.08) * fly
 
@@ -712,7 +735,10 @@ function drawPlaceCard(
   ctx.save()
   ctx.globalAlpha = fade
   ctx.font = font(content, 26 * u, 700)
-  const w = Math.min(W - pad * 2, ctx.measureText(label).width + 64 * u)
+  const w = Math.min(
+    W * (H > W ? 1 - PORTRAIT_INSETS.right : 1) - pad * 2,
+    ctx.measureText(label).width + 64 * u,
+  )
   const x = pad - slide
   drawPanel(ctx, x, y, w, pillH, 16 * u, u)
 
@@ -748,7 +774,9 @@ function drawOutroCard(
   const portrait = H > W
   const pad = 56 * u
   const items = content.summary.slice(0, 6)
-  const curtainTop = H * (portrait ? 0.48 : 0.42)
+  const curtainTop = H * (portrait ? 0.32 : 0.42)
+  const usableW = W * (portrait ? 1 - PORTRAIT_INSETS.right : 1)
+  const bottom = H * (portrait ? 1 - PORTRAIT_INSETS.bottom : 1)
 
   ctx.save()
   ctx.globalAlpha = fade
@@ -763,17 +791,17 @@ function drawOutroCard(
 
   const headEase = easeOutQuint(localT / 0.65)
   const headRise = (1 - headEase) * 20 * u
-  const headerY = H * 0.66 + headRise
+  const headerY = H * (portrait ? 0.492 : 0.66) + headRise
 
   ctx.textBaseline = 'alphabetic'
   ctx.fillStyle = '#ffffff'
   ctx.textAlign = portrait ? 'center' : 'left'
   ctx.font = font(content, (portrait ? 46 : 48) * u, 800)
-  ctx.fillText(content.title, portrait ? W / 2 : pad, headerY, W - pad * 2)
+  ctx.fillText(content.title, portrait ? usableW / 2 : pad, headerY, usableW - pad * 2)
 
   ctx.globalAlpha = fade * headEase * 0.72
   ctx.font = font(content, 22 * u, 500)
-  ctx.fillText(content.subtitle, portrait ? W / 2 : pad, headerY + 34 * u, W - pad * 2)
+  ctx.fillText(content.subtitle, portrait ? usableW / 2 : pad, headerY + 34 * u, usableW - pad * 2)
 
   // Hairline architectural divider across the summary band
   const ruleY = headerY + 54 * u
@@ -783,13 +811,13 @@ function drawOutroCard(
   rule.addColorStop(0.3, 'rgba(255,255,255,0.22)')
   rule.addColorStop(1, 'rgba(255,255,255,0.04)')
   ctx.fillStyle = rule
-  ctx.fillRect(pad, ruleY, (W - pad * 2) * headEase, 2 * u)
+  ctx.fillRect(pad, ruleY, (usableW - pad * 2) * headEase, 2 * u)
 
-  // Summary metrics: horizontal strip on landscape, balanced 3×2 grid on portrait
-  const cols = portrait ? Math.min(3, items.length) : Math.max(1, items.length)
-  const gridW = W - pad * 2
+  // Keep long durations and imperial units clear of the action rail.
+  const cols = portrait ? Math.min(2, Math.max(1, items.length)) : Math.max(1, items.length)
+  const gridW = usableW - pad * 2
   const cellW = gridW / cols
-  const cellH = portrait ? 116 * u : 112 * u
+  const cellH = portrait ? 128 * u : 112 * u
   const gridTop = ruleY + (portrait ? 26 : 22) * u
 
   items.forEach((item, i) => {
@@ -811,7 +839,7 @@ function drawOutroCard(
     ctx.globalAlpha = fade * appear * 0.78
     ctx.fillStyle = '#ffffff'
     ctx.textAlign = portrait ? 'center' : 'left'
-    ctx.font = font(content, 20 * u, 600)
+    ctx.font = font(content, (portrait ? 27 : 23) * u, 600)
     ctx.fillText(item.label, cx, top + 28 * u, cellW - 18 * u)
 
     ctx.globalAlpha = fade * appear
@@ -822,18 +850,18 @@ function drawOutroCard(
       cx,
       top + 86 * u,
       item,
-      portrait ? 44 * u : 48 * u,
+      portrait ? 54 * u : 48 * u,
       portrait ? 'center' : 'left',
-      { condense: 0.9, weight: 800, unitAlpha: 0.82, unitRatio: 0.42 },
+      { condense: 0.9, weight: 800, unitAlpha: 0.82, unitRatio: 0.42, maxWidth: cellW - 24 * u },
     )
   })
 
   if (content.brand) {
     ctx.globalAlpha = fade * 0.58
     ctx.fillStyle = '#ffffff'
-    ctx.textAlign = portrait ? 'center' : 'left'
+    ctx.textAlign = 'left'
     ctx.font = font(content, 20 * u, 700)
-    ctx.fillText(content.brand, portrait ? W / 2 : pad, H - 36 * u)
+    ctx.fillText(content.brand, pad, bottom - 36 * u, usableW * 0.32)
   }
   ctx.restore()
 }
@@ -1032,12 +1060,39 @@ export function drawFilmHud(
 
   const hudMode = resolveHudStyle(content)
   if (hudMode !== 'off' && state.dashboardAlpha > 0) {
-    drawTopBar(ctx, content, state, width, u, pad)
-    if (hudMode === 'telemetry') {
-      drawTelemetryDock(ctx, content, state, width, height, u, pad)
-    } else {
-      drawMinimalDashboard(ctx, content, state, width, height, u, pad)
+    const portrait = height > width
+    const usableW = width * (portrait ? 1 - PORTRAIT_INSETS.right : 1)
+    drawTopBar(
+      ctx,
+      content,
+      state,
+      usableW,
+      u,
+      pad,
+      pad + (portrait ? height * PORTRAIT_INSETS.top : 0),
+      width,
+    )
+    const floating = content.clipFloating ? clipAlpha : 0
+    if (floating < 1) {
+      const dockState = floating
+        ? { ...state, dashboardAlpha: state.dashboardAlpha * (1 - floating) }
+        : state
+      if (hudMode === 'telemetry') {
+        drawTelemetryDock(ctx, content, dockState, width, height, u, pad)
+      } else {
+        drawMinimalDashboard(ctx, content, dockState, width, height, u, pad)
+      }
     }
+    if (floating > 0)
+      drawFloatingClipData(
+        ctx,
+        content,
+        { ...state, dashboardAlpha: state.dashboardAlpha * floating },
+        width,
+        height,
+        u,
+        pad,
+      )
   }
 
   for (const { card, alpha, localT } of state.cards) {
@@ -1080,6 +1135,11 @@ export function drawFilmHud(
   ctx.textAlign = 'right'
   ctx.textBaseline = 'alphabetic'
   ctx.font = font(content, 14 * u, 500)
-  ctx.fillText(content.attribution, width - 18 * u, height - 14 * u)
+  ctx.fillText(
+    content.attribution,
+    width * (height > width ? 1 - PORTRAIT_INSETS.right : 1) - 18 * u,
+    height * (height > width ? 1 - PORTRAIT_INSETS.bottom : 1) - 14 * u,
+    width * 0.55,
+  )
   ctx.restore()
 }

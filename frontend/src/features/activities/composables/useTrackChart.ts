@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted, watch, type Ref } from 'vue'
 import type uPlot from 'uplot'
 
+import i18n from '@/i18n'
 import { useTheme } from '@/composables/useTheme'
 
 /** Cursor-sync group shared by the elevation profile and the metric charts of one activity. */
@@ -17,6 +18,12 @@ export interface TrackChartOptions {
   breaks: () => readonly number[]
   /** Whether to draw the distance axis. */
   showXAxis: boolean
+  /** Label and axis units for the keyboard reader. */
+  label: () => string
+  unit: () => string
+  distanceUnit: () => string
+  /** Visible interval in the original, uncut set of chart rows. */
+  zoomRange: () => readonly [number, number] | null
   /** Formats y tick values. */
   formatY?: (value: number) => string
   /** Track index to mark (map hover or playback), or `null`. */
@@ -27,6 +34,7 @@ export interface TrackChartOptions {
   onHover: (index: number | null) => void
   /** Called with the dragged track index range. */
   onSelect: (range: [number, number]) => void
+  onClear: () => void
 }
 
 function cssVar(name: string): string {
@@ -58,6 +66,102 @@ function showSelection(u: uPlot, range: readonly [number, number] | null) {
   const end = range && u.data[0][range[1]]
   if (start != null && end != null) showRange(u, start, end)
   else u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false)
+}
+
+function updateReading(u: uPlot, opts: TrackChartOptions) {
+  const [first, last] = opts.zoomRange() ?? [0, u.data[0].length - 1]
+  const index = Math.max(first, Math.min(last, opts.activeIndex() ?? first))
+  const distance = u.data[0][index]
+  if (distance == null) return
+  const sample = u.data[1]?.[index]
+  const reading = sample == null ? '—' : (opts.formatY?.(sample) ?? String(sample))
+  u.over.setAttribute('aria-valuemin', String(first + 1))
+  u.over.setAttribute('aria-valuemax', String(last + 1))
+  u.over.setAttribute('aria-valuenow', String(index + 1))
+  u.over.setAttribute(
+    'aria-valuetext',
+    `${distance.toFixed(3)} ${opts.distanceUnit()} · ${reading} ${opts.unit()}`,
+  )
+}
+
+// Keep the graph, label and distance axis between the pinned actions and phone tabs.
+function revealFocusedChart(over: HTMLElement) {
+  if (over.matches(':focus-visible')) over.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+function bindKeyboard(u: uPlot, opts: TrackChartOptions) {
+  const { over } = u
+  over.tabIndex = 0
+  over.setAttribute('role', 'slider')
+  over.setAttribute('aria-label', opts.label())
+  over.setAttribute('aria-description', i18n.global.t('activities.track.keyboardHint'))
+  over.classList.add(
+    'focus-visible:ring-2',
+    'focus-visible:ring-ring',
+    'scroll-mt-[calc(env(safe-area-inset-top)+9rem)]',
+    'max-lg:scroll-mb-[calc(env(safe-area-inset-bottom)+7rem)]',
+    'lg:scroll-mb-8',
+  )
+  let anchor: number | null = null
+  let keyboardIndex: number | null = null
+  over.addEventListener('focus', () => revealFocusedChart(over))
+  over.addEventListener('blur', () => {
+    // The shared cursor may now belong to the map or a pinned touch reading.
+    if (keyboardIndex !== null && keyboardIndex === opts.activeIndex()) opts.onHover(null)
+    keyboardIndex = null
+    anchor = null
+  })
+  over.addEventListener('pointerdown', () => {
+    keyboardIndex = null
+    anchor = null
+  })
+  over.addEventListener('keydown', (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return
+    const [first, last] = opts.zoomRange() ?? [0, u.data[0].length - 1]
+    const current = Math.max(first, Math.min(last, opts.activeIndex() ?? first))
+    let next = current
+    switch (event.key) {
+      case 'Home':
+        next = first
+        break
+      case 'End':
+        next = last
+        break
+      case 'ArrowRight':
+      case 'ArrowUp':
+        next = Math.min(last, current + 1)
+        break
+      case 'ArrowLeft':
+      case 'ArrowDown':
+        next = Math.max(first, current - 1)
+        break
+      case 'Escape':
+        event.preventDefault()
+        anchor = null
+        keyboardIndex = null
+        opts.onHover(null)
+        opts.onClear()
+        return
+      default:
+        return
+    }
+    event.preventDefault()
+    if (event.shiftKey) {
+      anchor ??= current
+      if (next !== anchor) opts.onSelect([Math.min(anchor, next), Math.max(anchor, next)])
+      else opts.onClear()
+    } else anchor = null
+    keyboardIndex = next
+    opts.onHover(next)
+  })
+}
+
+function applyZoom(u: uPlot, opts: TrackChartOptions) {
+  const [first, last] = opts.zoomRange() ?? [0, u.data[0].length - 1]
+  const min = u.data[0][first],
+    max = u.data[0][last]
+  if (min != null && max != null && max > min) u.setScale('x', { min, max })
+  updateReading(u, opts)
 }
 
 // Use one input path for touch, pen and mouse. Only the source chart commits a
@@ -247,6 +351,13 @@ export function useTrackChart(opts: TrackChartOptions): void {
           ready: [
             (u) => {
               cancelDrag = bindPointers(u, group, opts)
+              bindKeyboard(u, opts)
+              updateReading(u, opts)
+              if (opts.zoomRange()) applyZoom(u, opts)
+            },
+          ],
+          draw: [
+            (u) => {
               showCursor(u, opts.activeIndex())
               showSelection(u, opts.selection())
             },
@@ -275,11 +386,24 @@ export function useTrackChart(opts: TrackChartOptions): void {
   // Only data or series changes rebuild the chart. Cursor and selection use DOM overlays.
   watch([opts.data, opts.series, opts.breaks], build)
   watch(opts.activeIndex, (index) => {
-    if (chart?.status) showCursor(chart, index)
+    if (chart?.status) {
+      showCursor(chart, index)
+      updateReading(chart, opts)
+    }
   })
-  watch(opts.selection, (range) => {
-    if (chart?.status) showSelection(chart, range)
+  watch(opts.zoomRange, () => {
+    if (chart?.status) applyZoom(chart, opts)
   })
+  watch(
+    opts.selection,
+    (range, previous) => {
+      if (!chart?.status) return
+      showSelection(chart, range)
+      // Inserting a summary above a keyboard selection shifts the focused chart.
+      if (!!range !== !!previous) revealFocusedChart(chart.over)
+    },
+    { flush: 'post' },
+  )
   watch(useTheme().theme, () => chart?.redraw(false, true), { flush: 'post' })
 
   onBeforeUnmount(() => {

@@ -67,6 +67,42 @@ describe('downloadImages', () => {
       expect(deleteFile.mock.calls.map(([file]) => file.path)).toEqual(paths)
     },
   )
+  it.each([1, 2])(
+    'cleans staged files and skips the native chooser on cancellation during write %i',
+    async (cancelAt) => {
+      const controller = new AbortController()
+      let writes = 0
+      const writeFile = vi
+        .fn<NativeLocalStoragePlugin['writeFile']>()
+        .mockImplementation(async () => {
+          if (++writes === cancelAt) controller.abort()
+          return { size: 1 }
+        })
+      const { shareFile, deleteFile } = nativeShare({ writeFile })
+      await downloadImages(images, controller.signal)
+      expect(writeFile).toHaveBeenCalledTimes(cancelAt)
+      expect(shareFile).not.toHaveBeenCalled()
+      expect(deleteFile.mock.calls.map(([file]) => file.path)).toEqual(
+        writeFile.mock.calls.map(([file]) => file.path),
+      )
+    },
+  )
+
+  it('stops native staging mid-image when leaving an editor', async () => {
+    const controller = new AbortController()
+    const writeFileChunk = vi
+      .fn<NonNullable<NativeLocalStoragePlugin['writeFileChunk']>>()
+      .mockImplementation(async () => {
+        controller.abort()
+        return { size: 512 * 1024 }
+      })
+    const { shareFile, deleteFile } = nativeShare({ writeFileChunk })
+    await downloadBlob(new Blob([new Uint8Array(512 * 1024 + 2)]), 'poster.png', controller.signal)
+    expect(writeFileChunk).toHaveBeenCalledOnce()
+    expect(shareFile).not.toHaveBeenCalled()
+    expect(deleteFile).toHaveBeenCalledOnce()
+  })
+
   it('does not offer a partial set if staging fails', async () => {
     const writeFile = vi
       .fn<NativeLocalStoragePlugin['writeFile']>()

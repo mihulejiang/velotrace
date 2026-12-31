@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 
+import { Award, Mountain } from '@lucide/vue'
 import i18n from '@/i18n'
 import HomeActivityCard from '@/features/home/components/HomeActivityCard.vue'
 import { fetchEffortPreview } from '@/features/activities/services/activities'
@@ -90,6 +91,34 @@ describe('HomeActivityCard for a ride without a route', () => {
       outline.findAll('path').map((p) => (p.attributes('d') ?? '').split('M').length - 1),
     ).toEqual([1, 2])
     expect(wrapper.find('.ride-overview').classes()).toContain('mapped')
+  })
+
+  it('separates achievement medals from month share and omits both on excluded rides', async () => {
+    vi.mocked(fetchRoutePreview).mockResolvedValue([])
+    vi.mocked(fetchEffortPreview).mockResolvedValue({ power: [], heartRate: [] })
+    const activity = {
+      ...indoorRide,
+      activityType: 'ride' as const,
+      userId: viewer,
+      distance: 100_000,
+      elevationGain: 1000,
+    }
+    const card = await mountCard(activity)
+    await card.setProps({ featured: true, monthDistance: 200_000 })
+    expect(card.get('[data-milestone]').text()).toBe(i18n.global.t('home.creation.century'))
+    expect(card.findComponent(Award).exists()).toBe(true)
+    expect(card.findComponent(Mountain).exists()).toBe(false)
+    await card.setProps({ activity: { ...activity, distance: 99_999 } })
+    expect(card.get('[data-milestone]').text()).toBe(i18n.global.t('home.creation.ascent'))
+    expect(card.findComponent(Mountain).exists()).toBe(true)
+    await card.setProps({ activity: { ...activity, distance: 50_000, elevationGain: 999 } })
+    expect(card.get('[data-milestone]').text()).toContain('25%')
+    expect(card.findComponent(Award).exists()).toBe(false)
+    expect(card.get('circle[stroke-dasharray]').attributes('stroke-dasharray')).toBe('25 100')
+    await card.setProps({ activity: { ...activity, isHidden: true } })
+    expect(card.get('[data-milestone]').text()).toBe(i18n.global.t('home.creation.studioHint'))
+    expect(card.find('circle[stroke-dasharray]').exists()).toBe(false)
+    expect(card.findComponent(Award).exists()).toBe(false)
   })
 
   it('asks for no outline when the ride has a route', async () => {

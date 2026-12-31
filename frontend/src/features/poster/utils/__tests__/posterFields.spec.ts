@@ -84,3 +84,19 @@ describe('templateEntries', () => {
     expect(entries.every((e) => e.label === '')).toBe(true)
   })
 })
+
+it('labels elapsed-only segments without claiming moving time', () => {
+  const catalog = buildPosterFieldCatalog(
+    { ...ride, totalElapsedTime: 600, totalTimerTime: null },
+    track,
+    'metric',
+    ALL_VISIBLE,
+    'en',
+  )
+  expect(catalog.time).toBeUndefined()
+  expect(catalog.elapsedTime?.value).toBe('10:00')
+  for (const id of ['magazine', 'route', 'sticker', 'climb']) {
+    const template = POSTER_TEMPLATES.find((template) => template.id === id)!
+    expect(templateEntries(template, catalog).map((field) => field.key)).toContain('elapsedTime')
+  }
+})

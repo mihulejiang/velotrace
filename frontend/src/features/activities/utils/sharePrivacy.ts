@@ -8,20 +8,33 @@ import { buildAlignedTrack, type AlignedTrackPoint } from './trackTelemetry'
 export const SHARE_RADIUS_KEY = 'velotrace.shareRadius'
 export const SHARE_RADII = [0, 200, 500, 1000] as const
 
+/** Reads the device's minimum mask, retaining endpoint protection when storage is blocked. */
+export function shareRadiusPreference() {
+  try {
+    const value = Number(localStorage.getItem(SHARE_RADIUS_KEY))
+    return { radius: SHARE_RADII.find((r) => r === value) ?? 0, radiusUnavailable: false }
+  } catch {
+    return { radius: Math.max(...SHARE_RADII), radiusUnavailable: true }
+  }
+}
+
 /** Sharing is local to this browser or phone. Never apply this preference to the source ride. */
 export function shareRadius(): number {
-  const value = Number(localStorage.getItem(SHARE_RADIUS_KEY))
-  return SHARE_RADII.find((r) => r === value) ?? 0
+  return shareRadiusPreference().radius
 }
 
 /** Use a separate copy for templates, automatic titles and filenames. */
-export function shareActivity(ride: Activity): Activity {
+export function shareActivity(ride: Activity, radius = shareRadius()): Activity {
   const p = ride.privacy
-  const hiddenPlace = p.hideLocation || shareRadius() > 0
+  const hiddenPlace = p.hideLocation || radius > 0
   return {
     ...ride,
+    privateNotes: null,
+    description: null,
+    mapThumbnailUrl: null,
+    media: [],
     ...(p.hideStartTime || hiddenPlace ? { name: '' } : {}),
-    ...(p.hideStartTime ? { startTime: null, endTime: null } : {}),
+    ...(p.hideStartTime ? { startTime: null } : {}),
     ...(hiddenPlace ? { city: null, town: null, country: null } : {}),
     ...(p.hideHr ? { averageHr: null, maxHr: null } : {}),
     ...(p.hidePower ? { averagePower: null, maxPower: null, normalizedPower: null } : {}),
@@ -62,19 +75,19 @@ function crossesCircle(a: Point, b: Point, center: Point, radius: number): boole
   return along > 0 && along < length && start * start - along * along <= radius * radius
 }
 
-function visibleIndices(route: Route, radius: number) {
+function visibleIndices(route: Route, radius: number, anchors = route.points) {
   const points = route.points
   const gaps = new Set(route.breaks)
   const keep: number[] = []
   const breaks: number[] = []
   for (const [i, [lng, lat]] of route.points.entries()) {
-    if (insideProtectedArea(route.points, lng, lat, radius)) continue
+    if (insideProtectedArea(anchors, lng, lat, radius)) continue
     if (
       keep.length &&
       (gaps.has(i) ||
         keep.at(-1)! !== i - 1 ||
-        crossesCircle(points[i - 1]!, points[i]!, points[0]!, radius) ||
-        crossesCircle(points[i - 1]!, points[i]!, points.at(-1)!, radius))
+        crossesCircle(points[i - 1]!, points[i]!, anchors[0]!, radius) ||
+        crossesCircle(points[i - 1]!, points[i]!, anchors.at(-1)!, radius))
     )
       breaks.push(keep.length)
     keep.push(i)
@@ -119,14 +132,19 @@ export function shareTrack(
     buildAlignedTrack(streams, ride),
     streamMetricVisibility(ride, null),
   )
-  const radius = shareRadius()
-  if (!radius) return track
+  return maskSharedPoints(track, shareRadius())
+}
+
+/** Mask the original endpoints even when the user shares only part of a loop. */
+export function maskSharedPoints(track: AlignedTrackPoint[], radius: number, full = track) {
+  if (!radius || !track.length) return track
   const { keep, breaks } = visibleIndices(
     {
       points: track.map((p) => [p.lng, p.lat]),
       breaks: track.flatMap((p, i) => (p.breakBefore ? [i] : [])),
     },
     radius,
+    [full[0]!, full.at(-1)!].map((p): Point => [p.lng, p.lat]),
   )
   const gaps = new Set(breaks)
   let distanceM = 0
@@ -134,6 +152,6 @@ export function shareTrack(
     const p = track[i]!
     const breakBefore = gaps.has(index)
     if (index && !breakBefore) distanceM += Math.max(0, p.distanceM - track[i - 1]!.distanceM)
-    return { ...p, index, distanceM, breakBefore }
+    return { ...p, index, originalIndex: p.originalIndex ?? i, distanceM, breakBefore }
   })
 }

@@ -16,6 +16,15 @@ import type { ActivityFeedSlice, ActivitySummary } from '@/features/activities/t
 const pinned = shallowReactive(new Map<string, ActivitySummary>())
 
 /**
+ * Whether this session keeps a fresh import ahead of the chronological feed.
+ * @param id - Activity identifier.
+ * @returns True for a pinned import.
+ */
+export function isPinnedActivity(id: string): boolean {
+  return pinned.has(id)
+}
+
+/**
  * Pins freshly uploaded activities to the top of the home feed.
  *
  * @param activities - The newly created activities.

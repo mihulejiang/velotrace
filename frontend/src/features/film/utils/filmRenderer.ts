@@ -487,7 +487,12 @@ export class FilmMap {
     const cssH = this.options.height / FILM_PIXEL_RATIO
     const cssW = this.options.width / FILM_PIXEL_RATIO
     const cam = map.cameraForBounds(bounds, {
-      padding: { top: cssH * 0.16, bottom: cssH * 0.2, left: cssW * 0.1, right: cssW * 0.1 },
+      padding: {
+        top: cssH * 0.16,
+        bottom: cssH * (cssH > cssW ? 0.25 : 0.2),
+        left: cssW * 0.1,
+        right: cssW * (cssH > cssW ? 0.2 : 0.1),
+      },
       pitch: 48,
       bearing: -15,
     })
@@ -513,9 +518,9 @@ export class FilmMap {
     const cam = map.cameraForBounds(bounds, {
       padding: {
         top: cssH * (portrait ? 0.14 : 0.1),
-        bottom: cssH * (portrait ? 0.44 : 0.42),
+        bottom: cssH * (portrait ? 0.58 : 0.42),
         left: cssW * 0.08,
-        right: cssW * 0.08,
+        right: cssW * (portrait ? 0.2 : 0.08),
       },
       pitch: 50,
       bearing: -18,

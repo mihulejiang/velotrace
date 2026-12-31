@@ -61,6 +61,9 @@ const hasHistory = computed(
     !!data.value?.rides.length ||
     data.value?.days.some((d) => d.load || d.fitness || d.fatigue || d.form),
 )
+const displayedDate = computed(() =>
+  hasHistory.value && reading.value ? reading.value.date : day.value,
+)
 const weekLoad = computed(() =>
   (data.value?.days.slice(-7) ?? []).reduce((sum, d) => sum + d.load, 0),
 )
@@ -119,9 +122,28 @@ const intensity = computed(
     class="flex min-w-0 flex-col gap-3 transition-opacity aria-busy:opacity-60"
     :aria-busy="query.isPlaceholderData.value"
   >
+    <header class="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <h2 class="text-section-heading">{{ t('training.load.title') }}</h2>
+      <div v-if="displayedDate" class="flex items-center gap-2 text-meta">
+        <time :datetime="displayedDate" class="tabular-nums text-muted-foreground">
+          {{ formatMediumDate(displayedDate, locale, 'UTC') }}
+        </time>
+        <Button
+          v-if="day"
+          variant="ghost"
+          size="icon"
+          class="text-primary max-lg:size-11"
+          :aria-label="t('training.load.reset')"
+          :title="t('training.load.reset')"
+          @click="day = ''"
+        >
+          <RotateCcw class="size-4" />
+        </Button>
+      </div>
+      <slot />
+    </header>
     <div v-if="query.isPending.value" class="grid gap-4 lg:grid-cols-3" aria-busy="true">
       <div class="flex min-w-0 flex-col gap-3 lg:col-span-2">
-        <Skeleton class="h-9 w-40 max-lg:h-11" />
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Skeleton v-for="i in 4" :key="i" class="h-14" />
         </div>
@@ -153,29 +175,6 @@ const intensity = computed(
           class="flex min-w-0 flex-col gap-3"
           :class="(day || rides.length > 0) && 'lg:col-span-2'"
         >
-          <div class="flex min-h-9 flex-wrap items-center justify-between gap-x-2 max-lg:min-h-11">
-            <h2 class="text-section-heading">{{ t('training.load.title') }}</h2>
-            <div class="flex items-center gap-2 text-meta">
-              <time
-                v-if="reading && hasHistory"
-                :datetime="reading.date"
-                class="tabular-nums text-muted-foreground"
-              >
-                {{ formatMediumDate(reading.date, locale, 'UTC') }}
-              </time>
-              <Button
-                v-if="day"
-                variant="ghost"
-                size="icon"
-                class="text-primary max-lg:size-11"
-                :aria-label="t('training.load.reset')"
-                :title="t('training.load.reset')"
-                @click="day = ''"
-              >
-                <RotateCcw class="size-4" />
-              </Button>
-            </div>
-          </div>
           <template v-if="hasHistory && reading && zone">
             <dl
               class="grid grid-cols-2 gap-x-3 gap-y-2 max-sm:[&_.text-kpi]:text-2xl sm:grid-cols-[1.65fr_repeat(3,1fr)]"

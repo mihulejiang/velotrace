@@ -8,6 +8,10 @@ import {
   ChevronDown,
   Minimize2,
   Palette,
+  ZoomIn,
+  ZoomOut,
+  X,
+  Sparkles,
   Play,
   Clapperboard,
   ImageDown,
@@ -88,17 +92,23 @@ import {
   buildAlignedTrack,
   buildChartTrack,
   computeGradeSummary,
+  GRADE_BANDS,
   computePowerZones,
   summarizeTrackMetrics,
 } from '@/features/activities/utils/trackTelemetry'
-import { computeSegmentStats } from '@/features/activities/utils/trackSegment'
+import {
+  computeSegmentStats,
+  segmentBounds,
+  chartRangeQuery,
+} from '@/features/activities/utils/trackSegment'
+import { formatTrackRange } from '../utils/format'
 import { isUuid } from '@/utils/validation'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const toasts = useToasts()
-const { unitLabel } = useUnitFormat()
+const { unitLabel, formatMetric } = useUnitFormat()
 const { data: currentUser } = useCurrentUser()
 const units = useDisplayUnits()
 const velocutOrigin = useVelocutUrl()
@@ -129,6 +139,7 @@ const {
   data: streams,
   isLoading: streamsLoading,
   isError: streamsError,
+  refetch: retryStreams,
 } = useActivityStreamsQuery(activityId, activityLoaded)
 const { data: laps } = useActivityLapsQuery(activityId, activityLoaded)
 
@@ -211,6 +222,26 @@ const chartTrack = computed(() => buildChartTrack(alignedTrack.value, visibleStr
 const activeTrackIndex = ref<number | null>(null)
 /** Track index range dragged out on the profile or a metric chart. */
 const selection = ref<[number, number] | null>(null)
+const zoomRange = ref<[number, number] | null>(null)
+function clearSelection() {
+  selection.value = null
+  zoomRange.value = null
+}
+const selectedDistance = computed(() => {
+  const range = selection.value
+  if (!range) return null
+  const points = chartTrack.value.points
+  const fromM = points[range[0]]?.distanceM
+  const toM = points[range[1]]?.distanceM
+  if (fromM == null || toM == null || fromM >= toM) return null
+  return { fromM, toM }
+})
+const distanceUnit = computed(() => unitLabel(units.value === 'imperial' ? 'mi' : 'km'))
+const rangeLabel = computed(() => {
+  const range = selectedDistance.value
+  if (!range) return ''
+  return formatMetric(formatTrackRange(range, units.value))
+})
 const segmentStats = computed(() =>
   selection.value
     ? computeSegmentStats(
@@ -327,7 +358,7 @@ function onMapLoadError() {
 watch(activityId, () => {
   routeState.value = 'pending'
   returningToMap = false
-  selection.value = null
+  clearSelection()
   activeTrackIndex.value = null
   fullscreenMode.value = null
   detailTab.value = 'overview'
@@ -350,12 +381,67 @@ const canCreateRoute = computed(() => {
 const canReplayInVeloRealm = computed(
   () => isOwner.value && canCreateRoute.value && veloRealmInstalled.value,
 )
+// Keep the query on the original distance axis. Each creator applies the privacy mask.
+const segmentQuery = computed(() => {
+  const range = selectedDistance.value
+  if (!canCreateRoute.value || !range || !selection.value) return undefined
+  return chartRangeQuery(chartTrack.value.points, selection.value[0], selection.value[1])
+})
+
+// Only a completed chart gesture changes the current history entry. Restoring
+// the route or waiting for GPS must never discard a pending selection.
+function selectRange(range: [number, number] | null) {
+  const hadRange = !!segmentQuery.value
+  if (range) selection.value = range
+  else clearSelection()
+  if (!segmentQuery.value && !hadRange) return
+  const query = { ...route.query }
+  for (const key of ['fromM', 'toM', 'fromIndex', 'toIndex']) delete query[key]
+  void router.replace({ query: { ...query, ...segmentQuery.value }, hash: route.hash })
+}
+
+const routeSelection = computed(() => {
+  const { fromM, toM, fromIndex, toIndex } = route.query
+  if (fromM === undefined || toM === undefined || !canCreateRoute.value) return null
+  const number = (value: unknown) =>
+    typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN
+  return segmentBounds(
+    chartTrack.value.points,
+    number(fromM),
+    number(toM),
+    fromIndex === undefined ? undefined : number(fromIndex),
+    toIndex === undefined ? undefined : number(toIndex),
+  )
+})
+watch(
+  routeSelection,
+  (range, previous) => {
+    if (!range) {
+      if (previous && selectedDistance.value) clearSelection()
+      return
+    }
+    if (selection.value?.[0] === range[0] && selection.value[1] === range[1]) return
+    selection.value = range
+    zoomRange.value = null
+    detailTab.value = 'analysis'
+  },
+  { immediate: true },
+)
+
 const hasProfile = computed(
   () => showMap.value && alignedTrack.value.some((p) => p.elevationM !== null),
 )
 /** Map + profile render as linked track charts; without them the plain stream charts remain. */
 const hasTrackAnalysis = computed(() => showMap.value && alignedTrack.value.length > 1)
 
+const showGradeScale = computed(
+  () => detailTab.value === 'analysis' && alignedTrack.value.some((p) => p.gradePct !== null),
+)
+const hasMetrics = computed(() =>
+  chartTrack.value.points.some(
+    (p) => p.speedKmh !== null || p.hr !== null || p.power !== null || p.cadence !== null,
+  ),
+)
 const mapPointCount = computed(() => (showMap.value ? chartTrack.value.points.length : 0))
 const canReplay = computed(() => mapPointCount.value > 1 && routeState.value !== 'failed')
 // Only a same-owner feed visit may reuse a preview from the route cache.
@@ -499,61 +585,116 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
         >
           {{ activity.name }}
         </h1>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            class="inline-flex h-9 items-center gap-1.5 rounded-input border bg-card px-2.5 text-meta hover:bg-muted max-lg:h-11"
-            :aria-label="t('activities.rideView.create')"
+        <div class="flex shrink-0 items-center rounded-input bg-primary text-primary-foreground">
+          <RouterLink
+            :to="{ name: 'activity-create', params: { id: activity.id }, query: segmentQuery }"
+            class="inline-flex h-9 items-center gap-1.5 rounded-s-input px-3 text-meta font-medium hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring max-lg:h-11"
           >
             <Palette class="size-4 max-sm:hidden" />
             {{ t('activities.rideView.create') }}
-            <ChevronDown class="size-3.5 text-muted-foreground" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem as-child>
-              <RouterLink :to="{ name: 'activity-poster', params: { id: activity.id } }">
-                <ImageDown class="size-4" />{{ t('poster.open') }}
-              </RouterLink>
-            </DropdownMenuItem>
-            <DropdownMenuItem as-child>
-              <RouterLink :to="{ name: 'activity-share-set', params: { id: activity.id } }">
-                <LayoutGrid class="size-4" />{{ t('poster.shareSet.open') }}
-              </RouterLink>
-            </DropdownMenuItem>
-            <DropdownMenuItem v-if="canCreateRoute" as-child>
-              <RouterLink :to="{ name: 'activity-film', params: { id: activity.id } }">
-                <Clapperboard class="size-4" />{{ t('film.open') }}
-              </RouterLink>
-            </DropdownMenuItem>
-            <DropdownMenuItem v-if="isOwner && canCreateRoute && !activity.isHidden" as-child>
-              <RouterLink :to="{ name: 'activity-compare', params: { id: activity.id } }">
-                <Swords class="size-4" />{{ t('film.compare.open') }}
-              </RouterLink>
-            </DropdownMenuItem>
-            <DropdownMenuItem v-if="velocutUrl" as-child>
-              <a :href="velocutUrl" target="_blank" rel="noopener">
+          </RouterLink>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              class="inline-flex size-9 items-center justify-center rounded-e-input border-s border-primary-foreground/25 hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring max-lg:size-11"
+              :aria-label="t('activities.track.more')"
+              :title="t('activities.track.more')"
+            >
+              <ChevronDown class="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              class="max-h-(--reka-dropdown-menu-content-available-height) overflow-y-auto max-lg:[&_[role=menuitem]]:min-h-11"
+            >
+              <p v-if="segmentQuery" class="px-2 py-1 text-hint tabular-nums">
+                {{ t('activities.track.selection') }} · {{ rangeLabel }}
+              </p>
+              <DropdownMenuItem as-child>
+                <RouterLink
+                  :to="{
+                    name: 'activity-create',
+                    params: { id: activity.id },
+                    query: segmentQuery,
+                  }"
+                >
+                  <Palette class="size-4" />{{ t('activities.track.studio') }}
+                </RouterLink>
+              </DropdownMenuItem>
+              <DropdownMenuItem as-child>
+                <RouterLink
+                  :to="{
+                    name: 'activity-poster',
+                    params: { id: activity.id },
+                    query: segmentQuery,
+                  }"
+                >
+                  <ImageDown class="size-4" />{{ t('poster.open') }}
+                </RouterLink>
+              </DropdownMenuItem>
+              <DropdownMenuItem as-child>
+                <RouterLink
+                  :to="{
+                    name: 'activity-share-set',
+                    params: { id: activity.id },
+                    query: segmentQuery,
+                  }"
+                >
+                  <LayoutGrid class="size-4" />{{ t('poster.shareSet.open') }}
+                </RouterLink>
+              </DropdownMenuItem>
+              <DropdownMenuItem v-if="canCreateRoute" as-child>
+                <RouterLink
+                  :to="{ name: 'activity-film', params: { id: activity.id }, query: segmentQuery }"
+                >
+                  <Clapperboard class="size-4" />{{ t('film.open') }}
+                </RouterLink>
+              </DropdownMenuItem>
+              <DropdownMenuItem v-if="canCreateRoute" as-child>
+                <RouterLink
+                  :to="{
+                    name: 'activity-film',
+                    params: { id: activity.id },
+                    query: { ...segmentQuery, highlight: '1' },
+                  }"
+                >
+                  <Sparkles class="size-4" />{{ t('activities.track.highlight') }}
+                </RouterLink>
+              </DropdownMenuItem>
+              <DropdownMenuItem v-if="segmentQuery" as-child class="border-t">
+                <RouterLink :to="{ name: 'activity-create', params: { id: activity.id } }">
+                  <Palette class="size-4" />{{ t('activities.track.createWhole') }}
+                </RouterLink>
+              </DropdownMenuItem>
+              <DropdownMenuItem v-if="isOwner && canCreateRoute && !activity.isHidden" as-child>
+                <RouterLink :to="{ name: 'activity-compare', params: { id: activity.id } }">
+                  <Swords class="size-4" />{{ t('film.compare.open') }}
+                </RouterLink>
+              </DropdownMenuItem>
+              <DropdownMenuItem v-if="velocutUrl" as-child>
+                <a :href="velocutUrl" target="_blank" rel="noopener">
+                  <Scissors class="size-4" />{{ t('activities.openInVelocut') }}
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                v-else-if="canLaunchVelocut"
+                :disabled="launchingVelocut"
+                @select="openInVelocut"
+              >
                 <Scissors class="size-4" />{{ t('activities.openInVelocut') }}
-              </a>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              v-else-if="canLaunchVelocut"
-              :disabled="launchingVelocut"
-              @select="openInVelocut"
-            >
-              <Scissors class="size-4" />{{ t('activities.openInVelocut') }}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              v-if="canReplayInVeloRealm"
-              :disabled="launchingVeloRealm"
-              @select="replayInVeloRealm"
-            >
-              <Bike class="size-4" />{{ t('activities.replayInVeloRealm') }}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="canReplayInVeloRealm"
+                :disabled="launchingVeloRealm"
+                @select="replayInVeloRealm"
+              >
+                <Bike class="size-4" />{{ t('activities.replayInVeloRealm') }}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
         <button
           v-if="canReplay"
           ref="startButton"
-          class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-input bg-primary px-3 text-meta font-medium text-primary-foreground transition-colors hover:bg-primary/90 max-lg:h-11"
+          class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-input border bg-card px-3 text-meta font-medium text-foreground transition-colors hover:bg-muted max-lg:h-11"
           type="button"
           aria-haspopup="dialog"
           @click="openMap('replay')"
@@ -690,6 +831,16 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
           />
         </Card>
         <ActivityPrivacyAlerts :activity="activity" :current-user-id="currentUserId" />
+        <div
+          v-if="streamsError"
+          role="alert"
+          class="flex flex-wrap items-center gap-2 rounded-card border bg-card p-3 text-meta"
+        >
+          <span class="min-w-0 flex-1">{{ t('activities.track.loadError') }}</span>
+          <Button variant="outline" size="sm" @click="retryStreams()">{{
+            t('activities.error.retry')
+          }}</Button>
+        </div>
         <ActivityGallery
           v-if="!showMap && !mapPending"
           :points="[]"
@@ -709,8 +860,77 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
               t('activities.track.tabGear')
             }}</TabsTrigger>
           </TabsList>
+          <div
+            v-if="selection && segmentStats"
+            class="glass sticky top-[calc(env(safe-area-inset-top)+0.5rem)] z-20 flex flex-wrap items-center gap-1 rounded-card p-1.5 text-meta lg:top-[4.25rem]"
+          >
+            <span
+              class="grow px-1.5 font-medium whitespace-nowrap tabular-nums text-primary"
+              role="status"
+              >{{ rangeLabel || t('activities.track.selection') }}</span
+            >
+            <div class="ms-auto flex flex-wrap items-center justify-end gap-1 max-sm:[&_a]:px-2">
+              <Button
+                v-if="selectedDistance"
+                size="icon-sm"
+                variant="ghost"
+                class="max-lg:size-11"
+                :aria-label="t(zoomRange ? 'activities.track.restore' : 'activities.track.zoom')"
+                :title="t(zoomRange ? 'activities.track.restore' : 'activities.track.zoom')"
+                :aria-pressed="!!zoomRange"
+                @click="zoomRange = zoomRange ? null : selection"
+              >
+                <ZoomOut v-if="zoomRange" /><ZoomIn v-else />
+              </Button>
+              <Button
+                v-if="segmentQuery"
+                size="sm"
+                variant="secondary"
+                as-child
+                class="max-lg:min-h-11"
+              >
+                <RouterLink
+                  :to="{
+                    name: 'activity-create',
+                    params: { id: activity.id },
+                    query: segmentQuery,
+                  }"
+                >
+                  {{ t('activities.rideView.create') }}
+                </RouterLink>
+              </Button>
+              <Button v-if="segmentQuery" size="sm" as-child class="max-lg:min-h-11">
+                <RouterLink
+                  :to="{
+                    name: 'activity-film',
+                    params: { id: activity.id },
+                    query: { ...segmentQuery, highlight: '1' },
+                  }"
+                >
+                  {{ t('activities.track.highlight') }}
+                </RouterLink>
+              </Button>
+              <Button
+                data-track-clear
+                size="icon-sm"
+                variant="ghost"
+                class="max-lg:size-11"
+                :title="t('activities.track.clearSelection')"
+                :aria-label="t('activities.track.clearSelection')"
+                @click="selectRange(null)"
+              >
+                <X />
+              </Button>
+            </div>
+            <span v-if="!segmentQuery" class="w-full px-1.5 text-hint">{{
+              t('activities.track.selectionUnavailable')
+            }}</span>
+          </div>
           <TabsContent value="overview" class="mt-0 max-lg:order-last">
             <Card>
+              <h2 v-if="selection" class="mb-2 text-caption">
+                {{ t('activities.track.wholeRide') }}
+              </h2>
               <ActivityMetricsGrid
                 :activity="activity"
                 :units="units"
@@ -723,45 +943,85 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
             padding="sm"
             class="flex min-w-0 flex-col gap-1"
           >
-            <h2 class="text-item-title">{{ t('activities.track.profile') }}</h2>
-            <div class="h-24 lg:h-36" :aria-label="t('activities.track.profile')" role="img">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-2">
+              <h2 class="text-item-title">
+                {{ t('activities.track.profile') }}
+                <span class="text-hint">{{ unitLabel(units === 'imperial' ? 'ft' : 'm') }}</span>
+              </h2>
+              <span class="text-hint"
+                >{{ t('activities.metrics.distance') }} · {{ distanceUnit }}</span
+              >
+            </div>
+            <div class="h-24 lg:h-36">
               <ActivityElevationProfile
                 :by-grade="detailTab === 'analysis'"
                 :telemetry="chartTrack.points"
                 :units="units"
                 :active-index="activeTrackIndex"
                 :selection="selection"
+                :zoom-range="zoomRange"
+                @clear="selectRange(null)"
                 @hover-index="activeTrackIndex = $event"
-                @select-range="selection = $event"
+                @select-range="selectRange"
               />
             </div>
+            <div v-if="showGradeScale" class="flex items-center gap-2 text-hint">
+              <span>{{ t('activities.map3d.color.grade') }} %</span>
+              <div class="grid flex-1 grid-cols-7 pb-4 tabular-nums">
+                <span
+                  v-for="band in GRADE_BANDS"
+                  :key="band.color"
+                  class="relative h-1.5 first:rounded-s-full last:rounded-e-full"
+                  :style="{ backgroundColor: band.color }"
+                >
+                  <span
+                    v-if="band.to != null"
+                    class="absolute top-full right-0 translate-x-1/2 text-micro"
+                    >{{ band.to }}</span
+                  >
+                </span>
+              </div>
+            </div>
             <ActivitySegmentStrip
+              embedded
               :stats="segmentStats"
               :units="units"
               :cursor="
                 activeTrackIndex !== null ? (chartTrack.points[activeTrackIndex] ?? null) : null
               "
-              @clear="selection = null"
+              @clear="selectRange(null)"
             />
           </Card>
 
           <TabsContent value="analysis" class="mt-0 flex flex-col gap-3">
-            <Card v-if="hasTrackAnalysis">
+            <Card v-if="hasTrackAnalysis" class="flex flex-col gap-2">
+              <p v-if="!hasMetrics" class="text-hint">{{ t('activities.track.noMetrics') }}</p>
+              <div v-else class="flex flex-wrap items-center justify-between gap-1 text-hint">
+                <span>{{
+                  t(selection ? 'activities.track.segmentStats' : 'activities.track.wholeRide')
+                }}</span>
+                <span>{{ t('activities.metrics.distance') }} · {{ distanceUnit }}</span>
+              </div>
               <ActivitySegmentStrip
-                v-if="!hasProfile && segmentStats"
+                v-if="!hasProfile && hasMetrics"
+                embedded
+                :cursor="activeTrackIndex !== null ? chartTrack.points[activeTrackIndex] : null"
                 :stats="segmentStats"
                 :units="units"
-                @clear="selection = null"
+                @clear="selectRange(null)"
               />
               <ActivityTrackAnalysis
+                :has-profile="hasProfile"
                 :summary="chartSummary"
                 :telemetry="chartTrack.points"
                 :units="units"
                 :activity-type="activity.activityType"
                 :active-index="activeTrackIndex"
                 :selection="selection"
+                :zoom-range="zoomRange"
+                @clear="selectRange(null)"
                 @hover-index="activeTrackIndex = $event"
-                @select-range="selection = $event"
+                @select-range="selectRange"
               />
             </Card>
             <template v-else>
@@ -774,6 +1034,18 @@ const notFound = computed(() => !isLoading.value && !isError.value && !activity.
               />
             </template>
 
+            <h2
+              v-if="
+                selection &&
+                (gradeSummary ||
+                  powerZoneData ||
+                  showHrZones ||
+                  (activity.startTime && !activity.isHidden))
+              "
+              class="text-section-heading"
+            >
+              {{ t('activities.track.wholeRide') }}
+            </h2>
             <ActivityGradeCard v-if="gradeSummary" :summary="gradeSummary" :units="units" />
             <ActivityPowerZones
               v-if="powerZoneData"
